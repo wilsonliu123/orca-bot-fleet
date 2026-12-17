@@ -53,11 +53,13 @@ A lightweight, zero-dependency **Orca** plugin that renders your local Bots as a
 
 ## Installation
 
-### Install from GitHub
+### Install from GitHub or Orca Community Catalog
 
 ```sh
 orca plugin install wilsonliu123/orca-bot-fleet
 ```
+
+Once indexed, install via `orca plugin install wilsonliu123.bot-fleet` (plugin ID: `bot-fleet`).
 
 ### Run from Local Source (Development Mode)
 
@@ -67,7 +69,7 @@ cd orca-bot-fleet
 orca plugin dev load .
 ```
 
-When prompted for first-time approval of a `trusted-worker` plugin, review the requested capabilities and approve with the fingerprint printed by Orca:
+Local development installs register under `local.bot-fleet`. When prompted for first-time approval of a `trusted-worker` plugin, review the requested capabilities and approve with the fingerprint printed by Orca:
 
 ```sh
 orca plugin dev load . --approve <fingerprint>
@@ -128,7 +130,9 @@ orca plugin dev reload .
 ### Project Structure
 
 ```text
-orca-plugin.json          # Manifest v2 (trusted-worker, 4 capabilities, 0 settings)
+orca-plugin.json          # Manifest v2 (id: bot-fleet, trusted-worker, 4 capabilities, 0 settings)
+LICENSE                   # MIT License
+assets/                   # Orca Community Directory listing assets (icon, cover, light/dark screenshots)
 docs/screenshots/         # Sanitized showcase screenshots for README
 src/
   worker.ts               # FleetEngine: 3-layer pipeline, IPC handlers, focus routing, 30s TTL timer

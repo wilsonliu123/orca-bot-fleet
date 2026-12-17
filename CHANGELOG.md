@@ -4,6 +4,16 @@ All notable changes to `orca-bot-fleet` are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.2.1] - 2026-12-17
+
+### Changed
+
+- Renamed plugin manifest `id` from `orca-bot-fleet` to `bot-fleet` (avoiding Orca's reserved `orca-` prefix for community catalog listing; note that local dev installs now register under `local.bot-fleet` and existing plugin-private storage does not carry over automatically).
+
+### Added
+
+- Added MIT `LICENSE` file and Orca Community Directory listing assets (`assets/icon.png`, `16:10` `cover`, and `1600×1000` light/dark `screenshots`).
+
 ## [0.2.0] - 2026-12-17
 
 ### Added
