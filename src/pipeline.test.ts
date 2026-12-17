@@ -1852,6 +1852,10 @@ describe('pipeline: Fast Path <250ms, CLI concurrency <=3, stale guard, 0-CLI wh
       css.includes('@media (prefers-reduced-transparency: reduce)'),
       'Liquid Glass must include prefers-reduced-transparency degradation'
     )
+    assert.ok(
+      css.includes('html[data-bf-theme="glass"] .bf-shell {'),
+      'Liquid Glass aurora backdrop must stay strictly scoped to html[data-bf-theme="glass"] .bf-shell'
+    )
     // Verify ZERO backdrop-filter: blur(...) inside card selectors
     const cssBlocks = css.split('}')
     for (const block of cssBlocks) {

@@ -4827,12 +4827,7 @@ html[data-bf-theme="glass"] {
 }
 
 /* Static deep-sea aurora backdrop (ZERO background animation!) */
-html[data-bf-theme="glass"] button,
-input {
-  font-family: inherit;
-}
-
-.bf-shell {
+html[data-bf-theme="glass"] .bf-shell {
   background-color: #070b14;
   background-image:
     radial-gradient(ellipse 80% 55% at 18% 12%, rgba(15, 34, 71, 0.92), transparent 68%),
