@@ -681,4 +681,54 @@ describe('pipeline: Fast Path <250ms, CLI concurrency <=3, stale guard, 0-CLI wh
 
     engine.dispose()
   })
+
+  it('validates, persists, reloads, rejects unsafe/oversized payloads, and resets YOU owner avatar', async () => {
+    const fake = createFakeOrca()
+    const engine = new FleetEngine(fake.orca, {
+      botsRoot: tmpBots,
+      enableWatchers: false
+    })
+    await engine.start()
+
+    const validPngDataUrl =
+      'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII='
+
+    // 1. Reject unsafe SVG / javascript / oversized (> 64 KiB) payloads
+    const svgRes = (await fake.request('fleet.setOwnerAvatar', {
+      dataUrl: 'data:image/svg+xml;base64,PHN2Zz48c2NyaXB0Lz48L3N2Zz4='
+    })) as { ok: boolean }
+    assert.equal(svgRes.ok, false)
+
+    const bigBytes = Buffer.alloc(70_000, 1).toString('base64')
+    const bigRes = (await fake.request('fleet.setOwnerAvatar', {
+      dataUrl: `data:image/png;base64,${bigBytes}`
+    })) as { ok: boolean }
+    assert.equal(bigRes.ok, false)
+
+    // 2. Accept valid <= 64 KiB PNG data URL & persist in storage:own
+    const okRes = (await fake.request('fleet.setOwnerAvatar', {
+      dataUrl: validPngDataUrl
+    })) as { ok: boolean; ownerAvatarDataUrl: string | null }
+    assert.equal(okRes.ok, true)
+    assert.equal(okRes.ownerAvatarDataUrl, validPngDataUrl)
+    assert.equal(engine.buildSnapshot().ownerAvatarDataUrl, validPngDataUrl)
+    engine.dispose()
+
+    // 3. Reloading a fresh engine restores persisted owner avatar from storage:own
+    const engine2 = new FleetEngine(fake.orca, {
+      botsRoot: tmpBots,
+      enableWatchers: false
+    })
+    await engine2.start()
+    assert.equal(engine2.buildSnapshot().ownerAvatarDataUrl, validPngDataUrl)
+
+    // 4. Resetting to null clears storage cleanly
+    const resetRes = (await fake.request('fleet.setOwnerAvatar', {
+      dataUrl: null
+    })) as { ok: boolean; ownerAvatarDataUrl: string | null }
+    assert.equal(resetRes.ok, true)
+    assert.equal(resetRes.ownerAvatarDataUrl, null)
+    assert.equal(engine2.buildSnapshot().ownerAvatarDataUrl, null)
+    engine2.dispose()
+  })
 })

@@ -112,7 +112,7 @@ describe('i18n: tri-locale completeness, Orca host locale detection, custom grou
 
   it('renders plain multi-language running count badges instead of ambiguous Nw suffix', () => {
     assert.equal(getMessages('en').badgeRunningCount(1), '1 run')
-    assert.equal(getMessages('en').badgeRunningCount(3), '3 run')
+    assert.equal(getMessages('en').badgeRunningCount(3), '3 runs')
     assert.equal(getMessages('zh-TW').badgeRunningCount(1), '執行 1')
     assert.equal(getMessages('zh-TW').badgeRunningCount(2), '執行 2')
     assert.equal(getMessages('zh-CN').badgeRunningCount(1), '运行 1')

@@ -34,9 +34,11 @@ import {
   type FocusResult,
   GROUPS_STORAGE_KEY,
   type GroupActionResult,
+  OWNER_AVATAR_STORAGE_KEY,
   type WorkerRunState,
   computeSummary,
-  normalizeFsPath
+  normalizeFsPath,
+  validateOwnerAvatarDataUrl
 } from './protocol.ts'
 
 interface WorkspaceHostRow {
@@ -188,6 +190,7 @@ export class FleetEngine {
   private readonly hostWorkspacesByPath = new Map<string, WorkspaceHostRow>()
 
   private groupsStore: FleetGroupsStoreV1 = reconcileGroupsStore(null, [])
+  private ownerAvatarDataUrl: string | null = null
   private seq = 0
   private readonly dirtyBotIds = new Set<string>()
   private readonly removedBotIds = new Set<string>()
@@ -385,6 +388,12 @@ export class FleetEngine {
       storedRaw,
       [...this.botsById.values()].map((b) => b.meta)
     )
+    try {
+      const rawAvatar = await this.orca.storage.get(OWNER_AVATAR_STORAGE_KEY)
+      this.ownerAvatarDataUrl = validateOwnerAvatarDataUrl(rawAvatar)
+    } catch {
+      this.ownerAvatarDataUrl = null
+    }
     this.groupsDirty = true
   }
 
@@ -949,6 +958,7 @@ export class FleetEngine {
       summary,
       autoBannerVisible: !this.groupsStore.autoBannerDismissed && bots.length > 0,
       expandedGroupId: this.groupsStore.expandedGroupId,
+      ownerAvatarDataUrl: this.ownerAvatarDataUrl,
       degraded: {
         cliUnavailable: this.cliUnavailable,
         walWatcherActive: this.walWatcherActive
@@ -1021,7 +1031,8 @@ export class FleetEngine {
               return copy
             }),
             autoBannerVisible: !this.groupsStore.autoBannerDismissed && allBots.length > 0,
-            expandedGroupId: this.groupsStore.expandedGroupId
+            expandedGroupId: this.groupsStore.expandedGroupId,
+            ownerAvatarDataUrl: this.ownerAvatarDataUrl
           }
         : {})
     }
@@ -1449,6 +1460,46 @@ export class FleetEngine {
         await this.persistGroupsStore()
         this.markGroupsDirty()
         return { ok: true as const }
+      })
+    )
+
+    this.disposables.push(
+      this.orca.panels.handle('fleet.setOwnerAvatar', async (input) => {
+        if (input?.dataUrl === null) {
+          this.ownerAvatarDataUrl = null
+          try {
+            await this.orca.storage.delete(OWNER_AVATAR_STORAGE_KEY)
+          } catch (err) {
+            this.orca.log(
+              `orca-bot-fleet: failed to clear owner avatar: ${err instanceof Error ? err.message : String(err)}`
+            )
+          }
+          this.markGroupsDirty()
+          return { ok: true, ownerAvatarDataUrl: null }
+        }
+        const validated = validateOwnerAvatarDataUrl(input?.dataUrl)
+        if (!validated) {
+          return {
+            ok: false,
+            ownerAvatarDataUrl: this.ownerAvatarDataUrl,
+            error: 'Invalid or oversized owner avatar (max 64 KiB PNG/JPEG/WebP)'
+          }
+        }
+        this.ownerAvatarDataUrl = validated
+        try {
+          await this.orca.storage.set(OWNER_AVATAR_STORAGE_KEY, validated)
+        } catch (err) {
+          this.orca.log(
+            `orca-bot-fleet: failed to persist owner avatar: ${err instanceof Error ? err.message : String(err)}`
+          )
+          return {
+            ok: false,
+            ownerAvatarDataUrl: null,
+            error: err instanceof Error ? err.message : String(err)
+          }
+        }
+        this.markGroupsDirty()
+        return { ok: true, ownerAvatarDataUrl: validated }
       })
     )
   }

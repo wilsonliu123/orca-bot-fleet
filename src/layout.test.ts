@@ -4,12 +4,15 @@ import type { BotState, FleetBotNode, FleetGroup } from './protocol.ts'
 import {
   MIN_FONT_SIZE_PX,
   type Rect,
+  YOU_HUB_HEIGHT,
   computeTopologyLayout,
   getActiveAvatarSizePx,
   getActiveRowCapacity,
+  getCardSealState,
   getIdleAvatarSizePx,
   getIdleGridColumns,
   rectsOverlap,
+  shouldGroupBellRing,
   stateToEdgeVisual
 } from './panel/layout.ts'
 import { getMessages } from './panel/i18n.ts'
@@ -213,7 +216,7 @@ describe('layout: responsive single-screen geometry across 18/30/50 bots and 340
     }
   }
 
-  it('scales active row capacity, idle columns, and enlarged avatars smoothly with panel width', () => {
+  it('scales active row capacity, idle columns, 40px YOU hub, and hero-portrait dimensions smoothly', () => {
     assert.equal(getActiveRowCapacity(340), 4)
     assert.equal(getActiveRowCapacity(440), 5)
     assert.equal(getActiveRowCapacity(560), 6)
@@ -222,20 +225,50 @@ describe('layout: responsive single-screen geometry across 18/30/50 bots and 340
     assert.equal(getIdleGridColumns(440), 5)
     assert.equal(getIdleGridColumns(560), 6)
 
-    // Enlarged avatar specs: active 38-42px @ 340px, 44-48px @ 420px+; standby 30-34px @ 340px, 36-38px @ 420px+
-    const active340 = getActiveAvatarSizePx(340)
-    const active480 = getActiveAvatarSizePx(480)
-    const idle340 = getIdleAvatarSizePx(340)
-    const idle480 = getIdleAvatarSizePx(480)
-    assert.ok(active340 >= 38 && active340 <= 42, `active340=${active340} expected 38-42`)
-    assert.ok(active480 >= 44 && active480 <= 48, `active480=${active480} expected 44-48`)
-    assert.ok(idle340 >= 30 && idle340 <= 34, `idle340=${idle340} expected 30-34`)
-    assert.ok(idle480 >= 36 && idle480 <= 38, `idle480=${idle480} expected 36-38`)
+    // Hero-portrait specs: active portrait 64px @ 340px, 74px @ 420px+; standby mini-portrait 40px @ 340px, 44-48px @ 420px+
+    assert.equal(getActiveAvatarSizePx(340), 64)
+    assert.equal(getActiveAvatarSizePx(480), 74)
+    assert.equal(getIdleAvatarSizePx(340), 40)
+    assert.equal(getIdleAvatarSizePx(480), 44)
   })
 
-  it('fits enlarged avatars and English long-copy badges/labels cleanly at 340x540 with zero overflow', () => {
+  it('enforces single-slot seal mutual exclusion and Tier 2 group bell quiet rule', () => {
+    // Needs you & composite running_needs_you always take bell slot
+    assert.deepEqual(getCardSealState({ state: 'needs_you', needsYouCount: 1 }), {
+      kind: 'bell',
+      count: 1
+    })
+    assert.deepEqual(getCardSealState({ state: 'running_needs_you', needsYouCount: 3 }), {
+      kind: 'bell',
+      count: 3
+    })
+    // Just finished takes emerald check slot
+    assert.deepEqual(getCardSealState({ state: 'just_finished', needsYouCount: 0 }), {
+      kind: 'done'
+    })
+    // Pure running / waiting / idle have NO top-right seal
+    assert.equal(getCardSealState({ state: 'running', needsYouCount: 0 }), null)
+    assert.equal(getCardSealState({ state: 'waiting', needsYouCount: 0 }), null)
+    assert.equal(getCardSealState({ state: 'idle', needsYouCount: 0 }), null)
+
+    // Group bell stays quiet when its Needs-you bot is expanded in Tier 3, rings only when folded away
+    assert.equal(
+      shouldGroupBellRing('grp-sipx', 1, [{ groupId: 'grp-sipx', state: 'needs_you' }]),
+      false
+    )
+    assert.equal(
+      shouldGroupBellRing('grp-sipx', 1, [{ groupId: 'grp-sipx', state: 'running_needs_you' }]),
+      false
+    )
+    assert.equal(
+      shouldGroupBellRing('grp-sipx', 1, [{ groupId: 'grp-project', state: 'needs_you' }]),
+      true
+    )
+    assert.equal(shouldGroupBellRing('grp-sipx', 0, []), false)
+  })
+
+  it('fits 40px YOU commander hub, hero-portrait cards, and localized badges cleanly at 340x540 with zero overflow', () => {
     const bots = makeSyntheticBots(18)
-    // Give bots longer English names & composite state to stress-test 340px width
     bots[0].name = 'workflow-skill-maintainer'
     bots[1].name = 'QbiAgent Live RD'
 
@@ -254,15 +287,12 @@ describe('layout: responsive single-screen geometry across 18/30/50 bots and 340
         showAutoBanner: true,
         locale
       })
-      assert.ok(ov.activeAvatarSizePx >= 38 && ov.activeAvatarSizePx <= 42)
+      assert.equal(ov.hubRect.h, YOU_HUB_HEIGHT)
+      assert.ok(ov.hubRect.w >= 148 && ov.hubRect.w <= 176, `hubW=${ov.hubRect.w} outside 148..176`)
+      assert.equal(ov.activeAvatarSizePx, 64)
       for (const b of ov.activeBots) {
-        // Card height must comfortably fit enlarged circular avatar + name + badges
-        assert.ok(
-          b.rect.h >= ov.activeAvatarSizePx + 46,
-          `Bot card h=${b.rect.h} too cramped for avatar=${ov.activeAvatarSizePx}`
-        )
-        // Card width must fit composite dual badges (?2 + 1 run / 執行 1 / 运行 1) without clipping
-        assert.ok(b.rect.w >= 68, `Bot card w=${b.rect.w} too narrow for dual badges`)
+        assert.ok(b.rect.h >= 96, `Hero card h=${b.rect.h} too cramped for portrait + nameplate`)
+        assert.ok(b.rect.w >= 68, `Hero card w=${b.rect.w} too narrow for nameplate badge`)
       }
 
       const dd = computeTopologyLayout({
@@ -279,17 +309,13 @@ describe('layout: responsive single-screen geometry across 18/30/50 bots and 340
         showAutoBanner: false,
         locale
       })
-      assert.ok(dd.idleAvatarSizePx >= 30 && dd.idleAvatarSizePx <= 34)
+      assert.equal(dd.idleAvatarSizePx, 40)
       for (const tile of dd.idleBots) {
-        assert.ok(
-          tile.rect.h >= dd.idleAvatarSizePx + 22,
-          `Idle tile h=${tile.rect.h} too cramped for standby avatar=${dd.idleAvatarSizePx}`
-        )
+        assert.ok(tile.rect.h >= 60, `Standby mini-portrait card h=${tile.rect.h} too cramped`)
       }
 
-      // Verify localized running count badge stays concise (<= 6 chars) across all 3 locales
       const badge = getMessages(locale).badgeRunningCount(2)
-      assert.ok(badge.length <= 6, `Running count badge "${badge}" too wide for 340px dual badge`)
+      assert.ok(badge.length <= 6, `Running count badge "${badge}" too wide for 340px card`)
     }
   })
 

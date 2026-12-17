@@ -105,6 +105,7 @@ export interface FleetSnapshot {
   summary: FleetSummaryCounts
   autoBannerVisible: boolean
   expandedGroupId: string | null
+  ownerAvatarDataUrl: string | null
   degraded: {
     cliUnavailable: boolean
     walWatcherActive: boolean
@@ -120,6 +121,7 @@ export interface FleetPatch {
   summary: FleetSummaryCounts
   autoBannerVisible?: boolean
   expandedGroupId?: string | null
+  ownerAvatarDataUrl?: string | null
 }
 
 export interface AvatarPayload {
@@ -145,6 +147,24 @@ export interface GroupActionResult {
 }
 
 export const GROUPS_STORAGE_KEY = 'fleet.groups.v1'
+export const OWNER_AVATAR_STORAGE_KEY = 'fleet.ownerAvatar.v1'
+export const MAX_OWNER_AVATAR_BYTES = 65_536 // 64 KiB
+
+const OWNER_AVATAR_DATA_URL_RE = /^data:image\/(png|jpeg|webp);base64,([A-Za-z0-9+/]+={0,2})$/
+
+export function validateOwnerAvatarDataUrl(raw: unknown): string | null {
+  if (typeof raw !== 'string') return null
+  const trimmed = raw.trim()
+  if (trimmed.length === 0 || trimmed.length > 96_000) return null
+  const match = trimmed.match(OWNER_AVATAR_DATA_URL_RE)
+  if (!match) return null
+  const b64 = match[2]
+  if (b64.length % 4 !== 0) return null
+  const padding = b64.endsWith('==') ? 2 : b64.endsWith('=') ? 1 : 0
+  const decodedBytes = (b64.length * 3) / 4 - padding
+  if (decodedBytes <= 0 || decodedBytes > MAX_OWNER_AVATAR_BYTES) return null
+  return trimmed
+}
 
 export function isBotActiveState(state: BotState): boolean {
   return state !== 'idle'
@@ -291,6 +311,10 @@ declare module 'orca' {
     'fleet.setExpandedGroup': {
       input: { groupId: string | null }
       output: { ok: true }
+    }
+    'fleet.setOwnerAvatar': {
+      input: { dataUrl: string | null }
+      output: { ok: boolean; ownerAvatarDataUrl: string | null; error?: string }
     }
   }
 

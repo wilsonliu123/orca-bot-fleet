@@ -112,7 +112,45 @@ export interface LayoutResult {
 export const TOPBAR_HEIGHT = 36
 export const ORGANIZE_DOCK_HEIGHT = 34
 export const AUTO_BANNER_HEIGHT = 32
+export const YOU_HUB_HEIGHT = 40
 export const MIN_FONT_SIZE_PX = 11
+
+export type CardSealState = { kind: 'bell'; count: number } | { kind: 'done' } | null
+
+/**
+ * Single-slot top-right raised seal priority:
+ * Needs you (including composite running_needs_you) ALWAYS overrides Just finished.
+ * Pure running / waiting / idle render no top-right seal.
+ */
+export function getCardSealState(
+  bot: Pick<FleetBotNode, 'state' | 'needsYouCount'>
+): CardSealState {
+  if (bot.state === 'needs_you' || bot.state === 'running_needs_you') {
+    return { kind: 'bell', count: Math.max(1, bot.needsYouCount) }
+  }
+  if (bot.state === 'just_finished') {
+    return { kind: 'done' }
+  }
+  return null
+}
+
+/**
+ * Tier 2 Group bell quiet rule:
+ * Only ring the mini bell on a Group card when it has Needs-you bots that are NOT
+ * currently expanded & ringing in Tier 3 below (e.g. folded onto another page).
+ */
+export function shouldGroupBellRing(
+  groupId: string,
+  groupNeedsYouCount: number,
+  expandedActiveBots: readonly Pick<FleetBotNode, 'groupId' | 'state'>[]
+): boolean {
+  if (groupNeedsYouCount <= 0) return false
+  const hasVisibleRingingChild = expandedActiveBots.some(
+    (b) =>
+      b.groupId === groupId && (b.state === 'needs_you' || b.state === 'running_needs_you')
+  )
+  return !hasVisibleRingingChild
+}
 
 export function sortBotsByPriority(bots: readonly FleetBotNode[]): FleetBotNode[] {
   return [...bots].sort((a, b) => {
@@ -197,13 +235,13 @@ export function getIdleGridColumns(width: number): number {
 }
 
 export function getActiveAvatarSizePx(width: number): number {
-  if (width >= 420) return 46
-  return 40
+  if (width >= 420) return 74
+  return 64
 }
 
 export function getIdleAvatarSizePx(width: number): number {
-  if (width >= 420) return 36
-  return 32
+  if (width >= 420) return 44
+  return 40
 }
 
 function buildPrimaryLeafForBot(
@@ -368,9 +406,9 @@ function computeOverviewLayout(ctx: InternalLayoutCtx): LayoutResult {
   })
 
   // Vertical budget proportional to canvasHeight (guarantees zero vertical overflow!)
-  const topPad = Math.max(8, Math.round(canvasHeight * 0.025))
-  const hubH = Math.min(34, Math.max(28, Math.round(canvasHeight * 0.07)))
-  const hubW = Math.min(136, Math.max(108, Math.round(usableW * 0.34)))
+  const topPad = Math.max(8, Math.round(canvasHeight * 0.02))
+  const hubH = YOU_HUB_HEIGHT
+  const hubW = Math.min(176, Math.max(148, Math.round(usableW * 0.48)))
   const hubRect: Rect = {
     x: Math.round((canvasWidth - hubW) / 2),
     y: topPad,
@@ -378,9 +416,9 @@ function computeOverviewLayout(ctx: InternalLayoutCtx): LayoutResult {
     h: hubH
   }
 
-  const gap1 = Math.max(22, Math.min(38, Math.round(canvasHeight * 0.065)))
+  const gap1 = Math.max(20, Math.min(34, Math.round(canvasHeight * 0.058)))
   const groupY = hubRect.y + hubRect.h + gap1
-  const groupH = Math.min(58, Math.max(46, Math.round(canvasHeight * 0.115)))
+  const groupH = Math.min(56, Math.max(46, Math.round(canvasHeight * 0.11)))
 
   const gapX = usableW >= 420 ? 10 : 6
   const extraNewCard = ctx.organizeMode ? 1 : 0
@@ -490,12 +528,11 @@ function computeOverviewLayout(ctx: InternalLayoutCtx): LayoutResult {
     const hasAnyLeaves = pageBots.some(
       (b) => b.workers.some((w) => w.state !== 'done') || b.needsYouItems.length > 0
     )
-    const leafGap = hasAnyLeaves ? Math.max(16, Math.min(28, Math.round(remainingH * 0.12))) : 0
-    const leafH = hasAnyLeaves ? Math.min(54, Math.max(40, Math.round(remainingH * 0.27))) : 0
-    const minBotH = ctx.activeAvatarSizePx + 48
-    const botH = hasAnyLeaves
-      ? Math.min(128, Math.max(minBotH, remainingH - leafGap - leafH - 8))
-      : Math.min(138, Math.max(minBotH + 6, Math.round(remainingH * 0.62)))
+    const leafGap = hasAnyLeaves ? Math.max(16, Math.min(26, Math.round(remainingH * 0.11))) : 0
+    const leafH = hasAnyLeaves ? Math.min(52, Math.max(40, Math.round(remainingH * 0.25))) : 0
+    const targetHeroH = canvasWidth >= 420 ? 122 : pageBots.length <= 3 ? 114 : 110
+    const maxAllowedBotH = hasAnyLeaves ? remainingH - leafGap - leafH - 8 : remainingH - 12
+    const botH = Math.max(96, Math.min(targetHeroH, maxAllowedBotH))
 
     // Reserve compact right slot if paged
     const pagerReserve = activePageCount > 1 ? 26 : 0
@@ -646,15 +683,14 @@ function computeGroupDrillDownLayout(ctx: InternalLayoutCtx): LayoutResult {
     const hasLeaves = pageActive.some(
       (b) => b.workers.some((w) => w.state !== 'done') || b.needsYouItems.length > 0
     )
-    const gapTop = Math.max(16, Math.min(26, Math.round(canvasHeight * 0.045)))
+    const gapTop = Math.max(16, Math.min(24, Math.round(canvasHeight * 0.042)))
     const activeY = hubBottomY + gapTop
     const upperBudget = idleMembers.length > 0 ? Math.round(canvasHeight * 0.45) : canvasHeight - activeY - 12
     const leafGap = hasLeaves ? 14 : 0
     const leafH = hasLeaves ? Math.min(46, Math.max(36, Math.round(upperBudget * 0.24))) : 0
-    const minActiveH = ctx.activeAvatarSizePx + 46
-    const botH = hasLeaves
-      ? Math.min(116, Math.max(minActiveH, upperBudget - leafGap - leafH))
-      : Math.min(126, Math.max(minActiveH + 4, upperBudget))
+    const targetHeroH = canvasWidth >= 420 ? 118 : 108
+    const maxAllowedH = hasLeaves ? upperBudget - leafGap - leafH : upperBudget
+    const botH = Math.max(92, Math.min(targetHeroH, maxAllowedH))
 
     const pagerReserve = activePageCount > 1 ? 26 : 0
     const rowUsableW = Math.max(200, usableW - pagerReserve)
@@ -738,31 +774,33 @@ function computeGroupDrillDownLayout(ctx: InternalLayoutCtx): LayoutResult {
     const cellGapX = 6
     const cellGapY = 6
     const baseCellW = Math.floor((innerW - cellGapX * (idleCols - 1)) / idleCols)
-    const minTileH = ctx.idleAvatarSizePx + 28
-    const targetCellH = Math.min(82, Math.max(minTileH, Math.round(baseCellW * 0.96)))
+    const minTileH = ctx.idleAvatarSizePx + 22
+    const targetCellH = Math.min(76, Math.max(minTileH, Math.round(baseCellW * 0.96)))
     const maxRows = Math.max(1, Math.floor((innerH + cellGapY) / (targetCellH + cellGapY)))
-    const actualCellH = Math.min(
-      targetCellH,
-      Math.floor((innerH - cellGapY * Math.max(0, maxRows - 1)) / maxRows)
-    )
-
     const pageSize = Math.max(1, maxRows * idleCols)
     idlePageCount = Math.max(1, Math.ceil(idleMembers.length / pageSize))
     idlePage = Math.max(0, Math.min(ctx.idlePage, idlePageCount - 1))
     const visibleIdle = idleMembers.slice(idlePage * pageSize, idlePage * pageSize + pageSize)
     idleHiddenCount = Math.max(0, idleMembers.length - visibleIdle.length)
 
-    // Polish: when fewer idle bots than max columns, expand cell width (up to 120px) so names stay readable
+    // Keep standby mini-portrait aspect ratio balanced (~1.35:1 - 1.55:1) so faces never zoom-crop
     const effectiveCols =
       visibleIdle.length > 0 && visibleIdle.length < idleCols
         ? Math.max(2, visibleIdle.length)
         : idleCols
     const cellW = Math.min(
-      120,
+      96,
       Math.floor((innerW - cellGapX * (effectiveCols - 1)) / effectiveCols)
     )
-
     const rowsUsed = Math.max(1, Math.ceil(visibleIdle.length / effectiveCols))
+    const preferredCellH =
+      rowsUsed === 1
+        ? Math.min(86, Math.max(minTileH, Math.round(cellW * 0.9)))
+        : targetCellH
+    const actualCellH = Math.min(
+      preferredCellH,
+      Math.floor((innerH - cellGapY * Math.max(0, rowsUsed - 1)) / rowsUsed)
+    )
     const gridTotalH = rowsUsed * actualCellH + Math.max(0, rowsUsed - 1) * cellGapY
     const boxH = Math.min(sectionH, sectionHeaderH + gridTotalH + innerPad * 2)
 

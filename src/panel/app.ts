@@ -5,7 +5,8 @@ import {
   type FleetGroupsStoreV1,
   type FleetPatch,
   type FleetSnapshot,
-  isSafeExternalUrl
+  isSafeExternalUrl,
+  validateOwnerAvatarDataUrl
 } from '../protocol.ts'
 import {
   type LocaleCode,
@@ -16,26 +17,30 @@ import {
 } from './i18n.ts'
 import {
   type BotLayoutNode,
+  type CardSealState,
   type GroupSummaryNode,
   type LayoutResult,
   type LeafLayoutNode,
   type LensMode,
-  computeTopologyLayout
+  computeTopologyLayout,
+  getCardSealState,
+  shouldGroupBellRing
 } from './layout.ts'
 
 const SKELETON_DELAY_MS = 180
 const SKELETON_MIN_HOLD_MS = 300
 const HEARTBEAT_MS = 15_000
 const UNDO_TOAST_MS = 6_000
+const OWNER_AVATAR_DIM = 128
 
 interface UndoState {
   message: string
-  previousStore: FleetGroupsStoreV1
+  previousStore?: FleetGroupsStoreV1
   timer: ReturnType<typeof setTimeout>
 }
 
 interface PopoverState {
-  kind: 'bot-menu' | 'group-menu' | 'leaf-stack' | 'new-group'
+  kind: 'bot-menu' | 'group-menu' | 'leaf-stack' | 'new-group' | 'owner-avatar-menu'
   anchorX: number
   anchorY: number
   botId?: string
@@ -94,8 +99,158 @@ function svgEl<K extends keyof SVGElementTagNameMap>(tag: K): SVGElementTagNameM
   return document.createElementNS('http://www.w3.org/2000/svg', tag)
 }
 
+function prefersReducedMotion(): boolean {
+  try {
+    return (
+      typeof window !== 'undefined' &&
+      typeof window.matchMedia === 'function' &&
+      window.matchMedia('(prefers-reduced-motion: reduce)').matches
+    )
+  } catch {
+    return false
+  }
+}
+
+function createBellSvg(className: string, includeStaticWaves: boolean): SVGSVGElement {
+  const svg = svgEl('svg')
+  svg.setAttribute('class', className)
+  svg.setAttribute('viewBox', '0 0 24 24')
+  svg.setAttribute('fill', 'currentColor')
+  svg.setAttribute('aria-hidden', 'true')
+
+  const body = svgEl('path')
+  body.setAttribute(
+    'd',
+    'M12 2.5a1.5 1.5 0 0 0-1.5 1.5v.55A6.5 6.5 0 0 0 5.5 11v4.2l-1.35 1.68A1 1 0 0 0 4.93 18.5h14.14a1 1 0 0 0 .78-1.62L18.5 15.2V11a6.5 6.5 0 0 0-5-6.45V4A1.5 1.5 0 0 0 12 2.5zm-2.2 17a2.4 2.4 0 0 0 4.4 0h-4.4z'
+  )
+  svg.appendChild(body)
+
+  if (includeStaticWaves) {
+    const waves = svgEl('g')
+    waves.setAttribute('class', 'bf-bell-waves')
+    waves.setAttribute('fill', 'none')
+    waves.setAttribute('stroke', 'currentColor')
+    waves.setAttribute('stroke-width', '2')
+    waves.setAttribute('stroke-linecap', 'round')
+    const leftArc = svgEl('path')
+    leftArc.setAttribute('d', 'M3.2 7.8a8.8 8.8 0 0 0-1.1 4.2')
+    const rightArc = svgEl('path')
+    rightArc.setAttribute('d', 'M20.8 7.8a8.8 8.8 0 0 1 1.1 4.2')
+    waves.appendChild(leftArc)
+    waves.appendChild(rightArc)
+    svg.appendChild(waves)
+  }
+  return svg
+}
+
+function createCheckSvg(className: string, animatePath: boolean): SVGSVGElement {
+  const svg = svgEl('svg')
+  svg.setAttribute('class', className)
+  svg.setAttribute('viewBox', '0 0 24 24')
+  svg.setAttribute('fill', 'none')
+  svg.setAttribute('stroke', 'currentColor')
+  svg.setAttribute('stroke-width', '2.5')
+  svg.setAttribute('stroke-linecap', 'round')
+  svg.setAttribute('stroke-linejoin', 'round')
+  svg.setAttribute('aria-hidden', 'true')
+
+  const path = svgEl('path')
+  path.setAttribute('d', 'M5 13l4.2 4.2L19 7.5')
+  if (animatePath) path.setAttribute('class', 'bf-check-path')
+  svg.appendChild(path)
+  return svg
+}
+
+function createDefaultCommanderSvg(): SVGSVGElement {
+  const svg = svgEl('svg')
+  svg.setAttribute('width', '16')
+  svg.setAttribute('height', '16')
+  svg.setAttribute('viewBox', '0 0 24 24')
+  svg.setAttribute('fill', 'currentColor')
+  svg.setAttribute('aria-hidden', 'true')
+  const head = svgEl('circle')
+  head.setAttribute('cx', '12')
+  head.setAttribute('cy', '8.5')
+  head.setAttribute('r', '4')
+  const body = svgEl('path')
+  body.setAttribute('d', 'M4.5 20.5a7.5 7.5 0 0 1 15 0')
+  svg.appendChild(head)
+  svg.appendChild(body)
+  return svg
+}
+
+function createCameraMicroSvg(): SVGSVGElement {
+  const svg = svgEl('svg')
+  svg.setAttribute('width', '13')
+  svg.setAttribute('height', '13')
+  svg.setAttribute('viewBox', '0 0 24 24')
+  svg.setAttribute('fill', 'none')
+  svg.setAttribute('stroke', 'currentColor')
+  svg.setAttribute('stroke-width', '2.2')
+  svg.setAttribute('stroke-linecap', 'round')
+  svg.setAttribute('stroke-linejoin', 'round')
+  svg.setAttribute('aria-hidden', 'true')
+  const box = svgEl('path')
+  box.setAttribute('d', 'M4 8h3l1.5-2h7L17 8h3a1.5 1.5 0 0 1 1.5 1.5v8A1.5 1.5 0 0 1 20 19H4a1.5 1.5 0 0 1-1.5-1.5v-8A1.5 1.5 0 0 1 4 8z')
+  const lens = svgEl('circle')
+  lens.setAttribute('cx', '12')
+  lens.setAttribute('cy', '13.5')
+  lens.setAttribute('r', '3')
+  svg.appendChild(box)
+  svg.appendChild(lens)
+  return svg
+}
+
+async function cropAndCompressOwnerAvatar(file: File): Promise<string | null> {
+  if (!['image/png', 'image/jpeg', 'image/webp'].includes(file.type)) {
+    return null
+  }
+  const objectUrl = URL.createObjectURL(file)
+  try {
+    const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+      const image = new Image()
+      image.onload = () => resolve(image)
+      image.onerror = () => reject(new Error('Failed to decode selected image'))
+      image.src = objectUrl
+    })
+    const side = Math.min(img.naturalWidth, img.naturalHeight)
+    if (side <= 0) return null
+    const sx = Math.floor((img.naturalWidth - side) / 2)
+    const sy = Math.floor((img.naturalHeight - side) / 2)
+
+    const canvas = document.createElement('canvas')
+    canvas.width = OWNER_AVATAR_DIM
+    canvas.height = OWNER_AVATAR_DIM
+    const ctx = canvas.getContext('2d')
+    if (!ctx) return null
+    ctx.imageSmoothingEnabled = true
+    ctx.imageSmoothingQuality = 'high'
+    ctx.drawImage(img, sx, sy, side, side, 0, 0, OWNER_AVATAR_DIM, OWNER_AVATAR_DIM)
+
+    const attempts: Array<[string, number | undefined]> = [
+      ['image/webp', 0.86],
+      ['image/webp', 0.72],
+      ['image/jpeg', 0.84],
+      ['image/jpeg', 0.68],
+      ['image/png', undefined]
+    ]
+    for (const [mime, quality] of attempts) {
+      const candidate =
+        quality !== undefined ? canvas.toDataURL(mime, quality) : canvas.toDataURL(mime)
+      const valid = validateOwnerAvatarDataUrl(candidate)
+      if (valid) return valid
+    }
+    return null
+  } catch {
+    return null
+  } finally {
+    URL.revokeObjectURL(objectUrl)
+  }
+}
+
 class BotFleetApp {
   private readonly root: HTMLElement
+  private readonly fileInput: HTMLInputElement
   private snapshot: FleetSnapshot | null = null
   private lens: LensMode = 'overview'
   private selectedGroupId: string | null = null
@@ -133,6 +288,18 @@ class BotFleetApp {
 
   constructor(root: HTMLElement) {
     this.root = root
+    this.fileInput = document.createElement('input')
+    this.fileInput.type = 'file'
+    this.fileInput.accept = 'image/png,image/jpeg,image/webp'
+    this.fileInput.className = 'bf-visually-hidden'
+    this.fileInput.tabIndex = -1
+    this.fileInput.setAttribute('aria-hidden', 'true')
+    this.fileInput.addEventListener('change', () => {
+      const file = this.fileInput.files?.[0]
+      this.fileInput.value = ''
+      if (file) void this.handleOwnerAvatarFile(file)
+    })
+    document.body.appendChild(this.fileInput)
   }
 
   private getCurrentLocale(): LocaleCode {
@@ -339,7 +506,11 @@ class BotFleetApp {
           ? patch.autoBannerVisible
           : this.snapshot.autoBannerVisible,
       expandedGroupId:
-        patch.expandedGroupId !== undefined ? patch.expandedGroupId : this.snapshot.expandedGroupId
+        patch.expandedGroupId !== undefined ? patch.expandedGroupId : this.snapshot.expandedGroupId,
+      ownerAvatarDataUrl:
+        patch.ownerAvatarDataUrl !== undefined
+          ? patch.ownerAvatarDataUrl
+          : this.snapshot.ownerAvatarDataUrl
     }
 
     if (patch.expandedGroupId !== undefined) {
@@ -422,7 +593,8 @@ class BotFleetApp {
         !target.closest('.bf-bot-more') &&
         !target.closest('.bf-stack-btn') &&
         !target.closest('[data-group-more="1"]') &&
-        !target.closest('.bf-group-card--new')
+        !target.closest('.bf-group-card--new') &&
+        !target.closest('.bf-you-avatar-btn')
       ) {
         this.popover = null
         this.render()
@@ -438,6 +610,49 @@ class BotFleetApp {
         this.render()
       }
     })
+  }
+
+  private async handleOwnerAvatarFile(file: File): Promise<void> {
+    const { msg } = this.getMsg()
+    const dataUrl = await cropAndCompressOwnerAvatar(file)
+    if (!dataUrl) {
+      this.showUndoToast(msg.ownerAvatarTooLarge)
+      return
+    }
+    try {
+      const res = await orca.plugin.request('fleet.setOwnerAvatar', { dataUrl })
+      if (res.ok && this.snapshot) {
+        this.snapshot = { ...this.snapshot, ownerAvatarDataUrl: res.ownerAvatarDataUrl }
+        this.render()
+      } else if (!res.ok) {
+        this.showUndoToast(msg.ownerAvatarTooLarge)
+      }
+    } catch {
+      this.showUndoToast(msg.ownerAvatarTooLarge)
+    }
+  }
+
+  private async resetOwnerAvatar(): Promise<void> {
+    this.popover = null
+    try {
+      const res = await orca.plugin.request('fleet.setOwnerAvatar', { dataUrl: null })
+      if (res.ok && this.snapshot) {
+        this.snapshot = { ...this.snapshot, ownerAvatarDataUrl: null }
+      }
+    } catch {
+      // ignore
+    }
+    this.render()
+  }
+
+  private openOwnerAvatarMenu(anchorX: number, anchorY: number): void {
+    this.captureOverlayFocus()
+    this.popover = {
+      kind: 'owner-avatar-menu',
+      anchorX: Math.min(this.width - 196, Math.max(8, anchorX)),
+      anchorY: Math.max(40, anchorY)
+    }
+    this.render()
   }
 
   private triggerLensFade(): void {
@@ -474,11 +689,6 @@ class BotFleetApp {
 
   private showUndoToast(message: string, previousStore?: FleetGroupsStoreV1): void {
     if (this.undoState) clearTimeout(this.undoState.timer)
-    if (!previousStore) {
-      this.undoState = null
-      this.render()
-      return
-    }
     const timer = setTimeout(() => {
       this.undoState = null
       this.render()
@@ -488,7 +698,7 @@ class BotFleetApp {
   }
 
   private async runUndo(): Promise<void> {
-    if (!this.undoState) return
+    if (!this.undoState?.previousStore) return
     const prev = this.undoState.previousStore
     clearTimeout(this.undoState.timer)
     this.undoState = null
@@ -528,7 +738,7 @@ class BotFleetApp {
       if (payload.dataUrl) {
         node.style.background = ''
         const img = document.createElement('img')
-        img.className = 'bf-avatar'
+        img.className = 'bf-portrait-img'
         img.src = payload.dataUrl
         img.alt = ''
         img.decoding = 'async'
@@ -540,11 +750,9 @@ class BotFleetApp {
     }
   }
 
-  private renderAvatarWrap(bot: FleetBotNode, showBeacon: boolean, sizePx: number): HTMLElement {
-    const wrap = el('div', 'bf-avatar-wrap')
-    wrap.style.width = `${sizePx}px`
-    wrap.style.height = `${sizePx}px`
-    const slot = el('div', 'bf-avatar')
+  private buildPortraitFrame(bot: FleetBotNode): HTMLElement {
+    const frame = el('div', 'bf-portrait-frame')
+    const slot = el('div', 'bf-portrait-slot')
     slot.setAttribute('data-avatar-bot', bot.id)
 
     const cached = this.avatarCache.get(bot.id)
@@ -554,7 +762,7 @@ class BotFleetApp {
       slot.textContent = computeInitials(bot.name)
     } else if (cached && cached.avatarKey === bot.avatarKey && cached.dataUrl) {
       const img = document.createElement('img')
-      img.className = 'bf-avatar'
+      img.className = 'bf-portrait-img'
       img.src = cached.dataUrl
       img.alt = ''
       img.decoding = 'async'
@@ -564,22 +772,113 @@ class BotFleetApp {
       slot.textContent = computeInitials(bot.name)
       this.requestAvatarLazy(bot)
     }
-    wrap.appendChild(slot)
-
-    if (showBeacon && bot.state !== 'idle') {
-      const beacon = el('span', `bf-beacon bf-beacon--${bot.state}`)
-      beacon.setAttribute('aria-hidden', 'true')
-      wrap.appendChild(beacon)
-    }
-    return wrap
+    frame.appendChild(slot)
+    return frame
   }
 
-  private async focusBot(bot: FleetBotNode): Promise<void> {
+  /**
+   * Single rAF-throttled 3D tilt controller mounted on outer anchor shell -> transforms inner .bf-card-3d.
+   * Disabled under prefers-reduced-motion or while dragging in organize mode; clears will-change 450ms after leave.
+   */
+  private attachCardTilt(outerEl: HTMLElement, card3dEl: HTMLElement, maxDeg: number): void {
+    let rafId = 0
+    let pendingEvent: PointerEvent | null = null
+    let cleanupTimer: ReturnType<typeof setTimeout> | null = null
+
+    outerEl.addEventListener('pointerenter', () => {
+      if (prefersReducedMotion() || this.organizeMode || this.draggingBotId !== null) return
+      if (cleanupTimer) {
+        clearTimeout(cleanupTimer)
+        cleanupTimer = null
+      }
+      card3dEl.classList.add('is-tilting')
+    })
+
+    outerEl.addEventListener('pointermove', (ev) => {
+      if (prefersReducedMotion() || this.organizeMode || this.draggingBotId !== null) return
+      pendingEvent = ev
+      if (rafId) return
+      rafId = requestAnimationFrame(() => {
+        rafId = 0
+        const e = pendingEvent
+        pendingEvent = null
+        if (!e || this.organizeMode || this.draggingBotId !== null) return
+        const r = outerEl.getBoundingClientRect()
+        if (r.width <= 0 || r.height <= 0) return
+        const px = Math.max(0, Math.min(1, (e.clientX - r.left) / r.width))
+        const py = Math.max(0, Math.min(1, (e.clientY - r.top) / r.height))
+        const rx = ((0.5 - py) * 2 * maxDeg).toFixed(2)
+        const ry = ((px - 0.5) * 2 * maxDeg).toFixed(2)
+        card3dEl.style.setProperty('--rx', `${rx}deg`)
+        card3dEl.style.setProperty('--ry', `${ry}deg`)
+        card3dEl.style.setProperty('--mx', `${(px * 100).toFixed(1)}%`)
+        card3dEl.style.setProperty('--my', `${(py * 100).toFixed(1)}%`)
+      })
+    })
+
+    outerEl.addEventListener('pointerleave', () => {
+      if (rafId) {
+        cancelAnimationFrame(rafId)
+        rafId = 0
+      }
+      pendingEvent = null
+      card3dEl.classList.remove('is-tilting')
+      card3dEl.style.setProperty('--rx', '0deg')
+      card3dEl.style.setProperty('--ry', '0deg')
+      if (cleanupTimer) clearTimeout(cleanupTimer)
+      cleanupTimer = setTimeout(() => {
+        cleanupTimer = null
+        card3dEl.style.willChange = ''
+      }, 450)
+    })
+  }
+
+  private buildRaisedSeal(
+    seal: CardSealState,
+    bellIndex: number,
+    msg: UiMessages
+  ): HTMLElement | null {
+    if (!seal) return null
+
+    if (seal.kind === 'bell') {
+      const isCapsule = seal.count >= 2
+      const badge = el(
+        'span',
+        `bf-seal bf-seal--bell${isCapsule ? ' bf-seal--capsule' : ''}`
+      )
+      badge.setAttribute('aria-label', msg.sealNeedsYouAriaLabel(seal.count))
+      badge.style.setProperty('--idx', String(bellIndex))
+      badge.appendChild(createBellSvg('bf-bell-svg', true))
+      if (isCapsule) {
+        badge.appendChild(el('span', 'bf-seal-count', String(seal.count)))
+      }
+      return badge
+    }
+
+    const doneBadge = el('span', 'bf-seal bf-seal--done')
+    doneBadge.setAttribute('aria-label', msg.sealJustFinishedAriaLabel)
+    doneBadge.appendChild(createCheckSvg('bf-check-svg', true))
+    doneBadge.appendChild(el('span', 'bf-seal-sparkle'))
+    return doneBadge
+  }
+
+  private async focusBot(bot: FleetBotNode, cardEl?: HTMLElement): Promise<void> {
     if (bot.state === 'just_finished') {
-      bot.state = 'idle'
-      bot.justFinishedAt = null
-      bot.unread = false
-      this.render()
+      const sealEl = cardEl?.querySelector('.bf-seal--done')
+      if (sealEl) {
+        sealEl.classList.add('bf-seal--clearing')
+        setTimeout(() => {
+          bot.state = 'idle'
+          bot.justFinishedAt = null
+          bot.unread = false
+          this.render()
+        }, 160)
+      } else {
+        bot.state = 'idle'
+        bot.justFinishedAt = null
+        bot.unread = false
+        this.render()
+      }
     }
     try {
       await orca.plugin.request('fleet.focusBot', { botId: bot.id })
@@ -727,6 +1026,7 @@ class BotFleetApp {
   render(): void {
     const { locale, msg } = this.getMsg()
     this.root.classList.toggle('is-organize', this.organizeMode)
+    this.root.classList.toggle('is-wide', this.width >= 420)
     this.root.setAttribute('aria-label', msg.appAriaLabel)
 
     if (this.loading) {
@@ -984,6 +1284,67 @@ class BotFleetApp {
     return dock
   }
 
+  private buildYouCommanderHub(
+    snap: FleetSnapshot,
+    layout: LayoutResult,
+    msg: UiMessages
+  ): HTMLElement {
+    const hub = el('div', `bf-hub bf-hub--you${this.filterNeedsYouOnly ? ' is-filter-ny' : ''}`)
+    hub.style.left = `${layout.hubRect.x}px`
+    hub.style.top = `${layout.hubRect.y}px`
+    hub.style.width = `${layout.hubRect.w}px`
+    hub.style.height = `${layout.hubRect.h}px`
+
+    // Left zone: independent circular avatar button (28px / 30px)
+    const avatarBtn = el('button', 'bf-you-avatar-btn')
+    avatarBtn.type = 'button'
+    avatarBtn.title = msg.ownerAvatarButtonTooltip
+    avatarBtn.setAttribute('aria-label', msg.ownerAvatarButtonAriaLabel)
+
+    if (snap.ownerAvatarDataUrl) {
+      const img = document.createElement('img')
+      img.className = 'bf-you-avatar-img'
+      img.src = snap.ownerAvatarDataUrl
+      img.alt = ''
+      avatarBtn.appendChild(img)
+    } else {
+      avatarBtn.appendChild(createDefaultCommanderSvg())
+    }
+    const camOverlay = el('span', 'bf-you-cam')
+    camOverlay.appendChild(createCameraMicroSvg())
+    avatarBtn.appendChild(camOverlay)
+
+    avatarBtn.addEventListener('click', (e) => {
+      e.stopPropagation()
+      if (snap.ownerAvatarDataUrl) {
+        this.openOwnerAvatarMenu(layout.hubRect.x, layout.hubRect.y + layout.hubRect.h + 42)
+      } else {
+        this.fileInput.click()
+      }
+    })
+
+    // Right zone: main YOU filter toggle button
+    const bodyBtn = el('button', 'bf-you-body-btn')
+    bodyBtn.type = 'button'
+    bodyBtn.title = this.filterNeedsYouOnly ? msg.hubTooltipShowAll : msg.hubTooltipFilterNy
+    bodyBtn.appendChild(el('span', '', layout.hubLabel))
+    bodyBtn.appendChild(el('span', 'bf-hub-sub', layout.hubSublabel))
+    bodyBtn.addEventListener('click', () => {
+      this.filterNeedsYouOnly = !this.filterNeedsYouOnly
+      this.activePage = 0
+      this.render()
+    })
+
+    hub.addEventListener('contextmenu', (e) => {
+      e.preventDefault()
+      this.openOwnerAvatarMenu(e.clientX, e.clientY)
+    })
+
+    hub.appendChild(avatarBtn)
+    hub.appendChild(bodyBtn)
+    return hub
+  }
+
   private buildStage(
     snap: FleetSnapshot,
     layout: LayoutResult,
@@ -1016,40 +1377,33 @@ class BotFleetApp {
     const nodesLayer = el('div', 'bf-nodes')
 
     // Tier 1 Hub
-    const hub = el('button', 'bf-hub')
-    hub.type = 'button'
-    hub.style.left = `${layout.hubRect.x}px`
-    hub.style.top = `${layout.hubRect.y}px`
-    hub.style.width = `${layout.hubRect.w}px`
-    hub.style.height = `${layout.hubRect.h}px`
-    if (layout.lens === 'overview' && this.filterNeedsYouOnly) {
-      hub.classList.add('is-filter-ny')
-    }
-    hub.appendChild(el('span', '', layout.hubLabel))
-    hub.appendChild(el('span', 'bf-hub-sub', layout.hubSublabel))
     if (layout.lens === 'overview') {
-      hub.title = this.filterNeedsYouOnly ? msg.hubTooltipShowAll : msg.hubTooltipFilterNy
-      hub.addEventListener('click', () => {
-        this.filterNeedsYouOnly = !this.filterNeedsYouOnly
-        this.activePage = 0
-        this.render()
-      })
+      nodesLayer.appendChild(this.buildYouCommanderHub(snap, layout, msg))
     } else {
+      const hub = el('button', 'bf-hub')
+      hub.type = 'button'
+      hub.style.left = `${layout.hubRect.x}px`
+      hub.style.top = `${layout.hubRect.y}px`
+      hub.style.width = `${layout.hubRect.w}px`
+      hub.style.height = `${layout.hubRect.h}px`
+      hub.appendChild(el('span', '', layout.hubLabel))
+      hub.appendChild(el('span', 'bf-hub-sub', layout.hubSublabel))
       hub.title = msg.hubTooltipBackOverview
       hub.addEventListener('click', () => this.exitGroupLens())
+      nodesLayer.appendChild(hub)
     }
-    nodesLayer.appendChild(hub)
 
     // Tier 2 Group Bus (Overview)
     if (layout.lens === 'overview' && layout.groupNodes.length > 0) {
       this.appendGroupBus(nodesLayer, layout, locale, msg)
     }
 
-    // Tier 3 Active Bots (enlarged crisp circular avatars)
+    // Tier 3 Active Bots (Hero-Portrait Collectible Cards)
+    let bellIdx = 0
     for (const item of layout.activeBots) {
-      nodesLayer.appendChild(
-        this.buildBotCard(item, layout.fontSizePx, layout.activeAvatarSizePx, msg)
-      )
+      const seal = getCardSealState(item.bot)
+      const currentBellIdx = seal?.kind === 'bell' ? bellIdx++ : 0
+      nodesLayer.appendChild(this.buildBotCard(item, layout.fontSizePx, currentBellIdx, msg))
     }
 
     // Inline active row pager (+N ›)
@@ -1105,7 +1459,7 @@ class BotFleetApp {
       nodesLayer.appendChild(cap)
     }
 
-    // Drill-Down Idle Mini-Avatar Matrix (enlarged 32px-36px circular avatars)
+    // Drill-Down Idle Mini-Portrait Collectible Matrix
     if (layout.idleSectionRect) {
       const box = el('section', 'bf-idle-box')
       box.setAttribute('aria-label', msg.idleMatrixAriaLabel)
@@ -1138,7 +1492,7 @@ class BotFleetApp {
       nodesLayer.appendChild(box)
 
       for (const idleItem of layout.idleBots) {
-        nodesLayer.appendChild(this.buildIdleTile(idleItem, layout.idleAvatarSizePx, msg))
+        nodesLayer.appendChild(this.buildIdleTile(idleItem, msg))
       }
     }
 
@@ -1162,8 +1516,10 @@ class BotFleetApp {
     inner.style.height = `${first.rect.h + 4}px`
     inner.style.width = `${Math.max(layout.canvasWidth, layout.groupStripContentWidth + 20)}px`
 
+    const expandedBots = layout.activeBots.map((b) => b.bot)
     for (const gn of layout.groupNodes) {
-      inner.appendChild(this.buildGroupCard(gn, first.rect.y - 2, locale, msg))
+      const ringGroupBell = shouldGroupBellRing(gn.group.id, gn.needsYouCount, expandedBots)
+      inner.appendChild(this.buildGroupCard(gn, first.rect.y - 2, ringGroupBell, locale, msg))
     }
 
     if (layout.newGroupCardRect) {
@@ -1196,6 +1552,7 @@ class BotFleetApp {
   private buildGroupCard(
     gn: GroupSummaryNode,
     stripTopY: number,
+    ringBell: boolean,
     locale: LocaleCode,
     msg: UiMessages
   ): HTMLElement {
@@ -1214,10 +1571,15 @@ class BotFleetApp {
 
     const dots = el('span', 'bf-group-dots')
     if (gn.needsYouCount > 0) {
-      dots.appendChild(el('span', 'bf-group-stat bf-group-stat--amber', `?${gn.needsYouCount}`))
+      const nyStat = el('span', 'bf-group-stat bf-group-stat--amber')
+      nyStat.appendChild(
+        createBellSvg(`bf-group-bell-svg${ringBell ? ' is-ringing' : ''}`, false)
+      )
+      nyStat.appendChild(document.createTextNode(String(gn.needsYouCount)))
+      dots.appendChild(nyStat)
     }
     if (gn.runningCount > 0) {
-      const compactRun = gn.needsYouCount > 0 && gn.rect.w < 92
+      const compactRun = gn.needsYouCount > 0 && gn.rect.w < 96
       const runStat = el('span', 'bf-group-stat bf-group-stat--blue')
       if (compactRun) {
         runStat.appendChild(el('span', 'bf-dot bf-dot--blue'))
@@ -1229,7 +1591,7 @@ class BotFleetApp {
     }
     if (gn.justFinishedCount > 0 && gn.needsYouCount === 0 && gn.runningCount === 0) {
       const finStat = el('span', 'bf-group-stat bf-group-stat--emerald')
-      finStat.appendChild(el('span', 'bf-dot bf-dot--emerald'))
+      finStat.appendChild(createCheckSvg('bf-group-check-svg', false))
       finStat.appendChild(document.createTextNode(String(gn.justFinishedCount)))
       dots.appendChild(finStat)
     }
@@ -1259,10 +1621,11 @@ class BotFleetApp {
   private buildBotCard(
     item: BotLayoutNode,
     fontSizePx: number,
-    avatarSizePx: number,
+    bellIndex: number,
     msg: UiMessages
   ): HTMLElement {
     const { bot, rect, compact } = item
+    // Layer 1: Outer anchor shell (NO 3D transform -> rock-solid SVG anchors & hit box!)
     const card = el(
       'div',
       `bf-bot-card bf-bot-card--${bot.state}${compact ? ' is-compact' : ''}`
@@ -1276,6 +1639,25 @@ class BotFleetApp {
     card.style.height = `${rect.h}px`
     card.title = bot.specialty ? `${bot.name} — ${bot.specialty}` : bot.name
 
+    // Layer 2: 3D tilt carrier
+    const card3d = el('div', 'bf-card-3d')
+
+    // Layer 3: Clipped card chrome
+    const chrome = el('div', 'bf-card-chrome')
+    chrome.appendChild(el('div', 'bf-card-glare'))
+    chrome.appendChild(el('div', 'bf-card-holo'))
+
+    // Top-left frosted menu button (isolated from top-right raised seal)
+    const moreBtn = el('button', 'bf-bot-more', '⋯')
+    moreBtn.type = 'button'
+    moreBtn.title = msg.botMenuTooltip
+    moreBtn.setAttribute('aria-label', msg.botMenuLabel(bot.name))
+    moreBtn.addEventListener('click', (e) => {
+      e.stopPropagation()
+      this.openBotContextMenu(bot.id, rect.x, rect.y + 36)
+    })
+    chrome.appendChild(moreBtn)
+
     if (this.organizeMode && bot.groupLocked) {
       const lockBtn = el('button', 'bf-lock-btn', '🔒')
       lockBtn.type = 'button'
@@ -1285,39 +1667,20 @@ class BotFleetApp {
         e.stopPropagation()
         void this.unlockBot(bot.id)
       })
-      card.appendChild(lockBtn)
+      chrome.appendChild(lockBtn)
     }
 
-    const moreBtn = el('button', 'bf-bot-more', '⋯')
-    moreBtn.type = 'button'
-    moreBtn.title = msg.botMenuTooltip
-    moreBtn.setAttribute('aria-label', msg.botMenuLabel(bot.name))
-    moreBtn.addEventListener('click', (e) => {
-      e.stopPropagation()
-      this.openBotContextMenu(bot.id, rect.x, rect.y + 36)
-    })
-    card.appendChild(moreBtn)
+    // Upper near-full-bleed hero portrait
+    chrome.appendChild(this.buildPortraitFrame(bot))
 
-    card.appendChild(this.renderAvatarWrap(bot, true, avatarSizePx))
-
+    // Lower nameplate (z-index 2, always sharp above gloss; zero redundant ?N pill!)
+    const nameplate = el('div', 'bf-nameplate')
     const nameEl = el('div', 'bf-bot-name', bot.name)
     nameEl.style.fontSize = `${fontSizePx}px`
-    card.appendChild(nameEl)
+    nameplate.appendChild(nameEl)
 
-    // Badges (for composite running_needs_you: amber [?N] on left, blue [執行 M / 运行 M / M run] on right)
     const badges = el('div', 'bf-bot-badges')
-    if (bot.state === 'running_needs_you') {
-      badges.appendChild(el('span', 'bf-badge bf-badge--amber', `?${bot.needsYouCount}`))
-      badges.appendChild(
-        el(
-          'span',
-          'bf-badge bf-badge--blue',
-          msg.badgeRunningCount(Math.max(1, bot.runningWorkerCount))
-        )
-      )
-    } else if (bot.state === 'needs_you') {
-      badges.appendChild(el('span', 'bf-badge bf-badge--amber', `?${bot.needsYouCount}`))
-    } else if (bot.state === 'running') {
+    if (bot.state === 'running_needs_you' || bot.state === 'running') {
       badges.appendChild(
         el(
           'span',
@@ -1327,18 +1690,29 @@ class BotFleetApp {
             : msg.badgeRunning
         )
       )
+    } else if (bot.state === 'needs_you') {
+      badges.appendChild(el('span', 'bf-badge bf-badge--amber', msg.badgeNeedsYou))
     } else if (bot.state === 'just_finished') {
       badges.appendChild(el('span', 'bf-badge bf-badge--emerald', msg.badgeJustFinished))
     } else if (bot.state === 'waiting') {
       badges.appendChild(el('span', 'bf-badge bf-badge--waiting', msg.badgeWaiting))
     }
-    card.appendChild(badges)
+    nameplate.appendChild(badges)
+    chrome.appendChild(nameplate)
+    card3d.appendChild(chrome)
 
-    card.addEventListener('click', () => void this.focusBot(bot))
+    // Raised top-right symmetric seal mounted on .bf-card-3d (floats above card edge!)
+    const sealEl = this.buildRaisedSeal(getCardSealState(bot), bellIndex, msg)
+    if (sealEl) card3d.appendChild(sealEl)
+
+    card.appendChild(card3d)
+    this.attachCardTilt(card, card3d, 8.5)
+
+    card.addEventListener('click', () => void this.focusBot(bot, card))
     card.addEventListener('keydown', (e) => {
       if (e.key === 'Enter' || e.key === ' ') {
         e.preventDefault()
-        void this.focusBot(bot)
+        void this.focusBot(bot, card)
       }
     })
     card.addEventListener('contextmenu', (e) => {
@@ -1351,6 +1725,7 @@ class BotFleetApp {
       card.addEventListener('dragstart', (e) => {
         this.draggingBotId = bot.id
         card.classList.add('is-dragging')
+        card3d.classList.remove('is-tilting')
         e.dataTransfer?.setData('text/plain', bot.id)
       })
       card.addEventListener('dragend', () => {
@@ -1363,7 +1738,7 @@ class BotFleetApp {
     return card
   }
 
-  private buildIdleTile(item: BotLayoutNode, avatarSizePx: number, msg: UiMessages): HTMLElement {
+  private buildIdleTile(item: BotLayoutNode, msg: UiMessages): HTMLElement {
     const { bot, rect } = item
     const tile = el('div', 'bf-idle-tile')
     tile.tabIndex = 0
@@ -1375,14 +1750,25 @@ class BotFleetApp {
     tile.style.height = `${rect.h}px`
     tile.title = bot.specialty ? `${bot.name} — ${bot.specialty}` : bot.name
 
-    tile.appendChild(this.renderAvatarWrap(bot, false, avatarSizePx))
-    tile.appendChild(el('div', 'bf-bot-name', bot.name))
+    const card3d = el('div', 'bf-card-3d')
+    const chrome = el('div', 'bf-card-chrome')
+    chrome.appendChild(el('div', 'bf-card-glare'))
+    chrome.appendChild(el('div', 'bf-card-holo'))
+    chrome.appendChild(this.buildPortraitFrame(bot))
 
-    tile.addEventListener('click', () => void this.focusBot(bot))
+    const nameplate = el('div', 'bf-nameplate')
+    nameplate.appendChild(el('div', 'bf-bot-name', bot.name))
+    chrome.appendChild(nameplate)
+    card3d.appendChild(chrome)
+    tile.appendChild(card3d)
+
+    this.attachCardTilt(tile, card3d, 6)
+
+    tile.addEventListener('click', () => void this.focusBot(bot, tile))
     tile.addEventListener('keydown', (e) => {
       if (e.key === 'Enter' || e.key === ' ') {
         e.preventDefault()
-        void this.focusBot(bot)
+        void this.focusBot(bot, tile)
       }
     })
     tile.addEventListener('contextmenu', (e) => {
@@ -1394,10 +1780,13 @@ class BotFleetApp {
       tile.draggable = true
       tile.addEventListener('dragstart', (e) => {
         this.draggingBotId = bot.id
+        tile.classList.add('is-dragging')
+        card3d.classList.remove('is-tilting')
         e.dataTransfer?.setData('text/plain', bot.id)
       })
       tile.addEventListener('dragend', () => {
         this.draggingBotId = null
+        tile.classList.remove('is-dragging')
         this.flushDeferredRenderIfReady()
       })
     }
@@ -1586,6 +1975,25 @@ class BotFleetApp {
     box.style.left = `${Math.min(this.width - 200, Math.max(8, pop.anchorX))}px`
     box.style.top = `${Math.min(this.height - 200, Math.max(40, pop.anchorY))}px`
 
+    if (pop.kind === 'owner-avatar-menu') {
+      box.appendChild(el('div', 'bf-popover-title', msg.ownerAvatarMenuTitle))
+      const changeBtn = el('button', 'bf-menu-item', msg.ownerAvatarChange)
+      changeBtn.type = 'button'
+      changeBtn.addEventListener('click', () => {
+        this.popover = null
+        this.render()
+        this.fileInput.click()
+      })
+      box.appendChild(changeBtn)
+
+      const resetBtn = el('button', 'bf-menu-item bf-menu-item--danger', msg.ownerAvatarReset)
+      resetBtn.type = 'button'
+      resetBtn.disabled = !snap.ownerAvatarDataUrl
+      resetBtn.addEventListener('click', () => void this.resetOwnerAvatar())
+      box.appendChild(resetBtn)
+      return box
+    }
+
     if (pop.kind === 'bot-menu' && pop.botId) {
       const bot = snap.bots.find((b) => b.id === pop.botId)
       if (!bot) return null
@@ -1743,10 +2151,12 @@ class BotFleetApp {
     const toast = el('div', 'bf-toast')
     toast.setAttribute('role', 'status')
     toast.appendChild(el('span', '', undo.message))
-    const btn = el('button', 'bf-toast-undo', msg.toastUndo)
-    btn.type = 'button'
-    btn.addEventListener('click', () => void this.runUndo())
-    toast.appendChild(btn)
+    if (undo.previousStore) {
+      const btn = el('button', 'bf-toast-undo', msg.toastUndo)
+      btn.type = 'button'
+      btn.addEventListener('click', () => void this.runUndo())
+      toast.appendChild(btn)
+    }
     return toast
   }
 }

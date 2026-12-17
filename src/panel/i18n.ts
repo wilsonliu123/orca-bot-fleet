@@ -28,6 +28,15 @@ export interface UiMessages {
   hubTooltipFilterNy: string
   hubTooltipShowAll: string
   hubTooltipBackOverview: string
+  ownerAvatarButtonAriaLabel: string
+  ownerAvatarButtonTooltip: string
+  ownerAvatarMenuTitle: string
+  ownerAvatarChange: string
+  ownerAvatarReset: string
+  ownerAvatarTooLarge: string
+  badgeNeedsYou: string
+  sealNeedsYouAriaLabel: (count: number) => string
+  sealJustFinishedAriaLabel: string
   groupCardTooltip: (name: string, count: number) => string
   botCardAriaLabel: (name: string) => string
   idleTileAriaLabel: (name: string) => string
@@ -107,6 +116,15 @@ export const MESSAGES: Record<LocaleCode, UiMessages> = {
     hubTooltipFilterNy: 'Click to show only Needs you bots',
     hubTooltipShowAll: 'Click to show all active bots',
     hubTooltipBackOverview: 'Back to overview',
+    ownerAvatarButtonAriaLabel: 'Customize your commander avatar',
+    ownerAvatarButtonTooltip: 'Set or change your avatar',
+    ownerAvatarMenuTitle: 'YOU · Avatar',
+    ownerAvatarChange: 'Change avatar…',
+    ownerAvatarReset: 'Reset to default',
+    ownerAvatarTooLarge: 'Image could not be compressed under 64 KB',
+    badgeNeedsYou: 'Review',
+    sealNeedsYouAriaLabel: (n) => `${n} pending decision${n > 1 ? 's' : ''}`,
+    sealJustFinishedAriaLabel: 'Just finished',
     groupCardTooltip: (name, n) => `${name} (${n} bots) — click to inspect group`,
     botCardAriaLabel: (name) => `${name}, click to open Home Chat`,
     idleTileAriaLabel: (name) => `${name} (standby), click to open Home Chat`,
@@ -115,7 +133,7 @@ export const MESSAGES: Record<LocaleCode, UiMessages> = {
     unlockButtonTooltip: 'Locked to group — click to unlock',
     unlockButtonAriaLabel: (name) => `Unlock group for ${name}`,
     badgeRunning: 'Run',
-    badgeRunningCount: (n) => `${n} run`,
+    badgeRunningCount: (n) => (n === 1 ? '1 run' : `${n} runs`),
     badgeJustFinished: 'Done',
     badgeWaiting: 'Wait',
     pagerPrevTooltip: 'Previous active bots page',
@@ -184,6 +202,15 @@ export const MESSAGES: Record<LocaleCode, UiMessages> = {
     hubTooltipFilterNy: '點擊僅看 Needs you 待辦 Bot',
     hubTooltipShowAll: '點擊顯示全部活躍 Bot',
     hubTooltipBackOverview: '返回全景視角',
+    ownerAvatarButtonAriaLabel: '自訂 YOU 指揮官頭像',
+    ownerAvatarButtonTooltip: '點擊設定或更換自訂頭像',
+    ownerAvatarMenuTitle: 'YOU · 頭像設定',
+    ownerAvatarChange: '更換頭像…',
+    ownerAvatarReset: '恢復預設頭像',
+    ownerAvatarTooLarge: '圖片無法壓縮至 64 KB 以內',
+    badgeNeedsYou: '待拍板',
+    sealNeedsYouAriaLabel: (n) => `待你決策 ${n} 筆`,
+    sealJustFinishedAriaLabel: '剛完成任務',
     groupCardTooltip: (name, n) => `${name}（${n} 位 Bot）— 點擊鑽入分組`,
     botCardAriaLabel: (name) => `${name}，點擊開啟 Home Chat`,
     idleTileAriaLabel: (name) => `${name}（待機），點擊開啟 Home Chat`,
@@ -261,6 +288,15 @@ export const MESSAGES: Record<LocaleCode, UiMessages> = {
     hubTooltipFilterNy: '点击仅看 Needs you 待办 Bot',
     hubTooltipShowAll: '点击显示全部活跃 Bot',
     hubTooltipBackOverview: '返回全景视角',
+    ownerAvatarButtonAriaLabel: '自定义 YOU 指挥官头像',
+    ownerAvatarButtonTooltip: '点击设置或更换自定义头像',
+    ownerAvatarMenuTitle: 'YOU · 头像设置',
+    ownerAvatarChange: '更换头像…',
+    ownerAvatarReset: '恢复默认头像',
+    ownerAvatarTooLarge: '图片无法压缩至 64 KB 以内',
+    badgeNeedsYou: '待拍板',
+    sealNeedsYouAriaLabel: (n) => `待你决策 ${n} 项`,
+    sealJustFinishedAriaLabel: '刚完成任务',
     groupCardTooltip: (name, n) => `${name}（${n} 位 Bot）— 点击钻入分组`,
     botCardAriaLabel: (name) => `${name}，点击打开 Home Chat`,
     idleTileAriaLabel: (name) => `${name}（待机），点击打开 Home Chat`,

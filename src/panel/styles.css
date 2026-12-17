@@ -4,32 +4,67 @@
   --bf-muted: var(--orca-muted-foreground, #8e98ad);
   --bf-card: var(--orca-card, #141923);
   --bf-card-elev: var(--orca-popover, #1a2030);
-  --bf-border: var(--orca-border, rgba(255, 255, 255, 0.1));
-  --bf-border-subtle: rgba(255, 255, 255, 0.06);
+  --bf-border: var(--orca-border, rgba(255, 255, 255, 0.12));
+  --bf-border-subtle: rgba(255, 255, 255, 0.07);
   --bf-hover: rgba(255, 255, 255, 0.06);
 
-  /* Semantic state palette (dark mode) */
+  /* Semantic state palette (dark obsidian collectible cards) */
   --bf-amber: #f59e0b;
   --bf-amber-fg: #fcd34d;
-  --bf-amber-bg: rgba(245, 158, 11, 0.13);
-  --bf-amber-border: rgba(245, 158, 11, 0.62);
-  --bf-amber-glow: 0 0 14px rgba(245, 158, 11, 0.24);
+  --bf-amber-bg: rgba(245, 158, 11, 0.14);
+  --bf-amber-border: #f59e0b;
+  --bf-amber-glow: 0 0 14px rgba(245, 158, 11, 0.22);
 
   --bf-blue: #3b82f6;
   --bf-blue-fg: #93c5fd;
-  --bf-blue-bg: rgba(59, 130, 246, 0.13);
-  --bf-blue-border: rgba(59, 130, 246, 0.62);
-  --bf-blue-glow: 0 0 14px rgba(59, 130, 246, 0.24);
+  --bf-blue-bg: rgba(59, 130, 246, 0.14);
+  --bf-blue-border: #3b82f6;
+  --bf-blue-glow: 0 0 14px rgba(59, 130, 246, 0.22);
 
   --bf-emerald: #10b981;
   --bf-emerald-fg: #6ee7b7;
-  --bf-emerald-bg: rgba(16, 185, 129, 0.12);
-  --bf-emerald-border: rgba(16, 185, 129, 0.56);
+  --bf-emerald-bg: rgba(16, 185, 129, 0.14);
+  --bf-emerald-border: #10b981;
 
   --bf-waiting: #94a3b8;
   --bf-waiting-fg: #cbd5e1;
-  --bf-waiting-bg: rgba(148, 163, 184, 0.1);
-  --bf-waiting-border: rgba(167, 139, 250, 0.36);
+  --bf-waiting-bg: rgba(148, 163, 184, 0.11);
+  --bf-waiting-border: rgba(167, 139, 250, 0.42);
+
+  /* Collectible card materials (dark) */
+  --bf-hub-inner-hi: rgba(255, 255, 255, 0.12);
+  --bf-you-default-bg: #1e293b;
+  --bf-you-default-fg: #e2e8f0;
+  --bf-card-amber-surface: linear-gradient(180deg, #221c12 0%, #15120e 100%);
+  --bf-card-amber-hi: rgba(253, 230, 138, 0.28);
+  --bf-card-blue-surface: linear-gradient(180deg, #121c2e 0%, #0f1420 100%);
+  --bf-card-blue-hi: rgba(147, 197, 253, 0.26);
+  --bf-card-emerald-surface: linear-gradient(180deg, #10231c 0%, #0e1715 100%);
+  --bf-card-emerald-hi: rgba(167, 243, 208, 0.26);
+  --bf-card-waiting-surface: linear-gradient(180deg, #1a1b28 0%, #131520 100%);
+  --bf-card-idle-surface: linear-gradient(180deg, #181d29 0%, #131722 100%);
+  --bf-card-idle-hi: rgba(255, 255, 255, 0.06);
+  --bf-portrait-fade-amber: rgba(21, 18, 14, 0.72);
+  --bf-portrait-fade-blue: rgba(15, 20, 32, 0.72);
+  --bf-portrait-fade-emerald: rgba(14, 23, 21, 0.72);
+  --bf-portrait-fade-idle: rgba(19, 23, 34, 0.72);
+  --bf-frosted-btn-bg: rgba(15, 23, 42, 0.62);
+  --bf-frosted-btn-fg: #f8fafc;
+
+  /* 3D gloss layers (dark) */
+  --bf-glare-color: rgba(255, 255, 255, 0.26);
+  --bf-holo-a: rgba(125, 211, 252, 0.22);
+  --bf-holo-b: rgba(196, 181, 253, 0.2);
+  --bf-holo-c: rgba(253, 230, 138, 0.18);
+  --bf-holo-blend: color-dodge;
+  --bf-holo-opacity: 0.55;
+
+  /* Raised seals (dark: WCAG >= 8.2:1) */
+  --bf-seal-bell-bg: #f59e0b;
+  --bf-seal-bell-fg: #111827;
+  --bf-seal-done-bg: #34d399;
+  --bf-seal-done-fg: #06281e;
+  --bf-seal-sparkle: #fef08a;
 
   --bf-idle-edge: rgba(148, 163, 184, 0.28);
   --bf-danger-fg: #f87171;
@@ -48,10 +83,10 @@ html.light {
   --bf-card: var(--orca-card, #ffffff);
   --bf-card-elev: var(--orca-popover, #ffffff);
   --bf-border: var(--orca-border, rgba(15, 23, 42, 0.14));
-  --bf-border-subtle: rgba(15, 23, 42, 0.08);
+  --bf-border-subtle: rgba(15, 23, 42, 0.09);
   --bf-hover: rgba(15, 23, 42, 0.05);
 
-  /* Light mode: crisp 1.5px semantic borders + clean tinted fills (WCAG 2.2 AA, no muddy glow) */
+  /* Light mode: precision embossed collectible cards (WCAG 2.2 AA, zero muddy glow) */
   --bf-amber: #b45309;
   --bf-amber-fg: #92400e;
   --bf-amber-bg: #fffbeb;
@@ -73,6 +108,41 @@ html.light {
   --bf-waiting-fg: #5b21b6;
   --bf-waiting-bg: #f5f3ff;
   --bf-waiting-border: #8b5cf6;
+
+  /* Collectible card materials (light embossed) */
+  --bf-hub-inner-hi: rgba(255, 255, 255, 0.85);
+  --bf-you-default-bg: #0f172a;
+  --bf-you-default-fg: #f8fafc;
+  --bf-card-amber-surface: linear-gradient(180deg, #fef3c7 0%, #fffbeb 100%);
+  --bf-card-amber-hi: rgba(255, 255, 255, 0.85);
+  --bf-card-blue-surface: linear-gradient(180deg, #dbeafe 0%, #eff6ff 100%);
+  --bf-card-blue-hi: rgba(255, 255, 255, 0.88);
+  --bf-card-emerald-surface: linear-gradient(180deg, #d1fae5 0%, #ecfdf5 100%);
+  --bf-card-emerald-hi: rgba(255, 255, 255, 0.85);
+  --bf-card-waiting-surface: linear-gradient(180deg, #ede9fe 0%, #f5f3ff 100%);
+  --bf-card-idle-surface: linear-gradient(180deg, rgba(255, 255, 255, 0.92) 0%, var(--orca-card, #ffffff) 100%);
+  --bf-card-idle-hi: rgba(255, 255, 255, 0.82);
+  --bf-portrait-fade-amber: rgba(255, 251, 235, 0.78);
+  --bf-portrait-fade-blue: rgba(239, 246, 255, 0.78);
+  --bf-portrait-fade-emerald: rgba(236, 253, 245, 0.78);
+  --bf-portrait-fade-idle: rgba(255, 255, 255, 0.65);
+  --bf-frosted-btn-bg: rgba(255, 255, 255, 0.82);
+  --bf-frosted-btn-fg: #0f172a;
+
+  /* Pearlescent light gloss */
+  --bf-glare-color: rgba(255, 255, 255, 0.56);
+  --bf-holo-a: rgba(59, 130, 246, 0.14);
+  --bf-holo-b: rgba(168, 85, 247, 0.12);
+  --bf-holo-c: rgba(245, 158, 11, 0.12);
+  --bf-holo-blend: overlay;
+  --bf-holo-opacity: 0.42;
+
+  /* Raised seals (light: strictly WCAG AA >= 5.0:1; #047857 NOT #059669!) */
+  --bf-seal-bell-bg: #b45309;
+  --bf-seal-bell-fg: #ffffff;
+  --bf-seal-done-bg: #047857;
+  --bf-seal-done-fg: #ffffff;
+  --bf-seal-sparkle: #f59e0b;
 
   --bf-idle-edge: rgba(100, 116, 139, 0.36);
   --bf-danger-fg: #dc2626;
@@ -112,6 +182,15 @@ body {
   flex-direction: column;
   overflow: hidden;
   background: var(--bf-bg);
+}
+
+.bf-visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
 }
 
 /* Focus visible: inset 2px high-contrast ring */
@@ -343,7 +422,7 @@ body {
 
 .bf-edge--emerald {
   stroke: var(--bf-emerald);
-  opacity: 0.65;
+  opacity: 0.7;
 }
 
 .bf-edge--blue {
@@ -392,7 +471,7 @@ body {
   pointer-events: auto;
 }
 
-/* Tier 1 Hub */
+/* Tier 1 Hub: YOU Commander Pill (strictly 40px tall) & Group Hub */
 .bf-hub {
   position: absolute;
   display: inline-flex;
@@ -401,6 +480,7 @@ body {
   gap: 6px;
   border-radius: 999px;
   border: 1.5px solid var(--bf-border);
+  box-shadow: inset 0 1px 0 var(--bf-hub-inner-hi);
   background: var(--bf-card);
   color: var(--bf-fg);
   font-size: 12px;
@@ -421,10 +501,92 @@ body {
   color: var(--bf-amber-fg);
 }
 
+.bf-hub--you {
+  padding: 0 10px 0 5px;
+  gap: 6px;
+  cursor: default;
+}
+
+.bf-you-avatar-btn {
+  position: relative;
+  width: 28px;
+  height: 28px;
+  flex: 0 0 auto;
+  padding: 0;
+  border-radius: 50%;
+  border: 1.5px solid var(--bf-border);
+  background: var(--bf-you-default-bg);
+  color: var(--bf-you-default-fg);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+  cursor: pointer;
+  transition: border-color 140ms ease;
+}
+
+.bf-shell.is-wide .bf-you-avatar-btn {
+  width: 30px;
+  height: 30px;
+}
+
+.bf-you-avatar-btn:hover {
+  border-color: var(--bf-blue-border);
+}
+
+.bf-you-avatar-img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: 50% 25%;
+  display: block;
+}
+
+.bf-you-cam {
+  position: absolute;
+  inset: 0;
+  background: rgba(15, 23, 42, 0.52);
+  color: #ffffff;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  opacity: 0;
+  transition: opacity 150ms ease;
+  pointer-events: none;
+}
+
+.bf-you-avatar-btn:hover .bf-you-cam,
+.bf-you-avatar-btn:focus-visible .bf-you-cam {
+  opacity: 1;
+}
+
+.bf-you-body-btn {
+  flex: 1 1 auto;
+  min-width: 0;
+  height: 100%;
+  border: none;
+  border-radius: 0 999px 999px 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  padding: 0 2px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
 .bf-hub-sub {
   font-size: 11px;
   font-weight: 500;
   color: var(--bf-muted);
+}
+
+.bf-hub.is-filter-ny .bf-hub-sub {
+  color: var(--bf-amber-fg);
+  font-weight: 600;
 }
 
 /* Tier 2 Group Bus */
@@ -451,11 +613,12 @@ body {
   padding: 5px 5px;
   border-radius: 9px;
   border: 1.5px solid var(--bf-border);
+  box-shadow: inset 0 1px 0 var(--bf-card-idle-hi);
   background: var(--bf-card);
   color: var(--bf-fg);
   text-align: left;
   cursor: pointer;
-  transition: border-color 140ms ease, background-color 140ms ease, transform 140ms ease;
+  transition: border-color 140ms ease, background-color 140ms ease;
 }
 
 .bf-group-card:hover {
@@ -523,7 +686,7 @@ body {
 .bf-group-dots {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
+  gap: 4px;
   font-variant-numeric: tabular-nums;
 }
 
@@ -549,6 +712,23 @@ body {
   color: var(--bf-emerald-fg);
 }
 
+.bf-group-bell-svg {
+  width: 11px;
+  height: 11px;
+  flex: 0 0 auto;
+  transform-origin: 50% 14%;
+}
+
+.bf-group-bell-svg.is-ringing {
+  animation: bf-bell-ring 2.6s ease-in-out infinite;
+}
+
+.bf-group-check-svg {
+  width: 11px;
+  height: 11px;
+  flex: 0 0 auto;
+}
+
 .bf-dot {
   width: 6px;
   height: 6px;
@@ -568,162 +748,234 @@ body {
   background: var(--bf-emerald);
 }
 
-/* Tier 3 Bot Cards */
-.bf-bot-card {
+/* Tier 3 Hero-Portrait Collectible Card (3-layer non-clipping architecture) */
+.bf-bot-card,
+.bf-idle-tile {
   position: absolute;
+  perspective: 520px;
+  overflow: visible;
+  cursor: pointer;
+  background: transparent;
+  border: none;
+  padding: 0;
+  color: var(--bf-fg);
+}
+
+.bf-bot-card:hover,
+.bf-bot-card:focus-within,
+.bf-idle-tile:hover,
+.bf-idle-tile:focus-within {
+  z-index: 20;
+}
+
+.bf-bot-card.is-dragging,
+.bf-idle-tile.is-dragging {
+  opacity: 0.55;
+}
+
+/* Layer 2: 3D tilt carrier */
+.bf-card-3d {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  transform-style: preserve-3d;
+  transform: rotateX(var(--rx, 0deg)) rotateY(var(--ry, 0deg)) scale3d(1, 1, 1);
+  transition: transform 420ms cubic-bezier(0.22, 1.28, 0.36, 1);
+}
+
+.bf-card-3d.is-tilting {
+  transform: rotateX(var(--rx, 0deg)) rotateY(var(--ry, 0deg)) scale3d(1.025, 1.025, 1);
+  transition: transform 80ms linear;
+  will-change: transform;
+}
+
+/* Layer 3: Clipped card chrome & metallic double frame */
+.bf-card-chrome {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  border-radius: 12px;
+  overflow: hidden;
   display: flex;
   flex-direction: column;
-  align-items: center;
-  justify-content: space-between;
-  gap: 3px;
-  padding: 6px 5px 5px;
-  border-radius: 12px;
   border: 1.5px solid var(--bf-border);
-  background: var(--bf-card);
-  color: var(--bf-fg);
-  cursor: pointer;
-  transition: border-color 150ms ease, background-color 150ms ease;
+  background: var(--bf-card-idle-surface);
+  box-shadow: inset 0 1px 0 var(--bf-card-idle-hi);
+  transition: border-color 150ms ease, box-shadow 180ms ease;
 }
 
-.bf-bot-card.is-compact {
-  padding: 6px 3px 5px;
+.bf-idle-tile .bf-card-chrome {
+  border-radius: 10px;
+  border-color: var(--bf-border-subtle);
 }
 
-.bf-bot-card:hover {
-  background: var(--bf-card-elev);
+.bf-idle-tile:hover .bf-card-chrome {
+  border-color: var(--bf-border);
 }
 
-.bf-bot-card--needs_you {
+.bf-bot-card--needs_you .bf-card-chrome,
+.bf-bot-card--running_needs_you .bf-card-chrome {
   border-color: var(--bf-amber-border);
-  background: var(--bf-amber-bg);
-  box-shadow: var(--bf-amber-glow);
+  background: var(--bf-card-amber-surface);
+  box-shadow: inset 0 1px 0 var(--bf-card-amber-hi), var(--bf-amber-glow);
 }
 
-/* Composite state: amber outer border + dual beacon (NO dual-color flicker!) */
-.bf-bot-card--running_needs_you {
-  border-color: var(--bf-amber-border);
-  background: var(--bf-card);
-  box-shadow: var(--bf-amber-glow);
-}
-
-.bf-bot-card--running {
+.bf-bot-card--running .bf-card-chrome {
   border-color: var(--bf-blue-border);
-  background: var(--bf-blue-bg);
-  box-shadow: var(--bf-blue-glow);
+  background: var(--bf-card-blue-surface);
+  box-shadow: inset 0 1px 0 var(--bf-card-blue-hi), var(--bf-blue-glow);
 }
 
-.bf-bot-card--waiting {
+.bf-bot-card--waiting .bf-card-chrome {
   border-color: var(--bf-waiting-border);
-  background: var(--bf-waiting-bg);
+  background: var(--bf-card-waiting-surface);
 }
 
-.bf-bot-card--just_finished {
+.bf-bot-card--just_finished .bf-card-chrome {
   border-color: var(--bf-emerald-border);
-  background: var(--bf-emerald-bg);
+  background: var(--bf-card-emerald-surface);
+  box-shadow: inset 0 1px 0 var(--bf-card-emerald-hi);
   animation: bf-settle-emerald 800ms ease-out 1 forwards;
 }
 
 @keyframes bf-settle-emerald {
   0% {
-    box-shadow: 0 0 18px rgba(16, 185, 129, 0.48);
+    box-shadow: inset 0 1px 0 var(--bf-card-emerald-hi), 0 0 18px rgba(16, 185, 129, 0.44);
   }
   100% {
-    box-shadow: 0 0 0 rgba(16, 185, 129, 0);
+    box-shadow: inset 0 1px 0 var(--bf-card-emerald-hi), 0 0 0 rgba(16, 185, 129, 0);
   }
 }
 
-.bf-bot-card--idle {
-  border-color: var(--bf-border-subtle);
-  background: var(--bf-card);
-  opacity: 0.9;
+/* Dual gloss layers (z-index 1, NEVER cover z-index 2 nameplate text) */
+.bf-card-glare,
+.bf-card-holo {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 220ms ease;
 }
 
-.bf-bot-card--idle:hover {
+.bf-card-glare {
+  background: radial-gradient(
+    circle 85px at var(--mx, 50%) var(--my, 30%),
+    var(--bf-glare-color),
+    transparent 72%
+  );
+  mix-blend-mode: soft-light;
+}
+
+.bf-card-holo {
+  background: linear-gradient(
+    115deg,
+    transparent 20%,
+    var(--bf-holo-a) 38%,
+    var(--bf-holo-b) 50%,
+    var(--bf-holo-c) 62%,
+    transparent 80%
+  );
+  background-size: 220% 220%;
+  background-position: var(--mx, 50%) var(--my, 50%);
+  mix-blend-mode: var(--bf-holo-blend);
+}
+
+.bf-card-3d.is-tilting .bf-card-glare {
   opacity: 1;
-  border-color: var(--bf-border);
 }
 
-.bf-bot-card.is-dragging {
-  opacity: 0.55;
+.bf-card-3d.is-tilting .bf-card-holo {
+  opacity: var(--bf-holo-opacity);
 }
 
-.bf-avatar-wrap {
+/* Upper near-full-bleed hero portrait frame */
+.bf-portrait-frame {
   position: relative;
-  width: var(--bf-avatar-size, 40px);
-  height: var(--bf-avatar-size, 40px);
-  flex: 0 0 auto;
-}
-
-.bf-avatar {
-  width: 100%;
-  height: 100%;
-  border-radius: 50%;
-  object-fit: cover;
-  image-rendering: auto;
-  border: 1.5px solid var(--bf-border);
+  margin: 3px 3px 0;
+  flex: 1 1 auto;
+  min-height: 0;
+  border-radius: 9px 9px 4px 4px;
+  overflow: hidden;
   display: flex;
   align-items: center;
   justify-content: center;
-  font-size: 13px;
-  font-weight: 700;
-  color: #ffffff;
-  overflow: hidden;
+  background: var(--bf-bg);
 }
 
-img.bf-avatar {
-  border: none;
+.bf-idle-tile .bf-portrait-frame {
+  margin: 3px 3px 0;
+  border-radius: 7px 7px 3px 3px;
+}
+
+.bf-portrait-frame::after {
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 12px;
+  pointer-events: none;
+  background: linear-gradient(to bottom, transparent 0%, var(--bf-portrait-fade-idle) 100%);
+}
+
+.bf-bot-card--needs_you .bf-portrait-frame::after,
+.bf-bot-card--running_needs_you .bf-portrait-frame::after {
+  background: linear-gradient(to bottom, transparent 0%, var(--bf-portrait-fade-amber) 100%);
+}
+
+.bf-bot-card--running .bf-portrait-frame::after {
+  background: linear-gradient(to bottom, transparent 0%, var(--bf-portrait-fade-blue) 100%);
+}
+
+.bf-bot-card--just_finished .bf-portrait-frame::after {
+  background: linear-gradient(to bottom, transparent 0%, var(--bf-portrait-fade-emerald) 100%);
+}
+
+.bf-portrait-slot {
+  width: 100%;
+  height: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 18px;
+  font-weight: 700;
+  color: #ffffff;
+}
+
+.bf-idle-tile .bf-portrait-slot {
+  font-size: 14px;
+}
+
+.bf-portrait-img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: 50% 22%;
   display: block;
 }
 
-/* Status beacon on avatar rim */
-.bf-beacon {
-  position: absolute;
-  right: -1px;
-  bottom: -1px;
-  width: 11px;
-  height: 11px;
-  border-radius: 50%;
-  border: 2px solid var(--bf-card);
+/* Lower obsidian / embossed nameplate (z-index 2, always sharp above gloss) */
+.bf-nameplate {
+  position: relative;
+  z-index: 2;
+  flex: 0 0 38px;
+  padding: 2px 4px 4px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
 }
 
-.bf-beacon--needs_you {
-  background: var(--bf-amber);
-}
-
-.bf-beacon--running {
-  background: var(--bf-blue);
-  animation: bf-pulse-core 1.5s ease-in-out infinite;
-}
-
-/* Dual-layer beacon: steady amber outer ring + pulsing blue core */
-.bf-beacon--running_needs_you {
-  width: 13px;
-  height: 13px;
-  background: var(--bf-blue);
-  border: 2.5px solid var(--bf-amber);
-  animation: bf-pulse-core 1.5s ease-in-out infinite;
-}
-
-.bf-beacon--just_finished {
-  background: var(--bf-emerald);
-}
-
-.bf-beacon--waiting {
-  background: var(--bf-waiting);
-}
-
-@keyframes bf-pulse-core {
-  0%,
-  100% {
-    opacity: 1;
-  }
-  50% {
-    opacity: 0.45;
-  }
+.bf-idle-tile .bf-nameplate {
+  flex: 0 0 20px;
+  padding: 1px 4px 3px;
 }
 
 .bf-bot-name {
   width: 100%;
+  padding: 0 4px;
   text-align: center;
   font-size: 11px;
   font-weight: 600;
@@ -747,9 +999,9 @@ img.bf-avatar {
 .bf-badge {
   display: inline-flex;
   align-items: center;
-  padding: 0 4px;
+  padding: 0 5px;
   height: 16px;
-  border-radius: 4px;
+  border-radius: 999px;
   font-size: 11px;
   line-height: 16px;
   font-family: var(--bf-font-mono);
@@ -780,16 +1032,19 @@ img.bf-avatar {
   color: var(--bf-waiting-fg);
 }
 
+/* Top-left frosted menu button (physically isolated from top-right raised seal!) */
 .bf-bot-more {
   position: absolute;
-  top: 2px;
-  right: 2px;
+  top: 3px;
+  left: 3px;
+  z-index: 4;
   width: 24px;
   height: 24px;
-  border: none;
-  border-radius: 5px;
-  background: transparent;
-  color: var(--bf-muted);
+  border: 1px solid var(--bf-border);
+  border-radius: 50%;
+  background: var(--bf-frosted-btn-bg);
+  backdrop-filter: blur(6px);
+  color: var(--bf-frosted-btn-fg);
   font-size: 12px;
   line-height: 1;
   display: inline-flex;
@@ -797,7 +1052,7 @@ img.bf-avatar {
   justify-content: center;
   cursor: pointer;
   opacity: 0;
-  transition: opacity 120ms ease, background-color 120ms ease;
+  transition: opacity 140ms ease, background-color 140ms ease;
 }
 
 .bf-bot-card:hover .bf-bot-more,
@@ -807,31 +1062,194 @@ img.bf-avatar {
 }
 
 .bf-bot-more:hover {
-  background: var(--bf-hover);
-  color: var(--bf-fg);
+  border-color: var(--bf-blue-border);
 }
 
 .bf-lock-btn {
   position: absolute;
-  top: 2px;
-  left: 2px;
+  top: 3px;
+  left: 29px;
+  z-index: 4;
   width: 24px;
   height: 24px;
-  border: none;
-  border-radius: 5px;
-  background: transparent;
+  border: 1px solid var(--bf-border);
+  border-radius: 50%;
+  background: var(--bf-frosted-btn-bg);
+  backdrop-filter: blur(6px);
   font-size: 11px;
   line-height: 1;
-  color: var(--bf-muted);
+  color: var(--bf-frosted-btn-fg);
   display: inline-flex;
   align-items: center;
   justify-content: center;
   cursor: pointer;
 }
 
-.bf-lock-btn:hover {
-  background: var(--bf-hover);
-  color: var(--bf-fg);
+/* Top-right Raised Symmetric Seal Badges (mounted on .bf-card-3d for 3D parallax & zero clip!) */
+.bf-seal {
+  position: absolute;
+  top: -6px;
+  right: -6px;
+  z-index: 6;
+  height: 22px;
+  min-width: 22px;
+  padding: 0 3px;
+  border-radius: 999px;
+  border: 2px solid var(--bf-card);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  pointer-events: none;
+  transform: translateZ(10px);
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.24);
+}
+
+.bf-shell.is-wide .bf-seal {
+  height: 24px;
+  min-width: 24px;
+}
+
+.bf-seal--capsule {
+  min-width: 30px;
+  right: -8px;
+  padding: 0 5px;
+}
+
+.bf-seal--bell {
+  background: var(--bf-seal-bell-bg);
+  color: var(--bf-seal-bell-fg);
+}
+
+.bf-seal-count {
+  font-size: 11px;
+  font-family: var(--bf-font-mono);
+  font-weight: 800;
+  line-height: 1;
+}
+
+/* Scheme A: Intermittent Real Ring (0.75s damped 3-swing + 1.85s rest = 2.6s) */
+.bf-bell-svg {
+  width: 12px;
+  height: 12px;
+  flex: 0 0 auto;
+  transform-origin: 50% 14%;
+  animation: bf-bell-ring 2.6s ease-in-out infinite;
+  animation-delay: calc(var(--idx, 0) * 0.45s);
+}
+
+.bf-shell.is-wide .bf-bell-svg {
+  width: 13px;
+  height: 13px;
+}
+
+.bf-bot-card:hover .bf-bell-svg {
+  animation: none;
+  transform: rotate(0deg);
+}
+
+.bf-bell-waves {
+  opacity: 0;
+}
+
+@keyframes bf-bell-ring {
+  0% {
+    transform: rotate(0deg);
+  }
+  5% {
+    transform: rotate(14deg);
+  }
+  10% {
+    transform: rotate(-12deg);
+  }
+  16% {
+    transform: rotate(9deg);
+  }
+  22% {
+    transform: rotate(-6deg);
+  }
+  29%,
+  100% {
+    transform: rotate(0deg);
+  }
+}
+
+/* Just-Finished Emerald Check Seal + 4px Diamond Sparkle */
+.bf-seal--done {
+  background: var(--bf-seal-done-bg);
+  color: var(--bf-seal-done-fg);
+  animation: bf-seal-pop 380ms cubic-bezier(0.22, 1.35, 0.36, 1) 1,
+    bf-seal-halo 800ms ease-out 1;
+}
+
+.bf-check-svg {
+  width: 12px;
+  height: 12px;
+  flex: 0 0 auto;
+}
+
+.bf-check-path {
+  stroke-dasharray: 24;
+  stroke-dashoffset: 0;
+  animation: bf-check-draw 280ms ease-out 1;
+}
+
+.bf-seal-sparkle {
+  position: absolute;
+  top: -3px;
+  right: -3px;
+  width: 5px;
+  height: 5px;
+  background: var(--bf-seal-sparkle);
+  clip-path: polygon(50% 0%, 66% 34%, 100% 50%, 66% 66%, 50% 100%, 34% 66%, 0% 50%, 34% 34%);
+  animation: bf-sparkle-breathe 3.2s ease-in-out infinite;
+}
+
+.bf-seal--clearing {
+  opacity: 0;
+  transform: translateZ(10px) scale(0.72);
+  transition: opacity 160ms ease, transform 160ms ease;
+}
+
+@keyframes bf-seal-pop {
+  0% {
+    transform: translateZ(10px) scale(0.5);
+    opacity: 0;
+  }
+  100% {
+    transform: translateZ(10px) scale(1);
+    opacity: 1;
+  }
+}
+
+@keyframes bf-check-draw {
+  0% {
+    stroke-dashoffset: 24;
+  }
+  100% {
+    stroke-dashoffset: 0;
+  }
+}
+
+@keyframes bf-seal-halo {
+  0% {
+    box-shadow: 0 0 0 0 rgba(16, 185, 129, 0.55);
+  }
+  100% {
+    box-shadow: 0 0 0 8px rgba(16, 185, 129, 0);
+  }
+}
+
+@keyframes bf-sparkle-breathe {
+  0%,
+  100% {
+    opacity: 0.45;
+    transform: scale(0.85);
+  }
+  50% {
+    opacity: 1;
+    transform: scale(1.18);
+  }
 }
 
 /* Tier 4 Leaf Chips */
@@ -1010,27 +1428,6 @@ img.bf-avatar {
   color: var(--bf-fg);
   font-size: 11px;
   cursor: pointer;
-}
-
-.bf-idle-tile {
-  position: absolute;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: 4px;
-  padding: 5px 4px;
-  border-radius: 9px;
-  border: 1px solid var(--bf-border-subtle);
-  background: var(--bf-card);
-  color: var(--bf-fg);
-  cursor: pointer;
-  transition: border-color 140ms ease, background-color 140ms ease;
-}
-
-.bf-idle-tile:hover {
-  border-color: var(--bf-border);
-  background: var(--bf-card-elev);
 }
 
 /* Standby capsule */
@@ -1267,8 +1664,8 @@ img.bf-avatar {
 }
 
 .bf-skel-bar {
-  height: 30px;
-  width: 116px;
+  height: 36px;
+  width: 152px;
   border-radius: 999px;
   background: var(--bf-hover);
 }
@@ -1287,14 +1684,41 @@ img.bf-avatar {
   background: var(--bf-hover);
 }
 
-/* Reduced motion: static line-pattern fallback, zero motion */
+/* Reduced motion: disable 3D tilt, gloss, bell/sparkle/dash animations; freeze bell at -14deg with static sound waves */
 @media (prefers-reduced-motion: reduce) {
   .bf-edge--flow-down,
   .bf-edge--flow-up,
-  .bf-beacon--running,
-  .bf-beacon--running_needs_you,
-  .bf-bot-card--just_finished {
+  .bf-bot-card--just_finished .bf-card-chrome,
+  .bf-seal--done,
+  .bf-check-path,
+  .bf-seal-sparkle,
+  .bf-group-bell-svg.is-ringing {
     animation: none !important;
+  }
+  .bf-bell-svg {
+    animation: none !important;
+    transform: rotate(-14deg) !important;
+  }
+  .bf-bell-waves {
+    opacity: 1 !important;
+  }
+  .bf-seal-sparkle {
+    opacity: 1 !important;
+    transform: none !important;
+  }
+  .bf-card-glare,
+  .bf-card-holo {
+    display: none !important;
+  }
+  .bf-card-3d,
+  .bf-card-3d.is-tilting {
+    transform: none !important;
+    transition: none !important;
+    will-change: auto !important;
+  }
+  .bf-bot-card:hover .bf-card-chrome,
+  .bf-idle-tile:hover .bf-card-chrome {
+    border-color: var(--bf-blue-border);
   }
   .bf-edge--amber {
     stroke-dasharray: 6 3;
