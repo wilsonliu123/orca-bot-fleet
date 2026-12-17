@@ -388,8 +388,15 @@ describe('collab: pure cross-bot collaboration graph & pending peer ask detectio
         chats: [
           { id: 'home-1', title: 'Home', closed: false, home: true, lastActivityAt: NOW },
           {
+            id: 'chat-newer-other',
+            title: 'Unrelated newer chat',
+            closed: false,
+            home: false,
+            lastActivityAt: NOW - 50
+          },
+          {
             id: 'chat-review-2',
-            title: 'orca pluginer: [orca-bot-fleet] v0.2a 審查',
+            title: 'orca pluginer: [orca-bot-fleet] v0.2a — 多狀態與協作管線＋光纖雙軌連線＋5態封印章與Worker微動效審查',
             closed: false,
             home: false,
             lastActivityAt: NOW - 100
@@ -398,7 +405,13 @@ describe('collab: pure cross-bot collaboration graph & pending peer ask detectio
       }
     })
     assert.equal(matchPeerCollabChatId(chats, 'chat-review-2', null), 'chat-review-2')
-    assert.equal(matchPeerCollabChatId(chats, 'missing-id', 'v0.2a 審查'), 'chat-review-2')
-    assert.equal(matchPeerCollabChatId(chats, null, 'unrelated'), 'chat-review-2')
+    assert.equal(matchPeerCollabChatId(chats, 'missing-id', 'v0.2a'), 'chat-review-2')
+    // Truncated topicShort with trailing ellipsis '…' must still match full chat title!
+    const truncatedTopic = shortenTopic(
+      '[orca-bot-fleet] v0.2a — 多狀態與協作管線＋光纖雙軌連線＋5態封印章與Worker微動效審查'
+    )
+    assert.ok(truncatedTopic.endsWith('…'))
+    assert.equal(matchPeerCollabChatId(chats, 'missing-id', truncatedTopic), 'chat-review-2')
+    assert.equal(matchPeerCollabChatId(chats, null, 'completely-unrelated'), 'chat-newer-other')
   })
 })

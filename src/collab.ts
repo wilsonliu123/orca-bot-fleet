@@ -394,7 +394,7 @@ export function matchPeerCollabChatId(
     const exact = chats.find((c) => c.id === cleanPreferred)
     if (exact) return exact.id
   }
-  const cleanTopic = topicShort?.trim().toLowerCase() || ''
+  const cleanTopic = topicShort?.replace(/…+$/, '').trim().toLowerCase() || ''
   if (cleanTopic.length >= 3) {
     const topicMatch = chats.find(
       (c) => !c.home && c.title && c.title.toLowerCase().includes(cleanTopic)

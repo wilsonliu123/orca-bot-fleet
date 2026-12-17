@@ -24,6 +24,7 @@ import {
   type LensMode,
   computeTopologyLayout,
   getCardSealState,
+  getVisibleWorkersForBot,
   shouldGroupBellRing
 } from './layout.ts'
 import {
@@ -907,17 +908,18 @@ class BotFleetApp {
 
   private async focusBot(bot: FleetBotNode, cardEl?: HTMLElement): Promise<void> {
     if (bot.state === 'just_finished') {
+      const nextOptimisticState = bot.plannedCount > 0 ? 'planned' : 'idle'
       const sealEl = cardEl?.querySelector('.bf-seal--done')
       if (sealEl) {
         sealEl.classList.add('bf-seal--clearing')
         setTimeout(() => {
-          bot.state = 'idle'
+          bot.state = nextOptimisticState
           bot.justFinishedAt = null
           bot.unread = false
           this.render()
         }, 160)
       } else {
-        bot.state = 'idle'
+        bot.state = nextOptimisticState
         bot.justFinishedAt = null
         bot.unread = false
         this.render()
@@ -2225,7 +2227,7 @@ class BotFleetApp {
         box.appendChild(btn)
       }
 
-      for (const wk of bot.workers.filter((w) => w.state !== 'done')) {
+      for (const wk of getVisibleWorkersForBot(bot)) {
         const wkVisual =
           wk.state === 'working'
             ? 'working'
@@ -2233,7 +2235,9 @@ class BotFleetApp {
               ? 'blocked'
               : wk.state === 'failed'
                 ? 'failed'
-                : 'waiting'
+                : wk.state === 'done'
+                  ? 'done'
+                  : 'waiting'
         const btn = el('button', `bf-menu-item bf-stack-row bf-stack-row--${wkVisual}`)
         btn.type = 'button'
         if (wkVisual === 'working') {
@@ -2242,6 +2246,8 @@ class BotFleetApp {
           btn.appendChild(createBellSvg('bf-stack-icon bf-stack-icon--blocked', false))
         } else if (wkVisual === 'failed') {
           btn.appendChild(createErrorSvg('bf-stack-icon bf-stack-icon--failed'))
+        } else if (wkVisual === 'done') {
+          btn.appendChild(createCheckSvg('bf-stack-icon bf-stack-icon--done', false))
         } else {
           btn.appendChild(createHourglassSvg('bf-stack-icon bf-stack-icon--waiting', false))
         }

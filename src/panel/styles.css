@@ -1308,6 +1308,7 @@ body {
 
 .bf-badge--waiting {
   display: block;
+  line-height: 14px;
   background: var(--bf-waiting-bg);
   color: var(--bf-waiting-fg);
   border: 1px solid var(--bf-waiting-border);
@@ -1402,6 +1403,11 @@ body {
   min-width: 28px;
   right: -6px;
   padding: 0 5px;
+}
+
+.bf-bot-card.is-compact .bf-seal,
+.bf-bot-card.is-compact .bf-seal--capsule {
+  right: -2px;
 }
 
 .bf-seal--bell {
@@ -1586,8 +1592,8 @@ body {
   position: absolute;
   top: -3px;
   right: -3px;
-  width: 5px;
-  height: 5px;
+  width: 6px;
+  height: 6px;
   background: var(--bf-seal-sparkle);
   clip-path: polygon(50% 0%, 66% 34%, 100% 50%, 66% 66%, 50% 100%, 34% 66%, 0% 50%, 34% 34%);
   animation: bf-sparkle-breathe 3.2s ease-in-out infinite;
@@ -1773,6 +1779,7 @@ body {
 .bf-leaf-done-sweep {
   position: absolute;
   inset: 0;
+  opacity: 0;
   pointer-events: none;
   background: linear-gradient(
     115deg,
@@ -2178,6 +2185,10 @@ body {
   border-left-color: var(--bf-waiting);
 }
 
+.bf-stack-row--done {
+  border-left-color: var(--bf-emerald);
+}
+
 .bf-stack-row--failed {
   border-left-color: var(--bf-error);
 }
@@ -2202,6 +2213,10 @@ body {
 
 .bf-stack-icon--waiting {
   color: var(--bf-waiting-fg);
+}
+
+.bf-stack-icon--done {
+  color: var(--bf-emerald-fg);
 }
 
 .bf-stack-icon--failed {
@@ -2331,7 +2346,8 @@ body {
   .bf-group-bell-svg.is-ringing {
     animation: none !important;
   }
-  .bf-fiber-comet {
+  .bf-fiber-comet,
+  .bf-leaf-done-sweep {
     display: none !important;
   }
   .bf-fiber-core {

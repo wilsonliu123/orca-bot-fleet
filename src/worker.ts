@@ -532,11 +532,12 @@ export class FleetEngine {
               bot.hostState = row.status.state
               changed = true
             }
-            if (bot.agentState !== nextAgentState) {
+            const preserveFailed = bot.agentState === 'failed' && nextAgentState === 'done'
+            if (!preserveFailed && bot.agentState !== nextAgentState) {
               bot.agentState = nextAgentState
               changed = true
             }
-            if (nextAgentState === 'done' && bot.activeChatSessionId !== null) {
+            if (!preserveFailed && nextAgentState === 'done' && bot.activeChatSessionId !== null) {
               bot.activeChatSessionId = null
             }
             if (bot.lastFastEventTs === 0 && bot.unread !== Boolean(row.status.unread)) {
@@ -564,7 +565,8 @@ export class FleetEngine {
         this.workerPathByWorkspaceListId.set(row.id, normPath)
         if (row.status && nowTs - worker.lastFastEventTs > 5_000) {
           const nextWorkerState = mapHostStatusToAgentState(row.status.state)
-          if (worker.state !== nextWorkerState) {
+          const preserveWorkerFailed = worker.state === 'failed' && nextWorkerState === 'done'
+          if (!preserveWorkerFailed && worker.state !== nextWorkerState) {
             worker.state = nextWorkerState
             workerChanged = true
           }
@@ -846,14 +848,17 @@ export class FleetEngine {
           const workingAgent = wt.agents.find((a) => a.state === 'working')
           const blockedAgent = wt.agents.find((a) => a.state === 'blocked')
           const waitingAgent = wt.agents.find((a) => a.state === 'waiting')
-          const activeAgent = workingAgent ?? blockedAgent ?? waitingAgent ?? null
+          const failedAgent = wt.agents.find((a) => a.state === 'failed')
+          const activeAgent = workingAgent ?? blockedAgent ?? waitingAgent ?? failedAgent ?? null
           bot.agentState = workingAgent
             ? 'working'
             : blockedAgent
               ? 'blocked'
               : waitingAgent
                 ? 'waiting'
-                : 'done'
+                : failedAgent || wt.status === 'error' || wt.status === 'failed'
+                  ? 'failed'
+                  : 'done'
           bot.activeChatSessionId = activeAgent?.orcaSessionId ?? null
           if (wt.status === 'working' || wt.status === 'permission' || wt.status === 'done' || wt.status === 'active' || wt.status === 'inactive') {
             bot.hostState = wt.status
@@ -891,11 +896,18 @@ export class FleetEngine {
                   ? 'working'
                   : 'done'
 
+      const ownerBot = this.botsById.get(ownerBotId)
+      const existing = this.workersByPath.get(wt.path)
+      const retainJustFinishedDoneWorker =
+        existing !== undefined &&
+        cliState === 'done' &&
+        ownerBot?.justFinishedAt !== null
+
       const isRelevant =
         cliState !== 'done' ||
+        retainJustFinishedDoneWorker ||
         (orch !== undefined && orch.liveness === 'live' && orch.outcome === 'in_progress')
 
-      const existing = this.workersByPath.get(wt.path)
       if (!isRelevant && !existing) continue
 
       if (!isRelevant && existing) {

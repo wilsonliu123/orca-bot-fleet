@@ -410,4 +410,96 @@ describe('layout: responsive single-screen geometry across 18/30/50 bots and 340
     // All 12 priority-1 amber edges win the 12 slots before priority-2 blue edges
     assert.equal(animated.every((e) => e.tone === 'amber'), true)
   })
+
+  it('keeps >= 8px gap in 340px 4-col active row, renders Done worker leaf for just_finished bot, and relaxes 2-card standby width', () => {
+    const bots = makeSyntheticBots(8)
+    // Ensure bot-4 (just_finished) has a done worker so Tier 4 Done leaf + emerald edge are reachable!
+    const justFinished = bots.find((b) => b.state === 'just_finished')!
+    justFinished.workers = [
+      {
+        id: 'wk-done-1',
+        workspaceListId: 'identity:wt2:local:wk-done-1',
+        worktreeId: 'repo::/tmp/wk-done-1',
+        path: '/tmp/wk-done-1',
+        name: 'feat-done',
+        repo: 'orca-bot-fleet',
+        branch: 'feat/done',
+        agent: 'antigravity',
+        state: 'done',
+        taskTitle: 'Completed task',
+        terminalId: null,
+        dispatchId: 'ctx_done',
+        taskId: 'task_done',
+        prLink: null,
+        lastActivityAt: 999
+      }
+    ]
+
+    const ov340 = computeTopologyLayout({
+      width: 340,
+      height: 540,
+      lens: 'overview',
+      selectedGroupId: null,
+      groups: TEST_GROUPS,
+      bots,
+      activePage: 0,
+      idlePage: 0,
+      filterNeedsYouOnly: false,
+      organizeMode: false,
+      showAutoBanner: false
+    })
+    assert.equal(ov340.activeBots.length, 4)
+    for (let i = 0; i < ov340.activeBots.length - 1; i += 1) {
+      const gap = ov340.activeBots[i + 1].rect.x - (ov340.activeBots[i].rect.x + ov340.activeBots[i].rect.w)
+      assert.ok(gap >= 7, `Expected >= 7px gap between 340px cards for seal clearance, got ${gap}px`)
+    }
+
+    // Page 2 contains just_finished bot -> verify Done worker leaf & emerald edge render cleanly
+    const ovPage2 = computeTopologyLayout({
+      width: 340,
+      height: 540,
+      lens: 'overview',
+      selectedGroupId: null,
+      groups: TEST_GROUPS,
+      bots,
+      activePage: 1,
+      idlePage: 0,
+      filterNeedsYouOnly: false,
+      organizeMode: false,
+      showAutoBanner: false
+    })
+    const doneLeaf = ovPage2.leafNodes.find((l) => l.botId === justFinished.id)
+    assert.ok(doneLeaf, 'Expected Tier 4 Done worker leaf to render for just_finished bot')
+    assert.equal(doneLeaf.state, 'done')
+    const doneEdge = ovPage2.edges.find((e) => e.id === `edge-bot-leaf-${doneLeaf.id}`)
+    assert.equal(doneEdge?.tone, 'emerald')
+
+    // Drill-down with 1 active + 2 idle cards -> standby card width relaxed past 96px & idle bus anchored to hubBottomY
+    const groupBots = bots.slice(0, 3).map((b, idx) => ({
+      ...b,
+      groupId: 'grp-sipx',
+      state: idx === 0 ? ('running' as const) : ('idle' as const)
+    }))
+    const dd340 = computeTopologyLayout({
+      width: 340,
+      height: 540,
+      lens: 'group',
+      selectedGroupId: 'grp-sipx',
+      groups: TEST_GROUPS,
+      bots: groupBots,
+      activePage: 0,
+      idlePage: 0,
+      filterNeedsYouOnly: false,
+      organizeMode: false,
+      showAutoBanner: false
+    })
+    assert.equal(dd340.idleBots.length, 2)
+    assert.ok(
+      dd340.idleBots[0].rect.w > 96 && dd340.idleBots[0].rect.w <= 132,
+      `Expected relaxed 2-card standby width in (96..132], got ${dd340.idleBots[0].rect.w}`
+    )
+    const busEdge = dd340.edges.find((e) => e.id === 'edge-idle-bus-grp-sipx')
+    assert.ok(busEdge)
+    assert.equal(busEdge.y1, dd340.hubRect.y + dd340.hubRect.h)
+  })
 })

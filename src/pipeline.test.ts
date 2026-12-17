@@ -1618,4 +1618,163 @@ describe('pipeline: Fast Path <250ms, CLI concurrency <=3, stale guard, 0-CLI wh
     assert.equal(syncVisibilityPauseClass(fakeRoot, 'visible'), false)
     assert.equal(classes.has('fleet-paused'), false)
   })
+
+  it('preserves Bot Home error and Worker failed states across applyWorktreePsSnapshot and syncHostWorkspaces, and skips non-open item statuses', async () => {
+    const botOPath = fs.realpathSync(path.join(tmpBots, 'o'))
+    const workerPath = '/tmp/orca-worker-failed-case'
+    let fakeNow = 20_000
+
+    const workspaces: Array<Record<string, unknown>> = [
+      {
+        id: 'folder:bot-o',
+        kind: 'folder',
+        name: 'orca pluginer',
+        path: botOPath,
+        branch: null,
+        hostId: 'local',
+        status: { state: 'inactive', unread: false, terminalCount: 0, lastActivityAt: 19_000 }
+      },
+      {
+        id: 'identity:wt2:local:wk-fail',
+        kind: 'worktree',
+        name: 'feat-fail',
+        path: workerPath,
+        branch: 'feat/fail',
+        hostId: 'local',
+        status: { state: 'done', unread: false, terminalCount: 0, lastActivityAt: 19_000 }
+      }
+    ]
+    const fake = createFakeOrca({ workspaces })
+    const engine = new FleetEngine(fake.orca, {
+      botsRoot: tmpBots,
+      enableWatchers: false,
+      now: () => fakeNow
+    })
+    await engine.start()
+
+    // 1. worktree ps reports Bot Home failed and Worker failed -> reflected as error + failed worker
+    engine.applyWorktreePsSnapshot(
+      [
+        {
+          worktreeId: 'folder:bot-o',
+          path: botOPath,
+          displayName: 'orca pluginer',
+          repo: 'Bots',
+          branch: null,
+          botName: 'orca pluginer',
+          botHome: true,
+          status: 'error',
+          unread: false,
+          lastActivityAt: 19_500,
+          prLink: null,
+          agents: [
+            {
+              state: 'failed',
+              outcome: 'failed',
+              agentType: 'antigravity',
+              taskTitle: null,
+              displayName: null,
+              conversationName: null,
+              paneKey: null,
+              orcaSessionId: 'sess-o-fail',
+              updatedAt: 19_500
+            }
+          ]
+        },
+        {
+          worktreeId: 'repo::' + workerPath,
+          path: workerPath,
+          displayName: 'feat-fail',
+          repo: 'orca-bot-fleet',
+          branch: 'feat/fail',
+          botName: 'orca pluginer',
+          botHome: false,
+          status: 'failed',
+          unread: false,
+          lastActivityAt: 19_500,
+          prLink: null,
+          agents: [
+            {
+              state: 'failed',
+              outcome: 'failed',
+              agentType: 'antigravity',
+              taskTitle: 'Broken migration',
+              displayName: null,
+              conversationName: null,
+              paneKey: null,
+              orcaSessionId: null,
+              updatedAt: 19_500
+            }
+          ]
+        }
+      ],
+      [],
+      20_000
+    )
+
+    let snap = engine.buildSnapshot()
+    let botO = snap.bots.find((b) => b.id === 'bot-o')!
+    assert.equal(botO.state, 'error')
+    assert.equal(botO.workers.length, 1)
+    assert.equal(botO.workers[0].state, 'failed')
+
+    // 2. Background syncHostWorkspaces (Host has no 'failed' enum, reports inactive/done) must NOT wash out failed!
+    fakeNow = 50_000
+    await engine.syncHostWorkspaces()
+    snap = engine.buildSnapshot()
+    botO = snap.bots.find((b) => b.id === 'bot-o')!
+    assert.equal(botO.state, 'error', 'syncHostWorkspaces must preserve Bot failed -> error state')
+    assert.equal(botO.workers[0]?.state, 'failed', 'syncHostWorkspaces must preserve Worker failed state')
+
+    // 3. Subsequent clean worktree ps clears error state cleanly
+    engine.applyWorktreePsSnapshot(
+      [
+        {
+          worktreeId: 'folder:bot-o',
+          path: botOPath,
+          displayName: 'orca pluginer',
+          repo: 'Bots',
+          branch: null,
+          botName: 'orca pluginer',
+          botHome: true,
+          status: 'done',
+          unread: false,
+          lastActivityAt: 50_000,
+          prLink: null,
+          agents: [
+            {
+              state: 'done',
+              outcome: 'success',
+              agentType: 'antigravity',
+              taskTitle: null,
+              displayName: null,
+              conversationName: null,
+              paneKey: null,
+              orcaSessionId: 'sess-o-ok',
+              updatedAt: 50_000
+            }
+          ]
+        }
+      ],
+      [],
+      50_000
+    )
+    snap = engine.buildSnapshot()
+    assert.equal(snap.bots.find((b) => b.id === 'bot-o')?.state, 'idle')
+
+    // 4. Non-open item status (e.g. 'done' or 'closed') must be skipped rather than misclassified as needs_you
+    const { parseBotOpenItemsPayload } = await import('./orca-cli.ts')
+    const parsed = parseBotOpenItemsPayload({
+      ok: true,
+      result: {
+        items: [
+          { uid: 'closed-1', status: 'done', title: 'Already closed' },
+          { uid: 'closed-2', status: 'cancelled', title: 'Cancelled' }
+        ]
+      }
+    })
+    assert.equal(parsed.needsYouItems.length, 0)
+    assert.equal(parsed.allItems.length, 0)
+    engine.dispose()
+  })
 })

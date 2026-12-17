@@ -430,11 +430,13 @@ export interface ParsedBotOpenItems {
   allItems: FleetBotItem[]
 }
 
-function normalizeBotItemStatus(raw: unknown): BotItemStatus {
+function normalizeBotItemStatus(raw: unknown): BotItemStatus | null {
+  if (raw === undefined || raw === null) return 'needs_you'
+  if (raw === 'needs_you' || raw === 'needs-you') return 'needs_you'
   if (raw === 'waiting') return 'waiting'
   if (raw === 'planned') return 'planned'
   if (raw === 'in_progress' || raw === 'in-progress') return 'in_progress'
-  return 'needs_you'
+  return null
 }
 
 function extractPrLinkFromItemLinks(links: unknown[]): WorkerPrLink | null {
@@ -478,6 +480,7 @@ export function parseBotOpenItemsPayload(payload: unknown): ParsedBotOpenItems {
     const uid = typeof item.uid === 'string' && item.uid.trim() ? item.uid.trim() : ''
     if (!uid) continue
     const status = normalizeBotItemStatus(item.status)
+    if (!status) continue
     const chat =
       item.chat && typeof item.chat === 'object' ? (item.chat as Record<string, unknown>) : null
     const links = Array.isArray(item.links) ? item.links : []
