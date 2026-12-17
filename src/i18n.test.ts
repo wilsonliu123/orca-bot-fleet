@@ -99,9 +99,13 @@ describe('i18n: 11-locale completeness, Orca host locale normalization, custom g
     assert.equal(normalizeLocale('plugin:community.l10n/ko-KR'), 'ko')
     assert.equal(normalizeLocale('plugin:community.l10n/fr-CA'), 'fr')
 
-    // Unknown third-party language packs & malformed/empty values fall back to en
+    // Unknown third-party language packs, prototype keys & malformed/empty values fall back to en
     assert.equal(normalizeLocale('plugin:community.l10n/vi'), 'en')
     assert.equal(normalizeLocale('plugin:community.l10n/ar-SA'), 'en')
+    assert.equal(normalizeLocale('plugin:x/constructor'), 'en')
+    assert.equal(normalizeLocale('constructor'), 'en')
+    assert.equal(normalizeLocale('toString'), 'en')
+    assert.equal(normalizeLocale('__proto__'), 'en')
     assert.equal(normalizeLocale('plugin:malformed/'), 'en')
     assert.equal(normalizeLocale('plugin:a/b/c'), 'en')
     assert.equal(normalizeLocale('vi-VN'), 'en')

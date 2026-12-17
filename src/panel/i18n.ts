@@ -218,17 +218,17 @@ export const MESSAGES: Record<LocaleCode, UiMessages> = {
 
 const PLUGIN_LOCALE_PREFIX_RE = /^plugin:[^/\s]+\/([^\s/]+)$/i
 
-const PRIMARY_LOCALE_MAP: Record<string, LocaleCode> = {
-  en: 'en',
-  ja: 'ja',
-  ko: 'ko',
-  es: 'es',
-  fr: 'fr',
-  pt: 'pt',
-  ru: 'ru',
-  tr: 'tr',
-  de: 'de'
-}
+const PRIMARY_LOCALE_MAP = new Map<string, LocaleCode>([
+  ['en', 'en'],
+  ['ja', 'ja'],
+  ['ko', 'ko'],
+  ['es', 'es'],
+  ['fr', 'fr'],
+  ['pt', 'pt'],
+  ['ru', 'ru'],
+  ['tr', 'tr'],
+  ['de', 'de']
+])
 
 export function normalizeLocale(tag: string | null | undefined): LocaleCode {
   if (!tag || typeof tag !== 'string') return 'en'
@@ -253,7 +253,7 @@ export function normalizeLocale(tag: string | null | undefined): LocaleCode {
     return 'zh-CN'
   }
 
-  return PRIMARY_LOCALE_MAP[primary] ?? 'en'
+  return PRIMARY_LOCALE_MAP.get(primary) ?? 'en'
 }
 
 export const detectLocaleFromTag = normalizeLocale
@@ -276,7 +276,7 @@ export function resolveHostLocale(sources: {
 }
 
 export function getMessages(locale: LocaleCode): UiMessages {
-  return MESSAGES[locale] ?? MESSAGES.en
+  return Object.hasOwn(MESSAGES, locale) ? MESSAGES[locale] : MESSAGES.en
 }
 
 export function getLocalizedGroupName(
