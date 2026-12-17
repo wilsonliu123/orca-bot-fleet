@@ -1,0 +1,1584 @@
+import type {} from 'orca/frame'
+import {
+  type AvatarPayload,
+  type FleetBotNode,
+  type FleetGroup,
+  type FleetGroupsStoreV1,
+  type FleetPatch,
+  type FleetSnapshot,
+  isSafeExternalUrl
+} from '../protocol.ts'
+import {
+  type BotLayoutNode,
+  type GroupSummaryNode,
+  type LayoutResult,
+  type LeafLayoutNode,
+  type LensMode,
+  computeTopologyLayout
+} from './layout.ts'
+
+const SKELETON_DELAY_MS = 180
+const SKELETON_MIN_HOLD_MS = 300
+const HEARTBEAT_MS = 15_000
+const UNDO_TOAST_MS = 6_000
+
+interface UndoState {
+  message: string
+  previousStore: FleetGroupsStoreV1
+  timer: ReturnType<typeof setTimeout>
+}
+
+interface PopoverState {
+  kind: 'bot-menu' | 'group-menu' | 'leaf-stack' | 'new-group'
+  anchorX: number
+  anchorY: number
+  botId?: string
+  groupId?: string
+  inlineInputOpen?: boolean
+  inlineMode?: 'create' | 'rename'
+}
+
+const FALLBACK_COLORS = [
+  '#3b82f6',
+  '#10b981',
+  '#8b5cf6',
+  '#f59e0b',
+  '#ec4899',
+  '#06b6d4',
+  '#6366f1',
+  '#14b8a6'
+]
+
+function computeInitials(name: string): string {
+  const cleaned = name.trim()
+  if (!cleaned) return 'B'
+  const parts = cleaned.split(/[\s\-_/]+/).filter(Boolean)
+  if (parts.length >= 2) {
+    return ((Array.from(parts[0])[0] ?? '') + (Array.from(parts[1])[0] ?? '')).toUpperCase()
+  }
+  const chars = Array.from(cleaned)
+  if (chars.length === 1) return chars[0].toUpperCase()
+  if (/[\u4e00-\u9fff]/.test(chars[0])) return chars[0]
+  return (chars[0] + chars[1]).toUpperCase()
+}
+
+function pickColor(seed: string, preferred?: string | null): string {
+  if (preferred && /^#[0-9a-fA-F]{3,8}$/.test(preferred.trim())) return preferred.trim()
+  let h = 2166136261
+  for (let i = 0; i < seed.length; i += 1) {
+    h ^= seed.charCodeAt(i)
+    h = Math.imul(h, 16777619)
+  }
+  return FALLBACK_COLORS[Math.abs(h) % FALLBACK_COLORS.length]
+}
+
+function el<K extends keyof HTMLElementTagNameMap>(
+  tag: K,
+  className?: string,
+  text?: string
+): HTMLElementTagNameMap[K] {
+  const node = document.createElement(tag)
+  if (className) node.className = className
+  if (text !== undefined) node.textContent = text
+  return node
+}
+
+function svgEl<K extends keyof SVGElementTagNameMap>(tag: K): SVGElementTagNameMap[K] {
+  return document.createElementNS('http://www.w3.org/2000/svg', tag)
+}
+
+class BotFleetApp {
+  private readonly root: HTMLElement
+  private snapshot: FleetSnapshot | null = null
+  private lens: LensMode = 'overview'
+  private selectedGroupId: string | null = null
+  private activePage = 0
+  private idlePage = 0
+  private filterNeedsYouOnly = false
+  private organizeMode = false
+  private searchOpen = false
+  private searchQuery = ''
+  private popover: PopoverState | null = null
+  private undoState: UndoState | null = null
+  private lastFocusedBeforeOverlay: HTMLElement | null = null
+  private draggingBotId: string | null = null
+  private lensTransitionTimer: ReturnType<typeof setTimeout> | null = null
+  private inLensTransition = false
+
+  // Anti-flicker loading state
+  private loading = true
+  private showSkeleton = false
+  private skeletonShownAt = 0
+  private skeletonDelayTimer: ReturnType<typeof setTimeout> | null = null
+  private skeletonHoldTimer: ReturnType<typeof setTimeout> | null = null
+
+  // Dimensions & ResizeObserver
+  private width = 340
+  private height = 540
+  private rafPending = false
+
+  // Lazy avatar cache (botId -> AvatarPayload)
+  private readonly avatarCache = new Map<string, AvatarPayload>()
+  private readonly avatarPending = new Set<string>()
+  private heartbeatTimer: ReturnType<typeof setInterval> | null = null
+
+  constructor(root: HTMLElement) {
+    this.root = root
+  }
+
+  init(): void {
+    this.measureRoot()
+    this.setupResizeObserver()
+    this.setupGlobalEvents()
+    this.startLoadingSkeletonTimer()
+    this.subscribeWorkerEvents()
+    void this.connectAndLoad()
+    this.startHeartbeat()
+  }
+
+  private measureRoot(): void {
+    const rect = this.root.getBoundingClientRect()
+    if (rect.width >= 200) this.width = Math.floor(rect.width)
+    if (rect.height >= 200) this.height = Math.floor(rect.height)
+  }
+
+  private setupResizeObserver(): void {
+    if (typeof ResizeObserver === 'undefined') return
+    const ro = new ResizeObserver((entries) => {
+      for (const entry of entries) {
+        const nextW = Math.floor(entry.contentRect.width)
+        const nextH = Math.floor(entry.contentRect.height)
+        if (nextW >= 200 && nextH >= 200 && (nextW !== this.width || nextH !== this.height)) {
+          this.width = nextW
+          this.height = nextH
+          this.scheduleRender()
+        }
+      }
+    })
+    ro.observe(this.root)
+  }
+
+  private scheduleRender(): void {
+    if (this.rafPending) return
+    this.rafPending = true
+    requestAnimationFrame(() => {
+      this.rafPending = false
+      this.render()
+    })
+  }
+
+  private startLoadingSkeletonTimer(): void {
+    this.skeletonDelayTimer = setTimeout(() => {
+      this.skeletonDelayTimer = null
+      if (this.loading) {
+        this.showSkeleton = true
+        this.skeletonShownAt = Date.now()
+        this.render()
+      }
+    }, SKELETON_DELAY_MS)
+  }
+
+  private finishLoading(snap: FleetSnapshot): void {
+    this.snapshot = snap
+    if (snap.expandedGroupId && snap.groups.some((g) => g.id === snap.expandedGroupId)) {
+      this.selectedGroupId = snap.expandedGroupId
+      this.lens = 'group'
+    }
+    const finalize = () => {
+      this.loading = false
+      this.showSkeleton = false
+      this.render()
+    }
+    if (this.skeletonDelayTimer) {
+      clearTimeout(this.skeletonDelayTimer)
+      this.skeletonDelayTimer = null
+    }
+    if (this.showSkeleton) {
+      const elapsed = Date.now() - this.skeletonShownAt
+      const remaining = SKELETON_MIN_HOLD_MS - elapsed
+      if (remaining > 0) {
+        this.skeletonHoldTimer = setTimeout(() => {
+          this.skeletonHoldTimer = null
+          finalize()
+        }, remaining)
+        return
+      }
+    }
+    finalize()
+  }
+
+  private subscribeWorkerEvents(): void {
+    orca.plugin.on('fleet.patch', (patch: FleetPatch) => {
+      this.applyPatch(patch)
+    })
+    orca.on('theme', ({ colorScheme }) => {
+      document.documentElement.classList.toggle('light', colorScheme === 'light')
+      document.documentElement.classList.toggle('dark', colorScheme === 'dark')
+    })
+  }
+
+  private async connectAndLoad(): Promise<void> {
+    try {
+      const snap = await orca.plugin.request('fleet.connect', {
+        visible: document.visibilityState !== 'hidden'
+      })
+      this.finishLoading(snap)
+    } catch {
+      try {
+        const snap = await orca.plugin.request('fleet.snapshot', { forceRefresh: true })
+        this.finishLoading(snap)
+      } catch {
+        this.loading = false
+        this.showSkeleton = false
+        this.render()
+      }
+    }
+  }
+
+  private startHeartbeat(): void {
+    this.heartbeatTimer = setInterval(() => {
+      const visible = document.visibilityState !== 'hidden'
+      void orca.plugin.request('fleet.ping', { visible }).catch(() => {})
+    }, HEARTBEAT_MS)
+
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'hidden') {
+        void orca.plugin.request('fleet.ping', { visible: false }).catch(() => {})
+      } else {
+        void orca.plugin
+          .request('fleet.connect', { visible: true })
+          .then((snap) => {
+            this.snapshot = snap
+            this.render()
+          })
+          .catch(() => {})
+      }
+    })
+
+    const onUnload = () => {
+      if (this.heartbeatTimer) clearInterval(this.heartbeatTimer)
+      void orca.plugin.request('fleet.disconnect', undefined).catch(() => {})
+    }
+    window.addEventListener('pagehide', onUnload)
+    window.addEventListener('beforeunload', onUnload)
+  }
+
+  private applyPatch(patch: FleetPatch): void {
+    if (!this.snapshot) return
+    if (patch.seq <= this.snapshot.seq) return
+
+    const byId = new Map<string, FleetBotNode>()
+    for (const bot of this.snapshot.bots) byId.set(bot.id, bot)
+    for (const id of patch.removedBotIds) byId.delete(id)
+    for (const updated of patch.updatedBots) byId.set(updated.id, updated)
+
+    const nextGroups = patch.groups ?? this.snapshot.groups
+    this.snapshot = {
+      ...this.snapshot,
+      seq: patch.seq,
+      generatedAt: patch.generatedAt,
+      groups: nextGroups,
+      bots: [...byId.values()],
+      summary: patch.summary,
+      autoBannerVisible:
+        patch.autoBannerVisible !== undefined
+          ? patch.autoBannerVisible
+          : this.snapshot.autoBannerVisible,
+      expandedGroupId:
+        patch.expandedGroupId !== undefined ? patch.expandedGroupId : this.snapshot.expandedGroupId
+    }
+
+    if (patch.expandedGroupId !== undefined) {
+      if (
+        patch.expandedGroupId &&
+        this.snapshot.groups.some((g) => g.id === patch.expandedGroupId)
+      ) {
+        this.lens = 'group'
+        this.selectedGroupId = patch.expandedGroupId
+      } else if (patch.expandedGroupId === null) {
+        this.lens = 'overview'
+        this.selectedGroupId = null
+      }
+    }
+
+    if (
+      this.lens === 'group' &&
+      this.selectedGroupId &&
+      !this.snapshot.groups.some((g) => g.id === this.selectedGroupId)
+    ) {
+      this.lens = 'overview'
+      this.selectedGroupId = null
+    }
+    this.scheduleRender()
+  }
+
+  private restoreOverlayFocus(): void {
+    const target = this.lastFocusedBeforeOverlay
+    this.lastFocusedBeforeOverlay = null
+    if (target && target.isConnected) {
+      requestAnimationFrame(() => target.focus())
+    }
+  }
+
+  private captureOverlayFocus(): void {
+    if (!this.lastFocusedBeforeOverlay && document.activeElement instanceof HTMLElement) {
+      this.lastFocusedBeforeOverlay = document.activeElement
+    }
+  }
+
+  private setupGlobalEvents(): void {
+    document.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape') {
+        if (this.popover) {
+          this.popover = null
+          this.render()
+          this.restoreOverlayFocus()
+          return
+        }
+        if (this.searchOpen) {
+          this.searchOpen = false
+          this.searchQuery = ''
+          this.render()
+          this.restoreOverlayFocus()
+          return
+        }
+        if (this.lens === 'group') {
+          this.exitGroupLens()
+        }
+      }
+    })
+
+    document.addEventListener('pointerdown', (e) => {
+      const target = e.target as HTMLElement | null
+      if (this.popover && target && !target.closest('.bf-popover') && !target.closest('.bf-bot-more') && !target.closest('.bf-stack-btn') && !target.closest('[data-group-more="1"]') && !target.closest('.bf-group-card--new')) {
+        this.popover = null
+        this.render()
+      }
+      if (this.searchOpen && target && !target.closest('.bf-search-overlay') && !target.closest('[data-search-toggle="1"]')) {
+        this.searchOpen = false
+        this.searchQuery = ''
+        this.render()
+      }
+    })
+  }
+
+  private triggerLensFade(): void {
+    this.inLensTransition = true
+    if (this.lensTransitionTimer) clearTimeout(this.lensTransitionTimer)
+    this.lensTransitionTimer = setTimeout(() => {
+      this.inLensTransition = false
+      const stage = this.root.querySelector('.bf-stage')
+      stage?.classList.remove('is-lens-transition')
+    }, 30)
+  }
+
+  private enterGroupLens(groupId: string): void {
+    this.lens = 'group'
+    this.selectedGroupId = groupId
+    this.activePage = 0
+    this.idlePage = 0
+    this.popover = null
+    this.triggerLensFade()
+    this.render()
+    void orca.plugin.request('fleet.setExpandedGroup', { groupId }).catch(() => {})
+  }
+
+  private exitGroupLens(): void {
+    this.lens = 'overview'
+    this.selectedGroupId = null
+    this.activePage = 0
+    this.idlePage = 0
+    this.popover = null
+    this.triggerLensFade()
+    this.render()
+    void orca.plugin.request('fleet.setExpandedGroup', { groupId: null }).catch(() => {})
+  }
+
+  private showUndoToast(message: string, previousStore?: FleetGroupsStoreV1): void {
+    if (this.undoState) clearTimeout(this.undoState.timer)
+    if (!previousStore) {
+      this.undoState = null
+      this.render()
+      return
+    }
+    const timer = setTimeout(() => {
+      this.undoState = null
+      this.render()
+    }, UNDO_TOAST_MS)
+    this.undoState = { message, previousStore, timer }
+    this.render()
+  }
+
+  private async runUndo(): Promise<void> {
+    if (!this.undoState) return
+    const prev = this.undoState.previousStore
+    clearTimeout(this.undoState.timer)
+    this.undoState = null
+    try {
+      const res = await orca.plugin.request('fleet.restoreGroupsStore', { store: prev })
+      if (res.ok) this.snapshot = res.snapshot
+    } catch {
+      // ignore
+    }
+    this.render()
+  }
+
+  private requestAvatarLazy(bot: FleetBotNode): void {
+    const cacheKey = `${bot.id}:${bot.avatarKey ?? 'none'}`
+    const cached = this.avatarCache.get(bot.id)
+    if (cached && `${cached.botId}:${cached.avatarKey ?? 'none'}` === cacheKey) return
+    if (this.avatarPending.has(cacheKey)) return
+    this.avatarPending.add(cacheKey)
+
+    void orca.plugin
+      .request('fleet.avatar', { botId: bot.id })
+      .then((payload) => {
+        this.avatarCache.set(bot.id, payload)
+        this.avatarPending.delete(cacheKey)
+        this.updateAvatarElementInPlace(bot.id, payload)
+      })
+      .catch(() => {
+        this.avatarPending.delete(cacheKey)
+      })
+  }
+
+  private updateAvatarElementInPlace(botId: string, payload: AvatarPayload): void {
+    const nodes = this.root.querySelectorAll(`[data-avatar-bot="${CSS.escape(botId)}"]`)
+    for (const node of Array.from(nodes)) {
+      if (payload.dataUrl) {
+        const img = document.createElement('img')
+        img.className = 'bf-avatar'
+        img.src = payload.dataUrl
+        img.alt = ''
+        img.decoding = 'async'
+        node.replaceChildren(img)
+      }
+    }
+  }
+
+  private renderAvatarWrap(bot: FleetBotNode, showBeacon: boolean): HTMLElement {
+    const wrap = el('div', 'bf-avatar-wrap')
+    const slot = el('div', 'bf-avatar')
+    slot.setAttribute('data-avatar-bot', bot.id)
+
+    const cached = this.avatarCache.get(bot.id)
+    if (cached?.dataUrl) {
+      const img = document.createElement('img')
+      img.className = 'bf-avatar'
+      img.src = cached.dataUrl
+      img.alt = ''
+      img.decoding = 'async'
+      slot.appendChild(img)
+    } else {
+      slot.style.background = pickColor(bot.id, bot.avatarColor)
+      slot.textContent = computeInitials(bot.name)
+      this.requestAvatarLazy(bot)
+    }
+    wrap.appendChild(slot)
+
+    if (showBeacon && bot.state !== 'idle') {
+      const beacon = el('span', `bf-beacon bf-beacon--${bot.state}`)
+      beacon.setAttribute('aria-hidden', 'true')
+      wrap.appendChild(beacon)
+    }
+    return wrap
+  }
+
+  private async focusBot(bot: FleetBotNode): Promise<void> {
+    if (bot.state === 'just_finished') {
+      bot.state = 'idle'
+      bot.justFinishedAt = null
+      bot.unread = false
+      this.render()
+    }
+    try {
+      await orca.plugin.request('fleet.focusBot', { botId: bot.id })
+    } catch {
+      // ignore
+    }
+  }
+
+  private async focusWorker(botId: string, workerId: string): Promise<void> {
+    try {
+      await orca.plugin.request('fleet.focusWorker', { botId, workerId })
+    } catch {
+      // ignore
+    }
+  }
+
+  private async focusNeedsYou(botId: string, itemUid?: string, chatId?: string | null): Promise<void> {
+    try {
+      await orca.plugin.request('fleet.focusNeedsYou', { botId, itemUid, chatId })
+    } catch {
+      // ignore
+    }
+  }
+
+  private openExternalPr(url: string): void {
+    if (!isSafeExternalUrl(url)) return
+    void orca.shell?.openExternal(url).catch(() => {})
+  }
+
+  private async moveBot(botId: string, targetGroupId: string): Promise<void> {
+    this.popover = null
+    try {
+      const res = await orca.plugin.request('fleet.moveBot', {
+        botId,
+        targetGroupId,
+        lock: true
+      })
+      if (res.ok) {
+        this.snapshot = res.snapshot
+        const grp = res.snapshot.groups.find((g) => g.id === targetGroupId)
+        this.showUndoToast(`已移至「${grp?.name ?? targetGroupId}」並鎖定`, res.undoToken)
+      }
+    } catch {
+      // ignore
+    }
+  }
+
+  private async unlockBot(botId: string): Promise<void> {
+    this.popover = null
+    try {
+      const res = await orca.plugin.request('fleet.unlockBot', { botId })
+      if (res.ok) {
+        this.snapshot = res.snapshot
+        this.showUndoToast('已解除分組鎖定並重算', res.undoToken)
+      }
+    } catch {
+      // ignore
+    }
+  }
+
+  private async createGroup(name: string, moveBotId?: string): Promise<void> {
+    this.popover = null
+    try {
+      const res = await orca.plugin.request('fleet.createGroup', { name, moveBotId })
+      if (res.ok) {
+        this.snapshot = res.snapshot
+        this.showUndoToast(
+          moveBotId ? `已建立「${name.trim()}」並移入` : `已建立分組「${name.trim()}」`,
+          res.undoToken
+        )
+      }
+    } catch {
+      // ignore
+    }
+  }
+
+  private async renameCurrentGroup(groupId: string, name: string): Promise<void> {
+    this.popover = null
+    try {
+      const res = await orca.plugin.request('fleet.renameGroup', { groupId, name })
+      if (res.ok) {
+        this.snapshot = res.snapshot
+        this.showUndoToast(`已更名為「${name.trim()}」`, res.undoToken)
+      }
+    } catch {
+      // ignore
+    }
+  }
+
+  private async deleteCurrentGroup(groupId: string): Promise<void> {
+    this.popover = null
+    const oldName = this.snapshot?.groups.find((g) => g.id === groupId)?.name ?? ''
+    try {
+      const res = await orca.plugin.request('fleet.deleteGroup', { groupId })
+      if (res.ok) {
+        this.snapshot = res.snapshot
+        if (this.selectedGroupId === groupId) {
+          this.lens = 'overview'
+          this.selectedGroupId = null
+        }
+        this.showUndoToast(`已刪除「${oldName}」（Bot 已安全歸位）`, res.undoToken)
+      }
+    } catch {
+      // ignore
+    }
+  }
+
+  private async recomputeUnlocked(): Promise<void> {
+    try {
+      const res = await orca.plugin.request('fleet.recomputeUnlocked', undefined)
+      if (res.ok) {
+        this.snapshot = res.snapshot
+        this.showUndoToast('已重算未鎖定 Bot 分組', res.undoToken)
+      }
+    } catch {
+      // ignore
+    }
+  }
+
+  private async dismissAutoBanner(enterOrganize: boolean): Promise<void> {
+    if (enterOrganize) this.organizeMode = true
+    try {
+      const res = await orca.plugin.request('fleet.dismissAutoBanner', undefined)
+      if (res.ok) this.snapshot = res.snapshot
+    } catch {
+      // ignore
+    }
+    this.render()
+  }
+
+  render(): void {
+    this.root.classList.toggle('is-organize', this.organizeMode)
+
+    if (this.loading) {
+      if (this.showSkeleton) {
+        this.renderSkeleton()
+      }
+      return
+    }
+
+    if (!this.snapshot) {
+      const errBox = el('div', 'bf-error-state')
+      errBox.setAttribute('role', 'alert')
+      errBox.appendChild(el('div', '', '暫無法讀取 Bot Fleet 狀態'))
+      const retryBtn = el('button', 'bf-btn is-active', '重新連線')
+      retryBtn.type = 'button'
+      retryBtn.addEventListener('click', () => {
+        this.loading = true
+        this.render()
+        void this.connectAndLoad()
+      })
+      errBox.appendChild(retryBtn)
+      this.root.replaceChildren(errBox)
+      return
+    }
+
+    const snap = this.snapshot
+    const showBanner = snap.autoBannerVisible && !this.organizeMode && this.lens === 'overview'
+    const layout = computeTopologyLayout({
+      width: this.width,
+      height: this.height,
+      lens: this.lens,
+      selectedGroupId: this.selectedGroupId,
+      groups: snap.groups,
+      bots: snap.bots,
+      activePage: this.activePage,
+      idlePage: this.idlePage,
+      filterNeedsYouOnly: this.filterNeedsYouOnly,
+      organizeMode: this.organizeMode,
+      showAutoBanner: showBanner
+    })
+
+    // Sync clamped pages back
+    this.activePage = layout.activePage
+    this.idlePage = layout.idlePage
+
+    const frag = document.createDocumentFragment()
+    frag.appendChild(this.buildTopbar(snap, layout))
+
+    if (this.lens === 'group' && this.organizeMode) {
+      frag.appendChild(this.buildOrganizeDock(snap))
+    }
+
+    frag.appendChild(this.buildStage(snap, layout))
+
+    if (showBanner) {
+      frag.appendChild(this.buildAutoBanner(snap))
+    }
+
+    if (this.searchOpen) {
+      frag.appendChild(this.buildSearchOverlay(snap))
+    }
+
+    if (this.popover) {
+      const popEl = this.buildPopover(snap)
+      if (popEl) frag.appendChild(popEl)
+    }
+
+    if (this.undoState) {
+      frag.appendChild(this.buildUndoToast(this.undoState))
+    }
+
+    this.root.replaceChildren(frag)
+
+    if (this.searchOpen) {
+      const input = this.root.querySelector<HTMLInputElement>('.bf-search-input')
+      input?.focus()
+    } else if (this.popover?.inlineInputOpen) {
+      const input = this.root.querySelector<HTMLInputElement>('.bf-inline-input')
+      input?.focus()
+    }
+  }
+
+  private renderSkeleton(): void {
+    const skel = el('div', 'bf-skeleton')
+    skel.setAttribute('aria-busy', 'true')
+    skel.appendChild(el('div', 'bf-skel-bar'))
+    const row = el('div', 'bf-skel-row')
+    for (let i = 0; i < 4; i += 1) row.appendChild(el('div', 'bf-skel-card'))
+    skel.appendChild(row)
+    this.root.replaceChildren(skel)
+  }
+
+  private buildTopbar(snap: FleetSnapshot, layout: LayoutResult): HTMLElement {
+    const bar = el('header', 'bf-topbar')
+    const left = el('div', 'bf-topbar-left')
+    const right = el('div', 'bf-topbar-right')
+
+    if (layout.lens === 'group' && this.selectedGroupId) {
+      const grp = snap.groups.find((g) => g.id === this.selectedGroupId)
+      const count = snap.bots.filter((b) => b.groupId === this.selectedGroupId).length
+      const backBtn = el('button', 'bf-back-btn', `← 全景 / ${grp?.name ?? ''} (${count})`)
+      backBtn.type = 'button'
+      backBtn.title = '返回全景視角 (Esc)'
+      backBtn.addEventListener('click', () => this.exitGroupLens())
+      left.appendChild(backBtn)
+    } else {
+      left.appendChild(el('span', 'bf-title', '全景'))
+      const pill = el('span', 'bf-summary-pill')
+      pill.setAttribute(
+        'aria-label',
+        `待你決策 ${snap.summary.needsYouBots}，執行中 ${snap.summary.runningBots}`
+      )
+      const nySpan = el('span', 'bf-summary-ny')
+      nySpan.appendChild(el('span', 'bf-dot bf-dot--amber'))
+      nySpan.appendChild(document.createTextNode(String(snap.summary.needsYouBots)))
+      const runSpan = el('span', 'bf-summary-run')
+      runSpan.appendChild(el('span', 'bf-dot bf-dot--blue'))
+      runSpan.appendChild(document.createTextNode(String(snap.summary.runningBots)))
+      pill.appendChild(nySpan)
+      pill.appendChild(el('span', 'bf-summary-sep', '·'))
+      pill.appendChild(runSpan)
+      left.appendChild(pill)
+    }
+
+    if (this.organizeMode) {
+      const recomputeBtn = el('button', 'bf-btn', '重算未鎖定')
+      recomputeBtn.type = 'button'
+      recomputeBtn.title = '依 SOUL.md 重算所有未鎖定 Bot 的分組（保留已鎖定 Bot）'
+      recomputeBtn.addEventListener('click', () => void this.recomputeUnlocked())
+      right.appendChild(recomputeBtn)
+    }
+
+    if (layout.lens === 'overview') {
+      const searchBtn = el('button', 'bf-btn bf-btn-icon')
+      searchBtn.type = 'button'
+      searchBtn.title = '搜尋 Bot 或任務'
+      searchBtn.setAttribute('aria-label', '搜尋 Bot 或任務')
+      searchBtn.setAttribute('data-search-toggle', '1')
+      const iconSvg = svgEl('svg')
+      iconSvg.setAttribute('width', '14')
+      iconSvg.setAttribute('height', '14')
+      iconSvg.setAttribute('viewBox', '0 0 24 24')
+      iconSvg.setAttribute('fill', 'none')
+      iconSvg.setAttribute('stroke', 'currentColor')
+      iconSvg.setAttribute('stroke-width', '2')
+      iconSvg.setAttribute('stroke-linecap', 'round')
+      iconSvg.setAttribute('stroke-linejoin', 'round')
+      const circle = svgEl('circle')
+      circle.setAttribute('cx', '11')
+      circle.setAttribute('cy', '11')
+      circle.setAttribute('r', '7')
+      const line = svgEl('line')
+      line.setAttribute('x1', '20')
+      line.setAttribute('y1', '20')
+      line.setAttribute('x2', '16.2')
+      line.setAttribute('y2', '16.2')
+      iconSvg.appendChild(circle)
+      iconSvg.appendChild(line)
+      searchBtn.appendChild(iconSvg)
+      if (this.searchOpen) searchBtn.classList.add('is-active')
+      searchBtn.addEventListener('click', () => {
+        if (!this.searchOpen) this.captureOverlayFocus()
+        this.searchOpen = !this.searchOpen
+        this.searchQuery = ''
+        this.popover = null
+        this.render()
+        if (!this.searchOpen) this.restoreOverlayFocus()
+      })
+      right.appendChild(searchBtn)
+    }
+
+    const orgBtn = el('button', 'bf-btn', this.organizeMode ? '完成' : '整理')
+    orgBtn.type = 'button'
+    if (this.organizeMode) orgBtn.classList.add('is-active')
+    orgBtn.addEventListener('click', () => {
+      this.organizeMode = !this.organizeMode
+      this.popover = null
+      this.render()
+    })
+    right.appendChild(orgBtn)
+
+    if (layout.lens === 'group' && this.selectedGroupId) {
+      const grpMore = el('button', 'bf-btn bf-btn-icon', '⋯')
+      grpMore.type = 'button'
+      grpMore.title = '分組操作'
+      grpMore.setAttribute('aria-label', '分組操作')
+      grpMore.setAttribute('data-group-more', '1')
+      grpMore.addEventListener('click', (e) => {
+        e.stopPropagation()
+        this.captureOverlayFocus()
+        this.popover = {
+          kind: 'group-menu',
+          anchorX: Math.max(8, this.width - 200),
+          anchorY: 40,
+          groupId: this.selectedGroupId ?? undefined
+        }
+        this.render()
+      })
+      right.appendChild(grpMore)
+    }
+
+    bar.appendChild(left)
+    bar.appendChild(right)
+    return bar
+  }
+
+  private buildOrganizeDock(snap: FleetSnapshot): HTMLElement {
+    const dock = el('div', 'bf-dock')
+    dock.setAttribute('aria-label', '拖曳換組停靠列')
+    dock.appendChild(el('span', 'bf-dock-label', '拖入換組:'))
+
+    for (const grp of snap.groups) {
+      if (grp.id === this.selectedGroupId) continue
+      const chip = el('button', 'bf-dock-chip', grp.name)
+      chip.type = 'button'
+      chip.addEventListener('dragover', (e) => {
+        e.preventDefault()
+        chip.classList.add('is-drag-over')
+      })
+      chip.addEventListener('dragleave', () => chip.classList.remove('is-drag-over'))
+      chip.addEventListener('drop', (e) => {
+        e.preventDefault()
+        chip.classList.remove('is-drag-over')
+        const botId = e.dataTransfer?.getData('text/plain') || this.draggingBotId
+        if (botId) void this.moveBot(botId, grp.id)
+      })
+      dock.appendChild(chip)
+    }
+
+    const addChip = el('button', 'bf-dock-chip', '+ 新組')
+    addChip.type = 'button'
+    addChip.addEventListener('click', () => {
+      this.popover = {
+        kind: 'new-group',
+        anchorX: Math.max(8, this.width - 210),
+        anchorY: 72,
+        inlineInputOpen: true,
+        inlineMode: 'create'
+      }
+      this.render()
+    })
+    dock.appendChild(addChip)
+    return dock
+  }
+
+  private buildStage(snap: FleetSnapshot, layout: LayoutResult): HTMLElement {
+    const stage = el('main', 'bf-stage')
+    if (this.inLensTransition) stage.classList.add('is-lens-transition')
+    stage.style.height = `${layout.canvasHeight}px`
+
+    // SVG edge layer
+    const svg = svgEl('svg')
+    svg.setAttribute('class', 'bf-svg')
+    svg.setAttribute('viewBox', `0 0 ${layout.canvasWidth} ${layout.canvasHeight}`)
+    svg.setAttribute('aria-hidden', 'true')
+
+    for (const edge of layout.edges) {
+      const pathEl = svgEl('path')
+      const classes = ['bf-edge', `bf-edge--${edge.tone}`]
+      if (edge.direction === 'down') classes.push('bf-edge--flow-down')
+      if (edge.direction === 'up') classes.push('bf-edge--flow-up')
+      pathEl.setAttribute('class', classes.join(' '))
+      pathEl.setAttribute('d', edge.d)
+      if (edge.opacity !== undefined) pathEl.setAttribute('opacity', String(edge.opacity))
+      svg.appendChild(pathEl)
+    }
+    stage.appendChild(svg)
+
+    // HTML card layer
+    const nodesLayer = el('div', 'bf-nodes')
+
+    // Tier 1 Hub
+    const hub = el('button', 'bf-hub')
+    hub.type = 'button'
+    hub.style.left = `${layout.hubRect.x}px`
+    hub.style.top = `${layout.hubRect.y}px`
+    hub.style.width = `${layout.hubRect.w}px`
+    hub.style.height = `${layout.hubRect.h}px`
+    if (layout.lens === 'overview' && this.filterNeedsYouOnly) {
+      hub.classList.add('is-filter-ny')
+    }
+    hub.appendChild(el('span', '', layout.hubLabel))
+    hub.appendChild(el('span', 'bf-hub-sub', layout.hubSublabel))
+    if (layout.lens === 'overview') {
+      hub.title = this.filterNeedsYouOnly ? '點擊顯示全部活躍 Bot' : '點擊僅看 Needs you 待辦 Bot'
+      hub.addEventListener('click', () => {
+        this.filterNeedsYouOnly = !this.filterNeedsYouOnly
+        this.activePage = 0
+        this.render()
+      })
+    } else {
+      hub.title = '返回全景視角'
+      hub.addEventListener('click', () => this.exitGroupLens())
+    }
+    nodesLayer.appendChild(hub)
+
+    // Tier 2 Group Bus (Overview)
+    if (layout.lens === 'overview' && layout.groupNodes.length > 0) {
+      this.appendGroupBus(nodesLayer, layout)
+    }
+
+    // Tier 3 Active Bots
+    for (const item of layout.activeBots) {
+      nodesLayer.appendChild(this.buildBotCard(item, layout.fontSizePx))
+    }
+
+    // Inline active row pager (+N ›)
+    if (layout.activePageCount > 1 && layout.activeBots.length > 0) {
+      const lastBot = layout.activeBots[layout.activeBots.length - 1]
+      const pager = el('div', 'bf-pager')
+      pager.style.left = `${Math.min(layout.canvasWidth - 32, lastBot.rect.x + lastBot.rect.w + 4)}px`
+      pager.style.top = `${lastBot.rect.y + Math.max(0, Math.round((lastBot.rect.h - 60) / 2))}px`
+
+      if (layout.activePage > 0) {
+        const prevBtn = el('button', 'bf-pager-btn', '‹')
+        prevBtn.type = 'button'
+        prevBtn.title = '上一頁活躍 Bot'
+        prevBtn.addEventListener('click', () => {
+          this.activePage = Math.max(0, this.activePage - 1)
+          this.render()
+        })
+        pager.appendChild(prevBtn)
+      }
+      const nextBtn = el(
+        'button',
+        'bf-pager-btn',
+        layout.activePage < layout.activePageCount - 1 ? `+${layout.activeHiddenCount}›` : '1'
+      )
+      nextBtn.type = 'button'
+      nextBtn.title = '切換更多活躍 Bot'
+      nextBtn.addEventListener('click', () => {
+        this.activePage = (this.activePage + 1) % layout.activePageCount
+        this.render()
+      })
+      pager.appendChild(nextBtn)
+      nodesLayer.appendChild(pager)
+    }
+
+    // Tier 4 Leaf Chips (Workers / Needs-you)
+    for (const leaf of layout.leafNodes) {
+      nodesLayer.appendChild(this.buildLeafCard(leaf, snap))
+    }
+
+    // Standby Capsule (0 active bots)
+    if (layout.standbyCapsuleRect) {
+      const text =
+        layout.lens === 'group'
+          ? '此分組目前沒有 Bot'
+          : this.filterNeedsYouOnly
+            ? '目前無 Needs you 待辦 · 點擊 YOU 返回全部'
+            : `全員待命 · 點擊上方分組檢視全部 ${snap.summary.totalBots} 位 Bot`
+      const cap = el('div', 'bf-standby', text)
+      cap.style.left = `${layout.standbyCapsuleRect.x}px`
+      cap.style.top = `${layout.standbyCapsuleRect.y}px`
+      cap.style.width = `${layout.standbyCapsuleRect.w}px`
+      cap.style.height = `${layout.standbyCapsuleRect.h}px`
+      nodesLayer.appendChild(cap)
+    }
+
+    // Drill-Down Idle Mini-Avatar Matrix
+    if (layout.idleSectionRect) {
+      const box = el('section', 'bf-idle-box')
+      box.setAttribute('aria-label', '閒置 Bot 矩陣')
+      box.style.left = `${layout.idleSectionRect.x}px`
+      box.style.top = `${layout.idleSectionRect.y}px`
+      box.style.width = `${layout.idleSectionRect.w}px`
+      box.style.height = `${layout.idleSectionRect.h}px`
+
+      const hdr = el('div', 'bf-idle-header')
+      hdr.appendChild(el('span', '', `閒置 (${layout.idleTotalCount})`))
+      if (layout.idlePageCount > 1) {
+        const pager = el('div', 'bf-idle-pager')
+        const prev = el('button', '', '‹')
+        prev.type = 'button'
+        prev.addEventListener('click', () => {
+          this.idlePage = (this.idlePage - 1 + layout.idlePageCount) % layout.idlePageCount
+          this.render()
+        })
+        const next = el('button', '', `${layout.idlePage + 1}/${layout.idlePageCount} ›`)
+        next.type = 'button'
+        next.addEventListener('click', () => {
+          this.idlePage = (this.idlePage + 1) % layout.idlePageCount
+          this.render()
+        })
+        pager.appendChild(prev)
+        pager.appendChild(next)
+        hdr.appendChild(pager)
+      }
+      box.appendChild(hdr)
+      nodesLayer.appendChild(box)
+
+      for (const idleItem of layout.idleBots) {
+        nodesLayer.appendChild(this.buildIdleTile(idleItem))
+      }
+    }
+
+    stage.appendChild(nodesLayer)
+    return stage
+  }
+
+  private appendGroupBus(container: HTMLElement, layout: LayoutResult): void {
+    const first = layout.groupNodes[0]
+    const strip = el('div', 'bf-group-strip')
+    strip.style.top = `${first.rect.y - 2}px`
+    strip.style.height = `${first.rect.h + 4}px`
+
+    const inner = el('div')
+    inner.style.position = 'relative'
+    inner.style.height = `${first.rect.h + 4}px`
+    inner.style.width = `${Math.max(layout.canvasWidth, layout.groupStripContentWidth + 20)}px`
+
+    for (const gn of layout.groupNodes) {
+      inner.appendChild(this.buildGroupCard(gn, first.rect.y - 2))
+    }
+
+    if (layout.newGroupCardRect) {
+      const r = layout.newGroupCardRect
+      const addCard = el('button', 'bf-group-card bf-group-card--new', '+ 新組')
+      addCard.type = 'button'
+      addCard.style.left = `${r.x}px`
+      addCard.style.top = '2px'
+      addCard.style.width = `${r.w}px`
+      addCard.style.height = `${r.h}px`
+      addCard.addEventListener('click', (e) => {
+        e.stopPropagation()
+        this.popover = {
+          kind: 'new-group',
+          anchorX: Math.min(this.width - 210, Math.max(8, r.x - 60)),
+          anchorY: r.y + r.h + 42,
+          inlineInputOpen: true,
+          inlineMode: 'create'
+        }
+        this.render()
+      })
+      inner.appendChild(addCard)
+    }
+
+    strip.appendChild(inner)
+    container.appendChild(strip)
+  }
+
+  private buildGroupCard(gn: GroupSummaryNode, stripTopY: number): HTMLElement {
+    const card = el('button', `bf-group-card bf-group-card--${gn.dominantState}`)
+    card.type = 'button'
+    card.style.left = `${gn.rect.x}px`
+    card.style.top = `${gn.rect.y - stripTopY}px`
+    card.style.width = `${gn.rect.w}px`
+    card.style.height = `${gn.rect.h}px`
+    card.title = `${gn.group.name}（${gn.botCount} 位 Bot）— 點擊鑽入分組`
+
+    card.appendChild(el('div', 'bf-group-name', gn.group.name))
+    const meta = el('div', 'bf-group-meta')
+    meta.appendChild(el('span', '', String(gn.botCount)))
+
+    const dots = el('span', 'bf-group-dots')
+    if (gn.needsYouCount > 0) {
+      dots.appendChild(el('span', 'bf-group-stat bf-group-stat--amber', `?${gn.needsYouCount}`))
+    }
+    if (gn.runningCount > 0) {
+      const runStat = el('span', 'bf-group-stat bf-group-stat--blue')
+      runStat.appendChild(el('span', 'bf-dot bf-dot--blue'))
+      runStat.appendChild(document.createTextNode(String(gn.runningCount)))
+      dots.appendChild(runStat)
+    }
+    if (gn.justFinishedCount > 0 && gn.needsYouCount === 0 && gn.runningCount === 0) {
+      const finStat = el('span', 'bf-group-stat bf-group-stat--emerald')
+      finStat.appendChild(el('span', 'bf-dot bf-dot--emerald'))
+      finStat.appendChild(document.createTextNode(String(gn.justFinishedCount)))
+      dots.appendChild(finStat)
+    }
+    meta.appendChild(dots)
+    card.appendChild(meta)
+
+    card.addEventListener('click', () => this.enterGroupLens(gn.group.id))
+
+    // Drop target in organize mode
+    card.addEventListener('dragover', (e) => {
+      if (!this.organizeMode) return
+      e.preventDefault()
+      card.classList.add('is-drag-over')
+    })
+    card.addEventListener('dragleave', () => card.classList.remove('is-drag-over'))
+    card.addEventListener('drop', (e) => {
+      if (!this.organizeMode) return
+      e.preventDefault()
+      card.classList.remove('is-drag-over')
+      const botId = e.dataTransfer?.getData('text/plain') || this.draggingBotId
+      if (botId) void this.moveBot(botId, gn.group.id)
+    })
+
+    return card
+  }
+
+  private buildBotCard(item: BotLayoutNode, fontSizePx: number): HTMLElement {
+    const { bot, rect, compact } = item
+    const card = el(
+      'div',
+      `bf-bot-card bf-bot-card--${bot.state}${compact ? ' is-compact' : ''}`
+    )
+    card.tabIndex = 0
+    card.setAttribute('role', 'button')
+    card.setAttribute('aria-label', `${bot.name}，點擊開啟 Home Chat`)
+    card.style.left = `${rect.x}px`
+    card.style.top = `${rect.y}px`
+    card.style.width = `${rect.w}px`
+    card.style.height = `${rect.h}px`
+    card.title = bot.specialty ? `${bot.name} — ${bot.specialty}` : bot.name
+
+    if (this.organizeMode && bot.groupLocked) {
+      const lockBtn = el('button', 'bf-lock-btn', '🔒')
+      lockBtn.type = 'button'
+      lockBtn.title = '已手動鎖定分組 — 點擊一鍵解除鎖定'
+      lockBtn.setAttribute('aria-label', `解除 ${bot.name} 的分組鎖定`)
+      lockBtn.addEventListener('click', (e) => {
+        e.stopPropagation()
+        void this.unlockBot(bot.id)
+      })
+      card.appendChild(lockBtn)
+    }
+
+    const moreBtn = el('button', 'bf-bot-more', '⋯')
+    moreBtn.type = 'button'
+    moreBtn.title = '分組與操作選單'
+    moreBtn.setAttribute('aria-label', `${bot.name} 選單`)
+    moreBtn.addEventListener('click', (e) => {
+      e.stopPropagation()
+      this.openBotContextMenu(bot.id, rect.x, rect.y + 36)
+    })
+    card.appendChild(moreBtn)
+
+    card.appendChild(this.renderAvatarWrap(bot, true))
+
+    const nameEl = el('div', 'bf-bot-name', bot.name)
+    nameEl.style.fontSize = `${fontSizePx}px`
+    card.appendChild(nameEl)
+
+    // Badges (for composite running_needs_you: amber [?N] on left, blue [Mw] on right)
+    const badges = el('div', 'bf-bot-badges')
+    if (bot.state === 'running_needs_you') {
+      badges.appendChild(el('span', 'bf-badge bf-badge--amber', `?${bot.needsYouCount}`))
+      badges.appendChild(
+        el('span', 'bf-badge bf-badge--blue', `${Math.max(1, bot.runningWorkerCount)}w`)
+      )
+    } else if (bot.state === 'needs_you') {
+      badges.appendChild(el('span', 'bf-badge bf-badge--amber', `?${bot.needsYouCount}`))
+    } else if (bot.state === 'running') {
+      badges.appendChild(
+        el(
+          'span',
+          'bf-badge bf-badge--blue',
+          bot.runningWorkerCount > 0 ? `${bot.runningWorkerCount}w` : '執行中'
+        )
+      )
+    } else if (bot.state === 'just_finished') {
+      badges.appendChild(el('span', 'bf-badge bf-badge--emerald', '剛完成'))
+    } else if (bot.state === 'waiting') {
+      badges.appendChild(el('span', 'bf-badge bf-badge--waiting', '等待中'))
+    }
+    card.appendChild(badges)
+
+    card.addEventListener('click', () => void this.focusBot(bot))
+    card.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter' || e.key === ' ') {
+        e.preventDefault()
+        void this.focusBot(bot)
+      }
+    })
+    card.addEventListener('contextmenu', (e) => {
+      e.preventDefault()
+      this.openBotContextMenu(bot.id, e.clientX, e.clientY)
+    })
+
+    if (this.organizeMode) {
+      card.draggable = true
+      card.addEventListener('dragstart', (e) => {
+        this.draggingBotId = bot.id
+        card.classList.add('is-dragging')
+        e.dataTransfer?.setData('text/plain', bot.id)
+      })
+      card.addEventListener('dragend', () => {
+        this.draggingBotId = null
+        card.classList.remove('is-dragging')
+      })
+    }
+
+    return card
+  }
+
+  private buildIdleTile(item: BotLayoutNode): HTMLElement {
+    const { bot, rect } = item
+    const tile = el('div', 'bf-idle-tile')
+    tile.tabIndex = 0
+    tile.setAttribute('role', 'button')
+    tile.setAttribute('aria-label', `${bot.name}（閒置），點擊開啟 Home Chat`)
+    tile.style.left = `${rect.x}px`
+    tile.style.top = `${rect.y}px`
+    tile.style.width = `${rect.w}px`
+    tile.style.height = `${rect.h}px`
+    tile.title = bot.specialty ? `${bot.name} — ${bot.specialty}` : bot.name
+
+    const avatarWrap = this.renderAvatarWrap(bot, false)
+    avatarWrap.style.width = '24px'
+    avatarWrap.style.height = '24px'
+    tile.appendChild(avatarWrap)
+    tile.appendChild(el('div', 'bf-bot-name', bot.name))
+
+    tile.addEventListener('click', () => void this.focusBot(bot))
+    tile.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter' || e.key === ' ') {
+        e.preventDefault()
+        void this.focusBot(bot)
+      }
+    })
+    tile.addEventListener('contextmenu', (e) => {
+      e.preventDefault()
+      this.openBotContextMenu(bot.id, e.clientX, e.clientY)
+    })
+
+    if (this.organizeMode) {
+      tile.draggable = true
+      tile.addEventListener('dragstart', (e) => {
+        this.draggingBotId = bot.id
+        e.dataTransfer?.setData('text/plain', bot.id)
+      })
+      tile.addEventListener('dragend', () => {
+        this.draggingBotId = null
+      })
+    }
+    return tile
+  }
+
+  private buildLeafCard(leaf: LeafLayoutNode, snap: FleetSnapshot): HTMLElement {
+    const card = el('div', `bf-leaf bf-leaf--${leaf.kind}`)
+    card.tabIndex = 0
+    card.setAttribute('role', 'button')
+    card.style.left = `${leaf.rect.x}px`
+    card.style.top = `${leaf.rect.y}px`
+    card.style.width = `${leaf.rect.w}px`
+    card.style.height = `${leaf.rect.h}px`
+    card.title =
+      leaf.kind === 'worker'
+        ? `Worker: ${leaf.label} — 點擊跳轉 Worker Chat`
+        : `待你決策: ${leaf.label}`
+
+    const topRow = el('div', 'bf-leaf-row')
+    const dotClass =
+      leaf.kind === 'needs_you'
+        ? 'bf-leaf-dot bf-dot--amber'
+        : leaf.state === 'working'
+          ? 'bf-leaf-dot bf-dot--blue'
+          : 'bf-leaf-dot bf-dot--emerald'
+    topRow.appendChild(el('span', dotClass))
+    topRow.appendChild(el('span', 'bf-leaf-title', leaf.label))
+    card.appendChild(topRow)
+
+    if (leaf.prLink || leaf.overflowCount > 0) {
+      const footer = el('div', 'bf-leaf-footer')
+      if (leaf.prLink) {
+        const prUrl = leaf.prLink.url
+        const prBtn = el('button', 'bf-pr-chip', `${leaf.prLink.label} ↗`)
+        prBtn.type = 'button'
+        prBtn.addEventListener('click', (e) => {
+          e.stopPropagation()
+          this.openExternalPr(prUrl)
+        })
+        footer.appendChild(prBtn)
+      } else {
+        footer.appendChild(el('span'))
+      }
+
+      if (leaf.overflowCount > 0) {
+        const stackBtn = el('button', 'bf-stack-btn', `+${leaf.overflowCount}`)
+        stackBtn.type = 'button'
+        stackBtn.title = '查看所有 Worker 與待辦項目'
+        stackBtn.addEventListener('click', (e) => {
+          e.stopPropagation()
+          this.popover = {
+            kind: 'leaf-stack',
+            anchorX: leaf.rect.x,
+            anchorY: leaf.rect.y + 36,
+            botId: leaf.botId
+          }
+          this.render()
+        })
+        footer.appendChild(stackBtn)
+      }
+      card.appendChild(footer)
+    }
+
+    const activate = () => {
+      if (leaf.kind === 'worker' && leaf.workerId) {
+        void this.focusWorker(leaf.botId, leaf.workerId)
+      } else {
+        void this.focusNeedsYou(leaf.botId, leaf.itemUid, leaf.chatId)
+      }
+    }
+    card.addEventListener('click', activate)
+    card.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter' || e.key === ' ') {
+        e.preventDefault()
+        activate()
+      }
+    })
+    void snap
+    return card
+  }
+
+  private openBotContextMenu(botId: string, rawX: number, rawY: number): void {
+    this.captureOverlayFocus()
+    this.popover = {
+      kind: 'bot-menu',
+      anchorX: Math.min(this.width - 205, Math.max(8, rawX)),
+      anchorY: Math.min(this.height - 210, Math.max(40, rawY)),
+      botId
+    }
+    this.render()
+  }
+
+  private buildAutoBanner(snap: FleetSnapshot): HTMLElement {
+    const activeGroupsCount = snap.groups.filter((g) =>
+      snap.bots.some((b) => b.groupId === g.id)
+    ).length
+    const bar = el('div', 'bf-banner')
+    bar.appendChild(el('span', '', `已自動分組（${activeGroupsCount} 組）`))
+
+    const actions = el('div', 'bf-banner-actions')
+    const applyBtn = el('button', 'bf-banner-btn bf-banner-btn--primary', '套用')
+    applyBtn.type = 'button'
+    applyBtn.addEventListener('click', () => void this.dismissAutoBanner(false))
+    const editBtn = el('button', 'bf-banner-btn', '整理')
+    editBtn.type = 'button'
+    editBtn.addEventListener('click', () => void this.dismissAutoBanner(true))
+
+    actions.appendChild(applyBtn)
+    actions.appendChild(editBtn)
+    bar.appendChild(actions)
+    return bar
+  }
+
+  private buildSearchOverlay(snap: FleetSnapshot): HTMLElement {
+    const overlay = el('div', 'bf-search-overlay')
+    const input = el('input', 'bf-search-input')
+    input.type = 'search'
+    input.placeholder = '搜尋 Bot 名稱、專長或運行中 Worker...'
+    input.value = this.searchQuery
+    input.addEventListener('input', () => {
+      this.searchQuery = input.value
+      const listEl = overlay.querySelector('.bf-search-results')
+      if (listEl) this.populateSearchResults(listEl as HTMLElement, snap)
+    })
+    overlay.appendChild(input)
+
+    const results = el('div', 'bf-search-results')
+    this.populateSearchResults(results, snap)
+    overlay.appendChild(results)
+    return overlay
+  }
+
+  private populateSearchResults(container: HTMLElement, snap: FleetSnapshot): void {
+    const q = this.searchQuery.trim().toLowerCase()
+    const matches = snap.bots.filter((b) => {
+      if (!q) return true
+      if (b.name.toLowerCase().includes(q)) return true
+      if (b.specialty.toLowerCase().includes(q)) return true
+      return b.workers.some(
+        (w) =>
+          w.name.toLowerCase().includes(q) ||
+          (w.taskTitle?.toLowerCase().includes(q) ?? false)
+      )
+    })
+
+    const frag = document.createDocumentFragment()
+    if (matches.length === 0) {
+      frag.appendChild(el('div', 'bf-popover-title', '找不到符合的 Bot'))
+    } else {
+      const grpName = new Map(snap.groups.map((g) => [g.id, g.name]))
+      for (const bot of matches.slice(0, 12)) {
+        const row = el('button', 'bf-search-item')
+        row.type = 'button'
+        row.appendChild(el('span', '', bot.name))
+        row.appendChild(el('span', 'bf-hub-sub', grpName.get(bot.groupId) ?? ''))
+        row.addEventListener('click', () => {
+          this.searchOpen = false
+          this.searchQuery = ''
+          this.render()
+          void this.focusBot(bot)
+        })
+        frag.appendChild(row)
+      }
+    }
+    container.replaceChildren(frag)
+  }
+
+  private buildPopover(snap: FleetSnapshot): HTMLElement | null {
+    const pop = this.popover
+    if (!pop) return null
+    const box = el('div', 'bf-popover')
+    box.style.left = `${Math.min(this.width - 200, Math.max(8, pop.anchorX))}px`
+    box.style.top = `${Math.min(this.height - 200, Math.max(40, pop.anchorY))}px`
+
+    if (pop.kind === 'bot-menu' && pop.botId) {
+      const bot = snap.bots.find((b) => b.id === pop.botId)
+      if (!bot) return null
+      const lockLabel = bot.groupLocked ? '手動鎖定' : '自動歸類'
+      box.appendChild(el('div', 'bf-popover-title', `${bot.name}（${lockLabel}）· 移至分組`))
+
+      for (const grp of snap.groups) {
+        const item = el(
+          'button',
+          'bf-menu-item',
+          grp.id === bot.groupId ? `✓ ${grp.name}` : grp.name
+        )
+        item.type = 'button'
+        item.addEventListener('click', () => void this.moveBot(bot.id, grp.id))
+        box.appendChild(item)
+      }
+
+      if (pop.inlineInputOpen) {
+        box.appendChild(
+          this.buildInlineNameForm('新分組名稱…', (name) => void this.createGroup(name, bot.id))
+        )
+      } else {
+        const newBtn = el('button', 'bf-menu-item', '+ 新建分組並移入…')
+        newBtn.type = 'button'
+        newBtn.addEventListener('click', (e) => {
+          e.stopPropagation()
+          pop.inlineInputOpen = true
+          this.render()
+        })
+        box.appendChild(newBtn)
+      }
+
+      if (bot.groupLocked) {
+        const unlockBtn = el('button', 'bf-menu-item', '🔓 解除鎖定（恢復自動分組）')
+        unlockBtn.type = 'button'
+        unlockBtn.addEventListener('click', () => void this.unlockBot(bot.id))
+        box.appendChild(unlockBtn)
+      }
+      return box
+    }
+
+    if (pop.kind === 'group-menu' && pop.groupId) {
+      const grp = snap.groups.find((g) => g.id === pop.groupId)
+      if (!grp) return null
+      box.appendChild(el('div', 'bf-popover-title', `分組：${grp.name}`))
+
+      if (grp.isSystemDefault) {
+        box.appendChild(el('div', 'bf-popover-title', '系統預設分組不可刪除或重命名'))
+        return box
+      }
+
+      if (pop.inlineInputOpen && pop.inlineMode === 'rename') {
+        box.appendChild(
+          this.buildInlineNameForm(
+            '輸入新分組名稱…',
+            (name) => void this.renameCurrentGroup(grp.id, name),
+            grp.name
+          )
+        )
+      } else {
+        const renameBtn = el('button', 'bf-menu-item', '✏️ 重命名分組')
+        renameBtn.type = 'button'
+        renameBtn.addEventListener('click', (e) => {
+          e.stopPropagation()
+          pop.inlineInputOpen = true
+          pop.inlineMode = 'rename'
+          this.render()
+        })
+        box.appendChild(renameBtn)
+      }
+
+      const delBtn = el('button', 'bf-menu-item bf-menu-item--danger', '🗑 刪除分組（不刪 Bot）')
+      delBtn.type = 'button'
+      delBtn.addEventListener('click', () => void this.deleteCurrentGroup(grp.id))
+      box.appendChild(delBtn)
+      return box
+    }
+
+    if (pop.kind === 'new-group') {
+      box.appendChild(el('div', 'bf-popover-title', '新建分組'))
+      box.appendChild(
+        this.buildInlineNameForm('輸入分組名稱…', (name) => void this.createGroup(name))
+      )
+      return box
+    }
+
+    if (pop.kind === 'leaf-stack' && pop.botId) {
+      const bot = snap.bots.find((b) => b.id === pop.botId)
+      if (!bot) return null
+      box.appendChild(el('div', 'bf-popover-title', `${bot.name} · 任務與待辦`))
+
+      for (const ny of bot.needsYouItems) {
+        const btn = el('button', 'bf-menu-item', `🟡 ${ny.title}`)
+        btn.type = 'button'
+        btn.addEventListener('click', () => {
+          this.popover = null
+          this.render()
+          void this.focusNeedsYou(bot.id, ny.uid, ny.chatId)
+        })
+        box.appendChild(btn)
+      }
+
+      for (const wk of bot.workers.filter((w) => w.state !== 'done')) {
+        const btn = el('button', 'bf-menu-item', `⚡ ${wk.taskTitle || wk.name}`)
+        btn.type = 'button'
+        btn.addEventListener('click', () => {
+          this.popover = null
+          this.render()
+          void this.focusWorker(bot.id, wk.id)
+        })
+        box.appendChild(btn)
+      }
+      return box
+    }
+
+    return null
+  }
+
+  private buildInlineNameForm(
+    placeholder: string,
+    onSubmit: (value: string) => void,
+    initialValue = ''
+  ): HTMLElement {
+    const form = el('form', 'bf-inline-form')
+    const input = el('input', 'bf-inline-input')
+    input.type = 'text'
+    input.placeholder = placeholder
+    input.value = initialValue
+    input.maxLength = 32
+
+    const okBtn = el('button', 'bf-btn', '確定')
+    okBtn.type = 'submit'
+    form.addEventListener('submit', (e) => {
+      e.preventDefault()
+      const val = input.value.trim()
+      if (val) onSubmit(val)
+    })
+    form.appendChild(input)
+    form.appendChild(okBtn)
+    return form
+  }
+
+  private buildUndoToast(undo: UndoState): HTMLElement {
+    const toast = el('div', 'bf-toast')
+    toast.setAttribute('role', 'status')
+    toast.appendChild(el('span', '', undo.message))
+    const btn = el('button', 'bf-toast-undo', '復原')
+    btn.type = 'button'
+    btn.addEventListener('click', () => void this.runUndo())
+    toast.appendChild(btn)
+    return toast
+  }
+}
+
+if (typeof document !== 'undefined') {
+  const root = document.getElementById('app')
+  if (root) {
+    const app = new BotFleetApp(root)
+    app.init()
+  }
+}

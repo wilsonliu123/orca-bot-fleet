@@ -1,0 +1,500 @@
+import { execFile } from 'node:child_process'
+import fs from 'node:fs'
+import os from 'node:os'
+import { win32 } from 'node:path'
+import {
+  type FleetNeedsYouItem,
+  type WorkerPrLink,
+  type WorkerRunState,
+  isSafeExternalUrl,
+  normalizeFsPath
+} from './protocol.ts'
+
+const MAC_ORCA_BIN = '/Applications/Orca.app/Contents/Resources/bin/orca'
+
+export const DEFAULT_MAX_CONCURRENCY = 3
+export const DEFAULT_CLI_TIMEOUT_MS = 4_000
+
+export type CliExecJsonFn = (
+  args: readonly string[],
+  signal: AbortSignal,
+  timeoutMs: number
+) => Promise<unknown>
+
+function buildOrcaCliEnv(): Record<string, string | undefined> {
+  if (process.platform !== 'win32') return process.env
+  const hasUserDataPath = Boolean(process.env.ORCA_USER_DATA_PATH?.trim())
+  const hasAppData = Object.entries(process.env).some(
+    ([key, value]) => key.toUpperCase() === 'APPDATA' && Boolean(value?.trim())
+  )
+  if (hasUserDataPath || hasAppData) return process.env
+  const home = os.homedir().trim() || process.env.USERPROFILE?.trim() || process.env.HOME?.trim()
+  if (!home) return process.env
+  return { ...process.env, APPDATA: win32.join(home, 'AppData', 'Roaming') }
+}
+
+export function resolveOrcaExecutable(
+  override = process.env.ORCA_BIN,
+  platform = process.platform,
+  execPath = process.execPath
+): string {
+  if (override?.trim()) return override.trim()
+  if (platform === 'win32') {
+    return win32.join(win32.dirname(execPath), 'resources', 'bin', 'orca.exe')
+  }
+  return 'orca'
+}
+
+function execFileJsonOnce(
+  bin: string,
+  args: readonly string[],
+  signal: AbortSignal,
+  timeoutMs: number
+): Promise<unknown> {
+  return new Promise((resolve, reject) => {
+    execFile(
+      bin,
+      args,
+      {
+        timeout: timeoutMs,
+        maxBuffer: 8 * 1024 * 1024,
+        signal,
+        killSignal: 'SIGTERM',
+        env: buildOrcaCliEnv()
+      },
+      (err, stdout) => {
+        if (err) {
+          reject(err)
+          return
+        }
+        try {
+          resolve(JSON.parse(stdout))
+        } catch (parseErr) {
+          reject(
+            new Error(
+              `Invalid JSON from Orca CLI: ${parseErr instanceof Error ? parseErr.message : String(parseErr)}`
+            )
+          )
+        }
+      }
+    )
+  })
+}
+
+export async function defaultExecOrcaJson(
+  args: readonly string[],
+  signal: AbortSignal,
+  timeoutMs: number
+): Promise<unknown> {
+  const primary = resolveOrcaExecutable()
+  try {
+    return await execFileJsonOnce(primary, args, signal, timeoutMs)
+  } catch (err) {
+    const code = (err as { code?: string } | null)?.code
+    if (
+      code === 'ENOENT' &&
+      primary === 'orca' &&
+      process.platform === 'darwin' &&
+      fs.existsSync(MAC_ORCA_BIN)
+    ) {
+      return await execFileJsonOnce(MAC_ORCA_BIN, args, signal, timeoutMs)
+    }
+    throw err
+  }
+}
+
+interface LaneState {
+  inFlight: boolean
+  pendingDirty: boolean
+}
+
+export class BoundedCliRunner {
+  private readonly execFn: CliExecJsonFn
+  private readonly maxConcurrency: number
+  private readonly defaultTimeoutMs: number
+  private activeCount = 0
+  private peakConcurrency = 0
+  private totalCalls = 0
+  private readonly waiters: Array<() => void> = []
+  private readonly lanes = new Map<string, LaneState>()
+  private readonly activeControllers = new Set<AbortController>()
+  private disposed = false
+
+  constructor(options?: {
+    execFn?: CliExecJsonFn
+    maxConcurrency?: number
+    timeoutMs?: number
+  }) {
+    this.execFn = options?.execFn ?? defaultExecOrcaJson
+    this.maxConcurrency = Math.max(1, Math.min(3, options?.maxConcurrency ?? DEFAULT_MAX_CONCURRENCY))
+    this.defaultTimeoutMs = options?.timeoutMs ?? DEFAULT_CLI_TIMEOUT_MS
+  }
+
+  getStats(): { activeCount: number; peakConcurrency: number; totalCalls: number } {
+    return {
+      activeCount: this.activeCount,
+      peakConcurrency: this.peakConcurrency,
+      totalCalls: this.totalCalls
+    }
+  }
+
+  dispose(): void {
+    this.disposed = true
+    for (const ctrl of this.activeControllers) {
+      ctrl.abort()
+    }
+    this.activeControllers.clear()
+    this.lanes.clear()
+    while (this.waiters.length > 0) {
+      const wake = this.waiters.shift()
+      wake?.()
+    }
+  }
+
+  private async acquire(): Promise<boolean> {
+    if (this.disposed) return false
+    if (this.activeCount < this.maxConcurrency) {
+      this.activeCount += 1
+      if (this.activeCount > this.peakConcurrency) this.peakConcurrency = this.activeCount
+      return true
+    }
+    await new Promise<void>((resolve) => {
+      this.waiters.push(resolve)
+    })
+    if (this.disposed) return false
+    this.activeCount += 1
+    if (this.activeCount > this.peakConcurrency) this.peakConcurrency = this.activeCount
+    return true
+  }
+
+  private release(): void {
+    this.activeCount = Math.max(0, this.activeCount - 1)
+    const next = this.waiters.shift()
+    next?.()
+  }
+
+  async runJson(args: readonly string[], timeoutMs = this.defaultTimeoutMs): Promise<unknown> {
+    if (this.disposed) throw new Error('CLI runner disposed')
+    const acquired = await this.acquire()
+    if (!acquired) throw new Error('CLI runner disposed')
+
+    const controller = new AbortController()
+    this.activeControllers.add(controller)
+    const timer = setTimeout(() => controller.abort(), timeoutMs)
+    this.totalCalls += 1
+    try {
+      return await this.execFn(args, controller.signal, timeoutMs)
+    } finally {
+      clearTimeout(timer)
+      this.activeControllers.delete(controller)
+      this.release()
+    }
+  }
+
+  /**
+   * Single-flight coalescing per lane:
+   * If a lane is already in-flight, mark `pendingDirty = true` and return immediately.
+   * When the current run completes, if `pendingDirty` is set, re-run exactly once.
+   */
+  scheduleLane(laneKey: string, job: () => Promise<void>): void {
+    if (this.disposed) return
+    let state = this.lanes.get(laneKey)
+    if (!state) {
+      state = { inFlight: false, pendingDirty: false }
+      this.lanes.set(laneKey, state)
+    }
+    if (state.inFlight) {
+      state.pendingDirty = true
+      return
+    }
+    state.inFlight = true
+    state.pendingDirty = false
+
+    const pump = async (): Promise<void> => {
+      try {
+        await job()
+      } catch {
+        // Callers handle/log domain errors inside job; pump must never drop pendingDirty.
+      } finally {
+        if (this.disposed) {
+          this.lanes.delete(laneKey)
+          return
+        }
+        const cur = this.lanes.get(laneKey)
+        if (cur && cur.pendingDirty) {
+          cur.pendingDirty = false
+          void pump()
+        } else {
+          this.lanes.delete(laneKey)
+        }
+      }
+    }
+    void pump()
+  }
+}
+
+export interface ParsedWorktreePsEntry {
+  worktreeId: string
+  path: string
+  displayName: string
+  repo: string | null
+  branch: string | null
+  botName: string | null
+  botHome: boolean
+  status: string
+  unread: boolean
+  lastActivityAt: number
+  prLink: WorkerPrLink | null
+  agents: Array<{
+    state: WorkerRunState
+    agentType: string | null
+    taskTitle: string | null
+    displayName: string | null
+    conversationName: string | null
+    paneKey: string | null
+    orcaSessionId: string | null
+  }>
+}
+
+export interface ParsedOrchestrationWorker {
+  dispatchId: string
+  taskId: string
+  state: string
+  outcome: string | null
+  liveness: string | null
+  agent: string | null
+  terminal: string | null
+  terminalState: string | null
+  workspaceId: string
+  workspacePath: string
+}
+
+function normalizeWorkerState(raw: unknown): WorkerRunState {
+  if (raw === 'working') return 'working'
+  if (raw === 'blocked') return 'blocked'
+  if (raw === 'waiting') return 'waiting'
+  return 'done'
+}
+
+function extractPrLinkFromWorktree(wt: Record<string, unknown>): WorkerPrLink | null {
+  const linkedPr = wt.linkedPR
+  if (linkedPr && typeof linkedPr === 'object') {
+    const prObj = linkedPr as Record<string, unknown>
+    const url = typeof prObj.url === 'string' && isSafeExternalUrl(prObj.url) ? prObj.url : null
+    const num = typeof prObj.number === 'number' ? prObj.number : null
+    if (url) {
+      return { label: num ? `PR #${num}` : 'PR', url }
+    }
+  }
+  const linkedMr = wt.linkedGitLabMR
+  if (linkedMr && typeof linkedMr === 'object') {
+    const mrObj = linkedMr as Record<string, unknown>
+    const url = typeof mrObj.url === 'string' && isSafeExternalUrl(mrObj.url) ? mrObj.url : null
+    const num = typeof mrObj.number === 'number' || typeof mrObj.iid === 'number'
+      ? Number(mrObj.number ?? mrObj.iid)
+      : null
+    if (url) {
+      return { label: num ? `MR !${num}` : 'MR', url }
+    }
+  }
+  const linkedItems = Array.isArray(wt.linkedItems) ? wt.linkedItems : []
+  for (const item of linkedItems) {
+    if (!item || typeof item !== 'object') continue
+    const rec = item as Record<string, unknown>
+    const url = typeof rec.url === 'string' && isSafeExternalUrl(rec.url) ? rec.url : null
+    if (!url) continue
+    if (/\/pull\/(\d+)/.test(url)) {
+      const m = url.match(/\/pull\/(\d+)/)
+      return { label: m ? `PR #${m[1]}` : 'PR', url }
+    }
+    if (/\/merge_requests\/(\d+)/.test(url)) {
+      const m = url.match(/\/merge_requests\/(\d+)/)
+      return { label: m ? `MR !${m[1]}` : 'MR', url }
+    }
+  }
+  return null
+}
+
+export function parseWorktreePsPayload(payload: unknown): ParsedWorktreePsEntry[] {
+  const root = payload as { ok?: boolean; result?: { worktrees?: unknown[] } } | null
+  if (!root?.ok || !Array.isArray(root.result?.worktrees)) return []
+  const out: ParsedWorktreePsEntry[] = []
+
+  for (const raw of root.result.worktrees) {
+    if (!raw || typeof raw !== 'object') continue
+    const wt = raw as Record<string, unknown>
+    const rawPath = typeof wt.path === 'string' ? normalizeFsPath(wt.path) : ''
+    if (!rawPath) continue
+    const worktreeId = typeof wt.worktreeId === 'string' ? wt.worktreeId : rawPath
+    const botName = typeof wt.bot === 'string' && wt.bot.trim() ? wt.bot.trim() : null
+    const agentsRaw = Array.isArray(wt.agents) ? wt.agents : []
+    const agents = agentsRaw
+      .filter((a): a is Record<string, unknown> => Boolean(a && typeof a === 'object'))
+      .map((a) => ({
+        state: normalizeWorkerState(a.state),
+        agentType: typeof a.agentType === 'string' ? a.agentType : null,
+        taskTitle: typeof a.taskTitle === 'string' && a.taskTitle.trim() ? a.taskTitle.trim() : null,
+        displayName:
+          typeof a.displayName === 'string' && a.displayName.trim() ? a.displayName.trim() : null,
+        conversationName:
+          typeof a.conversationName === 'string' && a.conversationName.trim()
+            ? a.conversationName.trim()
+            : null,
+        paneKey: typeof a.paneKey === 'string' ? a.paneKey : null,
+        orcaSessionId: typeof a.orcaSessionId === 'string' ? a.orcaSessionId : null
+      }))
+
+    out.push({
+      worktreeId,
+      path: rawPath,
+      displayName:
+        typeof wt.displayName === 'string' && wt.displayName.trim()
+          ? wt.displayName.trim()
+          : rawPath.split('/').pop() || worktreeId,
+      repo: typeof wt.repo === 'string' && wt.repo.trim() ? wt.repo.trim() : null,
+      branch: typeof wt.branch === 'string' && wt.branch.trim() ? wt.branch.trim() : null,
+      botName,
+      botHome: Boolean(wt.botHome),
+      status: typeof wt.status === 'string' ? wt.status : 'inactive',
+      unread: Boolean(wt.unread),
+      lastActivityAt: typeof wt.lastActivityAt === 'number' ? wt.lastActivityAt : 0,
+      prLink: extractPrLinkFromWorktree(wt),
+      agents
+    })
+  }
+  return out
+}
+
+export function parseOrchestrationWorkersPayload(payload: unknown): ParsedOrchestrationWorker[] {
+  const root = payload as { ok?: boolean; result?: { workers?: unknown[] } } | null
+  if (!root?.ok || !Array.isArray(root.result?.workers)) return []
+  const out: ParsedOrchestrationWorker[] = []
+
+  for (const raw of root.result.workers) {
+    if (!raw || typeof raw !== 'object') continue
+    const w = raw as Record<string, unknown>
+    if (w.host && w.host !== 'local') continue
+    const workspaceId = typeof w.workspace === 'string' ? w.workspace : ''
+    const sepIdx = workspaceId.indexOf('::')
+    const workspacePath = normalizeFsPath(sepIdx >= 0 ? workspaceId.slice(sepIdx + 2) : workspaceId)
+    if (!workspacePath) continue
+    out.push({
+      dispatchId: typeof w.dispatchId === 'string' ? w.dispatchId : '',
+      taskId: typeof w.taskId === 'string' ? w.taskId : '',
+      state: typeof w.state === 'string' ? w.state : '',
+      outcome: typeof w.outcome === 'string' ? w.outcome : null,
+      liveness: typeof w.liveness === 'string' ? w.liveness : null,
+      agent: typeof w.agent === 'string' ? w.agent : null,
+      terminal: typeof w.terminal === 'string' ? w.terminal : null,
+      terminalState: typeof w.terminalState === 'string' ? w.terminalState : null,
+      workspaceId,
+      workspacePath
+    })
+  }
+  return out
+}
+
+export function parseBotNeedsYouItemsPayload(payload: unknown): FleetNeedsYouItem[] {
+  const root = payload as { ok?: boolean; result?: { items?: unknown[] } } | null
+  if (!root?.ok || !Array.isArray(root.result?.items)) return []
+  const out: FleetNeedsYouItem[] = []
+
+  for (const raw of root.result.items) {
+    if (!raw || typeof raw !== 'object') continue
+    const item = raw as Record<string, unknown>
+    const uid = typeof item.uid === 'string' && item.uid.trim() ? item.uid.trim() : ''
+    if (!uid) continue
+    const chat = item.chat && typeof item.chat === 'object' ? (item.chat as Record<string, unknown>) : null
+    const links = Array.isArray(item.links) ? item.links : []
+    let prLink: WorkerPrLink | null = null
+    for (const l of links) {
+      if (!l || typeof l !== 'object') continue
+      const linkObj = l as Record<string, unknown>
+      const ref = typeof linkObj.ref === 'string' ? linkObj.ref : ''
+      if (isSafeExternalUrl(ref)) {
+        const prMatch = ref.match(/\/pull\/(\d+)/)
+        const mrMatch = ref.match(/\/merge_requests\/(\d+)/)
+        if (prMatch) {
+          prLink = { label: `PR #${prMatch[1]}`, url: ref }
+          break
+        }
+        if (mrMatch) {
+          prLink = { label: `MR !${mrMatch[1]}`, url: ref }
+          break
+        }
+      }
+    }
+
+    out.push({
+      uid,
+      number: typeof item.number === 'number' ? item.number : null,
+      title: typeof item.title === 'string' && item.title.trim() ? item.title.trim() : 'Needs you',
+      question:
+        typeof item.question === 'string' && item.question.trim() ? item.question.trim() : null,
+      chatId: typeof chat?.id === 'string' && chat.id.trim() ? chat.id.trim() : null,
+      chatKind: typeof chat?.kind === 'string' && chat.kind.trim() ? chat.kind.trim() : null,
+      prLink
+    })
+  }
+  return out
+}
+
+export async function fetchWorktreePsLocal(
+  runner: BoundedCliRunner
+): Promise<ParsedWorktreePsEntry[]> {
+  const payload = await runner.runJson(['worktree', 'ps', '--environment', 'local', '--json'])
+  return parseWorktreePsPayload(payload)
+}
+
+export async function fetchOrchestrationWorkersLocal(
+  runner: BoundedCliRunner
+): Promise<ParsedOrchestrationWorker[]> {
+  const payload = await runner.runJson([
+    'orchestration',
+    'worker-list',
+    '--environment',
+    'local',
+    '--json'
+  ])
+  return parseOrchestrationWorkersPayload(payload)
+}
+
+export async function fetchBotNeedsYouItemsLocal(
+  runner: BoundedCliRunner,
+  botName: string
+): Promise<FleetNeedsYouItem[]> {
+  const payload = await runner.runJson([
+    'bot',
+    'item',
+    'list',
+    '--bot',
+    botName,
+    '--status',
+    'needs-you',
+    '--environment',
+    'local',
+    '--json'
+  ])
+  return parseBotNeedsYouItemsPayload(payload)
+}
+
+export async function openBotChatFocusLocal(
+  runner: BoundedCliRunner,
+  botName: string,
+  chatId: string
+): Promise<boolean> {
+  const normalizedChatId = chatId.startsWith('chat:') ? chatId : `chat:${chatId}`
+  const payload = (await runner.runJson([
+    'bot',
+    'chats',
+    'open',
+    normalizedChatId,
+    '--bot',
+    botName,
+    '--focus',
+    '--environment',
+    'local',
+    '--json'
+  ])) as { ok?: boolean } | null
+  return Boolean(payload?.ok)
+}

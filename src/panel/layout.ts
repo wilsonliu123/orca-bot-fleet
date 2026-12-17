@@ -1,0 +1,814 @@
+import {
+  type BotState,
+  type FleetBotNode,
+  type FleetGroup,
+  getBotStatePriority,
+  isBotActiveState
+} from '../protocol.ts'
+
+export type LensMode = 'overview' | 'group'
+export type EdgeTone = 'amber' | 'blue' | 'emerald' | 'waiting' | 'idle'
+export type EdgeDirection = 'up' | 'down' | 'static'
+export type EdgeStyle = 'dashed' | 'dotted' | 'solid'
+
+export interface Rect {
+  x: number
+  y: number
+  w: number
+  h: number
+}
+
+export interface GroupSummaryNode {
+  group: FleetGroup
+  rect: Rect
+  botCount: number
+  needsYouCount: number
+  runningCount: number
+  justFinishedCount: number
+  waitingCount: number
+  dominantState: BotState
+}
+
+export interface BotLayoutNode {
+  bot: FleetBotNode
+  rect: Rect
+  compact: boolean
+}
+
+export interface LeafLayoutNode {
+  id: string
+  botId: string
+  kind: 'worker' | 'needs_you'
+  rect: Rect
+  label: string
+  sublabel: string | null
+  state: BotState | 'working' | 'waiting' | 'blocked' | 'done'
+  workerId?: string
+  itemUid?: string
+  chatId?: string | null
+  prLink: { label: string; url: string } | null
+  overflowCount: number
+}
+
+export interface EdgeLayout {
+  id: string
+  d: string
+  tone: EdgeTone
+  direction: EdgeDirection
+  style: EdgeStyle
+  opacity?: number
+}
+
+export interface LayoutInput {
+  width: number
+  height: number
+  lens: LensMode
+  selectedGroupId: string | null
+  groups: readonly FleetGroup[]
+  bots: readonly FleetBotNode[]
+  activePage: number
+  idlePage: number
+  filterNeedsYouOnly: boolean
+  organizeMode: boolean
+  showAutoBanner: boolean
+}
+
+export interface LayoutResult {
+  canvasWidth: number
+  canvasHeight: number
+  topbarHeight: number
+  dockHeight: number
+  bannerHeight: number
+  fontSizePx: number
+  lens: LensMode
+  hubRect: Rect
+  hubLabel: string
+  hubSublabel: string
+  groupsScrollable: boolean
+  groupStripContentWidth: number
+  groupNodes: GroupSummaryNode[]
+  newGroupCardRect: Rect | null
+  activeBots: BotLayoutNode[]
+  activeTotalCount: number
+  activePage: number
+  activePageCount: number
+  activeHiddenCount: number
+  leafNodes: LeafLayoutNode[]
+  idleSectionRect: Rect | null
+  idleCols: number
+  idleBots: BotLayoutNode[]
+  idleTotalCount: number
+  idlePage: number
+  idlePageCount: number
+  idleHiddenCount: number
+  standbyCapsuleRect: Rect | null
+  edges: EdgeLayout[]
+}
+
+export const TOPBAR_HEIGHT = 36
+export const ORGANIZE_DOCK_HEIGHT = 34
+export const AUTO_BANNER_HEIGHT = 32
+export const MIN_FONT_SIZE_PX = 11
+
+export function sortBotsByPriority(bots: readonly FleetBotNode[]): FleetBotNode[] {
+  return [...bots].sort((a, b) => {
+    const pDiff = getBotStatePriority(a.state) - getBotStatePriority(b.state)
+    if (pDiff !== 0) return pDiff
+    if (b.needsYouCount !== a.needsYouCount) return b.needsYouCount - a.needsYouCount
+    if (b.runningWorkerCount !== a.runningWorkerCount) {
+      return b.runningWorkerCount - a.runningWorkerCount
+    }
+    if (b.lastActivityAt !== a.lastActivityAt) return b.lastActivityAt - a.lastActivityAt
+    return a.name.localeCompare(b.name)
+  })
+}
+
+export function deriveGroupDominantState(bots: readonly FleetBotNode[]): BotState {
+  let hasRunning = false
+  let hasNeedsYou = false
+  let hasJustFinished = false
+  let hasWaiting = false
+  for (const bot of bots) {
+    if (bot.state === 'running_needs_you') {
+      hasRunning = true
+      hasNeedsYou = true
+    } else if (bot.state === 'needs_you') {
+      hasNeedsYou = true
+    } else if (bot.state === 'running') {
+      hasRunning = true
+    } else if (bot.state === 'just_finished') {
+      hasJustFinished = true
+    } else if (bot.state === 'waiting') {
+      hasWaiting = true
+    }
+  }
+  if (hasRunning && hasNeedsYou) return 'running_needs_you'
+  if (hasNeedsYou) return 'needs_you'
+  if (hasRunning) return 'running'
+  if (hasJustFinished) return 'just_finished'
+  if (hasWaiting) return 'waiting'
+  return 'idle'
+}
+
+export function stateToEdgeVisual(state: BotState): {
+  tone: EdgeTone
+  direction: EdgeDirection
+  style: EdgeStyle
+} {
+  switch (state) {
+    case 'needs_you':
+      return { tone: 'amber', direction: 'up', style: 'dashed' }
+    case 'running_needs_you':
+      return { tone: 'blue', direction: 'down', style: 'dashed' }
+    case 'running':
+      return { tone: 'blue', direction: 'down', style: 'dashed' }
+    case 'waiting':
+      return { tone: 'waiting', direction: 'static', style: 'dotted' }
+    case 'just_finished':
+      return { tone: 'emerald', direction: 'static', style: 'solid' }
+    case 'idle':
+      return { tone: 'idle', direction: 'static', style: 'solid' }
+  }
+}
+
+export function cubicVerticalPath(x1: number, y1: number, x2: number, y2: number): string {
+  const midY = Math.round((y1 + y2) / 2)
+  const rx1 = Math.round(x1 * 10) / 10
+  const ry1 = Math.round(y1 * 10) / 10
+  const rx2 = Math.round(x2 * 10) / 10
+  const ry2 = Math.round(y2 * 10) / 10
+  return `M ${rx1} ${ry1} C ${rx1} ${midY}, ${rx2} ${midY}, ${rx2} ${ry2}`
+}
+
+export function getActiveRowCapacity(width: number): number {
+  if (width >= 540) return 6
+  if (width >= 430) return 5
+  return 4
+}
+
+export function getIdleGridColumns(width: number): number {
+  if (width >= 540) return 6
+  if (width >= 430) return 5
+  return 4
+}
+
+function buildPrimaryLeafForBot(
+  bot: FleetBotNode,
+  botRect: Rect,
+  leafY: number,
+  leafH: number
+): LeafLayoutNode | null {
+  const activeWorkers = bot.workers.filter((w) => w.state !== 'done')
+  const needsItems = bot.needsYouItems
+
+  const totalLeaves = activeWorkers.length + needsItems.length
+  if (totalLeaves === 0) return null
+
+  // If bot has needs_you items and is NOT running, prioritize showing needs_you leaf;
+  // if running (or running_needs_you), prioritize showing the running worker leaf (with +K overflow for needs-you/extra workers)
+  const preferNeedsYou =
+    (bot.state === 'needs_you' && needsItems.length > 0) ||
+    (activeWorkers.length === 0 && needsItems.length > 0)
+
+  if (preferNeedsYou) {
+    const first = needsItems[0]
+    return {
+      id: `leaf-ny-${bot.id}-${first.uid}`,
+      botId: bot.id,
+      kind: 'needs_you',
+      rect: { x: botRect.x, y: leafY, w: botRect.w, h: leafH },
+      label: first.title,
+      sublabel: first.question,
+      state: 'needs_you',
+      itemUid: first.uid,
+      chatId: first.chatId,
+      prLink: first.prLink,
+      overflowCount: Math.max(0, totalLeaves - 1)
+    }
+  }
+
+  const primaryWorker = activeWorkers[0]
+  return {
+    id: `leaf-wk-${bot.id}-${primaryWorker.id}`,
+    botId: bot.id,
+    kind: 'worker',
+    rect: { x: botRect.x, y: leafY, w: botRect.w, h: leafH },
+    label: primaryWorker.taskTitle || primaryWorker.name,
+    sublabel: primaryWorker.branch || primaryWorker.repo,
+    state: primaryWorker.state,
+    workerId: primaryWorker.id,
+    prLink: primaryWorker.prLink,
+    overflowCount: Math.max(0, totalLeaves - 1)
+  }
+}
+
+export function rectsOverlap(a: Rect, b: Rect): boolean {
+  return a.x < b.x + b.w && a.x + a.w > b.x && a.y < b.y + b.h && a.y + a.h > b.y
+}
+
+export function computeTopologyLayout(input: LayoutInput): LayoutResult {
+  const width = Math.max(280, Math.floor(input.width))
+  const totalHeight = Math.max(360, Math.floor(input.height))
+  const topbarHeight = TOPBAR_HEIGHT
+  const dockHeight = input.lens === 'group' && input.organizeMode ? ORGANIZE_DOCK_HEIGHT : 0
+  const bannerHeight = input.showAutoBanner ? AUTO_BANNER_HEIGHT : 0
+  const canvasWidth = width
+  const canvasHeight = Math.max(260, totalHeight - topbarHeight - dockHeight - bannerHeight)
+
+  const padX = width >= 440 ? 14 : 10
+  const usableW = Math.max(240, canvasWidth - padX * 2)
+  const fontSizePx = width >= 460 ? 12 : MIN_FONT_SIZE_PX
+
+  if (input.lens === 'group' && input.selectedGroupId) {
+    return computeGroupDrillDownLayout({
+      ...input,
+      canvasWidth,
+      canvasHeight,
+      topbarHeight,
+      dockHeight,
+      bannerHeight,
+      padX,
+      usableW,
+      fontSizePx
+    })
+  }
+
+  return computeOverviewLayout({
+    ...input,
+    canvasWidth,
+    canvasHeight,
+    topbarHeight,
+    dockHeight,
+    bannerHeight,
+    padX,
+    usableW,
+    fontSizePx
+  })
+}
+
+interface InternalLayoutCtx extends LayoutInput {
+  canvasWidth: number
+  canvasHeight: number
+  topbarHeight: number
+  dockHeight: number
+  bannerHeight: number
+  padX: number
+  usableW: number
+  fontSizePx: number
+}
+
+function computeOverviewLayout(ctx: InternalLayoutCtx): LayoutResult {
+  const { canvasWidth, canvasHeight, padX, usableW, fontSizePx } = ctx
+  const edges: EdgeLayout[] = []
+
+  // Group bots by groupId
+  const botsByGroup = new Map<string, FleetBotNode[]>()
+  for (const bot of ctx.bots) {
+    const arr = botsByGroup.get(bot.groupId) ?? []
+    arr.push(bot)
+    botsByGroup.set(bot.groupId, arr)
+  }
+
+  // Visible groups: non-empty OR custom OR uncategorized in organize mode
+  const rawVisibleGroups = ctx.groups.filter((g) => {
+    const count = botsByGroup.get(g.id)?.length ?? 0
+    return count > 0 || g.isCustom || (ctx.organizeMode && g.isSystemDefault)
+  })
+  const visibleGroups = rawVisibleGroups.length > 0 ? rawVisibleGroups : ctx.groups.slice(0, 1)
+
+  // Sort active groups to front while preserving relative order among equal priority
+  const groupStats = visibleGroups.map((g) => {
+    const members = botsByGroup.get(g.id) ?? []
+    const dominantState = deriveGroupDominantState(members)
+    return {
+      group: g,
+      members,
+      dominantState,
+      needsYouCount: members.filter(
+        (b) => b.state === 'needs_you' || b.state === 'running_needs_you'
+      ).length,
+      runningCount: members.filter(
+        (b) => b.state === 'running' || b.state === 'running_needs_you'
+      ).length,
+      justFinishedCount: members.filter((b) => b.state === 'just_finished').length,
+      waitingCount: members.filter((b) => b.state === 'waiting').length
+    }
+  })
+
+  groupStats.sort((a, b) => {
+    const pDiff = getBotStatePriority(a.dominantState) - getBotStatePriority(b.dominantState)
+    if (pDiff !== 0) return pDiff
+    return a.group.order - b.group.order
+  })
+
+  // Vertical budget proportional to canvasHeight (guarantees zero vertical overflow!)
+  const topPad = Math.max(8, Math.round(canvasHeight * 0.025))
+  const hubH = Math.min(34, Math.max(28, Math.round(canvasHeight * 0.07)))
+  const hubW = Math.min(136, Math.max(108, Math.round(usableW * 0.34)))
+  const hubRect: Rect = {
+    x: Math.round((canvasWidth - hubW) / 2),
+    y: topPad,
+    w: hubW,
+    h: hubH
+  }
+
+  const gap1 = Math.max(22, Math.min(38, Math.round(canvasHeight * 0.065)))
+  const groupY = hubRect.y + hubRect.h + gap1
+  const groupH = Math.min(58, Math.max(46, Math.round(canvasHeight * 0.115)))
+
+  const gapX = usableW >= 420 ? 10 : 6
+  const extraNewCard = ctx.organizeMode ? 1 : 0
+  const totalBusCards = groupStats.length + extraNewCard
+  const minGroupW = 72
+  const equalW = Math.floor((usableW - gapX * Math.max(0, totalBusCards - 1)) / Math.max(1, totalBusCards))
+  const groupsScrollable = totalBusCards >= 5 || equalW < minGroupW
+  const cardW = groupsScrollable ? Math.max(minGroupW, Math.min(104, Math.floor(usableW / 4.2))) : equalW
+  const groupStripContentWidth =
+    totalBusCards * cardW + Math.max(0, totalBusCards - 1) * gapX
+
+  const startX = groupsScrollable
+    ? padX
+    : Math.round((canvasWidth - groupStripContentWidth) / 2)
+
+  const groupNodes: GroupSummaryNode[] = groupStats.map((st, idx) => ({
+    group: st.group,
+    rect: {
+      x: startX + idx * (cardW + gapX),
+      y: groupY,
+      w: cardW,
+      h: groupH
+    },
+    botCount: st.members.length,
+    needsYouCount: st.needsYouCount,
+    runningCount: st.runningCount,
+    justFinishedCount: st.justFinishedCount,
+    waitingCount: st.waitingCount,
+    dominantState: st.dominantState
+  }))
+
+  const newGroupCardRect: Rect | null = ctx.organizeMode
+    ? {
+        x: startX + groupNodes.length * (cardW + gapX),
+        y: groupY,
+        w: cardW,
+        h: groupH
+      }
+    : null
+
+  // Tier 1 -> Tier 2 edges (only for groups within visible viewport x-range when scrollable)
+  const hubCenterX = hubRect.x + hubRect.w / 2
+  const hubBottomY = hubRect.y + hubRect.h
+  const groupNodeById = new Map<string, GroupSummaryNode>()
+  for (const gn of groupNodes) {
+    groupNodeById.set(gn.group.id, gn)
+    const cx = gn.rect.x + gn.rect.w / 2
+    if (!groupsScrollable || cx <= canvasWidth - padX + 4) {
+      const vis = stateToEdgeVisual(gn.dominantState)
+      edges.push({
+        id: `edge-hub-${gn.group.id}`,
+        d: cubicVerticalPath(hubCenterX, hubBottomY, cx, gn.rect.y),
+        tone: vis.tone,
+        direction: vis.direction,
+        style: vis.style
+      })
+    }
+  }
+
+  // Tier 3: Active Bots (single horizontal row, never wraps)
+  const allActive = sortBotsByPriority(
+    ctx.bots.filter((b) => {
+      if (ctx.filterNeedsYouOnly) {
+        return b.state === 'needs_you' || b.state === 'running_needs_you'
+      }
+      return isBotActiveState(b.state)
+    })
+  )
+
+  const capacity = getActiveRowCapacity(canvasWidth)
+  const activePageCount = Math.max(1, Math.ceil(allActive.length / capacity))
+  const activePage = Math.max(0, Math.min(ctx.activePage, activePageCount - 1))
+  const pageBotsRaw = allActive.slice(activePage * capacity, activePage * capacity + capacity)
+  const activeHiddenCount = Math.max(0, allActive.length - pageBotsRaw.length)
+
+  // Minimize edge crossings between Tier 2 (Groups) and Tier 3 (Active Bots):
+  // order the visible page left-to-right by parent Group x-position!
+  const groupOrderIndex = new Map<string, number>()
+  groupNodes.forEach((gn, idx) => groupOrderIndex.set(gn.group.id, idx))
+  const pageBots = [...pageBotsRaw].sort((a, b) => {
+    const ga = groupOrderIndex.get(a.groupId) ?? 999
+    const gb = groupOrderIndex.get(b.groupId) ?? 999
+    if (ga !== gb) return ga - gb
+    const pDiff = getBotStatePriority(a.state) - getBotStatePriority(b.state)
+    if (pDiff !== 0) return pDiff
+    return a.name.localeCompare(b.name)
+  })
+
+  const gap2 = Math.max(24, Math.min(44, Math.round(canvasHeight * 0.08)))
+  const tier3Y = groupY + groupH + gap2
+  const remainingH = Math.max(96, canvasHeight - tier3Y - 10)
+
+  const activeBots: BotLayoutNode[] = []
+  const leafNodes: LeafLayoutNode[] = []
+  let standbyCapsuleRect: Rect | null = null
+
+  if (pageBots.length === 0) {
+    const capW = Math.min(usableW, Math.max(220, Math.round(usableW * 0.86)))
+    const capH = 44
+    standbyCapsuleRect = {
+      x: Math.round((canvasWidth - capW) / 2),
+      y: Math.min(canvasHeight - capH - 12, tier3Y + Math.round(Math.max(0, remainingH - capH) * 0.3)),
+      w: capW,
+      h: capH
+    }
+  } else {
+    const hasAnyLeaves = pageBots.some(
+      (b) => b.workers.some((w) => w.state !== 'done') || b.needsYouItems.length > 0
+    )
+    const leafGap = hasAnyLeaves ? Math.max(18, Math.min(30, Math.round(remainingH * 0.14))) : 0
+    const leafH = hasAnyLeaves ? Math.min(54, Math.max(40, Math.round(remainingH * 0.28))) : 0
+    const botH = hasAnyLeaves
+      ? Math.min(118, Math.max(82, remainingH - leafGap - leafH - 8))
+      : Math.min(132, Math.max(92, Math.round(remainingH * 0.62)))
+
+    // Reserve small right slot if paged
+    const pagerReserve = activePageCount > 1 ? 30 : 0
+    const rowUsableW = Math.max(200, usableW - pagerReserve)
+    const botGapX = pageBots.length >= 5 ? 6 : 8
+    const maxBotW = Math.min(126, Math.max(76, Math.floor(rowUsableW / Math.max(2, pageBots.length))))
+    const botW = Math.min(
+      maxBotW,
+      Math.floor((rowUsableW - botGapX * Math.max(0, pageBots.length - 1)) / pageBots.length)
+    )
+    const rowTotalW = pageBots.length * botW + Math.max(0, pageBots.length - 1) * botGapX
+    const botStartX = Math.round(padX + (rowUsableW - rowTotalW) / 2)
+
+    for (let i = 0; i < pageBots.length; i += 1) {
+      const bot = pageBots[i]
+      const rect: Rect = {
+        x: botStartX + i * (botW + botGapX),
+        y: tier3Y,
+        w: botW,
+        h: botH
+      }
+      activeBots.push({ bot, rect, compact: botW < 84 })
+
+      // Edge from parent group -> bot
+      const parentGroup = groupNodeById.get(bot.groupId)
+      const srcX = parentGroup
+        ? Math.min(canvasWidth - padX - 8, Math.max(padX + 8, parentGroup.rect.x + parentGroup.rect.w / 2))
+        : hubCenterX
+      const srcY = parentGroup ? parentGroup.rect.y + parentGroup.rect.h : groupY + groupH
+      const vis = stateToEdgeVisual(bot.state)
+      edges.push({
+        id: `edge-grp-bot-${bot.id}`,
+        d: cubicVerticalPath(srcX, srcY, rect.x + rect.w / 2, rect.y),
+        tone: vis.tone,
+        direction: vis.direction,
+        style: vis.style
+      })
+
+      // Tier 4 leaf chip
+      if (hasAnyLeaves) {
+        const leaf = buildPrimaryLeafForBot(bot, rect, rect.y + rect.h + leafGap, leafH)
+        if (leaf) {
+          leafNodes.push(leaf)
+          const leafEdgeVis =
+            leaf.kind === 'needs_you'
+              ? { tone: 'amber' as const, direction: 'up' as const, style: 'dashed' as const }
+              : leaf.state === 'working'
+                ? { tone: 'blue' as const, direction: 'down' as const, style: 'dashed' as const }
+                : { tone: 'waiting' as const, direction: 'static' as const, style: 'dotted' as const }
+          edges.push({
+            id: `edge-bot-leaf-${leaf.id}`,
+            d: cubicVerticalPath(
+              rect.x + rect.w / 2,
+              rect.y + rect.h,
+              leaf.rect.x + leaf.rect.w / 2,
+              leaf.rect.y
+            ),
+            tone: leafEdgeVis.tone,
+            direction: leafEdgeVis.direction,
+            style: leafEdgeVis.style
+          })
+        }
+      }
+    }
+  }
+
+  return {
+    canvasWidth,
+    canvasHeight,
+    topbarHeight: ctx.topbarHeight,
+    dockHeight: ctx.dockHeight,
+    bannerHeight: ctx.bannerHeight,
+    fontSizePx,
+    lens: 'overview',
+    hubRect,
+    hubLabel: 'YOU',
+    hubSublabel: ctx.filterNeedsYouOnly ? '僅看待辦' : `${ctx.bots.length} Bots`,
+    groupsScrollable,
+    groupStripContentWidth,
+    groupNodes,
+    newGroupCardRect,
+    activeBots,
+    activeTotalCount: allActive.length,
+    activePage,
+    activePageCount,
+    activeHiddenCount,
+    leafNodes,
+    idleSectionRect: null,
+    idleCols: getIdleGridColumns(canvasWidth),
+    idleBots: [],
+    idleTotalCount: 0,
+    idlePage: 0,
+    idlePageCount: 1,
+    idleHiddenCount: 0,
+    standbyCapsuleRect,
+    edges
+  }
+}
+
+function computeGroupDrillDownLayout(ctx: InternalLayoutCtx): LayoutResult {
+  const { canvasWidth, canvasHeight, padX, usableW, fontSizePx } = ctx
+  const edges: EdgeLayout[] = []
+
+  const group =
+    ctx.groups.find((g) => g.id === ctx.selectedGroupId) ??
+    ctx.groups[0] ?? {
+      id: 'grp-uncategorized',
+      name: '未分類',
+      order: 99,
+      isCustom: false
+    }
+
+  const members = sortBotsByPriority(ctx.bots.filter((b) => b.groupId === group.id))
+  const activeMembers = members.filter((b) => isBotActiveState(b.state))
+  const idleMembers = members.filter((b) => !isBotActiveState(b.state))
+
+  const topPad = Math.max(8, Math.round(canvasHeight * 0.02))
+  const hubH = Math.min(34, Math.max(28, Math.round(canvasHeight * 0.068)))
+  const hubW = Math.min(184, Math.max(126, Math.round(usableW * 0.48)))
+  const hubRect: Rect = {
+    x: Math.round((canvasWidth - hubW) / 2),
+    y: topPad,
+    w: hubW,
+    h: hubH
+  }
+  const hubCenterX = hubRect.x + hubRect.w / 2
+  const hubBottomY = hubRect.y + hubRect.h
+
+  const activeBots: BotLayoutNode[] = []
+  const leafNodes: LeafLayoutNode[] = []
+  const idleBots: BotLayoutNode[] = []
+
+  const capacity = getActiveRowCapacity(canvasWidth)
+  const activePageCount = Math.max(1, Math.ceil(activeMembers.length / capacity))
+  const activePage = Math.max(0, Math.min(ctx.activePage, activePageCount - 1))
+  const pageActive = activeMembers.slice(activePage * capacity, activePage * capacity + capacity)
+  const activeHiddenCount = Math.max(0, activeMembers.length - pageActive.length)
+
+  const idleCols = getIdleGridColumns(canvasWidth)
+  let upperBottomY = hubBottomY
+
+  if (pageActive.length > 0) {
+    const hasLeaves = pageActive.some(
+      (b) => b.workers.some((w) => w.state !== 'done') || b.needsYouItems.length > 0
+    )
+    const gapTop = Math.max(18, Math.min(28, Math.round(canvasHeight * 0.048)))
+    const activeY = hubBottomY + gapTop
+    const upperBudget = idleMembers.length > 0 ? Math.round(canvasHeight * 0.44) : canvasHeight - activeY - 12
+    const leafGap = hasLeaves ? 16 : 0
+    const leafH = hasLeaves ? Math.min(46, Math.max(36, Math.round(upperBudget * 0.25))) : 0
+    const botH = hasLeaves
+      ? Math.min(104, Math.max(76, upperBudget - leafGap - leafH))
+      : Math.min(116, Math.max(82, upperBudget))
+
+    const pagerReserve = activePageCount > 1 ? 28 : 0
+    const rowUsableW = Math.max(200, usableW - pagerReserve)
+    const botGapX = pageActive.length >= 5 ? 6 : 8
+    const maxBotW = Math.min(120, Math.max(74, Math.floor(rowUsableW / Math.max(2, pageActive.length))))
+    const botW = Math.min(
+      maxBotW,
+      Math.floor((rowUsableW - botGapX * Math.max(0, pageActive.length - 1)) / pageActive.length)
+    )
+    const rowTotalW = pageActive.length * botW + Math.max(0, pageActive.length - 1) * botGapX
+    const startX = Math.round(padX + (rowUsableW - rowTotalW) / 2)
+
+    for (let i = 0; i < pageActive.length; i += 1) {
+      const bot = pageActive[i]
+      const rect: Rect = { x: startX + i * (botW + botGapX), y: activeY, w: botW, h: botH }
+      activeBots.push({ bot, rect, compact: botW < 84 })
+
+      const vis = stateToEdgeVisual(bot.state)
+      edges.push({
+        id: `edge-ghub-bot-${bot.id}`,
+        d: cubicVerticalPath(hubCenterX, hubBottomY, rect.x + rect.w / 2, rect.y),
+        tone: vis.tone,
+        direction: vis.direction,
+        style: vis.style
+      })
+
+      if (hasLeaves) {
+        const leaf = buildPrimaryLeafForBot(bot, rect, rect.y + rect.h + leafGap, leafH)
+        if (leaf) {
+          leafNodes.push(leaf)
+          const leafEdgeVis =
+            leaf.kind === 'needs_you'
+              ? { tone: 'amber' as const, direction: 'up' as const, style: 'dashed' as const }
+              : leaf.state === 'working'
+                ? { tone: 'blue' as const, direction: 'down' as const, style: 'dashed' as const }
+                : { tone: 'waiting' as const, direction: 'static' as const, style: 'dotted' as const }
+          edges.push({
+            id: `edge-gbot-leaf-${leaf.id}`,
+            d: cubicVerticalPath(
+              rect.x + rect.w / 2,
+              rect.y + rect.h,
+              leaf.rect.x + leaf.rect.w / 2,
+              leaf.rect.y
+            ),
+            tone: leafEdgeVis.tone,
+            direction: leafEdgeVis.direction,
+            style: leafEdgeVis.style
+          })
+          upperBottomY = Math.max(upperBottomY, leaf.rect.y + leaf.rect.h)
+        }
+      }
+      upperBottomY = Math.max(upperBottomY, rect.y + rect.h)
+    }
+  }
+
+  // Lower section: Idle mini-avatar matrix (strictly fits within canvasHeight with 0 scroll!)
+  let idleSectionRect: Rect | null = null
+  let idlePage = 0
+  let idlePageCount = 1
+  let idleHiddenCount = 0
+  let standbyCapsuleRect: Rect | null = null
+
+  if (members.length === 0) {
+    const capW = Math.min(usableW, 260)
+    const capH = 44
+    standbyCapsuleRect = {
+      x: Math.round((canvasWidth - capW) / 2),
+      y: hubBottomY + 36,
+      w: capW,
+      h: capH
+    }
+  } else if (idleMembers.length > 0) {
+    const busGap = pageActive.length > 0 ? 18 : 24
+    const sectionY = upperBottomY + busGap
+    const sectionH = Math.max(88, canvasHeight - sectionY - 8)
+    const sectionHeaderH = 26
+    const innerPad = 8
+    const innerW = Math.max(180, usableW - innerPad * 2)
+    const innerH = Math.max(54, sectionH - sectionHeaderH - innerPad)
+
+    const cellGapX = 6
+    const cellGapY = 6
+    const baseCellW = Math.floor((innerW - cellGapX * (idleCols - 1)) / idleCols)
+    const targetCellH = Math.min(72, Math.max(52, Math.round(baseCellW * 0.88)))
+    const maxRows = Math.max(1, Math.floor((innerH + cellGapY) / (targetCellH + cellGapY)))
+    const actualCellH = Math.min(
+      targetCellH,
+      Math.floor((innerH - cellGapY * Math.max(0, maxRows - 1)) / maxRows)
+    )
+
+    const pageSize = Math.max(1, maxRows * idleCols)
+    idlePageCount = Math.max(1, Math.ceil(idleMembers.length / pageSize))
+    idlePage = Math.max(0, Math.min(ctx.idlePage, idlePageCount - 1))
+    const visibleIdle = idleMembers.slice(idlePage * pageSize, idlePage * pageSize + pageSize)
+    idleHiddenCount = Math.max(0, idleMembers.length - visibleIdle.length)
+
+    // Polish: when fewer idle bots than max columns, expand cell width (up to 120px) so names stay readable
+    const effectiveCols =
+      visibleIdle.length > 0 && visibleIdle.length < idleCols
+        ? Math.max(2, visibleIdle.length)
+        : idleCols
+    const cellW = Math.min(
+      120,
+      Math.floor((innerW - cellGapX * (effectiveCols - 1)) / effectiveCols)
+    )
+
+    const rowsUsed = Math.max(1, Math.ceil(visibleIdle.length / effectiveCols))
+    const gridTotalH = rowsUsed * actualCellH + Math.max(0, rowsUsed - 1) * cellGapY
+    const boxH = Math.min(sectionH, sectionHeaderH + gridTotalH + innerPad * 2)
+
+    idleSectionRect = {
+      x: padX,
+      y: sectionY,
+      w: usableW,
+      h: boxH
+    }
+
+    const startGridX = padX + innerPad
+    const startGridY = sectionY + sectionHeaderH + Math.round(innerPad * 0.5)
+
+    for (let idx = 0; idx < visibleIdle.length; idx += 1) {
+      const col = idx % effectiveCols
+      const row = Math.floor(idx / effectiveCols)
+      const rect: Rect = {
+        x: startGridX + col * (cellW + cellGapX),
+        y: startGridY + row * (actualCellH + cellGapY),
+        w: cellW,
+        h: actualCellH
+      }
+      idleBots.push({ bot: visibleIdle[idx], rect, compact: cellW < 84 })
+    }
+
+    // Edge rule:
+    // - If ALL members are idle AND <= idleCols (single clean row), draw thin static Bézier curves directly from Group Hub to each card!
+    // - Otherwise, draw ONLY 1 static low-opacity vertical bus line into the idle matrix (zero spiderweb!).
+    if (pageActive.length === 0 && visibleIdle.length <= idleCols) {
+      for (const ib of idleBots) {
+        edges.push({
+          id: `edge-ghub-idle-${ib.bot.id}`,
+          d: cubicVerticalPath(hubCenterX, hubBottomY, ib.rect.x + ib.rect.w / 2, idleSectionRect.y),
+          tone: 'idle',
+          direction: 'static',
+          style: 'solid',
+          opacity: 0.45
+        })
+      }
+    } else {
+      edges.push({
+        id: `edge-idle-bus-${group.id}`,
+        d: `M ${Math.round(hubCenterX)} ${Math.round(upperBottomY)} L ${Math.round(hubCenterX)} ${Math.round(idleSectionRect.y)}`,
+        tone: 'idle',
+        direction: 'static',
+        style: 'solid',
+        opacity: 0.35
+      })
+    }
+  }
+
+  return {
+    canvasWidth,
+    canvasHeight,
+    topbarHeight: ctx.topbarHeight,
+    dockHeight: ctx.dockHeight,
+    bannerHeight: ctx.bannerHeight,
+    fontSizePx,
+    lens: 'group',
+    hubRect,
+    hubLabel: group.name,
+    hubSublabel: `${members.length} Bots`,
+    groupsScrollable: false,
+    groupStripContentWidth: usableW,
+    groupNodes: [],
+    newGroupCardRect: null,
+    activeBots,
+    activeTotalCount: activeMembers.length,
+    activePage,
+    activePageCount,
+    activeHiddenCount,
+    leafNodes,
+    idleSectionRect,
+    idleCols,
+    idleBots,
+    idleTotalCount: idleMembers.length,
+    idlePage,
+    idlePageCount,
+    idleHiddenCount,
+    standbyCapsuleRect,
+    edges
+  }
+}

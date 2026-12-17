@@ -1,0 +1,491 @@
+import assert from 'node:assert/strict'
+import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
+import { after, before, describe, it } from 'node:test'
+import type { OrcaWorkerApi, PluginEventName, PluginEvents } from 'orca/worker'
+import { BoundedCliRunner } from './orca-cli.ts'
+import { FleetEngine } from './worker.ts'
+
+function createFakeOrca(options?: {
+  workspaces?: Array<Record<string, unknown>>
+  agentsByWs?: Record<string, Array<Record<string, unknown>>>
+}) {
+  const storageMap = new Map<string, unknown>()
+  const eventHandlers = new Map<string, Array<(payload: unknown) => void>>()
+  const rpcHandlers = new Map<
+    string,
+    (input: unknown, ctx: { panel: { id: string; surface: 'panel'; contributionId: string }; signal: AbortSignal }) => unknown
+  >()
+  const posts: Array<{ event: string; payload: unknown; ts: number }> = []
+  const hostCalls: Array<{ method: string; params: unknown }> = []
+  const logs: string[] = []
+
+  const workspaces = options?.workspaces ?? []
+  const agentsByWs = options?.agentsByWs ?? {}
+
+  const orca = {
+    api: { major: 1, minor: 10 },
+    grantedCapabilities: ['workspace:read', 'workspace:write', 'agent:read', 'storage:own'],
+    log(msg: string) {
+      logs.push(msg)
+    },
+    commands: {
+      register() {
+        return { dispose() {} }
+      }
+    },
+    hooks: {
+      on() {
+        return { dispose() {} }
+      }
+    },
+    events: {
+      on(event: string, handler: (payload: unknown) => void) {
+        const list = eventHandlers.get(event) ?? []
+        list.push(handler)
+        eventHandlers.set(event, list)
+        return { dispose() {} }
+      }
+    },
+    panels: {
+      handle(name: string, handler: (input: unknown, ctx: { panel: { id: string; surface: 'panel'; contributionId: string }; signal: AbortSignal }) => unknown) {
+        rpcHandlers.set(name, handler)
+        return { dispose() {} }
+      },
+      post(event: string, payload: unknown) {
+        posts.push({ event, payload, ts: Date.now() })
+      }
+    },
+    storage: {
+      async get(key: string) {
+        return (storageMap.get(key) ?? null) as never
+      },
+      async set(key: string, value: unknown) {
+        storageMap.set(key, value)
+      },
+      async delete(key: string) {
+        storageMap.delete(key)
+      },
+      async keys() {
+        return [...storageMap.keys()]
+      },
+      onDidChange() {
+        return { dispose() {} }
+      }
+    },
+    settings: {
+      async get() {
+        return {}
+      },
+      async set() {},
+      onDidChange() {
+        return { dispose() {} }
+      }
+    },
+    secrets: {
+      async get() {
+        return null
+      },
+      async set() {},
+      async delete() {}
+    },
+    host: {
+      has(method: string) {
+        return [
+          'workspace.list',
+          'workspace.open',
+          'agents.list',
+          'terminal.list',
+          'terminal.focus'
+        ].includes(method)
+      },
+      async call(method: string, params?: unknown) {
+        hostCalls.push({ method, params })
+        if (method === 'workspace.list') {
+          return { workspaces, truncated: false, statusTruncated: false }
+        }
+        if (method === 'agents.list') {
+          const wsId = (params as { workspaceId?: string } | undefined)?.workspaceId ?? ''
+          return { agents: agentsByWs[wsId] ?? [] }
+        }
+        if (method === 'workspace.open') {
+          return { opened: true }
+        }
+        if (method === 'terminal.focus') {
+          return { focused: true }
+        }
+        return {}
+      }
+    }
+  } as unknown as OrcaWorkerApi
+
+  return {
+    orca,
+    posts,
+    hostCalls,
+    logs,
+    emit<E extends PluginEventName>(event: E, payload: PluginEvents[E]) {
+      for (const fn of eventHandlers.get(event) ?? []) {
+        fn(payload)
+      }
+    },
+    async request(name: string, input?: unknown, panelId = 'panel-1') {
+      const fn = rpcHandlers.get(name)
+      if (!fn) throw new Error(`No handler ${name}`)
+      const ctrl = new AbortController()
+      return await fn(input, {
+        panel: { id: panelId, surface: 'panel', contributionId: 'fleet' },
+        signal: ctrl.signal
+      })
+    }
+  }
+}
+
+describe('pipeline: Fast Path <250ms, CLI concurrency <=3, stale guard, 0-CLI when closed, WAL safe degrade', () => {
+  let tmpBots = ''
+
+  before(() => {
+    tmpBots = fs.mkdtempSync(path.join(os.tmpdir(), 'orca-fleet-pipe-'))
+    const bots = [
+      { dir: 'o', id: 'bot-o', name: 'orca pluginer', soul: '# 插件开发者\n維護 orca 插件' },
+      { dir: 'sipx-agent', id: 'bot-sipx', name: 'sipx agent', soul: '# sipx agent\n負責 ai3-sipx' }
+    ]
+    for (const b of bots) {
+      const dir = path.join(tmpBots, b.dir)
+      fs.mkdirSync(dir, { recursive: true })
+      fs.writeFileSync(
+        path.join(dir, 'bot.json'),
+        JSON.stringify({ id: b.id, name: b.name, agent: 'antigravity' })
+      )
+      fs.writeFileSync(path.join(dir, 'SOUL.md'), b.soul)
+    }
+  })
+
+  after(() => {
+    fs.rmSync(tmpBots, { recursive: true, force: true })
+  })
+
+  it('delivers Layer 0 Fast Path agent.status.changed patch in <250ms with 0 CLI spawns', async () => {
+    const botOPath = fs.realpathSync(path.join(tmpBots, 'o'))
+    let cliCalls = 0
+    const fake = createFakeOrca({
+      workspaces: [
+        {
+          id: 'folder:bot-o',
+          kind: 'folder',
+          name: 'orca pluginer',
+          path: botOPath,
+          branch: null,
+          hostId: null,
+          status: { state: 'inactive', unread: false, terminalCount: 0, lastActivityAt: 100 }
+        }
+      ]
+    })
+
+    const engine = new FleetEngine(fake.orca, {
+      botsRoot: tmpBots,
+      appSupportDir: path.join(tmpBots, 'non-existent-wal-dir'),
+      patchDebounceMs: 60,
+      cliExecFn: async () => {
+        cliCalls += 1
+        return { ok: true, result: { worktrees: [], workers: [], items: [] } }
+      }
+    })
+    await engine.start()
+
+    // Connect panel (initial sync triggers CLI); reset counter right after connect settles
+    await fake.request('fleet.connect', { visible: true }, 'p-fast')
+    await new Promise((r) => setTimeout(r, 40))
+    const cliCountBeforeEvent = cliCalls
+    fake.posts.length = 0
+
+    const t0 = Date.now()
+    fake.emit('agent.status.changed', {
+      workspaceId: 'folder:bot-o',
+      workspaceListId: 'folder:bot-o',
+      paneKey: 'pane-1',
+      state: 'working',
+      receivedAt: t0
+    })
+
+    await new Promise((r) => setTimeout(r, 120))
+    const latency = (fake.posts[0]?.ts ?? Date.now() + 9999) - t0
+    assert.ok(fake.posts.length >= 1, 'Expected at least 1 fleet.patch post')
+    assert.ok(latency < 250, `Expected Fast Path latency < 250ms, got ${latency}ms`)
+    assert.equal(cliCalls, cliCountBeforeEvent, 'Expected 0 CLI spawns on working Fast Path event')
+
+    const patch = fake.posts[0].payload as { updatedBots: Array<{ id: string; state: string }> }
+    assert.equal(patch.updatedBots[0].id, 'bot-o')
+    assert.equal(patch.updatedBots[0].state, 'running')
+
+    engine.dispose()
+  })
+
+  it('caps CLI concurrency at <= 3 and coalesces 50 storm signals cleanly', async () => {
+    let inFlight = 0
+    let maxObserved = 0
+    const runner = new BoundedCliRunner({
+      maxConcurrency: 3,
+      timeoutMs: 2_000,
+      execFn: async () => {
+        inFlight += 1
+        if (inFlight > maxObserved) maxObserved = inFlight
+        await new Promise((r) => setTimeout(r, 15))
+        inFlight -= 1
+        return { ok: true, result: {} }
+      }
+    })
+
+    // Fire 50 storm events across 8 lanes simultaneously
+    for (let i = 0; i < 50; i += 1) {
+      const lane = `lane-${i % 8}`
+      runner.scheduleLane(lane, async () => {
+        await runner.runJson(['worktree', 'ps', '--environment', 'local', '--json'])
+      })
+    }
+
+    await new Promise((r) => setTimeout(r, 250))
+    const stats = runner.getStats()
+    assert.ok(maxObserved <= 3, `Expected concurrency <= 3, observed ${maxObserved}`)
+    assert.ok(stats.peakConcurrency <= 3, `Expected peakConcurrency <= 3, got ${stats.peakConcurrency}`)
+    // Single-flight coalescing: 8 lanes * at most 2 runs each = <= 16 (vastly less than 50!)
+    assert.ok(stats.totalCalls <= 16, `Expected coalesced calls <= 16 under 50 storm, got ${stats.totalCalls}`)
+    runner.dispose()
+  })
+
+  it('discards stale CLI snapshots when a newer Layer 0 native event already arrived', async () => {
+    let fakeNow = 1_000
+    const botOPath = fs.realpathSync(path.join(tmpBots, 'o'))
+    const fake = createFakeOrca({
+      workspaces: [
+        {
+          id: 'folder:bot-o',
+          kind: 'folder',
+          name: 'orca pluginer',
+          path: botOPath,
+          branch: null,
+          hostId: null,
+          status: { state: 'inactive', unread: false, terminalCount: 0, lastActivityAt: 900 }
+        }
+      ]
+    })
+
+    const engine = new FleetEngine(fake.orca, {
+      botsRoot: tmpBots,
+      appSupportDir: path.join(tmpBots, 'missing-wal'),
+      now: () => fakeNow,
+      enableWatchers: false
+    })
+    await engine.start()
+
+    // CLI starts at t = 1000
+    const cliStartedAt = 1_000
+
+    // At t = 1200, native Fast Path event marks bot-o as working!
+    fakeNow = 1_200
+    fake.emit('agent.status.changed', {
+      workspaceId: 'folder:bot-o',
+      workspaceListId: 'folder:bot-o',
+      paneKey: 'pane-1',
+      state: 'working',
+      receivedAt: 1_200
+    })
+
+    // At t = 1500, slow CLI from t = 1000 arrives claiming bot-o is inactive/done!
+    fakeNow = 1_500
+    engine.applyWorktreePsSnapshot(
+      [
+        {
+          worktreeId: 'folder:bot-o',
+          path: botOPath,
+          displayName: 'orca pluginer',
+          repo: 'Bots',
+          branch: null,
+          botName: 'orca pluginer',
+          botHome: true,
+          status: 'inactive',
+          unread: false,
+          lastActivityAt: 950,
+          prLink: null,
+          agents: [{ state: 'done', agentType: 'antigravity', taskTitle: null, displayName: null, conversationName: null, paneKey: null, orcaSessionId: null }]
+        }
+      ],
+      [],
+      cliStartedAt
+    )
+
+    const snap = engine.buildSnapshot()
+    const botO = snap.bots.find((b) => b.id === 'bot-o')!
+    assert.equal(botO.state, 'running', 'Stale CLI snapshot must NOT overwrite fresher Layer 0 running state')
+    engine.dispose()
+  })
+
+  it('makes 0 CLI calls when panel is closed and degrades safely when WAL directory is missing', async () => {
+    let cliCalls = 0
+    const botOPath = fs.realpathSync(path.join(tmpBots, 'o'))
+    const fake = createFakeOrca({
+      workspaces: [
+        {
+          id: 'folder:bot-o',
+          kind: 'folder',
+          name: 'orca pluginer',
+          path: botOPath,
+          branch: null,
+          hostId: null
+        }
+      ]
+    })
+
+    const engine = new FleetEngine(fake.orca, {
+      botsRoot: tmpBots,
+      appSupportDir: path.join(tmpBots, 'does-not-exist-anywhere'),
+      enableWatchers: true,
+      cliExecFn: async () => {
+        cliCalls += 1
+        return { ok: true, result: { worktrees: [], workers: [], items: [] } }
+      }
+    })
+    await engine.start()
+
+    // WAL directory missing -> safely degraded without throwing
+    const snap = engine.buildSnapshot()
+    assert.equal(snap.degraded.walWatcherActive, false)
+
+    // Emit status transitions while 0 panels are connected -> 0 CLI calls!
+    fake.emit('agent.status.changed', {
+      workspaceId: 'folder:bot-o',
+      workspaceListId: 'folder:bot-o',
+      paneKey: 'p1',
+      state: 'working',
+      receivedAt: Date.now()
+    })
+    fake.emit('agent.status.changed', {
+      workspaceId: 'folder:bot-o',
+      workspaceListId: 'folder:bot-o',
+      paneKey: 'p1',
+      state: 'done',
+      receivedAt: Date.now() + 10
+    })
+
+    engine.scheduleWorktreePsRefresh()
+    engine.scheduleBotNeedsYouRefresh('bot-o')
+    await new Promise((r) => setTimeout(r, 40))
+    assert.equal(cliCalls, 0, 'Expected strictly 0 CLI calls when no panel is open')
+
+    engine.dispose()
+  })
+
+  it('performs precision dual-layer jumps (Bot Home via workspace.open, Worker via terminal.focus or workspace.open)', async () => {
+    const botOPath = fs.realpathSync(path.join(tmpBots, 'o'))
+    const workerPath = '/Users/test/orca/workspaces/orca-bot-fleet/feat-test'
+    const fake = createFakeOrca({
+      workspaces: [
+        {
+          id: 'folder:bot-o',
+          kind: 'folder',
+          name: 'orca pluginer',
+          path: botOPath,
+          branch: null,
+          hostId: null
+        },
+        {
+          id: 'identity:wt2:local:wk-1',
+          kind: 'worktree',
+          name: 'feat-test',
+          project: 'orca-bot-fleet',
+          path: workerPath,
+          branch: 'feat/test',
+          hostId: 'local',
+          status: { state: 'working', unread: false, terminalCount: 0, lastActivityAt: 1000 }
+        }
+      ]
+    })
+
+    const engine = new FleetEngine(fake.orca, {
+      botsRoot: tmpBots,
+      enableWatchers: false
+    })
+    await engine.start()
+
+    // Seed worker via applyWorktreePsSnapshot
+    engine.applyWorktreePsSnapshot(
+      [
+        {
+          worktreeId: 'repo::' + workerPath,
+          path: workerPath,
+          displayName: 'feat-test',
+          repo: 'orca-bot-fleet',
+          branch: 'feat/test',
+          botName: 'orca pluginer',
+          botHome: false,
+          status: 'working',
+          unread: false,
+          lastActivityAt: 1000,
+          prLink: { label: 'PR #42', url: 'https://github.com/wilsonliu123/orca-bot-fleet/pull/42' },
+          agents: [
+            {
+              state: 'working',
+              agentType: 'antigravity',
+              taskTitle: 'Implement v0.1',
+              displayName: 'Implement v0.1',
+              conversationName: 'Implement v0.1',
+              paneKey: 'pane-wk',
+              orcaSessionId: 'sess-wk'
+            }
+          ]
+        }
+      ],
+      [],
+      1000
+    )
+
+    // 1. Focus Bot Home Chat -> workspace.open(folder:bot-o)
+    const botRes = (await fake.request('fleet.focusBot', { botId: 'bot-o' })) as {
+      ok: boolean
+      method: string
+    }
+    assert.equal(botRes.ok, true)
+    assert.equal(botRes.method, 'workspace.open')
+    assert.deepEqual(fake.hostCalls[fake.hostCalls.length - 1], {
+      method: 'workspace.open',
+      params: { workspaceId: 'folder:bot-o' }
+    })
+
+    // 2. Focus Structured Worker Chat (terminalId=null) -> workspace.open(identity:wt2:local:wk-1)
+    const snap = engine.buildSnapshot()
+    const workerId = snap.bots.find((b) => b.id === 'bot-o')!.workers[0].id
+    const wkRes = (await fake.request('fleet.focusWorker', {
+      botId: 'bot-o',
+      workerId
+    })) as { ok: boolean; method: string }
+    assert.equal(wkRes.ok, true)
+    assert.equal(wkRes.method, 'workspace.open')
+    assert.deepEqual(fake.hostCalls[fake.hostCalls.length - 1], {
+      method: 'workspace.open',
+      params: { workspaceId: 'identity:wt2:local:wk-1' }
+    })
+
+    // 3. When PTY terminalId is reported by agent.status.changed -> terminal.focus
+    fake.emit('agent.status.changed', {
+      workspaceId: 'repo::' + workerPath,
+      workspaceListId: 'identity:wt2:local:wk-1',
+      terminalId: 'term-99',
+      paneKey: 'pane-wk',
+      state: 'working',
+      receivedAt: Date.now()
+    })
+    const wkTermRes = (await fake.request('fleet.focusWorker', {
+      botId: 'bot-o',
+      workerId
+    })) as { ok: boolean; method: string }
+    assert.equal(wkTermRes.ok, true)
+    assert.equal(wkTermRes.method, 'terminal.focus')
+    assert.deepEqual(fake.hostCalls[fake.hostCalls.length - 1], {
+      method: 'terminal.focus',
+      params: { terminalId: 'term-99' }
+    })
+
+    engine.dispose()
+  })
+})

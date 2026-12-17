@@ -1,0 +1,299 @@
+import type {} from 'orca'
+
+export type BotState =
+  | 'running_needs_you'
+  | 'needs_you'
+  | 'running'
+  | 'just_finished'
+  | 'waiting'
+  | 'idle'
+
+export type WorkerRunState = 'working' | 'waiting' | 'blocked' | 'done'
+
+export interface WorkerPrLink {
+  label: string
+  url: string
+}
+
+export interface FleetWorkerNode {
+  id: string
+  workspaceListId: string | null
+  worktreeId: string | null
+  path: string
+  name: string
+  repo: string | null
+  branch: string | null
+  agent: string | null
+  state: WorkerRunState
+  taskTitle: string | null
+  terminalId: string | null
+  dispatchId: string | null
+  taskId: string | null
+  prLink: WorkerPrLink | null
+  lastActivityAt: number
+}
+
+export interface FleetNeedsYouItem {
+  uid: string
+  number: number | null
+  title: string
+  question: string | null
+  chatId: string | null
+  chatKind: string | null
+  prLink: WorkerPrLink | null
+}
+
+export interface FleetBotNode {
+  id: string
+  dirName: string
+  name: string
+  agent: string
+  workspaceListId: string | null
+  path: string
+  avatarKey: string | null
+  avatarColor: string | null
+  groupId: string
+  groupLocked: boolean
+  state: BotState
+  unread: boolean
+  needsYouCount: number
+  needsYouItems: FleetNeedsYouItem[]
+  runningWorkerCount: number
+  workers: FleetWorkerNode[]
+  lastActivityAt: number
+  justFinishedAt: number | null
+  specialty: string
+}
+
+export interface FleetGroup {
+  id: string
+  name: string
+  order: number
+  isCustom: boolean
+  isSystemDefault?: boolean
+}
+
+export interface FleetGroupAssignment {
+  groupId: string
+  locked: boolean
+}
+
+export interface FleetGroupsStoreV1 {
+  version: 1
+  groups: FleetGroup[]
+  assignments: Record<string, FleetGroupAssignment>
+  autoBannerDismissed: boolean
+  expandedGroupId: string | null
+}
+
+export interface FleetSummaryCounts {
+  totalBots: number
+  needsYouBots: number
+  needsYouItems: number
+  runningBots: number
+  runningWorkers: number
+  waitingBots: number
+  justFinishedBots: number
+}
+
+export interface FleetSnapshot {
+  seq: number
+  generatedAt: number
+  groups: FleetGroup[]
+  bots: FleetBotNode[]
+  summary: FleetSummaryCounts
+  autoBannerVisible: boolean
+  expandedGroupId: string | null
+  degraded: {
+    cliUnavailable: boolean
+    walWatcherActive: boolean
+  }
+}
+
+export interface FleetPatch {
+  seq: number
+  generatedAt: number
+  updatedBots: FleetBotNode[]
+  removedBotIds: string[]
+  groups?: FleetGroup[]
+  summary: FleetSummaryCounts
+  autoBannerVisible?: boolean
+  expandedGroupId?: string | null
+}
+
+export interface AvatarPayload {
+  botId: string
+  avatarKey: string | null
+  dataUrl: string | null
+  kind: 'image' | 'mascot' | 'initial'
+  initials: string
+  bgColor: string
+}
+
+export interface FocusResult {
+  ok: boolean
+  method: 'workspace.open' | 'terminal.focus' | 'bot.chats.open' | 'none'
+  error?: string
+}
+
+export interface GroupActionResult {
+  ok: boolean
+  snapshot: FleetSnapshot
+  undoToken?: FleetGroupsStoreV1
+  error?: string
+}
+
+export const GROUPS_STORAGE_KEY = 'fleet.groups.v1'
+
+export function isBotActiveState(state: BotState): boolean {
+  return state !== 'idle'
+}
+
+export function getBotStatePriority(state: BotState): number {
+  switch (state) {
+    case 'running_needs_you':
+      return 0
+    case 'needs_you':
+      return 1
+    case 'running':
+      return 2
+    case 'just_finished':
+      return 3
+    case 'waiting':
+      return 4
+    case 'idle':
+      return 5
+  }
+}
+
+export function computeSummary(bots: readonly FleetBotNode[]): FleetSummaryCounts {
+  let needsYouBots = 0
+  let needsYouItems = 0
+  let runningBots = 0
+  let runningWorkers = 0
+  let waitingBots = 0
+  let justFinishedBots = 0
+
+  for (const bot of bots) {
+    if (bot.state === 'needs_you' || bot.state === 'running_needs_you') {
+      needsYouBots += 1
+      needsYouItems += Math.max(1, bot.needsYouCount)
+    }
+    if (bot.state === 'running' || bot.state === 'running_needs_you') {
+      runningBots += 1
+    }
+    if (bot.state === 'waiting') {
+      waitingBots += 1
+    }
+    if (bot.state === 'just_finished') {
+      justFinishedBots += 1
+    }
+    runningWorkers += bot.runningWorkerCount
+  }
+
+  return {
+    totalBots: bots.length,
+    needsYouBots,
+    needsYouItems,
+    runningBots,
+    runningWorkers,
+    waitingBots,
+    justFinishedBots
+  }
+}
+
+export function normalizeFsPath(rawPath: string | null | undefined): string {
+  if (!rawPath) return ''
+  let normalized = rawPath.trim().replace(/\\/g, '/')
+  while (normalized.length > 1 && normalized.endsWith('/')) {
+    normalized = normalized.slice(0, -1)
+  }
+  return normalized
+}
+
+export function isSafeExternalUrl(rawUrl: string | null | undefined): boolean {
+  if (!rawUrl || typeof rawUrl !== 'string') return false
+  try {
+    const parsed = new URL(rawUrl.trim())
+    return parsed.protocol === 'https:' || parsed.protocol === 'http:'
+  } catch {
+    return false
+  }
+}
+
+declare module 'orca' {
+  interface PluginRequests {
+    'fleet.connect': {
+      input: { visible?: boolean }
+      output: FleetSnapshot
+    }
+    'fleet.disconnect': {
+      input: undefined
+      output: { ok: true }
+    }
+    'fleet.ping': {
+      input: { visible?: boolean }
+      output: { ok: true; activePanels: number }
+    }
+    'fleet.snapshot': {
+      input: { forceRefresh?: boolean } | undefined
+      output: FleetSnapshot
+    }
+    'fleet.avatar': {
+      input: { botId: string }
+      output: AvatarPayload
+    }
+    'fleet.focusBot': {
+      input: { botId: string }
+      output: FocusResult
+    }
+    'fleet.focusWorker': {
+      input: { botId: string; workerId: string }
+      output: FocusResult
+    }
+    'fleet.focusNeedsYou': {
+      input: { botId: string; itemUid?: string; chatId?: string | null }
+      output: FocusResult
+    }
+    'fleet.moveBot': {
+      input: { botId: string; targetGroupId: string; lock?: boolean }
+      output: GroupActionResult
+    }
+    'fleet.unlockBot': {
+      input: { botId: string }
+      output: GroupActionResult
+    }
+    'fleet.createGroup': {
+      input: { name: string; moveBotId?: string }
+      output: GroupActionResult
+    }
+    'fleet.renameGroup': {
+      input: { groupId: string; name: string }
+      output: GroupActionResult
+    }
+    'fleet.deleteGroup': {
+      input: { groupId: string }
+      output: GroupActionResult
+    }
+    'fleet.recomputeUnlocked': {
+      input: undefined
+      output: GroupActionResult
+    }
+    'fleet.restoreGroupsStore': {
+      input: { store: FleetGroupsStoreV1 }
+      output: GroupActionResult
+    }
+    'fleet.dismissAutoBanner': {
+      input: undefined
+      output: GroupActionResult
+    }
+    'fleet.setExpandedGroup': {
+      input: { groupId: string | null }
+      output: { ok: true }
+    }
+  }
+
+  interface PluginPanelEvents {
+    'fleet.patch': FleetPatch
+  }
+}
