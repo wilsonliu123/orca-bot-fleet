@@ -1,0 +1,1595 @@
+import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
+import type { Disposable, OrcaWorkerApi, PluginEvents } from 'orca/worker'
+import { AvatarLoader, type LocalBotMetadata, getDefaultBotsRoot, scanLocalBots } from './avatars.ts'
+import {
+  createCustomGroup,
+  deleteGroup,
+  moveBotToGroup,
+  recomputeUnlockedBots,
+  reconcileGroupsStore,
+  renameGroup,
+  unlockBot
+} from './grouping.ts'
+import {
+  BoundedCliRunner,
+  type CliExecJsonFn,
+  type ParsedOrchestrationWorker,
+  type ParsedWorktreePsEntry,
+  fetchBotNeedsYouItemsLocal,
+  fetchOrchestrationWorkersLocal,
+  fetchWorktreePsLocal,
+  openBotChatFocusLocal
+} from './orca-cli.ts'
+import {
+  type AvatarPayload,
+  type BotState,
+  type FleetBotNode,
+  type FleetGroupsStoreV1,
+  type FleetNeedsYouItem,
+  type FleetPatch,
+  type FleetSnapshot,
+  type FleetWorkerNode,
+  type FocusResult,
+  GROUPS_STORAGE_KEY,
+  type GroupActionResult,
+  OWNER_AVATAR_STORAGE_KEY,
+  type WorkerRunState,
+  computeSummary,
+  normalizeFsPath,
+  validateOwnerAvatarDataUrl
+} from './protocol.ts'
+
+interface WorkspaceHostRow {
+  id: string
+  kind: 'worktree' | 'folder'
+  name: string
+  project?: string | null
+  projectId?: string | null
+  path: string
+  branch: string | null
+  hostId: string | null
+  status?: {
+    state: 'working' | 'permission' | 'done' | 'active' | 'inactive'
+    unread: boolean
+    terminalCount: number
+    lastActivityAt: number | null
+  }
+}
+
+interface InternalBotRecord {
+  meta: LocalBotMetadata
+  workspaceListId: string | null
+  hostState: 'working' | 'permission' | 'done' | 'active' | 'inactive'
+  agentState: WorkerRunState | null
+  activeChatSessionId: string | null
+  unread: boolean
+  lastActivityAt: number
+  justFinishedAt: number | null
+  needsYouItems: FleetNeedsYouItem[]
+  lastFastEventTs: number
+  lastNeedsYouCliStartedAt: number
+  lastNeedsYouSyncAt: number
+}
+
+interface InternalWorkerRecord {
+  id: string
+  path: string
+  workspaceListId: string | null
+  worktreeId: string | null
+  name: string
+  repo: string | null
+  branch: string | null
+  botName: string | null
+  agent: string | null
+  state: WorkerRunState
+  taskTitle: string | null
+  terminalId: string | null
+  dispatchId: string | null
+  taskId: string | null
+  prLink: FleetWorkerNode['prLink']
+  lastActivityAt: number
+  lastFastEventTs: number
+}
+
+export interface FleetEngineOptions {
+  botsRoot?: string
+  appSupportDir?: string
+  cliExecFn?: CliExecJsonFn
+  maxCliConcurrency?: number
+  cliTimeoutMs?: number
+  patchDebounceMs?: number
+  reconcileIntervalMs?: number
+  panelTtlMs?: number
+  now?: () => number
+  enableWatchers?: boolean
+}
+
+export function getDefaultOrcaAppSupportDir(): string {
+  if (process.platform === 'darwin') {
+    return path.join(os.homedir(), 'Library', 'Application Support', 'orca')
+  }
+  if (process.platform === 'win32') {
+    const appData = process.env.APPDATA || path.join(os.homedir(), 'AppData', 'Roaming')
+    return path.join(appData, 'orca')
+  }
+  const xdg = process.env.XDG_CONFIG_HOME || path.join(os.homedir(), '.config')
+  return path.join(xdg, 'orca')
+}
+
+function mapHostStatusToAgentState(
+  hostState: WorkspaceHostRow['status'] extends { state: infer S } ? S | undefined : never
+): WorkerRunState {
+  if (hostState === 'working') return 'working'
+  if (hostState === 'permission') return 'blocked'
+  if (hostState === 'active') return 'waiting'
+  return 'done'
+}
+
+function rankOrchestrationWorker(ow: ParsedOrchestrationWorker): number {
+  if (ow.outcome === 'in_progress' && ow.liveness === 'live') return 3
+  if (ow.outcome === 'in_progress') return 2
+  if (ow.liveness === 'live') return 1
+  return 0
+}
+
+export function deriveBotState(
+  bot: InternalBotRecord,
+  workers: readonly FleetWorkerNode[]
+): { state: BotState; runningWorkerCount: number; needsYouCount: number } {
+  const runningWorkerCount = workers.filter((w) => w.state === 'working').length
+  const selfWorking = bot.agentState === 'working' || bot.hostState === 'working'
+  const isRunning = selfWorking || runningWorkerCount > 0
+
+  const selfNeedsPermission = bot.hostState === 'permission' || bot.agentState === 'blocked'
+  const needsYouCount = bot.needsYouItems.length
+  const hasNeedsYou = needsYouCount > 0 || selfNeedsPermission
+
+  if (isRunning && hasNeedsYou) {
+    return {
+      state: 'running_needs_you',
+      runningWorkerCount,
+      needsYouCount: Math.max(needsYouCount, selfNeedsPermission ? 1 : 0)
+    }
+  }
+  if (hasNeedsYou) {
+    return {
+      state: 'needs_you',
+      runningWorkerCount,
+      needsYouCount: Math.max(needsYouCount, selfNeedsPermission ? 1 : 0)
+    }
+  }
+  if (isRunning) {
+    return { state: 'running', runningWorkerCount, needsYouCount: 0 }
+  }
+  if (bot.justFinishedAt !== null) {
+    return { state: 'just_finished', runningWorkerCount: 0, needsYouCount: 0 }
+  }
+  const anyWorkerWaiting = workers.some((w) => w.state === 'waiting' || w.state === 'blocked')
+  if (bot.agentState === 'waiting' || bot.hostState === 'active' || anyWorkerWaiting) {
+    return { state: 'waiting', runningWorkerCount: 0, needsYouCount: 0 }
+  }
+  return { state: 'idle', runningWorkerCount: 0, needsYouCount: 0 }
+}
+
+export class FleetEngine {
+  private readonly orca: OrcaWorkerApi
+  private readonly botsRoot: string
+  private readonly appSupportDir: string
+  private readonly now: () => number
+  private readonly patchDebounceMs: number
+  private readonly reconcileIntervalMs: number
+  private readonly panelTtlMs: number
+  private readonly enableWatchers: boolean
+
+  readonly cliRunner: BoundedCliRunner
+  readonly avatarLoader: AvatarLoader
+
+  private readonly disposables: Disposable[] = []
+  private readonly botsById = new Map<string, InternalBotRecord>()
+  private readonly botIdByPath = new Map<string, string>()
+  private readonly botIdByWorkspaceListId = new Map<string, string>()
+  private readonly botIdByNameLower = new Map<string, string>()
+
+  private readonly workersByPath = new Map<string, InternalWorkerRecord>()
+  private readonly workerPathByWorkspaceListId = new Map<string, string>()
+  private readonly workerPathByWorktreeId = new Map<string, string>()
+  private readonly hostWorkspacesByPath = new Map<string, WorkspaceHostRow>()
+
+  private groupsStore: FleetGroupsStoreV1 = reconcileGroupsStore(null, [])
+  private ownerAvatarDataUrl: string | null = null
+  private seq = 0
+  private readonly dirtyBotIds = new Set<string>()
+  private readonly removedBotIds = new Set<string>()
+  private groupsDirty = false
+  private patchTimer: ReturnType<typeof setTimeout> | null = null
+  private reconcileTimer: ReturnType<typeof setInterval> | null = null
+  private walDebounceTimer: ReturnType<typeof setTimeout> | null = null
+  private pendingOrchWal = false
+  private pendingBotItemsWal = false
+  private botsDirDebounceTimer: ReturnType<typeof setTimeout> | null = null
+
+  private botsWatcher: fs.FSWatcher | null = null
+  private walWatcher: fs.FSWatcher | null = null
+  private walWatcherActive = false
+  private cliUnavailable = false
+  private disposed = false
+
+  // Track open visible panels: panelId -> lastHeartbeatTs
+  private readonly activePanels = new Map<string, number>()
+
+  constructor(orca: OrcaWorkerApi, options?: FleetEngineOptions) {
+    this.orca = orca
+    this.botsRoot = options?.botsRoot ?? getDefaultBotsRoot()
+    this.appSupportDir = options?.appSupportDir ?? getDefaultOrcaAppSupportDir()
+    this.now = options?.now ?? (() => Date.now())
+    this.patchDebounceMs = options?.patchDebounceMs ?? 100
+    this.reconcileIntervalMs = options?.reconcileIntervalMs ?? 25_000
+    this.panelTtlMs = options?.panelTtlMs ?? 35_000
+    this.enableWatchers = options?.enableWatchers ?? true
+
+    this.cliRunner = new BoundedCliRunner({
+      execFn: options?.cliExecFn,
+      maxConcurrency: options?.maxCliConcurrency ?? 3,
+      timeoutMs: options?.cliTimeoutMs ?? 4_000
+    })
+    this.avatarLoader = new AvatarLoader(this.botsRoot)
+  }
+
+  async start(): Promise<void> {
+    await this.loadLocalBotsAndGroups()
+    await this.syncHostWorkspaces()
+    this.registerEventListeners()
+    this.registerRpcHandlers()
+    if (this.enableWatchers) {
+      this.startBotsWatcher()
+      this.startWalDoorbellWatcher()
+    }
+  }
+
+  dispose(): void {
+    this.disposed = true
+    if (this.patchTimer) clearTimeout(this.patchTimer)
+    if (this.reconcileTimer) clearInterval(this.reconcileTimer)
+    if (this.walDebounceTimer) clearTimeout(this.walDebounceTimer)
+    if (this.botsDirDebounceTimer) clearTimeout(this.botsDirDebounceTimer)
+    this.patchTimer = null
+    this.reconcileTimer = null
+    this.walDebounceTimer = null
+    this.botsDirDebounceTimer = null
+
+    try {
+      this.botsWatcher?.close()
+    } catch {
+      // ignore
+    }
+    try {
+      this.walWatcher?.close()
+    } catch {
+      // ignore
+    }
+    this.botsWatcher = null
+    this.walWatcher = null
+    this.walWatcherActive = false
+    this.activePanels.clear()
+    this.cliRunner.dispose()
+    for (const d of this.disposables) {
+      try {
+        d.dispose()
+      } catch {
+        // ignore
+      }
+    }
+    this.disposables.length = 0
+  }
+
+  hasActivePanels(): boolean {
+    const cutoff = this.now() - this.panelTtlMs
+    for (const [panelId, ts] of this.activePanels) {
+      if (ts < cutoff) {
+        this.activePanels.delete(panelId)
+      }
+    }
+    const active = this.activePanels.size > 0
+    if (!active && this.reconcileTimer) {
+      clearInterval(this.reconcileTimer)
+      this.reconcileTimer = null
+    }
+    return active
+  }
+
+  getActivePanelCount(): number {
+    this.hasActivePanels()
+    return this.activePanels.size
+  }
+
+  private markPanelActive(panelId: string, visible = true): void {
+    if (!panelId || panelId === 'orca-cli') return
+    if (!visible) {
+      this.activePanels.delete(panelId)
+      this.hasActivePanels()
+      return
+    }
+    const wasEmpty = !this.hasActivePanels()
+    this.activePanels.set(panelId, this.now())
+    if (wasEmpty && !this.disposed) {
+      this.startReconcileTimer()
+    }
+  }
+
+  private markPanelDisconnected(panelId: string): void {
+    if (!panelId) return
+    this.activePanels.delete(panelId)
+    this.hasActivePanels()
+  }
+
+  private startReconcileTimer(): void {
+    if (this.reconcileTimer || this.disposed) return
+    this.reconcileTimer = setInterval(() => {
+      if (!this.hasActivePanels()) return
+      void this.runBackgroundReconcile()
+    }, this.reconcileIntervalMs)
+  }
+
+  private async runBackgroundReconcile(): Promise<void> {
+    if (!this.hasActivePanels() || this.disposed) return
+    await this.syncHostWorkspaces()
+    this.scheduleWorktreePsRefresh()
+    // Refresh needs-you for active or recently updated bots (bounded <= 3 via cliRunner)
+    for (const bot of this.botsById.values()) {
+      const workers = this.getWorkersForBot(bot.meta.name)
+      const derived = deriveBotState(bot, workers)
+      if (
+        derived.state !== 'idle' ||
+        bot.unread ||
+        this.now() - bot.lastNeedsYouSyncAt > 60_000
+      ) {
+        this.scheduleBotNeedsYouRefresh(bot.meta.id)
+      }
+    }
+  }
+
+  private async loadLocalBotsAndGroups(): Promise<void> {
+    const localBots = scanLocalBots(this.botsRoot)
+    const seenIds = new Set<string>()
+
+    for (const meta of localBots) {
+      seenIds.add(meta.id)
+      const existing = this.botsById.get(meta.id)
+      if (existing) {
+        existing.meta = meta
+      } else {
+        this.botsById.set(meta.id, {
+          meta,
+          workspaceListId: null,
+          hostState: 'inactive',
+          agentState: null,
+          activeChatSessionId: null,
+          unread: false,
+          lastActivityAt: 0,
+          justFinishedAt: null,
+          needsYouItems: [],
+          lastFastEventTs: 0,
+          lastNeedsYouCliStartedAt: 0,
+          lastNeedsYouSyncAt: 0
+        })
+      }
+      this.dirtyBotIds.add(meta.id)
+    }
+
+    for (const botId of [...this.botsById.keys()]) {
+      if (!seenIds.has(botId)) {
+        this.botsById.delete(botId)
+        this.removedBotIds.add(botId)
+      }
+    }
+
+    this.rebuildBotLookupMaps()
+
+    let storedRaw: unknown = null
+    try {
+      storedRaw = await this.orca.storage.get(GROUPS_STORAGE_KEY)
+    } catch {
+      storedRaw = null
+    }
+    this.groupsStore = reconcileGroupsStore(
+      storedRaw,
+      [...this.botsById.values()].map((b) => b.meta)
+    )
+    try {
+      const rawAvatar = await this.orca.storage.get(OWNER_AVATAR_STORAGE_KEY)
+      this.ownerAvatarDataUrl = validateOwnerAvatarDataUrl(rawAvatar)
+    } catch {
+      this.ownerAvatarDataUrl = null
+    }
+    this.groupsDirty = true
+  }
+
+  private rebuildBotLookupMaps(): void {
+    this.botIdByPath.clear()
+    this.botIdByWorkspaceListId.clear()
+    this.botIdByNameLower.clear()
+    for (const record of this.botsById.values()) {
+      this.botIdByPath.set(record.meta.path, record.meta.id)
+      this.botIdByNameLower.set(record.meta.name.toLowerCase(), record.meta.id)
+      if (record.workspaceListId) {
+        this.botIdByWorkspaceListId.set(record.workspaceListId, record.meta.id)
+      }
+    }
+  }
+
+  private async persistGroupsStore(): Promise<void> {
+    try {
+      await this.orca.storage.set(
+        GROUPS_STORAGE_KEY,
+        this.groupsStore as unknown as import('orca/worker').JsonValue
+      )
+    } catch (err) {
+      this.orca.log(
+        `orca-bot-fleet: failed to persist ${GROUPS_STORAGE_KEY}: ${err instanceof Error ? err.message : String(err)}`
+      )
+    }
+  }
+
+  async syncHostWorkspaces(): Promise<void> {
+    let rows: WorkspaceHostRow[] = []
+    try {
+      const res = await this.orca.host.call('workspace.list', { includeStatus: true })
+      rows = (res.workspaces ?? []) as WorkspaceHostRow[]
+    } catch (err) {
+      this.orca.log(
+        `orca-bot-fleet: workspace.list failed: ${err instanceof Error ? err.message : String(err)}`
+      )
+      return
+    }
+
+    this.hostWorkspacesByPath.clear()
+    const nowTs = this.now()
+    for (const row of rows) {
+      // v0.1 red line: local only
+      if (row.hostId && row.hostId !== 'local') continue
+      const normPath = normalizeFsPath(row.path)
+      if (!normPath) continue
+      this.hostWorkspacesByPath.set(normPath, row)
+
+      // Check if this is a Bot Home workspace
+      const botId = this.botIdByPath.get(normPath)
+      if (botId) {
+        const bot = this.botsById.get(botId)
+        if (bot) {
+          let changed = false
+          if (bot.workspaceListId !== row.id) {
+            bot.workspaceListId = row.id
+            changed = true
+          }
+          this.botIdByWorkspaceListId.set(row.id, botId)
+          if (row.status && (bot.lastFastEventTs === 0 || nowTs - bot.lastFastEventTs > 10_000)) {
+            const nextAgentState = mapHostStatusToAgentState(row.status.state)
+            if (bot.hostState !== row.status.state) {
+              bot.hostState = row.status.state
+              changed = true
+            }
+            if (bot.agentState !== nextAgentState) {
+              bot.agentState = nextAgentState
+              changed = true
+            }
+            if (nextAgentState === 'done' && bot.activeChatSessionId !== null) {
+              bot.activeChatSessionId = null
+            }
+            if (bot.lastFastEventTs === 0 && bot.unread !== Boolean(row.status.unread)) {
+              bot.unread = Boolean(row.status.unread)
+              changed = true
+            }
+            if (row.status.lastActivityAt && row.status.lastActivityAt > bot.lastActivityAt) {
+              bot.lastActivityAt = row.status.lastActivityAt
+              changed = true
+            }
+          }
+          if (changed) this.markBotDirty(botId)
+        }
+        continue
+      }
+
+      // Check if we already know a Worker at this path
+      const worker = this.workersByPath.get(normPath)
+      if (worker) {
+        let workerChanged = false
+        if (worker.workspaceListId !== row.id) {
+          worker.workspaceListId = row.id
+          workerChanged = true
+        }
+        this.workerPathByWorkspaceListId.set(row.id, normPath)
+        if (row.status && nowTs - worker.lastFastEventTs > 5_000) {
+          const nextWorkerState = mapHostStatusToAgentState(row.status.state)
+          if (worker.state !== nextWorkerState) {
+            worker.state = nextWorkerState
+            workerChanged = true
+          }
+          if (row.status.lastActivityAt && row.status.lastActivityAt > worker.lastActivityAt) {
+            worker.lastActivityAt = row.status.lastActivityAt
+            workerChanged = true
+          }
+        }
+        if (workerChanged && worker.botName) {
+          const ownerId = this.botIdByNameLower.get(worker.botName.toLowerCase())
+          if (ownerId) this.markBotDirty(ownerId)
+        }
+      }
+    }
+
+    // Hydrate terminalId/taskTitle via official agents.list for active worker workspaces
+    await this.hydrateActiveWorkerAgents()
+  }
+
+  private async hydrateWorkerAgentsMeta(worker: InternalWorkerRecord): Promise<boolean> {
+    if (!worker.workspaceListId || !this.orca.host.has('agents.list')) return false
+    try {
+      const res = await this.orca.host.call('agents.list', {
+        workspaceId: worker.workspaceListId
+      })
+      const primary =
+        res.agents.find((a) => a.state === 'working') ??
+        res.agents.find((a) => a.state === 'blocked' || a.state === 'waiting') ??
+        res.agents[0]
+      if (!primary) return false
+      let metaChanged = false
+      if (primary.terminalId && worker.terminalId !== primary.terminalId) {
+        worker.terminalId = primary.terminalId
+        metaChanged = true
+      }
+      if (primary.task?.title && worker.taskTitle !== primary.task.title) {
+        worker.taskTitle = primary.task.title
+        metaChanged = true
+      }
+      if (primary.agent && worker.agent !== primary.agent) {
+        worker.agent = primary.agent
+        metaChanged = true
+      }
+      if (metaChanged && worker.botName) {
+        const ownerId = this.botIdByNameLower.get(worker.botName.toLowerCase())
+        if (ownerId) this.markBotDirty(ownerId)
+      }
+      return metaChanged
+    } catch {
+      return false
+    }
+  }
+
+  private async hydrateActiveWorkerAgents(): Promise<void> {
+    if (!this.orca.host.has('agents.list')) return
+    const activeWorkers = [...this.workersByPath.values()].filter(
+      (w) => w.workspaceListId && w.state !== 'done'
+    )
+    await Promise.all(activeWorkers.slice(0, 6).map((worker) => this.hydrateWorkerAgentsMeta(worker)))
+  }
+
+  /**
+   * Layer 0 Fast Path: consume agent.status.changed payload directly (0 CLI spawn).
+   */
+  handleAgentStatusChanged(ev: PluginEvents['agent.status.changed']): void {
+    const eventTs = typeof ev.receivedAt === 'number' && ev.receivedAt > 0 ? ev.receivedAt : this.now()
+    const nextState: WorkerRunState = ev.mainAgent?.state ?? ev.state
+
+    // 1. Try matching a Bot Home workspace
+    const botId = this.resolveBotIdFromEvent(ev)
+    if (botId) {
+      const bot = this.botsById.get(botId)
+      if (bot) {
+        const prevDerived = deriveBotState(bot, this.getWorkersForBot(bot.meta.name))
+        bot.lastFastEventTs = Math.max(bot.lastFastEventTs, eventTs)
+        bot.agentState = nextState
+        if (nextState === 'done') {
+          bot.activeChatSessionId = null
+        } else if (ev.sessionId) {
+          bot.activeChatSessionId = ev.sessionId
+        }
+        bot.hostState =
+          nextState === 'working'
+            ? 'working'
+            : nextState === 'blocked'
+              ? 'permission'
+              : nextState === 'waiting'
+                ? 'active'
+                : 'done'
+        bot.lastActivityAt = Math.max(bot.lastActivityAt, eventTs)
+
+        const wasRunning =
+          prevDerived.state === 'running' || prevDerived.state === 'running_needs_you'
+        if (nextState === 'working') {
+          bot.justFinishedAt = null
+        } else if (wasRunning && nextState === 'done') {
+          bot.justFinishedAt = eventTs
+          bot.unread = true
+        }
+
+        this.markBotDirty(bot.meta.id)
+
+        // Layer 1 dirty signal: when Bot transitions working -> done/waiting/blocked, query ONLY this Bot's needs-you items
+        if (
+          this.hasActivePanels() &&
+          (nextState === 'done' || nextState === 'waiting' || nextState === 'blocked')
+        ) {
+          this.scheduleBotNeedsYouRefresh(bot.meta.id)
+        }
+        return
+      }
+    }
+
+    // 2. Try matching a Worker worktree workspace
+    const worker = this.resolveWorkerFromEvent(ev)
+    if (worker) {
+      const prevWorkerState = worker.state
+      worker.lastFastEventTs = Math.max(worker.lastFastEventTs, eventTs)
+      worker.state = nextState
+      if (ev.terminalId) worker.terminalId = ev.terminalId
+      if (ev.workspaceListId) {
+        worker.workspaceListId = ev.workspaceListId
+        this.workerPathByWorkspaceListId.set(ev.workspaceListId, worker.path)
+      }
+      worker.lastActivityAt = Math.max(worker.lastActivityAt, eventTs)
+
+      if (worker.botName) {
+        const ownerId = this.botIdByNameLower.get(worker.botName.toLowerCase())
+        if (ownerId) {
+          const owner = this.botsById.get(ownerId)
+          if (owner) {
+            owner.lastActivityAt = Math.max(owner.lastActivityAt, eventTs)
+            if (prevWorkerState === 'working' && nextState === 'done') {
+              const remainingRunning = this.getWorkersForBot(owner.meta.name).some(
+                (w) => w.state === 'working'
+              )
+              if (!remainingRunning && owner.agentState !== 'working') {
+                owner.justFinishedAt = eventTs
+                owner.unread = true
+              }
+            } else if (nextState === 'working') {
+              owner.justFinishedAt = null
+            }
+            this.markBotDirty(ownerId)
+            if (this.hasActivePanels() && prevWorkerState === 'working' && nextState !== 'working') {
+              this.scheduleBotNeedsYouRefresh(ownerId)
+            }
+          }
+        }
+      }
+      return
+    }
+
+    // Unknown workspace (likely newly spawned worker): refresh host workspaces fast, and if panel open, schedule single-flight worktree ps
+    void this.syncHostWorkspaces().then(() => {
+      if (this.hasActivePanels()) {
+        this.scheduleWorktreePsRefresh()
+      }
+    })
+  }
+
+  private resolveBotIdFromEvent(ev: PluginEvents['agent.status.changed']): string | null {
+    if (ev.workspaceListId && this.botIdByWorkspaceListId.has(ev.workspaceListId)) {
+      return this.botIdByWorkspaceListId.get(ev.workspaceListId) ?? null
+    }
+    if (ev.workspaceId && this.botIdByWorkspaceListId.has(ev.workspaceId)) {
+      return this.botIdByWorkspaceListId.get(ev.workspaceId) ?? null
+    }
+    if (ev.workspaceId) {
+      const sep = ev.workspaceId.indexOf('::')
+      const candidatePath = normalizeFsPath(sep >= 0 ? ev.workspaceId.slice(sep + 2) : ev.workspaceId)
+      if (this.botIdByPath.has(candidatePath)) {
+        return this.botIdByPath.get(candidatePath) ?? null
+      }
+    }
+    return null
+  }
+
+  private resolveWorkerFromEvent(ev: PluginEvents['agent.status.changed']): InternalWorkerRecord | null {
+    if (ev.workspaceListId) {
+      const p = this.workerPathByWorkspaceListId.get(ev.workspaceListId)
+      if (p) return this.workersByPath.get(p) ?? null
+    }
+    if (ev.workspaceId) {
+      const p1 = this.workerPathByWorktreeId.get(ev.workspaceId)
+      if (p1) return this.workersByPath.get(p1) ?? null
+      const sep = ev.workspaceId.indexOf('::')
+      const candidatePath = normalizeFsPath(sep >= 0 ? ev.workspaceId.slice(sep + 2) : ev.workspaceId)
+      if (this.workersByPath.has(candidatePath)) {
+        return this.workersByPath.get(candidatePath) ?? null
+      }
+    }
+    return null
+  }
+
+  private async refreshWorktreePsOnce(): Promise<void> {
+    if (!this.hasActivePanels() || this.disposed) return
+    const cliStartedAt = this.now()
+    try {
+      const [worktrees, orchWorkers] = await Promise.all([
+        fetchWorktreePsLocal(this.cliRunner),
+        fetchOrchestrationWorkersLocal(this.cliRunner).catch(() => [] as ParsedOrchestrationWorker[])
+      ])
+      this.cliUnavailable = false
+      this.applyWorktreePsSnapshot(worktrees, orchWorkers, cliStartedAt)
+    } catch (err) {
+      this.cliUnavailable = true
+      this.orca.log(
+        `orca-bot-fleet: worktree-ps refresh failed: ${err instanceof Error ? err.message : String(err)}`
+      )
+    }
+  }
+
+  scheduleWorktreePsRefresh(): void {
+    if (!this.hasActivePanels() || this.disposed) return
+    this.cliRunner.scheduleLane('worktree-ps', () => this.refreshWorktreePsOnce())
+  }
+
+  scheduleBotNeedsYouRefresh(botId: string): void {
+    if (!this.hasActivePanels() || this.disposed) return
+    const bot = this.botsById.get(botId)
+    if (!bot) return
+    this.cliRunner.scheduleLane(`needs-you:${botId}`, async () => {
+      if (!this.hasActivePanels() || this.disposed) return
+      const currentBot = this.botsById.get(botId)
+      if (!currentBot) return
+      const cliStartedAt = this.now()
+      try {
+        const items = await fetchBotNeedsYouItemsLocal(this.cliRunner, currentBot.meta.name)
+        this.cliUnavailable = false
+        this.applyNeedsYouItems(botId, items, cliStartedAt)
+      } catch {
+        // Keep previous needs-you list on transient timeout/error
+      }
+    })
+  }
+
+  /**
+   * Merge slow CLI worktree-ps + worker-list snapshot with stale-write-back guard:
+   * If a node received a newer native Layer 0 event (`lastFastEventTs > cliStartedAt`),
+   * keep the fresher Layer 0 status and only fill non-conflicting static metadata.
+   */
+  applyWorktreePsSnapshot(
+    worktrees: readonly ParsedWorktreePsEntry[],
+    orchWorkers: readonly ParsedOrchestrationWorker[],
+    cliStartedAt: number
+  ): void {
+    const orchByPath = new Map<string, ParsedOrchestrationWorker>()
+    for (const ow of orchWorkers) {
+      const existing = orchByPath.get(ow.workspacePath)
+      if (!existing || rankOrchestrationWorker(ow) > rankOrchestrationWorker(existing)) {
+        orchByPath.set(ow.workspacePath, ow)
+      }
+    }
+
+    const activeWorkerPaths = new Set<string>()
+    const touchedBotIds = new Set<string>()
+
+    for (const wt of worktrees) {
+      if (wt.botHome) {
+        const botId =
+          this.botIdByPath.get(wt.path) ??
+          (wt.botName ? this.botIdByNameLower.get(wt.botName.toLowerCase()) : undefined)
+        if (!botId) continue
+        const bot = this.botsById.get(botId)
+        if (!bot) continue
+        if (!bot.workspaceListId && wt.worktreeId.startsWith('folder:')) {
+          bot.workspaceListId = wt.worktreeId
+          this.botIdByWorkspaceListId.set(wt.worktreeId, botId)
+        }
+        // Stale guard: NEVER overwrite status if a faster Layer 0 event arrived after cliStartedAt
+        if (bot.lastFastEventTs <= cliStartedAt) {
+          const workingAgent = wt.agents.find((a) => a.state === 'working')
+          const blockedAgent = wt.agents.find((a) => a.state === 'blocked')
+          const waitingAgent = wt.agents.find((a) => a.state === 'waiting')
+          const activeAgent = workingAgent ?? blockedAgent ?? waitingAgent ?? null
+          bot.agentState = workingAgent
+            ? 'working'
+            : blockedAgent
+              ? 'blocked'
+              : waitingAgent
+                ? 'waiting'
+                : 'done'
+          bot.activeChatSessionId = activeAgent?.orcaSessionId ?? null
+          if (wt.status === 'working' || wt.status === 'permission' || wt.status === 'done' || wt.status === 'active' || wt.status === 'inactive') {
+            bot.hostState = wt.status
+          }
+          bot.lastActivityAt = Math.max(bot.lastActivityAt, wt.lastActivityAt)
+          touchedBotIds.add(botId)
+        }
+        continue
+      }
+
+      // Worker worktree: only track ones tied to a known Bot and currently active or with live/retained worker
+      if (!wt.botName) continue
+      const ownerBotId = this.botIdByNameLower.get(wt.botName.toLowerCase())
+      if (!ownerBotId) continue
+
+      const orch = orchByPath.get(wt.path)
+      const primaryAgent =
+        wt.agents.find((a) => a.state === 'working') ??
+        wt.agents.find((a) => a.state === 'blocked' || a.state === 'waiting') ??
+        wt.agents[0]
+
+      const cliState: WorkerRunState =
+        wt.status === 'working' || primaryAgent?.state === 'working'
+          ? 'working'
+          : wt.status === 'permission' || primaryAgent?.state === 'blocked'
+            ? 'blocked'
+            : primaryAgent?.state === 'waiting'
+              ? 'waiting'
+              : orch?.outcome === 'in_progress' && orch.liveness === 'live'
+                ? 'working'
+                : 'done'
+
+      const isRelevant =
+        cliState !== 'done' ||
+        (orch !== undefined && orch.liveness === 'live' && orch.outcome === 'in_progress')
+
+      const existing = this.workersByPath.get(wt.path)
+      if (!isRelevant && !existing) continue
+
+      if (!isRelevant && existing) {
+        // Stale guard: keep worker if a fresher native event marked it active
+        if (existing.lastFastEventTs > cliStartedAt && existing.state !== 'done') {
+          activeWorkerPaths.add(wt.path)
+          continue
+        }
+        this.workersByPath.delete(wt.path)
+        if (existing.workspaceListId) this.workerPathByWorkspaceListId.delete(existing.workspaceListId)
+        if (existing.worktreeId) this.workerPathByWorktreeId.delete(existing.worktreeId)
+        touchedBotIds.add(ownerBotId)
+        continue
+      }
+
+      activeWorkerPaths.add(wt.path)
+      const hostRow = this.hostWorkspacesByPath.get(wt.path)
+      const workspaceListId = hostRow?.id ?? existing?.workspaceListId ?? null
+      const nextWorker: InternalWorkerRecord = {
+        id: existing?.id ?? (orch?.dispatchId || wt.worktreeId),
+        path: wt.path,
+        workspaceListId,
+        worktreeId: wt.worktreeId,
+        name: wt.displayName,
+        repo: wt.repo ?? hostRow?.project ?? existing?.repo ?? null,
+        branch: wt.branch ?? hostRow?.branch ?? existing?.branch ?? null,
+        botName: wt.botName,
+        agent: orch?.agent ?? primaryAgent?.agentType ?? existing?.agent ?? null,
+        state:
+          existing && existing.lastFastEventTs > cliStartedAt ? existing.state : cliState,
+        taskTitle:
+          primaryAgent?.taskTitle ??
+          primaryAgent?.conversationName ??
+          existing?.taskTitle ??
+          wt.displayName,
+        terminalId: existing?.terminalId ?? null,
+        dispatchId: orch?.dispatchId || existing?.dispatchId || null,
+        taskId: orch?.taskId || existing?.taskId || null,
+        prLink: wt.prLink ?? existing?.prLink ?? null,
+        lastActivityAt: Math.max(wt.lastActivityAt, existing?.lastActivityAt ?? 0),
+        lastFastEventTs: existing?.lastFastEventTs ?? 0
+      }
+
+      this.workersByPath.set(wt.path, nextWorker)
+      if (workspaceListId) this.workerPathByWorkspaceListId.set(workspaceListId, wt.path)
+      this.workerPathByWorktreeId.set(wt.worktreeId, wt.path)
+      touchedBotIds.add(ownerBotId)
+    }
+
+    // Remove stale workers that disappeared from worktree ps (respecting stale guard)
+    for (const [wPath, worker] of [...this.workersByPath.entries()]) {
+      if (activeWorkerPaths.has(wPath)) continue
+      if (worker.lastFastEventTs > cliStartedAt) continue
+      this.workersByPath.delete(wPath)
+      if (worker.workspaceListId) this.workerPathByWorkspaceListId.delete(worker.workspaceListId)
+      if (worker.worktreeId) this.workerPathByWorktreeId.delete(worker.worktreeId)
+      if (worker.botName) {
+        const ownerId = this.botIdByNameLower.get(worker.botName.toLowerCase())
+        if (ownerId) touchedBotIds.add(ownerId)
+      }
+    }
+
+    for (const botId of touchedBotIds) {
+      this.markBotDirty(botId)
+    }
+  }
+
+  applyNeedsYouItems(botId: string, items: FleetNeedsYouItem[], cliStartedAt: number): void {
+    const bot = this.botsById.get(botId)
+    if (!bot) return
+    // Guard strictly against out-of-order needs-you CLI calls for the same bot
+    // (Layer 0 agent.status.changed events never touch needsYouItems and must not swallow Layer 1 results).
+    if (cliStartedAt < bot.lastNeedsYouCliStartedAt) return
+    bot.lastNeedsYouCliStartedAt = cliStartedAt
+    bot.needsYouItems = items
+    bot.lastNeedsYouSyncAt = this.now()
+    this.markBotDirty(botId)
+  }
+
+  private getWorkersForBot(botName: string): FleetWorkerNode[] {
+    const key = botName.toLowerCase()
+    const list: FleetWorkerNode[] = []
+    for (const w of this.workersByPath.values()) {
+      if (w.botName?.toLowerCase() !== key) continue
+      list.push({
+        id: w.id,
+        workspaceListId: w.workspaceListId,
+        worktreeId: w.worktreeId,
+        path: w.path,
+        name: w.name,
+        repo: w.repo,
+        branch: w.branch,
+        agent: w.agent,
+        state: w.state,
+        taskTitle: w.taskTitle,
+        terminalId: w.terminalId,
+        dispatchId: w.dispatchId,
+        taskId: w.taskId,
+        prLink: w.prLink,
+        lastActivityAt: w.lastActivityAt
+      })
+    }
+    list.sort((a, b) => {
+      const rank = (s: WorkerRunState) => (s === 'working' ? 0 : s === 'blocked' ? 1 : s === 'waiting' ? 2 : 3)
+      return rank(a.state) - rank(b.state) || b.lastActivityAt - a.lastActivityAt
+    })
+    return list
+  }
+
+  private toFleetBotNode(bot: InternalBotRecord): FleetBotNode {
+    const workers = this.getWorkersForBot(bot.meta.name)
+    const derived = deriveBotState(bot, workers)
+    const assignment = this.groupsStore.assignments[bot.meta.id]
+    return {
+      id: bot.meta.id,
+      dirName: bot.meta.dirName,
+      name: bot.meta.name,
+      agent: bot.meta.agent,
+      workspaceListId: bot.workspaceListId,
+      path: bot.meta.path,
+      avatarKey: bot.meta.avatarKey,
+      avatarColor: bot.meta.avatarColor,
+      groupId: assignment?.groupId ?? 'grp-uncategorized',
+      groupLocked: Boolean(assignment?.locked),
+      state: derived.state,
+      unread: bot.unread,
+      needsYouCount: derived.needsYouCount,
+      needsYouItems: bot.needsYouItems,
+      runningWorkerCount: derived.runningWorkerCount,
+      workers,
+      lastActivityAt: bot.lastActivityAt,
+      justFinishedAt: bot.justFinishedAt,
+      specialty: bot.meta.specialty
+    }
+  }
+
+  buildSnapshot(): FleetSnapshot {
+    const bots = [...this.botsById.values()].map((b) => this.toFleetBotNode(b))
+    const summary = computeSummary(bots)
+    return {
+      seq: this.seq,
+      generatedAt: this.now(),
+      groups: this.groupsStore.groups.map((g) => {
+        const copy = {
+          id: g.id,
+          name: g.name,
+          order: g.order,
+          isCustom: g.isCustom
+        } as FleetSnapshot['groups'][number]
+        if (g.isCustomName) copy.isCustomName = true
+        if (g.isSystemDefault) copy.isSystemDefault = true
+        return copy
+      }),
+      bots,
+      summary,
+      autoBannerVisible: !this.groupsStore.autoBannerDismissed && bots.length > 0,
+      expandedGroupId: this.groupsStore.expandedGroupId,
+      ownerAvatarDataUrl: this.ownerAvatarDataUrl,
+      degraded: {
+        cliUnavailable: this.cliUnavailable,
+        walWatcherActive: this.walWatcherActive
+      }
+    }
+  }
+
+  private markBotDirty(botId: string): void {
+    this.dirtyBotIds.add(botId)
+    this.schedulePatchFlush()
+  }
+
+  private markGroupsDirty(): void {
+    this.groupsDirty = true
+    this.schedulePatchFlush()
+  }
+
+  private schedulePatchFlush(): void {
+    if (this.disposed) return
+    if (this.patchTimer) return
+    this.patchTimer = setTimeout(() => {
+      this.patchTimer = null
+      this.flushPatchNow()
+    }, this.patchDebounceMs)
+  }
+
+  flushPatchNow(): void {
+    if (this.disposed) return
+    if (this.dirtyBotIds.size === 0 && this.removedBotIds.size === 0 && !this.groupsDirty) return
+
+    const updatedBots: FleetBotNode[] = []
+    if (this.groupsDirty) {
+      for (const b of this.botsById.values()) {
+        updatedBots.push(this.toFleetBotNode(b))
+      }
+    } else {
+      for (const id of this.dirtyBotIds) {
+        const b = this.botsById.get(id)
+        if (b) updatedBots.push(this.toFleetBotNode(b))
+      }
+    }
+    const removedBotIds = [...this.removedBotIds]
+    const includeGroups = this.groupsDirty
+
+    this.dirtyBotIds.clear()
+    this.removedBotIds.clear()
+    this.groupsDirty = false
+
+    if (!this.hasActivePanels()) return
+
+    this.seq += 1
+    const allBots = [...this.botsById.values()].map((b) => this.toFleetBotNode(b))
+    const patch: FleetPatch = {
+      seq: this.seq,
+      generatedAt: this.now(),
+      updatedBots,
+      removedBotIds,
+      summary: computeSummary(allBots),
+      ...(includeGroups
+        ? {
+            groups: this.groupsStore.groups.map((g) => {
+              const copy = {
+                id: g.id,
+                name: g.name,
+                order: g.order,
+                isCustom: g.isCustom
+              } as FleetSnapshot['groups'][number]
+              if (g.isCustomName) copy.isCustomName = true
+              if (g.isSystemDefault) copy.isSystemDefault = true
+              return copy
+            }),
+            autoBannerVisible: !this.groupsStore.autoBannerDismissed && allBots.length > 0,
+            expandedGroupId: this.groupsStore.expandedGroupId,
+            ownerAvatarDataUrl: this.ownerAvatarDataUrl
+          }
+        : {})
+    }
+    this.orca.panels.post('fleet.patch', patch)
+  }
+
+  private startBotsWatcher(): void {
+    try {
+      if (!fs.existsSync(this.botsRoot)) return
+      this.botsWatcher = fs.watch(this.botsRoot, { persistent: false }, () => {
+        if (this.botsDirDebounceTimer) clearTimeout(this.botsDirDebounceTimer)
+        this.botsDirDebounceTimer = setTimeout(() => {
+          this.botsDirDebounceTimer = null
+          this.avatarLoader.clear()
+          void this.loadLocalBotsAndGroups().then(() => this.syncHostWorkspaces()).then(() => {
+            this.markGroupsDirty()
+          })
+        }, 500)
+      })
+      this.botsWatcher.on('error', () => {
+        // Safe degradation
+      })
+    } catch {
+      this.botsWatcher = null
+    }
+  }
+
+  handleWalDoorbellEvent(filename: string | null, debounceMs = 400): void {
+    if (!filename || !this.hasActivePanels()) return
+    if (filename === 'bot-items.sqlite-wal') {
+      this.pendingBotItemsWal = true
+    } else if (filename === 'orchestration.db-wal') {
+      this.pendingOrchWal = true
+    } else {
+      return
+    }
+
+    if (this.walDebounceTimer) clearTimeout(this.walDebounceTimer)
+    this.walDebounceTimer = setTimeout(() => {
+      this.walDebounceTimer = null
+      const triggerOrch = this.pendingOrchWal
+      const triggerBotItems = this.pendingBotItemsWal
+      this.pendingOrchWal = false
+      this.pendingBotItemsWal = false
+      if (!this.hasActivePanels()) return
+      if (triggerOrch) {
+        this.scheduleWorktreePsRefresh()
+      }
+      if (triggerBotItems) {
+        for (const bot of this.botsById.values()) {
+          const derived = deriveBotState(bot, this.getWorkersForBot(bot.meta.name))
+          if (derived.state !== 'idle' || bot.unread) {
+            this.scheduleBotNeedsYouRefresh(bot.meta.id)
+          }
+        }
+      }
+    }, debounceMs)
+  }
+
+  /**
+   * Zero-coupling WAL doorbell: ONLY observes filename notifications for
+   * `bot-items.sqlite-wal` and `orchestration.db-wal`. NEVER opens or reads SQLite files.
+   * Safely degrades with walWatcherActive = false if directory is missing or fs.watch fails.
+   */
+  private startWalDoorbellWatcher(): void {
+    try {
+      if (!fs.existsSync(this.appSupportDir)) {
+        this.walWatcherActive = false
+        return
+      }
+      this.walWatcher = fs.watch(this.appSupportDir, { persistent: false }, (_eventType, filename) => {
+        this.handleWalDoorbellEvent(filename)
+      })
+      this.walWatcher.on('error', () => {
+        this.walWatcherActive = false
+      })
+      this.walWatcherActive = true
+    } catch {
+      this.walWatcher = null
+      this.walWatcherActive = false
+    }
+  }
+
+  private registerEventListeners(): void {
+    this.disposables.push(
+      this.orca.events.on('agent.status.changed', (ev) => {
+        this.handleAgentStatusChanged(ev)
+      })
+    )
+    this.disposables.push(
+      this.orca.events.on('workspace.created', () => {
+        void this.syncHostWorkspaces().then(() => {
+          if (this.hasActivePanels()) this.scheduleWorktreePsRefresh()
+        })
+      })
+    )
+    this.disposables.push(
+      this.orca.events.on('workspace.removed', (ev) => {
+        const normPath = normalizeFsPath(ev.path)
+        const worker = this.workersByPath.get(normPath)
+        if (worker) {
+          this.workersByPath.delete(normPath)
+          if (worker.workspaceListId) this.workerPathByWorkspaceListId.delete(worker.workspaceListId)
+          if (worker.worktreeId) this.workerPathByWorktreeId.delete(worker.worktreeId)
+          if (worker.botName) {
+            const ownerId = this.botIdByNameLower.get(worker.botName.toLowerCase())
+            if (ownerId) this.markBotDirty(ownerId)
+          }
+        }
+      })
+    )
+    this.disposables.push(
+      this.orca.events.on('workspace.changed', (ev) => {
+        // When the user focuses a Bot's Home workspace directly in Orca, clear its just_finished dot
+        const wsId = ev.context?.workspaceId
+        if (wsId && this.botIdByWorkspaceListId.has(wsId)) {
+          const botId = this.botIdByWorkspaceListId.get(wsId)!
+          const bot = this.botsById.get(botId)
+          if (bot && bot.justFinishedAt !== null) {
+            bot.justFinishedAt = null
+            bot.unread = false
+            this.markBotDirty(botId)
+          }
+        }
+      })
+    )
+  }
+
+  private async focusBotHome(botId: string): Promise<FocusResult> {
+    const bot = this.botsById.get(botId)
+    if (!bot) return { ok: false, method: 'none', error: 'Bot not found' }
+
+    // Clear just_finished state immediately on click
+    if (bot.justFinishedAt !== null || bot.unread) {
+      bot.justFinishedAt = null
+      bot.unread = false
+      this.markBotDirty(botId)
+    }
+
+    // If the Bot itself is actively working/waiting/blocked in a specific Home/Side Chat session,
+    // focus that exact chat tab first via `orca bot chats open --focus`, then fall back to workspace.open.
+    if (
+      bot.activeChatSessionId &&
+      (bot.agentState === 'working' || bot.agentState === 'blocked' || bot.agentState === 'waiting')
+    ) {
+      try {
+        const opened = await openBotChatFocusLocal(
+          this.cliRunner,
+          bot.meta.name,
+          bot.activeChatSessionId
+        )
+        if (opened) return { ok: true, method: 'bot.chats.open' }
+      } catch (err) {
+        this.orca.log(
+          `orca-bot-fleet: focusBotHome bot.chats.open fallback (${bot.meta.name}): ${err instanceof Error ? err.message : String(err)}`
+        )
+      }
+    }
+
+    if (!bot.workspaceListId) {
+      await this.syncHostWorkspaces()
+    }
+    if (bot.workspaceListId && this.orca.host.has('workspace.open')) {
+      try {
+        await this.orca.host.call('workspace.open', { workspaceId: bot.workspaceListId })
+        return { ok: true, method: 'workspace.open' }
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err)
+        this.orca.log(`orca-bot-fleet: focusBotHome workspace.open failed (${bot.meta.name}): ${msg}`)
+        return {
+          ok: false,
+          method: 'workspace.open',
+          error: msg
+        }
+      }
+    }
+    return { ok: false, method: 'none', error: 'Bot Home workspace id unavailable' }
+  }
+
+  private async focusWorkerChat(botId: string, workerId: string): Promise<FocusResult> {
+    const bot = this.botsById.get(botId)
+    const worker = [...this.workersByPath.values()].find(
+      (w) =>
+        w.id === workerId ||
+        w.dispatchId === workerId ||
+        w.worktreeId === workerId ||
+        w.workspaceListId === workerId
+    )
+    if (!worker) {
+      return { ok: false, method: 'none', error: 'Worker not found' }
+    }
+
+    // Ensure workspaceListId and PTY terminalId are freshly hydrated before focusing
+    if (!worker.workspaceListId) {
+      await this.syncHostWorkspaces()
+      const row = this.hostWorkspacesByPath.get(worker.path)
+      if (row) worker.workspaceListId = row.id
+    }
+    if (!worker.terminalId && worker.workspaceListId && this.orca.host.has('agents.list')) {
+      await this.hydrateWorkerAgentsMeta(worker)
+    }
+
+    // 1. Prefer official terminal.focus when the worker has a real PTY terminalId
+    if (worker.terminalId && this.orca.host.has('terminal.focus')) {
+      try {
+        const res = await this.orca.host.call('terminal.focus', { terminalId: worker.terminalId })
+        if (res.focused) return { ok: true, method: 'terminal.focus' }
+      } catch (err) {
+        this.orca.log(
+          `orca-bot-fleet: focusWorkerChat terminal.focus fallback (${worker.name}): ${err instanceof Error ? err.message : String(err)}`
+        )
+      }
+    }
+
+    // 2. Structured chat workers (terminalId = null) live inside their worktree workspace:
+    // open it via official workspace.open (Orca Host API 1.10 has no structured chat tab focus method).
+    const openCandidates = [worker.workspaceListId, worker.worktreeId].filter(
+      (id, i, arr): id is string => Boolean(id) && arr.indexOf(id) === i
+    )
+    if (openCandidates.length > 0 && this.orca.host.has('workspace.open')) {
+      let firstError: string | null = null
+      for (const workspaceId of openCandidates) {
+        try {
+          await this.orca.host.call('workspace.open', { workspaceId })
+          return { ok: true, method: 'workspace.open' }
+        } catch (err) {
+          if (firstError === null) {
+            firstError = err instanceof Error ? err.message : String(err)
+          }
+        }
+      }
+      this.orca.log(
+        `orca-bot-fleet: focusWorkerChat workspace.open failed (${worker.name}): ${firstError ?? 'unknown error'}`
+      )
+      return {
+        ok: false,
+        method: 'workspace.open',
+        error: firstError ?? 'workspace.open failed'
+      }
+    }
+
+    // Last resort: open owner Bot Home if worker worktree no longer exists
+    if (bot) return this.focusBotHome(bot.meta.id)
+    return { ok: false, method: 'none', error: 'Worker workspace unavailable' }
+  }
+
+  private async focusNeedsYouItem(
+    botId: string,
+    chatId?: string | null
+  ): Promise<FocusResult> {
+    const bot = this.botsById.get(botId)
+    if (!bot) return { ok: false, method: 'none', error: 'Bot not found' }
+
+    if (chatId) {
+      try {
+        const opened = await openBotChatFocusLocal(this.cliRunner, bot.meta.name, chatId)
+        if (opened) return { ok: true, method: 'bot.chats.open' }
+      } catch {
+        // Fall back cleanly to Bot Home workspace.open
+      }
+    }
+    return this.focusBotHome(botId)
+  }
+
+  private registerRpcHandlers(): void {
+    this.disposables.push(
+      this.orca.panels.handle('fleet.connect', async (input, ctx) => {
+        this.markPanelActive(ctx.panel.id, input?.visible !== false)
+        await this.syncHostWorkspaces()
+        if (this.hasActivePanels()) {
+          if (this.workersByPath.size === 0) {
+            await this.refreshWorktreePsOnce()
+            if (this.workersByPath.size > 0) {
+              await this.hydrateActiveWorkerAgents()
+            }
+          } else {
+            this.scheduleWorktreePsRefresh()
+          }
+          for (const bot of this.botsById.values()) {
+            const derived = deriveBotState(bot, this.getWorkersForBot(bot.meta.name))
+            if (derived.state !== 'idle' || bot.unread || bot.lastNeedsYouSyncAt === 0) {
+              this.scheduleBotNeedsYouRefresh(bot.meta.id)
+            }
+          }
+        }
+        return this.buildSnapshot()
+      })
+    )
+
+    this.disposables.push(
+      this.orca.panels.handle('fleet.disconnect', (_input, ctx) => {
+        this.markPanelDisconnected(ctx.panel.id)
+        return { ok: true as const }
+      })
+    )
+
+    this.disposables.push(
+      this.orca.panels.handle('fleet.ping', (input, ctx) => {
+        this.markPanelActive(ctx.panel.id, input?.visible !== false)
+        return { ok: true as const, activePanels: this.getActivePanelCount() }
+      })
+    )
+
+    this.disposables.push(
+      this.orca.panels.handle('fleet.snapshot', async (input) => {
+        if (input?.forceRefresh) {
+          await this.loadLocalBotsAndGroups()
+          await this.syncHostWorkspaces()
+          if (this.hasActivePanels()) {
+            this.scheduleWorktreePsRefresh()
+          }
+        }
+        return this.buildSnapshot()
+      })
+    )
+
+    this.disposables.push(
+      this.orca.panels.handle('fleet.avatar', (input): AvatarPayload => {
+        const bot = this.botsById.get(input.botId)
+        if (!bot) {
+          return {
+            botId: input.botId,
+            avatarKey: null,
+            dataUrl: null,
+            kind: 'initial',
+            initials: 'B',
+            bgColor: '#3b82f6'
+          }
+        }
+        return this.avatarLoader.loadAvatar(bot.meta)
+      })
+    )
+
+    this.disposables.push(
+      this.orca.panels.handle('fleet.focusBot', (input) => this.focusBotHome(input.botId))
+    )
+
+    this.disposables.push(
+      this.orca.panels.handle('fleet.focusWorker', (input) =>
+        this.focusWorkerChat(input.botId, input.workerId)
+      )
+    )
+
+    this.disposables.push(
+      this.orca.panels.handle('fleet.focusNeedsYou', (input) =>
+        this.focusNeedsYouItem(input.botId, input.chatId)
+      )
+    )
+
+    this.disposables.push(
+      this.orca.panels.handle('fleet.moveBot', async (input): Promise<GroupActionResult> => {
+        const { nextStore, previousStore, changed } = moveBotToGroup(
+          this.groupsStore,
+          input.botId,
+          input.targetGroupId,
+          input.lock ?? true
+        )
+        if (!changed) {
+          return { ok: false, snapshot: this.buildSnapshot(), error: 'Target group not found or unchanged' }
+        }
+        this.groupsStore = nextStore
+        await this.persistGroupsStore()
+        this.markGroupsDirty()
+        return { ok: true, snapshot: this.buildSnapshot(), undoToken: previousStore }
+      })
+    )
+
+    this.disposables.push(
+      this.orca.panels.handle('fleet.unlockBot', async (input): Promise<GroupActionResult> => {
+        const { nextStore, previousStore } = unlockBot(
+          this.groupsStore,
+          input.botId,
+          [...this.botsById.values()].map((b) => b.meta)
+        )
+        this.groupsStore = nextStore
+        await this.persistGroupsStore()
+        this.markGroupsDirty()
+        return { ok: true, snapshot: this.buildSnapshot(), undoToken: previousStore }
+      })
+    )
+
+    this.disposables.push(
+      this.orca.panels.handle('fleet.createGroup', async (input): Promise<GroupActionResult> => {
+        const { nextStore, previousStore, groupId } = createCustomGroup(
+          this.groupsStore,
+          input.name,
+          input.moveBotId
+        )
+        if (!groupId) {
+          return { ok: false, snapshot: this.buildSnapshot(), error: 'Group name cannot be empty' }
+        }
+        this.groupsStore = nextStore
+        await this.persistGroupsStore()
+        this.markGroupsDirty()
+        return { ok: true, snapshot: this.buildSnapshot(), undoToken: previousStore }
+      })
+    )
+
+    this.disposables.push(
+      this.orca.panels.handle('fleet.renameGroup', async (input): Promise<GroupActionResult> => {
+        const { nextStore, previousStore, ok } = renameGroup(
+          this.groupsStore,
+          input.groupId,
+          input.name
+        )
+        if (!ok) {
+          return { ok: false, snapshot: this.buildSnapshot(), error: 'Cannot rename group' }
+        }
+        this.groupsStore = nextStore
+        await this.persistGroupsStore()
+        this.markGroupsDirty()
+        return { ok: true, snapshot: this.buildSnapshot(), undoToken: previousStore }
+      })
+    )
+
+    this.disposables.push(
+      this.orca.panels.handle('fleet.deleteGroup', async (input): Promise<GroupActionResult> => {
+        const { nextStore, previousStore, ok } = deleteGroup(
+          this.groupsStore,
+          input.groupId,
+          [...this.botsById.values()].map((b) => b.meta)
+        )
+        if (!ok) {
+          return { ok: false, snapshot: this.buildSnapshot(), error: 'Cannot delete group' }
+        }
+        this.groupsStore = nextStore
+        await this.persistGroupsStore()
+        this.markGroupsDirty()
+        return { ok: true, snapshot: this.buildSnapshot(), undoToken: previousStore }
+      })
+    )
+
+    this.disposables.push(
+      this.orca.panels.handle('fleet.recomputeUnlocked', async (): Promise<GroupActionResult> => {
+        const { nextStore, previousStore } = recomputeUnlockedBots(
+          this.groupsStore,
+          [...this.botsById.values()].map((b) => b.meta)
+        )
+        this.groupsStore = nextStore
+        await this.persistGroupsStore()
+        this.markGroupsDirty()
+        return { ok: true, snapshot: this.buildSnapshot(), undoToken: previousStore }
+      })
+    )
+
+    this.disposables.push(
+      this.orca.panels.handle('fleet.restoreGroupsStore', async (input): Promise<GroupActionResult> => {
+        this.groupsStore = reconcileGroupsStore(
+          input.store,
+          [...this.botsById.values()].map((b) => b.meta)
+        )
+        await this.persistGroupsStore()
+        this.markGroupsDirty()
+        return { ok: true, snapshot: this.buildSnapshot() }
+      })
+    )
+
+    this.disposables.push(
+      this.orca.panels.handle('fleet.dismissAutoBanner', async (): Promise<GroupActionResult> => {
+        this.groupsStore = { ...this.groupsStore, autoBannerDismissed: true }
+        await this.persistGroupsStore()
+        this.markGroupsDirty()
+        return { ok: true, snapshot: this.buildSnapshot() }
+      })
+    )
+
+    this.disposables.push(
+      this.orca.panels.handle('fleet.setExpandedGroup', async (input) => {
+        this.groupsStore = { ...this.groupsStore, expandedGroupId: input.groupId }
+        await this.persistGroupsStore()
+        this.markGroupsDirty()
+        return { ok: true as const }
+      })
+    )
+
+    this.disposables.push(
+      this.orca.panels.handle('fleet.setOwnerAvatar', async (input) => {
+        if (input?.dataUrl === null) {
+          try {
+            await this.orca.storage.delete(OWNER_AVATAR_STORAGE_KEY)
+          } catch (err) {
+            this.orca.log(
+              `orca-bot-fleet: failed to clear owner avatar: ${err instanceof Error ? err.message : String(err)}`
+            )
+            return {
+              ok: false,
+              ownerAvatarDataUrl: this.ownerAvatarDataUrl,
+              error: err instanceof Error ? err.message : String(err)
+            }
+          }
+          this.ownerAvatarDataUrl = null
+          this.markGroupsDirty()
+          return { ok: true, ownerAvatarDataUrl: null }
+        }
+        const validated = validateOwnerAvatarDataUrl(input?.dataUrl)
+        if (!validated) {
+          return {
+            ok: false,
+            ownerAvatarDataUrl: this.ownerAvatarDataUrl,
+            error: 'Invalid or oversized owner avatar (max 64 KiB PNG/JPEG/WebP)'
+          }
+        }
+        try {
+          await this.orca.storage.set(OWNER_AVATAR_STORAGE_KEY, validated)
+        } catch (err) {
+          this.orca.log(
+            `orca-bot-fleet: failed to persist owner avatar: ${err instanceof Error ? err.message : String(err)}`
+          )
+          return {
+            ok: false,
+            ownerAvatarDataUrl: this.ownerAvatarDataUrl,
+            error: err instanceof Error ? err.message : String(err)
+          }
+        }
+        this.ownerAvatarDataUrl = validated
+        this.markGroupsDirty()
+        return { ok: true, ownerAvatarDataUrl: validated }
+      })
+    )
+  }
+}
+
+let activeEngine: FleetEngine | null = null
+
+export default async function activate(orca: OrcaWorkerApi): Promise<void> {
+  if (activeEngine) {
+    activeEngine.dispose()
+    activeEngine = null
+  }
+  const engine = new FleetEngine(orca)
+  activeEngine = engine
+  await engine.start()
+}
+
+export function deactivate(): void {
+  activeEngine?.dispose()
+  activeEngine = null
+}

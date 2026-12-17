@@ -1,0 +1,60 @@
+{
+  "$schema": "https://raw.githubusercontent.com/stablyai/orca/main/docs/schemas/plugins/orca-plugin.v2.schema.json",
+  "manifestVersion": 2,
+  "execution": "trusted-worker",
+  "id": "orca-bot-fleet",
+  "name": "Bot Fleet",
+  "version": "0.1.0",
+  "description": "Real-time grouped Bot topology map with responsive one-screen drill-down and instant jump to Home Chat and Workers.",
+  "author": {
+    "name": "Wilson Liu",
+    "url": "https://github.com/wilsonliu123"
+  },
+  "repository": "https://github.com/wilsonliu123/orca-bot-fleet",
+  "homepage": "https://github.com/wilsonliu123/orca-bot-fleet",
+  "license": "MIT",
+  "engines": {
+    "orca": ">=1.4.259"
+  },
+  "pluginApi": 1,
+  "main": "src/worker.ts",
+  "contributes": {
+    "panels": [
+      {
+        "id": "fleet",
+        "title": "Bot Fleet",
+        "icon": "bot",
+        "entry": "src/panel/index.html",
+        "ui": "html"
+      }
+    ],
+    "events": [
+      {
+        "on": "agent.status.changed"
+      },
+      {
+        "on": "workspace.created"
+      },
+      {
+        "on": "workspace.removed"
+      },
+      {
+        "on": "workspace.changed"
+      }
+    ]
+  },
+  "capabilities": [
+    {
+      "kind": "workspace:read"
+    },
+    {
+      "kind": "workspace:write"
+    },
+    {
+      "kind": "agent:read"
+    },
+    {
+      "kind": "storage:own"
+    }
+  ]
+}
