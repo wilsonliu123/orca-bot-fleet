@@ -24,8 +24,19 @@ import {
   type LensMode,
   computeTopologyLayout,
   getCardSealState,
+  getVisibleWorkersForBot,
   shouldGroupBellRing
 } from './layout.ts'
+import {
+  createBellSvg,
+  createCheckSvg,
+  createErrorSvg,
+  createFiberEdgesSvg,
+  createGearSvg,
+  createHourglassSvg,
+  createPlannedSvg,
+  svgEl
+} from './svg-icons.ts'
 
 const SKELETON_DELAY_MS = 180
 const SKELETON_MIN_HOLD_MS = 300
@@ -95,8 +106,13 @@ function el<K extends keyof HTMLElementTagNameMap>(
   return node
 }
 
-function svgEl<K extends keyof SVGElementTagNameMap>(tag: K): SVGElementTagNameMap[K] {
-  return document.createElementNS('http://www.w3.org/2000/svg', tag)
+export function syncVisibilityPauseClass(
+  container: { classList: { toggle: (token: string, force?: boolean) => boolean } },
+  visibilityState: string
+): boolean {
+  const paused = visibilityState === 'hidden'
+  container.classList.toggle('fleet-paused', paused)
+  return paused
 }
 
 function prefersReducedMotion(): boolean {
@@ -109,56 +125,6 @@ function prefersReducedMotion(): boolean {
   } catch {
     return false
   }
-}
-
-function createBellSvg(className: string, includeStaticWaves: boolean): SVGSVGElement {
-  const svg = svgEl('svg')
-  svg.setAttribute('class', className)
-  svg.setAttribute('viewBox', '0 0 24 24')
-  svg.setAttribute('fill', 'currentColor')
-  svg.setAttribute('aria-hidden', 'true')
-
-  const body = svgEl('path')
-  body.setAttribute(
-    'd',
-    'M12 2.5a1.5 1.5 0 0 0-1.5 1.5v.55A6.5 6.5 0 0 0 5.5 11v4.2l-1.35 1.68A1 1 0 0 0 4.93 18.5h14.14a1 1 0 0 0 .78-1.62L18.5 15.2V11a6.5 6.5 0 0 0-5-6.45V4A1.5 1.5 0 0 0 12 2.5zm-2.2 17a2.4 2.4 0 0 0 4.4 0h-4.4z'
-  )
-  svg.appendChild(body)
-
-  if (includeStaticWaves) {
-    const waves = svgEl('g')
-    waves.setAttribute('class', 'bf-bell-waves')
-    waves.setAttribute('fill', 'none')
-    waves.setAttribute('stroke', 'currentColor')
-    waves.setAttribute('stroke-width', '2')
-    waves.setAttribute('stroke-linecap', 'round')
-    const leftArc = svgEl('path')
-    leftArc.setAttribute('d', 'M3.2 7.8a8.8 8.8 0 0 0-1.1 4.2')
-    const rightArc = svgEl('path')
-    rightArc.setAttribute('d', 'M20.8 7.8a8.8 8.8 0 0 1 1.1 4.2')
-    waves.appendChild(leftArc)
-    waves.appendChild(rightArc)
-    svg.appendChild(waves)
-  }
-  return svg
-}
-
-function createCheckSvg(className: string, animatePath: boolean): SVGSVGElement {
-  const svg = svgEl('svg')
-  svg.setAttribute('class', className)
-  svg.setAttribute('viewBox', '0 0 24 24')
-  svg.setAttribute('fill', 'none')
-  svg.setAttribute('stroke', 'currentColor')
-  svg.setAttribute('stroke-width', '2.5')
-  svg.setAttribute('stroke-linecap', 'round')
-  svg.setAttribute('stroke-linejoin', 'round')
-  svg.setAttribute('aria-hidden', 'true')
-
-  const path = svgEl('path')
-  path.setAttribute('d', 'M5 13l4.2 4.2L19 7.5')
-  if (animatePath) path.setAttribute('class', 'bf-check-path')
-  svg.appendChild(path)
-  return svg
 }
 
 function createDefaultCommanderSvg(): SVGSVGElement {
@@ -327,6 +293,7 @@ class BotFleetApp {
 
   init(): void {
     this.measureRoot()
+    syncVisibilityPauseClass(this.root, document.visibilityState)
     this.setupResizeObserver()
     this.setupGlobalEvents()
     this.startLoadingSkeletonTimer()
@@ -472,7 +439,8 @@ class BotFleetApp {
     }, HEARTBEAT_MS)
 
     document.addEventListener('visibilitychange', () => {
-      if (document.visibilityState === 'hidden') {
+      const paused = syncVisibilityPauseClass(this.root, document.visibilityState)
+      if (paused) {
         void orca.plugin.request('fleet.ping', { visible: false }).catch(() => {})
       } else {
         void orca.plugin
@@ -883,9 +851,10 @@ class BotFleetApp {
   private buildRaisedSeal(
     seal: CardSealState,
     bellIndex: number,
+    waitingLabel: string | null,
     msg: UiMessages
   ): HTMLElement | null {
-    if (!seal) return null
+    if (!seal || seal.kind === 'planned') return null
 
     if (seal.kind === 'bell') {
       const isCapsule = seal.count >= 2
@@ -902,6 +871,27 @@ class BotFleetApp {
       return badge
     }
 
+    if (seal.kind === 'gear') {
+      const gearBadge = el('span', 'bf-seal bf-seal--gear')
+      gearBadge.setAttribute('aria-label', msg.sealRunningAriaLabel)
+      gearBadge.appendChild(createGearSvg('bf-gear-svg'))
+      return gearBadge
+    }
+
+    if (seal.kind === 'hourglass') {
+      const waitBadge = el('span', 'bf-seal bf-seal--waiting')
+      waitBadge.setAttribute('aria-label', msg.sealWaitingAriaLabel(waitingLabel))
+      waitBadge.appendChild(createHourglassSvg('bf-hourglass-svg', true))
+      return waitBadge
+    }
+
+    if (seal.kind === 'error') {
+      const errBadge = el('span', 'bf-seal bf-seal--error')
+      errBadge.setAttribute('aria-label', msg.sealErrorAriaLabel)
+      errBadge.appendChild(createErrorSvg('bf-error-svg'))
+      return errBadge
+    }
+
     const doneBadge = el('span', 'bf-seal bf-seal--done')
     doneBadge.setAttribute('aria-label', msg.sealJustFinishedAriaLabel)
     doneBadge.appendChild(createCheckSvg('bf-check-svg', true))
@@ -909,19 +899,27 @@ class BotFleetApp {
     return doneBadge
   }
 
+  private buildInsetPlannedSeal(count: number, msg: UiMessages): HTMLElement {
+    const badge = el('span', 'bf-inset-seal bf-inset-seal--planned')
+    badge.setAttribute('aria-label', msg.sealPlannedAriaLabel(count))
+    badge.appendChild(createPlannedSvg('bf-planned-svg'))
+    return badge
+  }
+
   private async focusBot(bot: FleetBotNode, cardEl?: HTMLElement): Promise<void> {
     if (bot.state === 'just_finished') {
+      const nextOptimisticState = bot.plannedCount > 0 ? 'planned' : 'idle'
       const sealEl = cardEl?.querySelector('.bf-seal--done')
       if (sealEl) {
         sealEl.classList.add('bf-seal--clearing')
         setTimeout(() => {
-          bot.state = 'idle'
+          bot.state = nextOptimisticState
           bot.justFinishedAt = null
           bot.unread = false
           this.render()
         }, 160)
       } else {
-        bot.state = 'idle'
+        bot.state = nextOptimisticState
         bot.justFinishedAt = null
         bot.unread = false
         this.render()
@@ -1417,23 +1415,8 @@ class BotFleetApp {
     if (this.inLensTransition) stage.classList.add('is-lens-transition')
     stage.style.height = `${layout.canvasHeight}px`
 
-    // SVG edge layer
-    const svg = svgEl('svg')
-    svg.setAttribute('class', 'bf-svg')
-    svg.setAttribute('viewBox', `0 0 ${layout.canvasWidth} ${layout.canvasHeight}`)
-    svg.setAttribute('aria-hidden', 'true')
-
-    for (const edge of layout.edges) {
-      const pathEl = svgEl('path')
-      const classes = ['bf-edge', `bf-edge--${edge.tone}`]
-      if (edge.direction === 'down') classes.push('bf-edge--flow-down')
-      if (edge.direction === 'up') classes.push('bf-edge--flow-up')
-      pathEl.setAttribute('class', classes.join(' '))
-      pathEl.setAttribute('d', edge.d)
-      if (edge.opacity !== undefined) pathEl.setAttribute('opacity', String(edge.opacity))
-      svg.appendChild(pathEl)
-    }
-    stage.appendChild(svg)
+    // Style 1 Fiber-Optic SVG edge layer (0 SMIL motion, <=12 capped comet tails)
+    stage.appendChild(createFiberEdgesSvg(layout.edges, layout.canvasWidth, layout.canvasHeight))
 
     // HTML card layer
     const nodesLayer = el('div', 'bf-nodes')
@@ -1500,9 +1483,9 @@ class BotFleetApp {
       nodesLayer.appendChild(pager)
     }
 
-    // Tier 4 Leaf Chips (Workers / Needs-you)
-    for (const leaf of layout.leafNodes) {
-      nodesLayer.appendChild(this.buildLeafCard(leaf, msg))
+    // Tier 4 Leaf Chips (Workers / Needs-you with 5-state dedicated micro-motion)
+    for (let leafIdx = 0; leafIdx < layout.leafNodes.length; leafIdx += 1) {
+      nodesLayer.appendChild(this.buildLeafCard(layout.leafNodes[leafIdx], leafIdx, msg))
     }
 
     // Standby Capsule (0 active bots)
@@ -1651,11 +1634,21 @@ class BotFleetApp {
       }
       dots.appendChild(runStat)
     }
-    if (gn.justFinishedCount > 0 && gn.needsYouCount === 0 && gn.runningCount === 0) {
+    if (gn.waitingCount > 0 && gn.needsYouCount === 0 && gn.runningCount === 0) {
+      const waitStat = el('span', 'bf-group-stat bf-group-stat--waiting')
+      waitStat.appendChild(createHourglassSvg('bf-group-check-svg', false))
+      waitStat.appendChild(document.createTextNode(String(gn.waitingCount)))
+      dots.appendChild(waitStat)
+    } else if (gn.justFinishedCount > 0 && gn.needsYouCount === 0 && gn.runningCount === 0) {
       const finStat = el('span', 'bf-group-stat bf-group-stat--emerald')
       finStat.appendChild(createCheckSvg('bf-group-check-svg', false))
       finStat.appendChild(document.createTextNode(String(gn.justFinishedCount)))
       dots.appendChild(finStat)
+    } else if (gn.plannedCount > 0 && gn.needsYouCount === 0 && gn.runningCount === 0) {
+      const planStat = el('span', 'bf-group-stat bf-group-stat--planned')
+      planStat.appendChild(createPlannedSvg('bf-group-check-svg'))
+      planStat.appendChild(document.createTextNode(String(gn.plannedCount)))
+      dots.appendChild(planStat)
     }
     meta.appendChild(dots)
     card.appendChild(meta)
@@ -1732,6 +1725,12 @@ class BotFleetApp {
       chrome.appendChild(lockBtn)
     }
 
+    // Inset 18x18 flat rounded square seal for Planned state (inside chrome, 0 glow, 0 motion)
+    const sealState = getCardSealState(bot)
+    if (sealState?.kind === 'planned') {
+      chrome.appendChild(this.buildInsetPlannedSeal(sealState.count, msg))
+    }
+
     // Upper near-full-bleed hero portrait
     chrome.appendChild(this.buildPortraitFrame(bot))
 
@@ -1742,7 +1741,19 @@ class BotFleetApp {
     nameplate.appendChild(nameEl)
 
     const badges = el('div', 'bf-bot-badges')
-    if (bot.state === 'running_needs_you' || bot.state === 'running') {
+    if (bot.state === 'running_needs_you') {
+      // Composite complementarity: top-right carries coral bell only; nameplate shows [blue dot] Running N
+      const badge = el('span', 'bf-badge bf-badge--blue bf-badge--composite')
+      badge.appendChild(el('span', 'bf-dot bf-dot--blue'))
+      badge.appendChild(
+        document.createTextNode(
+          bot.runningWorkerCount > 0
+            ? msg.badgeRunningCount(bot.runningWorkerCount)
+            : msg.badgeRunning
+        )
+      )
+      badges.appendChild(badge)
+    } else if (bot.state === 'running') {
       badges.appendChild(
         el(
           'span',
@@ -1754,17 +1765,28 @@ class BotFleetApp {
       )
     } else if (bot.state === 'needs_you') {
       badges.appendChild(el('span', 'bf-badge bf-badge--amber', msg.badgeNeedsYou))
+    } else if (bot.state === 'waiting') {
+      const waitText = bot.waitingLabel
+        ? msg.badgeWaitingTarget(bot.waitingLabel)
+        : msg.badgeWaiting
+      const waitBadge = el('span', 'bf-badge bf-badge--waiting', waitText)
+      waitBadge.title = waitText
+      badges.appendChild(waitBadge)
     } else if (bot.state === 'just_finished') {
       badges.appendChild(el('span', 'bf-badge bf-badge--emerald', msg.badgeJustFinished))
-    } else if (bot.state === 'waiting') {
-      badges.appendChild(el('span', 'bf-badge bf-badge--waiting', msg.badgeWaiting))
+    } else if (bot.state === 'planned') {
+      badges.appendChild(
+        el('span', 'bf-badge bf-badge--planned', msg.badgePlannedCount(Math.max(1, bot.plannedCount)))
+      )
+    } else if (bot.state === 'error') {
+      badges.appendChild(el('span', 'bf-badge bf-badge--error', msg.badgeError))
     }
     nameplate.appendChild(badges)
     chrome.appendChild(nameplate)
     card3d.appendChild(chrome)
 
     // Raised top-right symmetric seal mounted on .bf-card-3d (floats above card edge!)
-    const sealEl = this.buildRaisedSeal(getCardSealState(bot), bellIndex, msg)
+    const sealEl = this.buildRaisedSeal(sealState, bellIndex, bot.waitingLabel, msg)
     if (sealEl) card3d.appendChild(sealEl)
 
     card.appendChild(card3d)
@@ -1855,28 +1877,65 @@ class BotFleetApp {
     return tile
   }
 
-  private buildLeafCard(leaf: LeafLayoutNode, msg: UiMessages): HTMLElement {
-    const card = el('div', `bf-leaf bf-leaf--${leaf.kind}`)
+  private buildLeafCard(leaf: LeafLayoutNode, leafIndex: number, msg: UiMessages): HTMLElement {
+    const visualState: 'working' | 'blocked' | 'waiting' | 'done' | 'failed' =
+      leaf.kind === 'needs_you' || leaf.state === 'blocked'
+        ? 'blocked'
+        : leaf.state === 'working'
+          ? 'working'
+          : leaf.state === 'failed'
+            ? 'failed'
+            : leaf.state === 'done'
+              ? 'done'
+              : 'waiting'
+
+    const card = el('div', `bf-leaf bf-leaf--${leaf.kind} bf-leaf--state-${visualState}`)
     card.tabIndex = 0
     card.setAttribute('role', 'button')
     card.style.left = `${leaf.rect.x}px`
     card.style.top = `${leaf.rect.y}px`
     card.style.width = `${leaf.rect.w}px`
     card.style.height = `${leaf.rect.h}px`
+    card.style.setProperty('--stagger-index', String(leafIndex))
     card.title =
       leaf.kind === 'worker'
         ? msg.leafWorkerTooltip(leaf.label)
         : msg.leafNeedsYouTooltip(leaf.label)
 
+    // Left 3px accent bar for blocked / waiting / failed states
+    if (visualState === 'blocked' || visualState === 'waiting' || visualState === 'failed') {
+      card.appendChild(el('span', `bf-leaf-bar bf-leaf-bar--${visualState}`))
+    }
+
+    // Bottom 2px soft scan bar for working state (staggered phase via --stagger-index)
+    if (visualState === 'working') {
+      const scanTrack = el('span', 'bf-leaf-scan-track')
+      scanTrack.appendChild(el('span', 'bf-leaf-scan'))
+      card.appendChild(scanTrack)
+    }
+
+    // One-shot diagonal settle shimmer for done state
+    if (visualState === 'done') {
+      card.appendChild(el('span', 'bf-leaf-done-sweep'))
+    }
+
     const topRow = el('div', 'bf-leaf-row')
-    const dotClass =
-      leaf.kind === 'needs_you'
-        ? 'bf-leaf-dot bf-dot--amber'
-        : leaf.state === 'working'
-          ? 'bf-leaf-dot bf-dot--blue'
-          : 'bf-leaf-dot bf-dot--emerald'
-    topRow.appendChild(el('span', dotClass))
+    if (visualState === 'working') {
+      topRow.appendChild(createGearSvg('bf-leaf-icon bf-leaf-icon--gear'))
+    } else if (visualState === 'waiting') {
+      topRow.appendChild(createHourglassSvg('bf-leaf-icon bf-leaf-icon--hourglass', false))
+    } else if (visualState === 'done') {
+      topRow.appendChild(createCheckSvg('bf-leaf-icon bf-leaf-icon--done', false))
+    } else if (visualState === 'failed') {
+      topRow.appendChild(createErrorSvg('bf-leaf-icon bf-leaf-icon--failed'))
+    }
+
     topRow.appendChild(el('span', 'bf-leaf-title', leaf.label))
+
+    // Needs you / Blocked: top-right embedded 14px mini bell (2-swing intermittent)
+    if (visualState === 'blocked') {
+      topRow.appendChild(createBellSvg('bf-leaf-icon bf-leaf-icon--bell', false))
+    }
     card.appendChild(topRow)
 
     if (leaf.prLink || leaf.overflowCount > 0) {
@@ -2154,9 +2213,12 @@ class BotFleetApp {
       if (!bot) return null
       box.appendChild(el('div', 'bf-popover-title', msg.leafStackHeader(bot.name)))
 
+      // +N expanded stack rows (36-40px): strictly NO bottom scan bar, only left 3px state bar + embedded icon
       for (const ny of bot.needsYouItems) {
-        const btn = el('button', 'bf-menu-item', `🟡 ${ny.title}`)
+        const btn = el('button', 'bf-menu-item bf-stack-row bf-stack-row--blocked')
         btn.type = 'button'
+        btn.appendChild(createBellSvg('bf-stack-icon bf-stack-icon--blocked', false))
+        btn.appendChild(el('span', 'bf-stack-label', ny.title))
         btn.addEventListener('click', () => {
           this.popover = null
           this.render()
@@ -2165,9 +2227,31 @@ class BotFleetApp {
         box.appendChild(btn)
       }
 
-      for (const wk of bot.workers.filter((w) => w.state !== 'done')) {
-        const btn = el('button', 'bf-menu-item', `⚡ ${wk.taskTitle || wk.name}`)
+      for (const wk of getVisibleWorkersForBot(bot)) {
+        const wkVisual =
+          wk.state === 'working'
+            ? 'working'
+            : wk.state === 'blocked'
+              ? 'blocked'
+              : wk.state === 'failed'
+                ? 'failed'
+                : wk.state === 'done'
+                  ? 'done'
+                  : 'waiting'
+        const btn = el('button', `bf-menu-item bf-stack-row bf-stack-row--${wkVisual}`)
         btn.type = 'button'
+        if (wkVisual === 'working') {
+          btn.appendChild(createGearSvg('bf-stack-icon bf-stack-icon--working'))
+        } else if (wkVisual === 'blocked') {
+          btn.appendChild(createBellSvg('bf-stack-icon bf-stack-icon--blocked', false))
+        } else if (wkVisual === 'failed') {
+          btn.appendChild(createErrorSvg('bf-stack-icon bf-stack-icon--failed'))
+        } else if (wkVisual === 'done') {
+          btn.appendChild(createCheckSvg('bf-stack-icon bf-stack-icon--done', false))
+        } else {
+          btn.appendChild(createHourglassSvg('bf-stack-icon bf-stack-icon--waiting', false))
+        }
+        btn.appendChild(el('span', 'bf-stack-label', wk.taskTitle || wk.name))
         btn.addEventListener('click', () => {
           this.popover = null
           this.render()

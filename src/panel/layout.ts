@@ -2,15 +2,18 @@ import {
   type BotState,
   type FleetBotNode,
   type FleetGroup,
+  type WorkerRunState,
   getBotStatePriority,
   isBotActiveState
 } from '../protocol.ts'
 import { type LocaleCode, getLocalizedGroupName, getMessages } from './i18n.ts'
 
 export type LensMode = 'overview' | 'group'
-export type EdgeTone = 'amber' | 'blue' | 'emerald' | 'waiting' | 'idle'
+export type EdgeTone = 'amber' | 'blue' | 'waiting' | 'emerald' | 'planned' | 'error' | 'idle'
 export type EdgeDirection = 'up' | 'down' | 'static'
 export type EdgeStyle = 'dashed' | 'dotted' | 'solid'
+
+export const MAX_ANIMATED_EDGES = 12
 
 export interface Rect {
   x: number
@@ -25,8 +28,9 @@ export interface GroupSummaryNode {
   botCount: number
   needsYouCount: number
   runningCount: number
-  justFinishedCount: number
   waitingCount: number
+  justFinishedCount: number
+  plannedCount: number
   dominantState: BotState
 }
 
@@ -43,7 +47,7 @@ export interface LeafLayoutNode {
   rect: Rect
   label: string
   sublabel: string | null
-  state: BotState | 'working' | 'waiting' | 'blocked' | 'done'
+  state: BotState | WorkerRunState
   workerId?: string
   itemUid?: string
   chatId?: string | null
@@ -54,9 +58,15 @@ export interface LeafLayoutNode {
 export interface EdgeLayout {
   id: string
   d: string
+  x1: number
+  y1: number
+  x2: number
+  y2: number
   tone: EdgeTone
   direction: EdgeDirection
   style: EdgeStyle
+  priority: number
+  animated: boolean
   opacity?: number
 }
 
@@ -115,21 +125,45 @@ export const AUTO_BANNER_HEIGHT = 32
 export const YOU_HUB_HEIGHT = 40
 export const MIN_FONT_SIZE_PX = 11
 
-export type CardSealState = { kind: 'bell'; count: number } | { kind: 'done' } | null
+export type CardSealState =
+  | { kind: 'bell'; count: number }
+  | { kind: 'gear' }
+  | { kind: 'hourglass' }
+  | { kind: 'done' }
+  | { kind: 'planned'; count: number }
+  | { kind: 'error' }
+  | null
 
 /**
- * Single-slot top-right raised seal priority:
- * Needs you (including composite running_needs_you) ALWAYS overrides Just finished.
- * Pure running / waiting / idle render no top-right seal.
+ * Single-slot top-right 5-state seal family (100% mutually exclusive silhouette x motion):
+ * - needs_you / running_needs_you -> raised warm coral-orange bell seal
+ * - running -> raised cobalt-blue 6-tooth rotating gear seal
+ * - waiting -> raised soft indigo-violet flipping hourglass seal
+ * - just_finished -> raised emerald check + sparkle seal
+ * - planned -> inset flat blueprint cool-slate rounded square (0 glow, 0 motion)
+ * - error -> raised static crimson alert seal (0 blink)
+ * - idle -> no seal
  */
 export function getCardSealState(
-  bot: Pick<FleetBotNode, 'state' | 'needsYouCount'>
+  bot: Pick<FleetBotNode, 'state' | 'needsYouCount'> & { plannedCount?: number }
 ): CardSealState {
   if (bot.state === 'needs_you' || bot.state === 'running_needs_you') {
     return { kind: 'bell', count: Math.max(1, bot.needsYouCount) }
   }
+  if (bot.state === 'running') {
+    return { kind: 'gear' }
+  }
+  if (bot.state === 'waiting') {
+    return { kind: 'hourglass' }
+  }
   if (bot.state === 'just_finished') {
     return { kind: 'done' }
+  }
+  if (bot.state === 'planned') {
+    return { kind: 'planned', count: Math.max(1, bot.plannedCount ?? 1) }
+  }
+  if (bot.state === 'error') {
+    return { kind: 'error' }
   }
   return null
 }
@@ -168,8 +202,10 @@ export function sortBotsByPriority(bots: readonly FleetBotNode[]): FleetBotNode[
 export function deriveGroupDominantState(bots: readonly FleetBotNode[]): BotState {
   let hasRunning = false
   let hasNeedsYou = false
-  let hasJustFinished = false
   let hasWaiting = false
+  let hasJustFinished = false
+  let hasPlanned = false
+  let hasError = false
   for (const bot of bots) {
     if (bot.state === 'running_needs_you') {
       hasRunning = true
@@ -178,17 +214,23 @@ export function deriveGroupDominantState(bots: readonly FleetBotNode[]): BotStat
       hasNeedsYou = true
     } else if (bot.state === 'running') {
       hasRunning = true
-    } else if (bot.state === 'just_finished') {
-      hasJustFinished = true
     } else if (bot.state === 'waiting') {
       hasWaiting = true
+    } else if (bot.state === 'just_finished') {
+      hasJustFinished = true
+    } else if (bot.state === 'planned') {
+      hasPlanned = true
+    } else if (bot.state === 'error') {
+      hasError = true
     }
   }
   if (hasRunning && hasNeedsYou) return 'running_needs_you'
   if (hasNeedsYou) return 'needs_you'
   if (hasRunning) return 'running'
-  if (hasJustFinished) return 'just_finished'
   if (hasWaiting) return 'waiting'
+  if (hasJustFinished) return 'just_finished'
+  if (hasPlanned) return 'planned'
+  if (hasError) return 'error'
   return 'idle'
 }
 
@@ -208,9 +250,68 @@ export function stateToEdgeVisual(state: BotState): {
       return { tone: 'waiting', direction: 'static', style: 'dotted' }
     case 'just_finished':
       return { tone: 'emerald', direction: 'static', style: 'solid' }
+    case 'planned':
+      return { tone: 'planned', direction: 'static', style: 'dashed' }
+    case 'error':
+      return { tone: 'error', direction: 'static', style: 'solid' }
     case 'idle':
       return { tone: 'idle', direction: 'static', style: 'solid' }
   }
+}
+
+function makeEdge(
+  id: string,
+  x1: number,
+  y1: number,
+  x2: number,
+  y2: number,
+  vis: { tone: EdgeTone; direction: EdgeDirection; style: EdgeStyle },
+  priority: number,
+  opacity?: number,
+  straight = false
+): EdgeLayout {
+  const rx1 = Math.round(x1 * 10) / 10
+  const ry1 = Math.round(y1 * 10) / 10
+  const rx2 = Math.round(x2 * 10) / 10
+  const ry2 = Math.round(y2 * 10) / 10
+  const d = straight ? `M ${rx1} ${ry1} L ${rx2} ${ry2}` : cubicVerticalPath(rx1, ry1, rx2, ry2)
+  return {
+    id,
+    d,
+    x1: rx1,
+    y1: ry1,
+    x2: rx2,
+    y2: ry2,
+    tone: vis.tone,
+    direction: vis.direction,
+    style: vis.style,
+    priority,
+    animated: false,
+    ...(opacity !== undefined ? { opacity } : {})
+  }
+}
+
+/**
+ * 60fps guardrail: strictly cap simultaneously animated comet-tail edges to <= MAX_ANIMATED_EDGES (12).
+ * Excess active edges degrade cleanly to static bright fiber lines.
+ */
+export function applyEdgeAnimationCap(
+  edges: readonly EdgeLayout[],
+  maxAnimated = MAX_ANIMATED_EDGES
+): EdgeLayout[] {
+  const cap = Math.max(0, maxAnimated)
+  const eligible = edges
+    .map((edge, idx) => ({ edge, idx }))
+    .filter(({ edge }) => edge.direction === 'down' || edge.direction === 'up')
+    .sort((a, b) => a.edge.priority - b.edge.priority || a.idx - b.idx)
+
+  const animatedIndices = new Set<number>(
+    eligible.slice(0, cap).map(({ idx }) => idx)
+  )
+  return edges.map((edge, idx) => ({
+    ...edge,
+    animated: animatedIndices.has(idx)
+  }))
 }
 
 export function cubicVerticalPath(x1: number, y1: number, x2: number, y2: number): string {
@@ -244,23 +345,33 @@ export function getIdleAvatarSizePx(width: number): number {
   return 40
 }
 
+export function getVisibleWorkersForBot(bot: FleetBotNode): FleetBotNode['workers'] {
+  const activeWorkers = bot.workers.filter((w) => w.state !== 'done')
+  if (activeWorkers.length > 0) return activeWorkers
+  if (bot.state === 'just_finished') {
+    const doneWorker = bot.workers.find((w) => w.state === 'done')
+    return doneWorker ? [doneWorker] : []
+  }
+  return []
+}
+
 function buildPrimaryLeafForBot(
   bot: FleetBotNode,
   botRect: Rect,
   leafY: number,
   leafH: number
 ): LeafLayoutNode | null {
-  const activeWorkers = bot.workers.filter((w) => w.state !== 'done')
+  const visibleWorkers = getVisibleWorkersForBot(bot)
   const needsItems = bot.needsYouItems
 
-  const totalLeaves = activeWorkers.length + needsItems.length
+  const totalLeaves = visibleWorkers.length + needsItems.length
   if (totalLeaves === 0) return null
 
   // If bot has needs_you items and is NOT running, prioritize showing needs_you leaf;
   // if running (or running_needs_you), prioritize showing the running worker leaf (with +K overflow for needs-you/extra workers)
   const preferNeedsYou =
     (bot.state === 'needs_you' && needsItems.length > 0) ||
-    (activeWorkers.length === 0 && needsItems.length > 0)
+    (visibleWorkers.length === 0 && needsItems.length > 0)
 
   if (preferNeedsYou) {
     const first = needsItems[0]
@@ -279,7 +390,7 @@ function buildPrimaryLeafForBot(
     }
   }
 
-  const primaryWorker = activeWorkers[0]
+  const primaryWorker = visibleWorkers[0]
   return {
     id: `leaf-wk-${bot.id}-${primaryWorker.id}`,
     botId: bot.id,
@@ -394,8 +505,9 @@ function computeOverviewLayout(ctx: InternalLayoutCtx): LayoutResult {
       runningCount: members.filter(
         (b) => b.state === 'running' || b.state === 'running_needs_you'
       ).length,
+      waitingCount: members.filter((b) => b.state === 'waiting').length,
       justFinishedCount: members.filter((b) => b.state === 'just_finished').length,
-      waitingCount: members.filter((b) => b.state === 'waiting').length
+      plannedCount: members.filter((b) => b.state === 'planned').length
     }
   })
 
@@ -445,8 +557,9 @@ function computeOverviewLayout(ctx: InternalLayoutCtx): LayoutResult {
     botCount: st.members.length,
     needsYouCount: st.needsYouCount,
     runningCount: st.runningCount,
-    justFinishedCount: st.justFinishedCount,
     waitingCount: st.waitingCount,
+    justFinishedCount: st.justFinishedCount,
+    plannedCount: st.plannedCount,
     dominantState: st.dominantState
   }))
 
@@ -468,13 +581,17 @@ function computeOverviewLayout(ctx: InternalLayoutCtx): LayoutResult {
     const cx = gn.rect.x + gn.rect.w / 2
     if (!groupsScrollable || cx <= canvasWidth - padX + 4) {
       const vis = stateToEdgeVisual(gn.dominantState)
-      edges.push({
-        id: `edge-hub-${gn.group.id}`,
-        d: cubicVerticalPath(hubCenterX, hubBottomY, cx, gn.rect.y),
-        tone: vis.tone,
-        direction: vis.direction,
-        style: vis.style
-      })
+      edges.push(
+        makeEdge(
+          `edge-hub-${gn.group.id}`,
+          hubCenterX,
+          hubBottomY,
+          cx,
+          gn.rect.y,
+          vis,
+          20 + getBotStatePriority(gn.dominantState)
+        )
+      )
     }
   }
 
@@ -526,7 +643,7 @@ function computeOverviewLayout(ctx: InternalLayoutCtx): LayoutResult {
     }
   } else {
     const hasAnyLeaves = pageBots.some(
-      (b) => b.workers.some((w) => w.state !== 'done') || b.needsYouItems.length > 0
+      (b) => getVisibleWorkersForBot(b).length > 0 || b.needsYouItems.length > 0
     )
     const leafGap = hasAnyLeaves ? Math.max(16, Math.min(26, Math.round(remainingH * 0.11))) : 0
     const leafH = hasAnyLeaves ? Math.min(52, Math.max(40, Math.round(remainingH * 0.25))) : 0
@@ -534,10 +651,10 @@ function computeOverviewLayout(ctx: InternalLayoutCtx): LayoutResult {
     const maxAllowedBotH = hasAnyLeaves ? remainingH - leafGap - leafH - 8 : remainingH - 12
     const botH = Math.max(96, Math.min(targetHeroH, maxAllowedBotH))
 
-    // Reserve compact right slot if paged
+    // Reserve compact right slot if paged; keep >= 7px gap in narrow 4-col so compact raised seals keep >= 3.5px clearance
     const pagerReserve = activePageCount > 1 ? 26 : 0
     const rowUsableW = Math.max(200, usableW - pagerReserve)
-    const botGapX = pageBots.length >= 4 && canvasWidth < 400 ? 5 : pageBots.length >= 5 ? 6 : 8
+    const botGapX = pageBots.length >= 4 && canvasWidth < 400 ? 7 : pageBots.length >= 5 ? 7 : 8
     const maxBotW = Math.min(126, Math.max(76, Math.floor(rowUsableW / Math.max(2, pageBots.length))))
     const botW = Math.min(
       maxBotW,
@@ -563,13 +680,17 @@ function computeOverviewLayout(ctx: InternalLayoutCtx): LayoutResult {
         : hubCenterX
       const srcY = parentGroup ? parentGroup.rect.y + parentGroup.rect.h : groupY + groupH
       const vis = stateToEdgeVisual(bot.state)
-      edges.push({
-        id: `edge-grp-bot-${bot.id}`,
-        d: cubicVerticalPath(srcX, srcY, rect.x + rect.w / 2, rect.y),
-        tone: vis.tone,
-        direction: vis.direction,
-        style: vis.style
-      })
+      edges.push(
+        makeEdge(
+          `edge-grp-bot-${bot.id}`,
+          srcX,
+          srcY,
+          rect.x + rect.w / 2,
+          rect.y,
+          vis,
+          getBotStatePriority(bot.state)
+        )
+      )
 
       // Tier 4 leaf chip
       if (hasAnyLeaves) {
@@ -577,23 +698,26 @@ function computeOverviewLayout(ctx: InternalLayoutCtx): LayoutResult {
         if (leaf) {
           leafNodes.push(leaf)
           const leafEdgeVis =
-            leaf.kind === 'needs_you'
+            leaf.kind === 'needs_you' || leaf.state === 'blocked'
               ? { tone: 'amber' as const, direction: 'up' as const, style: 'dashed' as const }
               : leaf.state === 'working'
                 ? { tone: 'blue' as const, direction: 'down' as const, style: 'dashed' as const }
-                : { tone: 'waiting' as const, direction: 'static' as const, style: 'dotted' as const }
-          edges.push({
-            id: `edge-bot-leaf-${leaf.id}`,
-            d: cubicVerticalPath(
+                : leaf.state === 'failed'
+                  ? { tone: 'error' as const, direction: 'static' as const, style: 'solid' as const }
+                  : leaf.state === 'done'
+                    ? { tone: 'emerald' as const, direction: 'static' as const, style: 'solid' as const }
+                    : { tone: 'waiting' as const, direction: 'static' as const, style: 'dotted' as const }
+          edges.push(
+            makeEdge(
+              `edge-bot-leaf-${leaf.id}`,
               rect.x + rect.w / 2,
               rect.y + rect.h,
               leaf.rect.x + leaf.rect.w / 2,
-              leaf.rect.y
-            ),
-            tone: leafEdgeVis.tone,
-            direction: leafEdgeVis.direction,
-            style: leafEdgeVis.style
-          })
+              leaf.rect.y,
+              leafEdgeVis,
+              10 + (leafEdgeVis.tone === 'amber' ? 0 : 1)
+            )
+          )
         }
       }
     }
@@ -633,7 +757,7 @@ function computeOverviewLayout(ctx: InternalLayoutCtx): LayoutResult {
     idlePageCount: 1,
     idleHiddenCount: 0,
     standbyCapsuleRect,
-    edges
+    edges: applyEdgeAnimationCap(edges)
   }
 }
 
@@ -681,7 +805,7 @@ function computeGroupDrillDownLayout(ctx: InternalLayoutCtx): LayoutResult {
 
   if (pageActive.length > 0) {
     const hasLeaves = pageActive.some(
-      (b) => b.workers.some((w) => w.state !== 'done') || b.needsYouItems.length > 0
+      (b) => getVisibleWorkersForBot(b).length > 0 || b.needsYouItems.length > 0
     )
     const gapTop = Math.max(16, Math.min(24, Math.round(canvasHeight * 0.042)))
     const activeY = hubBottomY + gapTop
@@ -694,7 +818,7 @@ function computeGroupDrillDownLayout(ctx: InternalLayoutCtx): LayoutResult {
 
     const pagerReserve = activePageCount > 1 ? 26 : 0
     const rowUsableW = Math.max(200, usableW - pagerReserve)
-    const botGapX = pageActive.length >= 4 && canvasWidth < 400 ? 5 : pageActive.length >= 5 ? 6 : 8
+    const botGapX = pageActive.length >= 4 && canvasWidth < 400 ? 7 : pageActive.length >= 5 ? 7 : 8
     const maxBotW = Math.min(120, Math.max(74, Math.floor(rowUsableW / Math.max(2, pageActive.length))))
     const botW = Math.min(
       maxBotW,
@@ -709,36 +833,43 @@ function computeGroupDrillDownLayout(ctx: InternalLayoutCtx): LayoutResult {
       activeBots.push({ bot, rect, compact: botW < 84 })
 
       const vis = stateToEdgeVisual(bot.state)
-      edges.push({
-        id: `edge-ghub-bot-${bot.id}`,
-        d: cubicVerticalPath(hubCenterX, hubBottomY, rect.x + rect.w / 2, rect.y),
-        tone: vis.tone,
-        direction: vis.direction,
-        style: vis.style
-      })
+      edges.push(
+        makeEdge(
+          `edge-ghub-bot-${bot.id}`,
+          hubCenterX,
+          hubBottomY,
+          rect.x + rect.w / 2,
+          rect.y,
+          vis,
+          getBotStatePriority(bot.state)
+        )
+      )
 
       if (hasLeaves) {
         const leaf = buildPrimaryLeafForBot(bot, rect, rect.y + rect.h + leafGap, leafH)
         if (leaf) {
           leafNodes.push(leaf)
           const leafEdgeVis =
-            leaf.kind === 'needs_you'
+            leaf.kind === 'needs_you' || leaf.state === 'blocked'
               ? { tone: 'amber' as const, direction: 'up' as const, style: 'dashed' as const }
               : leaf.state === 'working'
                 ? { tone: 'blue' as const, direction: 'down' as const, style: 'dashed' as const }
-                : { tone: 'waiting' as const, direction: 'static' as const, style: 'dotted' as const }
-          edges.push({
-            id: `edge-gbot-leaf-${leaf.id}`,
-            d: cubicVerticalPath(
+                : leaf.state === 'failed'
+                  ? { tone: 'error' as const, direction: 'static' as const, style: 'solid' as const }
+                  : leaf.state === 'done'
+                    ? { tone: 'emerald' as const, direction: 'static' as const, style: 'solid' as const }
+                    : { tone: 'waiting' as const, direction: 'static' as const, style: 'dotted' as const }
+          edges.push(
+            makeEdge(
+              `edge-gbot-leaf-${leaf.id}`,
               rect.x + rect.w / 2,
               rect.y + rect.h,
               leaf.rect.x + leaf.rect.w / 2,
-              leaf.rect.y
-            ),
-            tone: leafEdgeVis.tone,
-            direction: leafEdgeVis.direction,
-            style: leafEdgeVis.style
-          })
+              leaf.rect.y,
+              leafEdgeVis,
+              10 + (leafEdgeVis.tone === 'amber' ? 0 : 1)
+            )
+          )
           upperBottomY = Math.max(upperBottomY, leaf.rect.y + leaf.rect.h)
         }
       }
@@ -783,16 +914,17 @@ function computeGroupDrillDownLayout(ctx: InternalLayoutCtx): LayoutResult {
     const visibleIdle = idleMembers.slice(idlePage * pageSize, idlePage * pageSize + pageSize)
     idleHiddenCount = Math.max(0, idleMembers.length - visibleIdle.length)
 
-    // Keep standby mini-portrait aspect ratio balanced (~1.35:1 - 1.55:1) so faces never zoom-crop
+    // Keep standby mini-portrait aspect ratio balanced; relax width cap to 132px when <= 2 single-row cards so names stay legible
     const effectiveCols =
       visibleIdle.length > 0 && visibleIdle.length < idleCols
         ? Math.max(2, visibleIdle.length)
         : idleCols
+    const rowsUsed = Math.max(1, Math.ceil(visibleIdle.length / effectiveCols))
+    const maxCellW = rowsUsed === 1 && visibleIdle.length <= 2 ? 132 : 96
     const cellW = Math.min(
-      96,
+      maxCellW,
       Math.floor((innerW - cellGapX * (effectiveCols - 1)) / effectiveCols)
     )
-    const rowsUsed = Math.max(1, Math.ceil(visibleIdle.length / effectiveCols))
     const preferredCellH =
       rowsUsed === 1
         ? Math.min(86, Math.max(minTileH, Math.round(cellW * 0.9)))
@@ -836,24 +968,34 @@ function computeGroupDrillDownLayout(ctx: InternalLayoutCtx): LayoutResult {
     // - Otherwise, draw ONLY 1 static low-opacity vertical bus line into the idle matrix (zero spiderweb!).
     if (pageActive.length === 0 && visibleIdle.length <= idleCols) {
       for (const ib of idleBots) {
-        edges.push({
-          id: `edge-ghub-idle-${ib.bot.id}`,
-          d: cubicVerticalPath(hubCenterX, hubBottomY, ib.rect.x + ib.rect.w / 2, idleSectionRect.y),
-          tone: 'idle',
-          direction: 'static',
-          style: 'solid',
-          opacity: 0.45
-        })
+        edges.push(
+          makeEdge(
+            `edge-ghub-idle-${ib.bot.id}`,
+            hubCenterX,
+            hubBottomY,
+            ib.rect.x + ib.rect.w / 2,
+            idleSectionRect.y,
+            { tone: 'idle', direction: 'static', style: 'solid' },
+            99,
+            0.45
+          )
+        )
       }
     } else {
-      edges.push({
-        id: `edge-idle-bus-${group.id}`,
-        d: `M ${Math.round(hubCenterX)} ${Math.round(upperBottomY)} L ${Math.round(hubCenterX)} ${Math.round(idleSectionRect.y)}`,
-        tone: 'idle',
-        direction: 'static',
-        style: 'solid',
-        opacity: 0.35
-      })
+      // Anchor bus line cleanly from Group Hub bottom straight through center spine to idle matrix (no floating mid-air stub)
+      edges.push(
+        makeEdge(
+          `edge-idle-bus-${group.id}`,
+          Math.round(hubCenterX),
+          Math.round(hubBottomY),
+          Math.round(hubCenterX),
+          idleSectionRect.y,
+          { tone: 'idle', direction: 'static', style: 'solid' },
+          99,
+          0.32,
+          true
+        )
+      )
     }
   }
 
@@ -889,6 +1031,6 @@ function computeGroupDrillDownLayout(ctx: InternalLayoutCtx): LayoutResult {
     idlePageCount,
     idleHiddenCount,
     standbyCapsuleRect,
-    edges
+    edges: applyEdgeAnimationCap(edges)
   }
 }
