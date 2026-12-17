@@ -2,10 +2,35 @@
   "$schema": "https://raw.githubusercontent.com/stablyai/orca/main/docs/schemas/plugins/orca-plugin.v2.schema.json",
   "manifestVersion": 2,
   "execution": "trusted-worker",
-  "id": "orca-bot-fleet",
+  "id": "bot-fleet",
   "name": "Bot Fleet",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "Real-time grouped Bot topology map with responsive one-screen drill-down and instant jump to Home Chat and Workers.",
+  "icon": "assets/icon.png",
+  "cover": {
+    "path": "assets/bot-fleet-cover.png",
+    "alt": "Bot Fleet real-time grouped Bot topology map in Liquid Glass dark theme with Precision Bus Nodes and 3D hero cards"
+  },
+  "screenshots": [
+    {
+      "path": "assets/bot-fleet-overview-dark.png",
+      "alt": "Wide-viewport Liquid Glass overview showing Precision Bus Node group cards, fiber-optic links, 3D Bot cards, and state seals",
+      "caption": "Wide-viewport topology map with Precision Bus Nodes, fiber-optic connectors, and 5-state seals",
+      "theme": "dark"
+    },
+    {
+      "path": "assets/bot-fleet-features-dark.png",
+      "alt": "Three compact dark sidebar views: Terminal ANSI theme, Solar System Squad collaboration stage, and 3D flipped Bot detail card",
+      "caption": "Terminal ANSI theme, Solar System Squad collaboration orbits, and 3D flippable Bot detail cards",
+      "theme": "dark"
+    },
+    {
+      "path": "assets/bot-fleet-overview-light.png",
+      "alt": "Three compact sidebar views: Follow Orca light theme, 2-line task stack popover, and Color-Safe AAA high-contrast theme",
+      "caption": "Follow Orca Light theme, viewport-clamped 2-line task popover, and Color-Safe AAA mode",
+      "theme": "light"
+    }
+  ],
   "author": {
     "name": "Wilson Liu",
     "url": "https://github.com/wilsonliu123"
