@@ -2089,6 +2089,10 @@ describe('pipeline: Fast Path <250ms, CLI concurrency <=3, stale guard, 0-CLI wh
     assert.equal(pTall.maxHeight, 300)
     assert.ok(pTall.top >= 40 && pTall.top + pTall.maxHeight <= 540 - 12, `Tall popover clipped: ${JSON.stringify(pTall)}`)
 
+    // Mid-count (4 items) near bottom: maxHeight must strictly clamp against final top so zero bottom clipping
+    const pMid = computeStackPopoverPosition(220, 400, 340, 540, 4)
+    assert.ok(pMid.top >= 40 && pMid.top + pMid.maxHeight <= 540 - 12, `Mid popover clipped: ${JSON.stringify(pMid)}`)
+
     // 2. Worker sublabel priority: distinct worker.name -> branch tail -> null on duplicate
     assert.equal(
       formatStackWorkerSublabel({

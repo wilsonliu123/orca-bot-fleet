@@ -165,10 +165,11 @@ export function computeStackPopoverPosition(
   const safeW = Math.max(200, Math.floor(viewportW))
   const safeH = Math.max(200, Math.floor(viewportH))
   const width = Math.min(280, Math.max(184, safeW - 16))
-  const maxHeight = Math.min(300, Math.max(120, safeH - 52))
-  const estHeight = Math.min(maxHeight, 34 + Math.max(1, itemCount) * 56)
+  const baseMaxHeight = Math.min(300, Math.max(120, safeH - 52))
+  const estHeight = Math.min(baseMaxHeight, 34 + Math.max(1, itemCount) * 64)
   const left = Math.max(8, Math.min(safeW - width - 8, Math.round(anchorX)))
   const top = Math.max(40, Math.min(safeH - estHeight - 12, Math.round(anchorY)))
+  const maxHeight = Math.max(120, Math.min(baseMaxHeight, safeH - top - 12))
   return { left, top, width, maxHeight }
 }
 
