@@ -596,6 +596,7 @@ class BotFleetApp {
     document.addEventListener('pointerdown', (e) => {
       const target = e.target as HTMLElement | null
       if (
+        e.button === 0 &&
         target &&
         (target.closest('.bf-bot-card') ||
           target.closest('.bf-idle-tile') ||
@@ -637,6 +638,9 @@ class BotFleetApp {
     }
     document.addEventListener('pointerup', clearPointerDown)
     document.addEventListener('pointercancel', clearPointerDown)
+    document.addEventListener('dragend', clearPointerDown)
+    document.addEventListener('contextmenu', clearPointerDown)
+    window.addEventListener('blur', clearPointerDown)
   }
 
   private async handleOwnerAvatarFile(file: File): Promise<void> {

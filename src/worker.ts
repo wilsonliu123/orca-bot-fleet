@@ -474,6 +474,9 @@ export class FleetEngine {
               bot.agentState = nextAgentState
               changed = true
             }
+            if (nextAgentState === 'done' && bot.activeChatSessionId !== null) {
+              bot.activeChatSessionId = null
+            }
             if (bot.lastFastEventTs === 0 && bot.unread !== Boolean(row.status.unread)) {
               bot.unread = Boolean(row.status.unread)
               changed = true
@@ -1268,26 +1271,28 @@ export class FleetEngine {
 
     // 2. Structured chat workers (terminalId = null) live inside their worktree workspace:
     // open it via official workspace.open (Orca Host API 1.10 has no structured chat tab focus method).
-    if (worker.workspaceListId && this.orca.host.has('workspace.open')) {
-      try {
-        await this.orca.host.call('workspace.open', { workspaceId: worker.workspaceListId })
-        return { ok: true, method: 'workspace.open' }
-      } catch (err) {
-        const msg = err instanceof Error ? err.message : String(err)
-        if (worker.worktreeId && worker.worktreeId !== worker.workspaceListId) {
-          try {
-            await this.orca.host.call('workspace.open', { workspaceId: worker.worktreeId })
-            return { ok: true, method: 'workspace.open' }
-          } catch {
-            // report original failure below
+    const openCandidates = [worker.workspaceListId, worker.worktreeId].filter(
+      (id, i, arr): id is string => Boolean(id) && arr.indexOf(id) === i
+    )
+    if (openCandidates.length > 0 && this.orca.host.has('workspace.open')) {
+      let firstError: string | null = null
+      for (const workspaceId of openCandidates) {
+        try {
+          await this.orca.host.call('workspace.open', { workspaceId })
+          return { ok: true, method: 'workspace.open' }
+        } catch (err) {
+          if (firstError === null) {
+            firstError = err instanceof Error ? err.message : String(err)
           }
         }
-        this.orca.log(`orca-bot-fleet: focusWorkerChat workspace.open failed (${worker.name}): ${msg}`)
-        return {
-          ok: false,
-          method: 'workspace.open',
-          error: msg
-        }
+      }
+      this.orca.log(
+        `orca-bot-fleet: focusWorkerChat workspace.open failed (${worker.name}): ${firstError ?? 'unknown error'}`
+      )
+      return {
+        ok: false,
+        method: 'workspace.open',
+        error: firstError ?? 'workspace.open failed'
       }
     }
 

@@ -1036,4 +1036,126 @@ describe('pipeline: Fast Path <250ms, CLI concurrency <=3, stale guard, 0-CLI wh
     })
     engine.dispose()
   })
+
+  it('clears stale activeChatSessionId on >10s host recovery and falls back to worktreeId when workspaceListId is null', async () => {
+    let fakeNow = 10_000
+    const botOPath = fs.realpathSync(path.join(tmpBots, 'o'))
+    const workerPath = '/tmp/orca-test-worktreeid-fallback'
+    const cliCommands: string[][] = []
+    const workspaces = [
+      {
+        id: 'folder:bot-o',
+        kind: 'folder',
+        name: 'orca pluginer',
+        path: botOPath,
+        branch: null,
+        hostId: null,
+        status: { state: 'working', unread: false, terminalCount: 0, lastActivityAt: 9_000 }
+      }
+    ]
+    // Intentionally omit workerPath from workspace.list so worker.workspaceListId stays null
+    const fake = createFakeOrca({ workspaces })
+    const engine = new FleetEngine(fake.orca, {
+      botsRoot: tmpBots,
+      now: () => fakeNow,
+      enableWatchers: false,
+      cliExecFn: async (args) => {
+        cliCommands.push([...args])
+        return { ok: true, result: { focused: true } }
+      }
+    })
+    await engine.start()
+
+    // 1. Bot has an active working Side Chat + a worker without a workspace.list entry
+    engine.applyWorktreePsSnapshot(
+      [
+        {
+          worktreeId: 'folder:bot-o',
+          path: botOPath,
+          displayName: 'orca pluginer',
+          repo: null,
+          branch: null,
+          botName: 'orca pluginer',
+          botHome: true,
+          status: 'working',
+          unread: false,
+          lastActivityAt: 10_000,
+          prLink: null,
+          agents: [
+            {
+              state: 'working',
+              agentType: 'antigravity',
+              taskTitle: 'Old side chat',
+              displayName: 'Old side chat',
+              conversationName: 'Old side chat',
+              paneKey: 'pane-old',
+              orcaSessionId: 'stale-side-chat-99'
+            }
+          ]
+        },
+        {
+          worktreeId: 'repo-fallback::' + workerPath,
+          path: workerPath,
+          displayName: 'fallback-worker',
+          repo: 'demo',
+          branch: 'feat/fallback',
+          botName: 'orca pluginer',
+          botHome: false,
+          status: 'working',
+          unread: false,
+          lastActivityAt: 10_000,
+          prLink: null,
+          agents: [
+            {
+              state: 'working',
+              agentType: 'antigravity',
+              taskTitle: 'Structured chat',
+              displayName: 'Structured chat',
+              conversationName: 'Structured chat',
+              paneKey: 'pane-wk-fb',
+              orcaSessionId: 'sess-wk-fb'
+            }
+          ]
+        }
+      ],
+      [],
+      10_000
+    )
+
+    // 2. Focusing worker with workspaceListId === null must fall back to workspace.open(worktreeId), NOT Bot Home
+    const workerId = engine.buildSnapshot().bots.find((b) => b.id === 'bot-o')!.workers[0].id
+    const wkRes = (await fake.request('fleet.focusWorker', {
+      botId: 'bot-o',
+      workerId
+    })) as { ok: boolean; method: string }
+    assert.equal(wkRes.ok, true)
+    assert.equal(wkRes.method, 'workspace.open')
+    assert.deepEqual(fake.hostCalls[fake.hostCalls.length - 1], {
+      method: 'workspace.open',
+      params: { workspaceId: 'repo-fallback::' + workerPath }
+    })
+
+    // 3. >10s later, host reports bot-o inactive -> syncHostWorkspaces recovers agentState='done' and clears stale activeChatSessionId
+    fakeNow = 25_000
+    workspaces[0].status = { state: 'inactive', unread: false, terminalCount: 0, lastActivityAt: 24_000 }
+    await engine.syncHostWorkspaces()
+
+    // Even if host subsequently reports working before worktree ps catches up, focusBot must NOT open stale-side-chat-99!
+    fakeNow = 40_000
+    workspaces[0].status = { state: 'working', unread: false, terminalCount: 0, lastActivityAt: 39_000 }
+    await engine.syncHostWorkspaces()
+
+    const botRes = (await fake.request('fleet.focusBot', { botId: 'bot-o' })) as {
+      ok: boolean
+      method: string
+    }
+    assert.equal(botRes.ok, true)
+    assert.equal(botRes.method, 'workspace.open')
+    assert.equal(
+      cliCommands.some((args) => args.includes('chat:stale-side-chat-99')),
+      false,
+      'Stale Side Chat session must not be reopened after idle recovery'
+    )
+    engine.dispose()
+  })
 })
