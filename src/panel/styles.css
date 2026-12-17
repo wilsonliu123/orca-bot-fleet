@@ -125,6 +125,8 @@
   --bf-focus-ring: #60a5fa;
   --bf-shadow: 0 12px 30px rgba(0, 0, 0, 0.45);
   --bf-scrim: rgba(7, 10, 18, 0.62);
+  --bf-cta-hover-bg: var(--bf-blue);
+  --bf-cta-hover-fg: #0b1220;
   /* 4-slot WCAG AA Squad Palette (dark, avoiding Waiting soft indigo-violet) */
   --bf-squad-0: #38bdf8;
   --bf-squad-0-bg: rgba(56, 189, 248, 0.15);
@@ -265,6 +267,8 @@ html.light {
   --bf-focus-ring: #1d4ed8;
   --bf-shadow: 0 10px 26px rgba(15, 23, 42, 0.14);
   --bf-scrim: rgba(15, 23, 42, 0.34);
+  --bf-cta-hover-bg: #0369a1;
+  --bf-cta-hover-fg: #ffffff;
   /* 4-slot WCAG AA Squad Palette (light, avoiding Waiting soft indigo-violet) */
   --bf-squad-0: #0284c7;
   --bf-squad-0-bg: #e0f2fe;
@@ -2373,7 +2377,7 @@ body {
   align-items: center;
   padding: 2px;
   gap: 2px;
-  height: 26px;
+  height: 28px;
   border-radius: 7px;
   border: 1px solid var(--bf-border);
   background: var(--bf-hover);
@@ -2384,7 +2388,7 @@ body {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  height: 20px;
+  height: 24px;
   padding: 0 7px;
   border: 1px solid transparent;
   border-radius: 5px;
@@ -2468,9 +2472,14 @@ body {
 }
 
 .bf-bot-card.is-ghost-slot,
-.bf-idle-tile.is-ghost-slot {
+.bf-idle-tile.is-ghost-slot,
+.bf-squad-core-btn.is-ghost-slot {
   opacity: 0.22;
   pointer-events: none;
+}
+
+.bf-squad-core-btn.is-ghost-slot {
+  border-style: dashed;
 }
 
 .bf-bot-card.is-ghost-slot .bf-card-chrome,
@@ -2510,6 +2519,27 @@ body {
   content: '';
   position: absolute;
   inset: -4px;
+}
+
+.bf-bot-card.is-compact .bf-collab-badge {
+  left: 2px;
+  bottom: -12px;
+  height: 15px;
+  min-width: 15px;
+  padding: 0 3px;
+}
+
+.bf-bot-card.is-compact .bf-collab-badge::after {
+  inset: -5px;
+}
+
+.bf-bot-card.is-compact .bf-collab-mini-av {
+  width: 12px;
+  height: 12px;
+}
+
+.bf-bot-card.is-compact.has-collab-badge .bf-nameplate {
+  padding-bottom: 6px;
 }
 
 .bf-collab-badge:hover,
@@ -2820,7 +2850,15 @@ body {
   box-shadow: var(--bf-shadow);
   display: flex;
   flex-direction: column;
+}
+
+.bf-detail-face--back:focus:not(:focus-visible) {
   outline: none;
+}
+
+.bf-detail-face--back:focus-visible {
+  outline: 2px solid var(--bf-focus-ring);
+  outline-offset: -2px;
 }
 
 .bf-detail-state--needs_you,
@@ -3502,19 +3540,6 @@ body {
   white-space: nowrap;
 }
 
-.bf-detail-open-squad-btn {
-  align-self: flex-start;
-  height: 26px;
-  padding: 0 9px;
-  border-radius: 7px;
-  border: 1px solid var(--bf-blue-border);
-  background: var(--bf-blue-bg);
-  color: var(--bf-blue-fg);
-  font-size: 11px;
-  font-weight: 600;
-  cursor: pointer;
-}
-
 .bf-detail-lead-row {
   width: 100%;
   min-height: 38px;
@@ -3598,8 +3623,8 @@ body {
 }
 
 .bf-detail-cta-primary:hover {
-  background: var(--bf-blue);
-  color: #0b1220;
+  background: var(--bf-cta-hover-bg);
+  color: var(--bf-cta-hover-fg);
 }
 
 /* ==========================================================================
@@ -3677,6 +3702,27 @@ body {
 .bf-squad-pill.is-selected.bf-squad-slot--3 {
   border-color: var(--bf-squad-3);
   background: var(--bf-squad-3-bg);
+}
+
+.bf-squad-pill.is-recent-only {
+  opacity: 0.78;
+}
+
+.bf-squad-pill.is-recent-only .bf-squad-pill-dot {
+  background: transparent;
+  border: 1.5px solid var(--bf-squad-0);
+}
+
+.bf-squad-pill.is-recent-only.bf-squad-slot--1 .bf-squad-pill-dot {
+  border-color: var(--bf-squad-1);
+}
+
+.bf-squad-pill.is-recent-only.bf-squad-slot--2 .bf-squad-pill-dot {
+  border-color: var(--bf-squad-2);
+}
+
+.bf-squad-pill.is-recent-only.bf-squad-slot--3 .bf-squad-pill-dot {
+  border-color: var(--bf-squad-3);
 }
 
 .bf-squad-pill-dot {
@@ -3962,7 +4008,7 @@ body {
 
 .bf-squad-core-name {
   position: absolute;
-  top: calc(100% + 12px);
+  top: calc(100% + 9px);
   left: 50%;
   transform: translateX(-50%);
   padding: 1px 7px;
@@ -3973,7 +4019,7 @@ body {
   font-weight: 700;
   color: var(--bf-fg);
   white-space: nowrap;
-  max-width: 104px;
+  max-width: 118px;
   overflow: hidden;
   text-overflow: ellipsis;
 }
@@ -4066,7 +4112,7 @@ body {
   color: var(--bf-fg);
   text-align: center;
   white-space: nowrap;
-  max-width: 78px;
+  max-width: 96px;
   overflow: hidden;
   text-overflow: ellipsis;
 }
@@ -4177,6 +4223,8 @@ body {
 
 .bf-squad-popover {
   z-index: 25;
+  max-height: calc(100% - 16px);
+  overflow-y: auto;
 }
 
 .bf-squad-pivot-row {

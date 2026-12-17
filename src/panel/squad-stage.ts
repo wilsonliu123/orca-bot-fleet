@@ -28,6 +28,7 @@ export const SQUAD_PALETTE_LIGHT: readonly [string, string, string, string] = [
 export const MAX_VISIBLE_SATELLITES = 6
 export const MAX_SQUAD_ANIMATED_FLOWS = 12
 export const SPOTLIGHT_HOVER_DELAY_MS = 160
+export const SPOTLIGHT_CLEAR_GRACE_MS = 180
 export const ORBITAL_PIVOT_DURATION_MS = 420
 
 export type SquadFlowKind = 'lead_to_helper' | 'helper_to_lead' | 'needs_you' | 'static'
@@ -485,27 +486,31 @@ export function computeSquadOrbitLayout(
   squad: SquadModel
 ): SquadOrbitLayout {
   const safeW = Math.max(280, Math.floor(stageWidth))
-  const safeH = Math.max(236, Math.floor(stageHeight))
+  const safeH = Math.max(280, Math.floor(stageHeight))
   const centerX = Math.round(safeW / 2)
-  const centerY = Math.round(safeH / 2)
+  // Asymmetric vertical offset (-8px) balances the 18px name label below satellites so top & bottom margins match symmetrically
+  const centerY = Math.round(safeH / 2) - 8
 
   const coreDiameter = safeW >= 400 ? 68 : 66
   const coreRadius = coreDiameter / 2
   const satelliteAvatarSize = 48
-  const hitW = 54
-  const hitH = 62
+  // Real rendered satellite outer button is 56x56px (half 28px) + 18px name below (total 74px tall, 46px below cy)
+  const satHalfBtn = 28
+  const satBottomExtent = 46
+  const hitW = 56
+  const hitH = satHalfBtn + satBottomExtent
 
-  // R = min(stageWidth * 0.31, 112), clamped cleanly within stage bounds so zero clipping
+  // R = min(stageWidth * 0.31, 112), bounded so top/bottom satellites + names NEVER clip inside safeH
   const specRadius = Math.min(safeW * 0.31, 112)
-  const maxVertR = Math.max(76, Math.floor(safeH / 2) - 38)
-  const maxHorizR = Math.max(76, Math.floor(safeW / 2) - 34)
+  const maxVertR = Math.max(76, Math.min(centerY - satHalfBtn - 4, safeH - centerY - satBottomExtent - 4))
+  const maxHorizR = Math.max(76, Math.floor(safeW / 2) - 40)
   const orbitRadius = Math.round(Math.min(specRadius, maxVertR, maxHorizR) * 10) / 10
 
   const coreHitRect: Rect = {
     x: Math.round(centerX - coreRadius - 4),
     y: Math.round(centerY - coreRadius - 4),
     w: coreDiameter + 8,
-    h: coreDiameter + 20
+    h: coreDiameter + 24
   }
 
   const totalSats = squad.satellites.length
@@ -525,7 +530,7 @@ export function computeSquadOrbitLayout(
 
     const hitRect: Rect = {
       x: Math.round(nx - hitW / 2),
-      y: Math.round(ny - satelliteAvatarSize / 2),
+      y: Math.round(ny - satHalfBtn),
       w: hitW,
       h: hitH
     }
@@ -768,7 +773,9 @@ export interface SquadStageCallbacks {
 
 export class OverviewSpotlightController {
   private hoverTimer: ReturnType<typeof setTimeout> | null = null
+  private clearTimer: ReturnType<typeof setTimeout> | null = null
   private activeSourceBotId: string | null = null
+  private sourceBadgeEl: HTMLElement | null = null
   private overlaySvg: SVGSVGElement | null = null
   private capsuleBox: HTMLElement | null = null
   private stageEl: HTMLElement | null = null
@@ -776,18 +783,47 @@ export class OverviewSpotlightController {
   scheduleSpotlight(options: {
     stageEl: HTMLElement
     sourceBotId: string
+    sourceBadgeEl?: HTMLElement | null
     indicator: OverviewCollabIndicator
     allBots: readonly FleetBotNode[]
     onOpenSquad: (leadBotId: string) => void
   }): void {
-    this.cancelTimer()
+    this.cancelClearTimer()
+    if (this.activeSourceBotId === options.sourceBotId && this.stageEl === options.stageEl) {
+      return
+    }
+    this.cancelHoverTimer()
     this.hoverTimer = setTimeout(() => {
       this.hoverTimer = null
       this.activateSpotlight(options)
     }, SPOTLIGHT_HOVER_DELAY_MS)
   }
 
-  private cancelTimer(): void {
+  /**
+   * Grace-period clear so pointer/keyboard moving from source badge to offscreen micro-capsule stays interactive.
+   */
+  scheduleClear(relatedTarget?: EventTarget | null, graceMs = SPOTLIGHT_CLEAR_GRACE_MS): void {
+    this.cancelHoverTimer()
+    if (relatedTarget && typeof Node !== 'undefined' && relatedTarget instanceof Node) {
+      if (this.capsuleBox?.contains(relatedTarget) || this.sourceBadgeEl?.contains(relatedTarget)) {
+        return
+      }
+    }
+    this.cancelClearTimer()
+    this.clearTimer = setTimeout(() => {
+      this.clearTimer = null
+      this.clear()
+    }, graceMs)
+  }
+
+  cancelClearTimer(): void {
+    if (this.clearTimer) {
+      clearTimeout(this.clearTimer)
+      this.clearTimer = null
+    }
+  }
+
+  private cancelHoverTimer(): void {
     if (this.hoverTimer) {
       clearTimeout(this.hoverTimer)
       this.hoverTimer = null
@@ -795,7 +831,8 @@ export class OverviewSpotlightController {
   }
 
   clear(): void {
-    this.cancelTimer()
+    this.cancelHoverTimer()
+    this.cancelClearTimer()
     if (this.stageEl) {
       this.stageEl.classList.remove('is-spotlight-active')
       for (const card of Array.from(
@@ -809,21 +846,24 @@ export class OverviewSpotlightController {
     this.capsuleBox?.remove()
     this.capsuleBox = null
     this.activeSourceBotId = null
+    this.sourceBadgeEl = null
     this.stageEl = null
   }
 
   private activateSpotlight(options: {
     stageEl: HTMLElement
     sourceBotId: string
+    sourceBadgeEl?: HTMLElement | null
     indicator: OverviewCollabIndicator
     allBots: readonly FleetBotNode[]
     onOpenSquad: (leadBotId: string) => void
   }): void {
     this.clear()
-    const { stageEl, sourceBotId, indicator, allBots, onOpenSquad } = options
+    const { stageEl, sourceBotId, sourceBadgeEl, indicator, allBots, onOpenSquad } = options
     if (!stageEl.isConnected) return
     this.stageEl = stageEl
     this.activeSourceBotId = sourceBotId
+    this.sourceBadgeEl = sourceBadgeEl ?? null
 
     const stageRect = stageEl.getBoundingClientRect()
     if (stageRect.width <= 0 || stageRect.height <= 0) return
@@ -919,6 +959,10 @@ export class OverviewSpotlightController {
         })
         box.appendChild(pill)
       }
+      box.addEventListener('pointerenter', () => this.cancelClearTimer())
+      box.addEventListener('focusin', () => this.cancelClearTimer())
+      box.addEventListener('pointerleave', (e) => this.scheduleClear(e.relatedTarget))
+      box.addEventListener('focusout', (e) => this.scheduleClear(e.relatedTarget))
       stageEl.appendChild(box)
       this.capsuleBox = box
     }
@@ -1014,7 +1058,7 @@ export class SquadStageController {
       const isSelected = squad.leadBot.id === activeSquad.leadBot.id
       const pill = el(
         'button',
-        `bf-squad-pill bf-squad-slot--${squad.colorSlot}${isSelected ? ' is-selected' : ''}`
+        `bf-squad-pill bf-squad-slot--${squad.colorSlot}${isSelected ? ' is-selected' : ''}${squad.hasActiveCollab ? '' : ' is-recent-only'}`
       )
       pill.type = 'button'
       pill.setAttribute('role', 'tab')
@@ -1033,10 +1077,10 @@ export class SquadStageController {
     }
     wrapper.appendChild(switcher)
 
-    // 2. Solar Orbit Stage (strictly 1 squad mounted; ~296-336px cohesive height on tall monitors, zero scroll on short!)
+    // 2. Solar Orbit Stage (strictly 1 squad mounted; 280-336px cohesive height prevents vertical clipping)
     const switcherH = 38
     const summaryH = 44
-    const availableOrbitH = Math.max(236, height - switcherH - summaryH)
+    const availableOrbitH = Math.max(280, height - switcherH - summaryH)
     const orbitH = Math.min(336, availableOrbitH)
     const layout = computeSquadOrbitLayout(width, orbitH, activeSquad)
 
@@ -1172,7 +1216,7 @@ export class SquadStageController {
       this.callbacks.onOpenBotDetail(leadBot, coreBtn)
     })
     coreWrap.appendChild(coreBtn)
-    coreWrap.appendChild(el('div', 'bf-squad-core-name', shortenPeerBotName(leadBot.name)))
+    coreWrap.appendChild(el('div', 'bf-squad-core-name', leadBot.name))
     orbitStage.appendChild(coreWrap)
 
     // Satellites (max 6 visible; 6th becomes +N overflow if >6)
@@ -1330,7 +1374,7 @@ export class SquadStageController {
         satWrap.appendChild(multiBtn)
       }
 
-      satWrap.appendChild(el('div', 'bf-squad-sat-name', shortenPeerBotName(helper.name)))
+      satWrap.appendChild(el('div', 'bf-squad-sat-name', helper.name))
       orbitStage.appendChild(satWrap)
     }
 
@@ -1466,7 +1510,9 @@ export class SquadStageController {
 
     const box = el('div', 'bf-popover bf-squad-popover')
     const left = Math.max(8, Math.min(layout.stageWidth - 208, pop.anchorX - 96))
-    const top = Math.max(8, Math.min(layout.stageHeight - 150, pop.anchorY + 18))
+    const maxPopH = Math.max(96, layout.stageHeight - 16)
+    const estPopH = Math.min(184, maxPopH)
+    const top = Math.max(8, Math.min(layout.stageHeight - estPopH - 8, pop.anchorY + 18))
     box.style.left = `${Math.round(left)}px`
     box.style.top = `${Math.round(top)}px`
 

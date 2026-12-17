@@ -153,6 +153,18 @@ export function formatRelativeTime(
   return msg.detailRelDays(diffDays)
 }
 
+/**
+ * Strips raw git ref prefixes (refs/heads/, refs/remotes/origin/, refs/tags/) for human-readable branch labels.
+ */
+export function formatBranchLabel(raw: string | null | undefined): string | null {
+  if (!raw || typeof raw !== 'string') return null
+  const cleaned = raw
+    .trim()
+    .replace(/^refs\/(?:heads|remotes\/origin|tags)\//, '')
+    .trim()
+  return cleaned.length > 0 ? cleaned : null
+}
+
 export function buildWorkingTasks(
   detail: FleetBotDetail | null,
   bot: FleetBotNode | null
@@ -169,7 +181,7 @@ export function buildWorkingTasks(
       tasks.push({
         id: `wk-${wk.id}`,
         title,
-        sublabel: wk.branch || wk.repo || null,
+        sublabel: formatBranchLabel(wk.branch) || wk.repo || null,
         kind: 'worker',
         workerId: wk.id,
         state: wk.state
@@ -397,6 +409,10 @@ export class CardDetailController {
   private skeletonShownAt = 0
   private fetchSeq = 0
   private closeTimer: ReturnType<typeof setTimeout> | null = null
+  private openRevealTimer: ReturnType<typeof setTimeout> | null = null
+  private openSafetyTimer: ReturnType<typeof setTimeout> | null = null
+  private openRafId: number | null = null
+  private activeTransitionListener: { el: HTMLElement; fn: EventListener } | null = null
 
   constructor(host: HTMLElement, callbacks: CardDetailCallbacks) {
     this.host = host
@@ -530,9 +546,17 @@ export class CardDetailController {
     const complete = () => {
       if (done) return
       done = true
+      this.clearTransitionListener()
+      if (this.overlayEl !== overlay) return
       this.finishCloseCleanup()
     }
-    flipper.addEventListener('transitionend', complete, { once: true })
+    const onCloseTransitionEnd: EventListener = (ev) => {
+      const te = ev as TransitionEvent
+      if (te.target !== flipper) return
+      if (te.propertyName && te.propertyName !== 'transform') return
+      complete()
+    }
+    this.setTransitionListener(flipper, onCloseTransitionEnd)
     this.closeTimer = setTimeout(complete, FLIP_CLOSE_DURATION_MS + 80)
   }
 
@@ -599,7 +623,24 @@ export class CardDetailController {
     return false
   }
 
+  private setTransitionListener(el: HTMLElement, fn: EventListener): void {
+    this.clearTransitionListener()
+    el.addEventListener('transitionend', fn)
+    this.activeTransitionListener = { el, fn }
+  }
+
+  private clearTransitionListener(): void {
+    if (this.activeTransitionListener) {
+      this.activeTransitionListener.el.removeEventListener(
+        'transitionend',
+        this.activeTransitionListener.fn
+      )
+      this.activeTransitionListener = null
+    }
+  }
+
   private clearTimers(): void {
+    this.clearTransitionListener()
     if (this.skeletonDelayTimer) {
       clearTimeout(this.skeletonDelayTimer)
       this.skeletonDelayTimer = null
@@ -611,6 +652,20 @@ export class CardDetailController {
     if (this.closeTimer) {
       clearTimeout(this.closeTimer)
       this.closeTimer = null
+    }
+    if (this.openRevealTimer) {
+      clearTimeout(this.openRevealTimer)
+      this.openRevealTimer = null
+    }
+    if (this.openSafetyTimer) {
+      clearTimeout(this.openSafetyTimer)
+      this.openSafetyTimer = null
+    }
+    if (this.openRafId !== null) {
+      if (typeof cancelAnimationFrame === 'function') {
+        cancelAnimationFrame(this.openRafId)
+      }
+      this.openRafId = null
     }
   }
 
@@ -720,7 +775,9 @@ export class CardDetailController {
 
     const reduced = this.cb.prefersReducedMotion()
     if (reduced) {
-      requestAnimationFrame(() => {
+      this.openRafId = requestAnimationFrame(() => {
+        this.openRafId = null
+        if (this.overlayEl !== overlay || this.state.phase !== 'opening') return
         overlay.classList.add('is-open', 'is-content-ready')
         this.state = { ...this.state, phase: 'open' }
         const closeBtn = backFace.querySelector<HTMLElement>('.bf-detail-flip-btn')
@@ -744,7 +801,9 @@ export class CardDetailController {
     // Force single layout read so browser commits inverted start frame
     void flight.offsetWidth
 
-    requestAnimationFrame(() => {
+    this.openRafId = requestAnimationFrame(() => {
+      this.openRafId = null
+      if (this.overlayEl !== overlay || this.state.phase !== 'opening') return
       flight.style.transition = ''
       flipper.style.transition = ''
       overlay.classList.add('is-open')
@@ -752,8 +811,9 @@ export class CardDetailController {
       flipper.style.transform = 'rotateY(180deg)'
 
       // Reveal back-face inner content at 200ms (just past 90deg crossover)
-      setTimeout(() => {
-        if (this.overlayEl === overlay && this.state.phase !== 'closing') {
+      this.openRevealTimer = setTimeout(() => {
+        this.openRevealTimer = null
+        if (this.overlayEl === overlay && this.state.phase !== 'closing' && this.state.phase !== 'closed') {
           overlay.classList.add('is-content-ready')
         }
       }, 200)
@@ -762,6 +822,12 @@ export class CardDetailController {
       const onFlightDone = () => {
         if (cleared) return
         cleared = true
+        this.clearTransitionListener()
+        if (this.openSafetyTimer) {
+          clearTimeout(this.openSafetyTimer)
+          this.openSafetyTimer = null
+        }
+        if (this.overlayEl !== overlay) return
         // Strictly release will-change right after transitionend!
         flight.style.willChange = ''
         flipper.style.willChange = ''
@@ -771,8 +837,17 @@ export class CardDetailController {
           ;(closeBtn ?? backFace).focus()
         }
       }
-      flipper.addEventListener('transitionend', onFlightDone, { once: true })
-      setTimeout(onFlightDone, FLIP_OPEN_DURATION_MS + 90)
+      const onOpenTransitionEnd: EventListener = (ev) => {
+        const te = ev as TransitionEvent
+        if (te.target !== flipper) return
+        if (te.propertyName && te.propertyName !== 'transform') return
+        onFlightDone()
+      }
+      this.setTransitionListener(flipper, onOpenTransitionEnd)
+      this.openSafetyTimer = setTimeout(() => {
+        this.openSafetyTimer = null
+        onFlightDone()
+      }, FLIP_OPEN_DURATION_MS + 90)
     })
   }
 
@@ -796,7 +871,12 @@ export class CardDetailController {
     void this.cb
       .fetchBotDetail(botId)
       .then((detail) => {
-        if (this.fetchSeq !== reqId || this.state.botId !== botId || this.state.phase === 'closed') {
+        if (
+          this.fetchSeq !== reqId ||
+          this.state.botId !== botId ||
+          this.state.phase === 'closed' ||
+          this.state.phase === 'closing'
+        ) {
           return
         }
         if (this.skeletonDelayTimer) {
@@ -805,7 +885,12 @@ export class CardDetailController {
         }
 
         const applyResult = () => {
-          if (this.fetchSeq !== reqId || this.state.botId !== botId || this.state.phase === 'closed') {
+          if (
+            this.fetchSeq !== reqId ||
+            this.state.botId !== botId ||
+            this.state.phase === 'closed' ||
+            this.state.phase === 'closing'
+          ) {
             return
           }
           const bot = this.cb.getBotById(botId)
@@ -840,7 +925,12 @@ export class CardDetailController {
         applyResult()
       })
       .catch(() => {
-        if (this.fetchSeq !== reqId || this.state.botId !== botId || this.state.phase === 'closed') {
+        if (
+          this.fetchSeq !== reqId ||
+          this.state.botId !== botId ||
+          this.state.phase === 'closed' ||
+          this.state.phase === 'closing'
+        ) {
           return
         }
         if (this.skeletonDelayTimer) {
@@ -1226,14 +1316,6 @@ export class CardDetailController {
         chips.appendChild(chip)
       }
       sec.appendChild(chips)
-
-      const squadBtn = el('button', 'bf-detail-open-squad-btn', msg.detailOpenSquadView)
-      squadBtn.type = 'button'
-      squadBtn.addEventListener('click', () => {
-        this.close()
-        this.cb.onOpenSquadView(bot.id)
-      })
-      sec.appendChild(squadBtn)
     }
 
     // Helper Bot -> Many-to-many Lead Bot support list with dedicated Lead squad color bars!

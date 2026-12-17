@@ -7,6 +7,8 @@ import { rectsOverlap } from './panel/layout.ts'
 import {
   MAX_SQUAD_ANIMATED_FLOWS,
   MAX_VISIBLE_SATELLITES,
+  OverviewSpotlightController,
+  SPOTLIGHT_CLEAR_GRACE_MS,
   SQUAD_PALETTE_DARK,
   SQUAD_PALETTE_LIGHT,
   buildSquadGraph,
@@ -74,55 +76,57 @@ describe('squad-stage: solar orbit geometry (k=1..8), Split-Ring arcs, Orbital P
     assert.deepEqual(computeSatelliteAngles(6), [-30, 30, 90, 150, 210, 270])
 
     for (const stageW of [340, 480]) {
-      const stageH = 296
-      for (let k = 1; k <= 8; k += 1) {
-        const helpers = Array.from({ length: k }, (_, i) =>
-          makeBot(`h-${i}`, `Helper ${i + 1}`, { state: 'running' })
-        )
-        const lead = makeBot('lead-1', 'Lead One', {
-          state: 'running',
-          peerEdges: helpers.map((h) =>
-            makeEdge(h.id, h.name, 'outbound', 'pending', `Task ${h.name}`)
+      for (const stageH of [280, 296, 336]) {
+        for (let k = 1; k <= 8; k += 1) {
+          const helpers = Array.from({ length: k }, (_, i) =>
+            makeBot(`h-${i}`, `Helper ${i + 1}`, { state: 'running' })
           )
-        })
-        const graph = buildSquadGraph([lead, ...helpers])
-        const squad = graph.squadByLeadId.get('lead-1')!
-        const layout = computeSquadOrbitLayout(stageW, stageH, squad)
+          const lead = makeBot('lead-1', 'Lead One', {
+            state: 'running',
+            peerEdges: helpers.map((h) =>
+              makeEdge(h.id, h.name, 'outbound', 'pending', `Task ${h.name}`)
+            )
+          })
+          const graph = buildSquadGraph([lead, ...helpers])
+          const squad = graph.squadByLeadId.get('lead-1')!
+          const layout = computeSquadOrbitLayout(stageW, stageH, squad)
 
-        assert.ok(
-          layout.nodes.length <= MAX_VISIBLE_SATELLITES,
-          `k=${k} must cap visible satellites to <= ${MAX_VISIBLE_SATELLITES}`
-        )
-        assert.ok(
-          layout.animatedFlowCount <= MAX_SQUAD_ANIMATED_FLOWS,
-          `animated flows (${layout.animatedFlowCount}) must be <= ${MAX_SQUAD_ANIMATED_FLOWS}`
-        )
-
-        if (k > MAX_VISIBLE_SATELLITES) {
-          const last = layout.nodes[MAX_VISIBLE_SATELLITES - 1]
-          assert.equal(last.kind, 'overflow', `k=${k} slot 6 must be fixed +N overflow node`)
-          assert.equal(last.overflowCount, k - (MAX_VISIBLE_SATELLITES - 1))
-        }
-
-        // Strict geometry check: 0 overlap between any satellite and core, 0 overlap between satellites, inside bounds
-        for (let i = 0; i < layout.nodes.length; i += 1) {
-          const a = layout.nodes[i].hitRect
-          assert.equal(
-            rectsOverlap(a, layout.coreHitRect),
-            false,
-            `k=${k} @ ${stageW}px: satellite ${i} overlapped lead core`
+          assert.ok(
+            layout.nodes.length <= MAX_VISIBLE_SATELLITES,
+            `k=${k} must cap visible satellites to <= ${MAX_VISIBLE_SATELLITES}`
           )
           assert.ok(
-            a.x >= 0 && a.y >= 0 && a.x + a.w <= stageW && a.y + a.h <= stageH,
-            `k=${k} @ ${stageW}px: satellite ${i} (${JSON.stringify(a)}) out of ${stageW}x${stageH}`
+            layout.animatedFlowCount <= MAX_SQUAD_ANIMATED_FLOWS,
+            `animated flows (${layout.animatedFlowCount}) must be <= ${MAX_SQUAD_ANIMATED_FLOWS}`
           )
-          for (let j = i + 1; j < layout.nodes.length; j += 1) {
-            const b = layout.nodes[j].hitRect
+
+          if (k > MAX_VISIBLE_SATELLITES) {
+            const last = layout.nodes[MAX_VISIBLE_SATELLITES - 1]
+            assert.equal(last.kind, 'overflow', `k=${k} slot 6 must be fixed +N overflow node`)
+            assert.equal(last.overflowCount, k - (MAX_VISIBLE_SATELLITES - 1))
+          }
+
+          // Strict geometry check using real rendered 56x74px satellite bounds (button 56px + name 18px)
+          for (let i = 0; i < layout.nodes.length; i += 1) {
+            const a = layout.nodes[i].hitRect
+            assert.equal(a.h, 74, 'Satellite hitRect must account for 56px button + 18px name height')
             assert.equal(
-              rectsOverlap(a, b),
+              rectsOverlap(a, layout.coreHitRect),
               false,
-              `k=${k} @ ${stageW}px: satellite ${i} overlapped satellite ${j}`
+              `k=${k} @ ${stageW}x${stageH}: satellite ${i} overlapped lead core`
             )
+            assert.ok(
+              a.x >= 0 && a.y >= 0 && a.x + a.w <= stageW && a.y + a.h <= stageH,
+              `k=${k} @ ${stageW}x${stageH}: satellite ${i} (${JSON.stringify(a)}) clipped outside bounds`
+            )
+            for (let j = i + 1; j < layout.nodes.length; j += 1) {
+              const b = layout.nodes[j].hitRect
+              assert.equal(
+                rectsOverlap(a, b),
+                false,
+                `k=${k} @ ${stageW}x${stageH}: satellite ${i} overlapped satellite ${j}`
+              )
+            }
           }
         }
       }
@@ -258,5 +262,119 @@ describe('squad-stage: solar orbit geometry (k=1..8), Split-Ring arcs, Orbital P
     const css = fs.readFileSync(path.join(srcDir, 'panel/styles.css'), 'utf8')
     assert.ok(css.includes('@media (prefers-reduced-motion: reduce)'), 'Reduced motion media query required')
     assert.ok(css.includes('.bf-squad-ring') && css.includes('.bf-detail-flight'), 'v0.2b reduced motion hooks required')
+    assert.ok(css.includes('max-height: calc(100% - 16px)'), 'Squad popover must clamp height with scroll')
+  })
+
+  it('keeps off-viewport spotlight capsule interactive during grace window and cancels clear when hovered', async () => {
+    const prevDoc = (globalThis as Record<string, unknown>).document
+    const createdCapsules: Array<{ listeners: Map<string, Array<(e: unknown) => void>>; removed: boolean }> = []
+
+    class MiniNode {
+      className = ''
+      dataset: Record<string, string> = {}
+      style: Record<string, string> = {}
+      textContent = ''
+      type = ''
+      removed = false
+      children: MiniNode[] = []
+      listeners = new Map<string, Array<(e: unknown) => void>>()
+      classList = {
+        set: new Set<string>(),
+        add(...ts: string[]) {
+          for (const t of ts) this.set.add(t)
+        },
+        remove(...ts: string[]) {
+          for (const t of ts) this.set.delete(t)
+        }
+      }
+      get isConnected() {
+        return true
+      }
+      setAttribute() {}
+      appendChild(c: MiniNode) {
+        this.children.push(c)
+        return c
+      }
+      remove() {
+        this.removed = true
+      }
+      contains(target: unknown) {
+        return target === this || this.children.includes(target as MiniNode)
+      }
+      addEventListener(type: string, fn: (e: unknown) => void) {
+        const arr = this.listeners.get(type) ?? []
+        arr.push(fn)
+        this.listeners.set(type, arr)
+      }
+      fire(type: string, ev: unknown = { stopPropagation() {} }) {
+        for (const fn of this.listeners.get(type) ?? []) fn(ev)
+      }
+      getBoundingClientRect() {
+        return { left: 0, top: 0, width: 340, height: 500 }
+      }
+      querySelectorAll(sel: string) {
+        if (sel === '[data-bot-id]') return this.children.filter((c) => Boolean(c.dataset.botId))
+        return []
+      }
+    }
+
+    ;(globalThis as Record<string, unknown>).document = {
+      createElement: () => {
+        const n = new MiniNode()
+        createdCapsules.push(n)
+        return n
+      },
+      createElementNS: () => new MiniNode()
+    }
+
+    try {
+      const stage = new MiniNode()
+      const srcCard = new MiniNode()
+      srcCard.dataset.botId = 'lead-a'
+      srcCard.getBoundingClientRect = () => ({ left: 20, top: 180, width: 80, height: 110 })
+      stage.appendChild(srcCard)
+
+      const ctrl = new OverviewSpotlightController()
+      let openedSquadLead: string | null = null
+      ctrl.scheduleSpotlight({
+        stageEl: stage as unknown as HTMLElement,
+        sourceBotId: 'lead-a',
+        indicator: {
+          botId: 'lead-a',
+          activeHelpers: [{ helperBotId: 'offscreen-h', helperBotName: 'sipx-next' }],
+          activeHelperOverflow: 0,
+          supportedLeads: [],
+          connectedPeerIds: ['offscreen-h'],
+          primarySquadLeadId: 'lead-a'
+        },
+        allBots: [makeBot('lead-a', 'Lead A'), makeBot('offscreen-h', 'sipx-next')],
+        onOpenSquad: (leadId) => {
+          openedSquadLead = leadId
+        }
+      })
+
+      // Wait for 160ms hover activation
+      await new Promise((r) => setTimeout(r, 200))
+      assert.equal(ctrl.getActiveSourceBotId(), 'lead-a')
+      const capsuleBox = createdCapsules.find((n) => (n as unknown as MiniNode).className === 'bf-spotlight-offscreen') as unknown as MiniNode
+      assert.ok(capsuleBox, 'Off-viewport directional capsule container must mount')
+
+      // Pointer leaves badge -> scheduleClear uses grace window (not immediate!)
+      ctrl.scheduleClear(null, SPOTLIGHT_CLEAR_GRACE_MS)
+      await new Promise((r) => setTimeout(r, 60))
+      assert.equal(ctrl.getActiveSourceBotId(), 'lead-a', 'Capsule must remain alive during grace window')
+
+      // Pointer enters capsuleBox -> cancels scheduled clear so user can click capsule!
+      capsuleBox.fire('pointerenter')
+      await new Promise((r) => setTimeout(r, SPOTLIGHT_CLEAR_GRACE_MS + 40))
+      assert.equal(ctrl.getActiveSourceBotId(), 'lead-a', 'Hovering capsule must keep spotlight open')
+
+      const capsuleBtn = capsuleBox.children[0]
+      capsuleBtn.fire('click')
+      assert.equal(openedSquadLead, 'lead-a', 'Clicking off-viewport capsule must jump to squad view')
+      assert.equal(ctrl.getActiveSourceBotId(), null)
+    } finally {
+      ;(globalThis as Record<string, unknown>).document = prevDoc
+    }
   })
 })

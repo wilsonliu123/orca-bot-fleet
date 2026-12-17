@@ -12,6 +12,7 @@ import {
   computeDetailStatStrip,
   computeFlipTransform,
   deriveAttributePills,
+  formatBranchLabel,
   formatRelativeTime,
   sanitizeDisplayTitle
 } from './panel/card-detail.ts'
@@ -158,6 +159,19 @@ class FakeElement {
     arr.push(fn)
     this.listeners.set(type, arr)
   }
+  removeEventListener(type: string, fn: (e: unknown) => void) {
+    const arr = this.listeners.get(type)
+    if (!arr) return
+    this.listeners.set(
+      type,
+      arr.filter((item) => item !== fn)
+    )
+  }
+  dispatchEvent(type: string, event: unknown) {
+    for (const fn of [...(this.listeners.get(type) ?? [])]) {
+      fn(event)
+    }
+  }
   dispatchClick() {
     for (const fn of this.listeners.get('click') ?? []) {
       fn({ stopPropagation() {}, preventDefault() {} })
@@ -297,6 +311,34 @@ describe('card-detail: dynamic Stat Strip, Planned promotion, FLIP geometry, Esc
 
     assert.equal(sanitizeDisplayTitle('Review item_abcdef123456 layout'), 'Review layout')
     assert.equal(sanitizeDisplayTitle('task_1f1a45784c05 Build squad orbit'), 'Build squad orbit')
+    assert.equal(formatBranchLabel('refs/heads/wilsonliu123/feat-v02b'), 'wilsonliu123/feat-v02b')
+    assert.equal(formatBranchLabel('refs/remotes/origin/main'), 'main')
+    assert.equal(formatBranchLabel('feat/clean-name'), 'feat/clean-name')
+    assert.equal(formatBranchLabel(''), null)
+
+    const botWithRef = makeBot({
+      workers: [
+        {
+          id: 'wk-1',
+          workspaceListId: 'ws-1',
+          worktreeId: 'wt-1',
+          path: '/tmp/wt',
+          name: 'worker-1',
+          repo: 'orca-bot-fleet',
+          branch: 'refs/heads/wilsonliu123/feat-v02b-3d-flip-squad',
+          agent: 'codex',
+          state: 'working',
+          taskTitle: 'Implement v0.2b',
+          terminalId: null,
+          dispatchId: null,
+          taskId: null,
+          prLink: null,
+          lastActivityAt: 1_700_000_000_000
+        }
+      ]
+    })
+    const tasks = buildWorkingTasks(null, botWithRef)
+    assert.equal(tasks[0].sublabel, 'wilsonliu123/feat-v02b-3d-flip-squad')
 
     const now = 1_700_000_600_000
     assert.equal(formatRelativeTime(now - 20_000, now, getMessages('zh-TW')), '剛剛')
@@ -433,6 +475,95 @@ describe('card-detail: dynamic Stat Strip, Planned promotion, FLIP geometry, Esc
     } finally {
       ;(globalThis as Record<string, unknown>).document = prevDoc
       ;(globalThis as Record<string, unknown>).requestAnimationFrame = prevRaf
+      ;(globalThis as Record<string, unknown>).HTMLElement = prevHtmlEl
+    }
+  })
+
+  it('ignores bubbled child transitionend events during 3D open/close and restores focus to Squad Core button', async () => {
+    const prevDoc = (globalThis as Record<string, unknown>).document
+    const prevRaf = (globalThis as Record<string, unknown>).requestAnimationFrame
+    const prevCancelRaf = (globalThis as Record<string, unknown>).cancelAnimationFrame
+    const prevHtmlEl = (globalThis as Record<string, unknown>).HTMLElement
+
+    ;(globalThis as Record<string, unknown>).HTMLElement = FakeElement
+    ;(globalThis as Record<string, unknown>).requestAnimationFrame = (cb: () => void) => {
+      cb()
+      return 1
+    }
+    ;(globalThis as Record<string, unknown>).cancelAnimationFrame = () => {}
+    ;(globalThis as Record<string, unknown>).document = {
+      createElement: (tag: string) => new FakeElement(tag),
+      createElementNS: (_ns: string, tag: string) => new FakeElement(tag),
+      createDocumentFragment: () => new FakeElement('#FRAGMENT'),
+      createTextNode: (t: string) => {
+        const n = new FakeElement('#TEXT')
+        n.textContent = t
+        return n
+      },
+      get activeElement() {
+        return (globalThis as Record<string, unknown>).__fakeActiveElement ?? null
+      }
+    }
+
+    try {
+      const bot = makeBot({ state: 'running', runningWorkerCount: 1 })
+      const host = new FakeElement('div')
+      const squadCoreBtn = new FakeElement('button')
+      squadCoreBtn.className = 'bf-squad-core-btn'
+
+      const ctrl = new CardDetailController(host as unknown as HTMLElement, {
+        getViewportSize: () => ({ width: 340, height: 540 }),
+        getShellRect: () =>
+          ({ left: 0, top: 0, width: 340, height: 540, right: 340, bottom: 540 }) as DOMRect,
+        getLocaleAndMsg: () => ({ locale: 'en', msg: getMessages('en') }),
+        getBotById: (id) => (id === bot.id ? bot : undefined),
+        getGroupById: () => ({ id: 'grp-sipx', name: 'SIPX 專案線', order: 0, isCustom: false }),
+        getSquadGraph: () => buildSquadGraph([bot]),
+        fetchBotDetail: async () => makeDetail({ state: 'running' }),
+        populateAvatarSlot: () => {},
+        onFocusBot: () => {},
+        onFocusWorker: () => {},
+        onFocusNeedsYou: () => {},
+        onFocusPeerCollab: () => {},
+        onOpenSquadView: () => {},
+        // Simulates app.ts unwrapping .bf-squad-core-wrap -> focusable .bf-squad-core-btn
+        findOriginCardElement: () => squadCoreBtn as unknown as HTMLElement,
+        prefersReducedMotion: () => false
+      })
+
+      ctrl.open(bot, squadCoreBtn as unknown as HTMLElement)
+      const flipper = host.querySelector('.bf-detail-flipper')!
+      const childBody = host.querySelector('.bf-detail-body')!
+      assert.equal(ctrl.getState().phase, 'opening')
+
+      // Bubbled child opacity transitionend MUST NOT complete opening prematurely
+      flipper.dispatchEvent('transitionend', { target: childBody, propertyName: 'opacity' })
+      assert.equal(ctrl.getState().phase, 'opening')
+
+      // Non-transform property on flipper MUST NOT complete opening prematurely
+      flipper.dispatchEvent('transitionend', { target: flipper, propertyName: 'opacity' })
+      assert.equal(ctrl.getState().phase, 'opening')
+
+      // Exact transform transitionend on flipper completes opening and clears will-change
+      flipper.dispatchEvent('transitionend', { target: flipper, propertyName: 'transform' })
+      assert.equal(ctrl.getState().phase, 'open')
+      assert.equal(flipper.style.willChange, '')
+
+      // Now close: bubbled child opacity transitionend at 220ms MUST NOT prematurely unmount!
+      ctrl.close()
+      assert.equal(ctrl.getState().phase, 'closing')
+      flipper.dispatchEvent('transitionend', { target: childBody, propertyName: 'opacity' })
+      assert.equal(ctrl.getState().phase, 'closing', 'Child opacity transitionend must not truncate close')
+      assert.equal(ctrl.isOpen(), true)
+
+      // Exact transform transitionend on flipper finishes close & restores focus to Squad Core button
+      flipper.dispatchEvent('transitionend', { target: flipper, propertyName: 'transform' })
+      assert.equal(ctrl.isOpen(), false)
+      assert.equal(squadCoreBtn.focused, true, 'Focus must restore to focusable .bf-squad-core-btn')
+    } finally {
+      ;(globalThis as Record<string, unknown>).document = prevDoc
+      ;(globalThis as Record<string, unknown>).requestAnimationFrame = prevRaf
+      ;(globalThis as Record<string, unknown>).cancelAnimationFrame = prevCancelRaf
       ;(globalThis as Record<string, unknown>).HTMLElement = prevHtmlEl
     }
   })

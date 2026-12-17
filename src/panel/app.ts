@@ -293,8 +293,16 @@ class BotFleetApp {
       onFocusPeerCollab: (helperBotId, targetChatId, topicShort) =>
         void this.focusPeerCollab(helperBotId, targetChatId, topicShort),
       onOpenSquadView: (leadBotId) => this.openSquadView(leadBotId),
-      findOriginCardElement: (botId) =>
-        this.contentHost.querySelector<HTMLElement>(`[data-bot-id="${CSS.escape(botId)}"]`),
+      findOriginCardElement: (botId) => {
+        const node = this.contentHost.querySelector<HTMLElement>(
+          `[data-bot-id="${CSS.escape(botId)}"]`
+        )
+        if (!node) return null
+        if (node.classList.contains('bf-squad-core-wrap')) {
+          return node.querySelector<HTMLElement>('.bf-squad-core-btn') ?? node
+        }
+        return node
+      },
       prefersReducedMotion
     })
 
@@ -1942,6 +1950,7 @@ class BotFleetApp {
       this.spotlight.scheduleSpotlight({
         stageEl,
         sourceBotId: indicator.botId,
+        sourceBadgeEl: badge,
         indicator,
         allBots: snap.bots,
         onOpenSquad: (leadId) => this.openSquadView(leadId)
@@ -1949,8 +1958,8 @@ class BotFleetApp {
     }
     badge.addEventListener('pointerenter', triggerSpotlight)
     badge.addEventListener('focus', triggerSpotlight)
-    badge.addEventListener('pointerleave', () => this.spotlight.clear())
-    badge.addEventListener('blur', () => this.spotlight.clear())
+    badge.addEventListener('pointerleave', (e) => this.spotlight.scheduleClear(e.relatedTarget))
+    badge.addEventListener('blur', (e) => this.spotlight.scheduleClear(e.relatedTarget))
     badge.addEventListener('click', (e) => {
       e.stopPropagation()
       this.spotlight.clear()
@@ -2087,6 +2096,7 @@ class BotFleetApp {
     // Layer 0 bottom-left collab micro-badge (active helpers stacked avatars / multi-lead color dots)
     const collabIndicator = this.latestSquadGraph.overviewIndicatorsByBotId.get(bot.id)
     if (collabIndicator) {
+      card.classList.add('has-collab-badge')
       card3d.appendChild(this.buildOverviewCollabBadge(collabIndicator, stageEl, snap, msg))
     }
 
