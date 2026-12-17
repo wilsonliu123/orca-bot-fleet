@@ -183,5 +183,14 @@ describe('grouping: deterministic auto-classification, manual locks, and zero-lo
     assert.equal(reconciled.assignments['b-sipx'].locked, false)
     assert.equal(reconciled.assignments['b-plugin'].groupId, UNCATEGORIZED_GROUP_ID)
     assert.equal(reconciled.assignments['b-plugin'].locked, true)
+
+    // Renaming a built-in group sets isCustomName=true and preserves it across reconciliation
+    const renamed = renameGroup(reconciled, 'grp-sipx', 'My Custom SIPX')
+    assert.equal(renamed.ok, true)
+    const grp = renamed.nextStore.groups.find((g) => g.id === 'grp-sipx')!
+    assert.equal(grp.isCustomName, true)
+    assert.equal(grp.name, 'My Custom SIPX')
+    const afterRestart = reconcileGroupsStore(JSON.parse(JSON.stringify(renamed.nextStore)), SAMPLE_BOTS)
+    assert.equal(afterRestart.groups.find((g) => g.id === 'grp-sipx')?.isCustomName, true)
   })
 })

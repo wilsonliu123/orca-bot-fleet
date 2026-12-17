@@ -2,12 +2,18 @@ import type {} from 'orca/frame'
 import {
   type AvatarPayload,
   type FleetBotNode,
-  type FleetGroup,
   type FleetGroupsStoreV1,
   type FleetPatch,
   type FleetSnapshot,
   isSafeExternalUrl
 } from '../protocol.ts'
+import {
+  type LocaleCode,
+  type UiMessages,
+  getLocalizedGroupName,
+  getMessages,
+  resolveHostLocale
+} from './i18n.ts'
 import {
   type BotLayoutNode,
   type GroupSummaryNode,
@@ -127,6 +133,25 @@ class BotFleetApp {
 
   constructor(root: HTMLElement) {
     this.root = root
+  }
+
+  private getCurrentLocale(): LocaleCode {
+    const orcaLocale = typeof orca !== 'undefined' ? orca.locale : null
+    const docLang = typeof document !== 'undefined' ? document.documentElement?.lang : null
+    const navLang =
+      typeof navigator !== 'undefined'
+        ? navigator.language || navigator.languages?.[0] || null
+        : null
+    return resolveHostLocale({
+      orcaLocale,
+      documentLang: docLang,
+      navigatorLanguage: navLang
+    })
+  }
+
+  private getMsg(): { locale: LocaleCode; msg: UiMessages } {
+    const locale = this.getCurrentLocale()
+    return { locale, msg: getMessages(locale) }
   }
 
   init(): void {
@@ -390,11 +415,24 @@ class BotFleetApp {
 
     document.addEventListener('pointerdown', (e) => {
       const target = e.target as HTMLElement | null
-      if (this.popover && target && !target.closest('.bf-popover') && !target.closest('.bf-bot-more') && !target.closest('.bf-stack-btn') && !target.closest('[data-group-more="1"]') && !target.closest('.bf-group-card--new')) {
+      if (
+        this.popover &&
+        target &&
+        !target.closest('.bf-popover') &&
+        !target.closest('.bf-bot-more') &&
+        !target.closest('.bf-stack-btn') &&
+        !target.closest('[data-group-more="1"]') &&
+        !target.closest('.bf-group-card--new')
+      ) {
         this.popover = null
         this.render()
       }
-      if (this.searchOpen && target && !target.closest('.bf-search-overlay') && !target.closest('[data-search-toggle="1"]')) {
+      if (
+        this.searchOpen &&
+        target &&
+        !target.closest('.bf-search-overlay') &&
+        !target.closest('[data-search-toggle="1"]')
+      ) {
         this.searchOpen = false
         this.searchQuery = ''
         this.render()
@@ -483,7 +521,9 @@ class BotFleetApp {
   }
 
   private updateAvatarElementInPlace(botId: string, payload: AvatarPayload): void {
-    const nodes = this.root.querySelectorAll<HTMLElement>(`[data-avatar-bot="${CSS.escape(botId)}"]`)
+    const nodes = this.root.querySelectorAll<HTMLElement>(
+      `[data-avatar-bot="${CSS.escape(botId)}"]`
+    )
     for (const node of Array.from(nodes)) {
       if (payload.dataUrl) {
         node.style.background = ''
@@ -500,8 +540,10 @@ class BotFleetApp {
     }
   }
 
-  private renderAvatarWrap(bot: FleetBotNode, showBeacon: boolean): HTMLElement {
+  private renderAvatarWrap(bot: FleetBotNode, showBeacon: boolean, sizePx: number): HTMLElement {
     const wrap = el('div', 'bf-avatar-wrap')
+    wrap.style.width = `${sizePx}px`
+    wrap.style.height = `${sizePx}px`
     const slot = el('div', 'bf-avatar')
     slot.setAttribute('data-avatar-bot', bot.id)
 
@@ -554,7 +596,11 @@ class BotFleetApp {
     }
   }
 
-  private async focusNeedsYou(botId: string, itemUid?: string, chatId?: string | null): Promise<void> {
+  private async focusNeedsYou(
+    botId: string,
+    itemUid?: string,
+    chatId?: string | null
+  ): Promise<void> {
     try {
       await orca.plugin.request('fleet.focusNeedsYou', { botId, itemUid, chatId })
     } catch {
@@ -569,6 +615,7 @@ class BotFleetApp {
 
   private async moveBot(botId: string, targetGroupId: string): Promise<void> {
     this.popover = null
+    const { locale, msg } = this.getMsg()
     try {
       const res = await orca.plugin.request('fleet.moveBot', {
         botId,
@@ -578,7 +625,8 @@ class BotFleetApp {
       if (res.ok) {
         this.snapshot = res.snapshot
         const grp = res.snapshot.groups.find((g) => g.id === targetGroupId)
-        this.showUndoToast(`已移至「${grp?.name ?? targetGroupId}」並鎖定`, res.undoToken)
+        const name = grp ? getLocalizedGroupName(grp, locale) : targetGroupId
+        this.showUndoToast(msg.toastMovedAndLocked(name), res.undoToken)
       }
     } catch {
       // ignore
@@ -587,11 +635,12 @@ class BotFleetApp {
 
   private async unlockBot(botId: string): Promise<void> {
     this.popover = null
+    const { msg } = this.getMsg()
     try {
       const res = await orca.plugin.request('fleet.unlockBot', { botId })
       if (res.ok) {
         this.snapshot = res.snapshot
-        this.showUndoToast('已解除分組鎖定並重算', res.undoToken)
+        this.showUndoToast(msg.toastUnlocked, res.undoToken)
       }
     } catch {
       // ignore
@@ -600,12 +649,14 @@ class BotFleetApp {
 
   private async createGroup(name: string, moveBotId?: string): Promise<void> {
     this.popover = null
+    const { msg } = this.getMsg()
+    const clean = name.trim()
     try {
-      const res = await orca.plugin.request('fleet.createGroup', { name, moveBotId })
+      const res = await orca.plugin.request('fleet.createGroup', { name: clean, moveBotId })
       if (res.ok) {
         this.snapshot = res.snapshot
         this.showUndoToast(
-          moveBotId ? `已建立「${name.trim()}」並移入` : `已建立分組「${name.trim()}」`,
+          moveBotId ? msg.toastCreatedAndMoved(clean) : msg.toastCreatedGroup(clean),
           res.undoToken
         )
       }
@@ -616,11 +667,13 @@ class BotFleetApp {
 
   private async renameCurrentGroup(groupId: string, name: string): Promise<void> {
     this.popover = null
+    const { msg } = this.getMsg()
+    const clean = name.trim()
     try {
-      const res = await orca.plugin.request('fleet.renameGroup', { groupId, name })
+      const res = await orca.plugin.request('fleet.renameGroup', { groupId, name: clean })
       if (res.ok) {
         this.snapshot = res.snapshot
-        this.showUndoToast(`已更名為「${name.trim()}」`, res.undoToken)
+        this.showUndoToast(msg.toastRenamedGroup(clean), res.undoToken)
       }
     } catch {
       // ignore
@@ -629,7 +682,9 @@ class BotFleetApp {
 
   private async deleteCurrentGroup(groupId: string): Promise<void> {
     this.popover = null
-    const oldName = this.snapshot?.groups.find((g) => g.id === groupId)?.name ?? ''
+    const { locale, msg } = this.getMsg()
+    const oldGrp = this.snapshot?.groups.find((g) => g.id === groupId)
+    const oldName = oldGrp ? getLocalizedGroupName(oldGrp, locale) : ''
     try {
       const res = await orca.plugin.request('fleet.deleteGroup', { groupId })
       if (res.ok) {
@@ -638,7 +693,7 @@ class BotFleetApp {
           this.lens = 'overview'
           this.selectedGroupId = null
         }
-        this.showUndoToast(`已刪除「${oldName}」（Bot 已安全歸位）`, res.undoToken)
+        this.showUndoToast(msg.toastDeletedGroup(oldName), res.undoToken)
       }
     } catch {
       // ignore
@@ -646,11 +701,12 @@ class BotFleetApp {
   }
 
   private async recomputeUnlocked(): Promise<void> {
+    const { msg } = this.getMsg()
     try {
       const res = await orca.plugin.request('fleet.recomputeUnlocked', undefined)
       if (res.ok) {
         this.snapshot = res.snapshot
-        this.showUndoToast('已重算未鎖定 Bot 分組', res.undoToken)
+        this.showUndoToast(msg.toastRecomputed, res.undoToken)
       }
     } catch {
       // ignore
@@ -669,7 +725,9 @@ class BotFleetApp {
   }
 
   render(): void {
+    const { locale, msg } = this.getMsg()
     this.root.classList.toggle('is-organize', this.organizeMode)
+    this.root.setAttribute('aria-label', msg.appAriaLabel)
 
     if (this.loading) {
       if (this.showSkeleton) {
@@ -681,8 +739,8 @@ class BotFleetApp {
     if (!this.snapshot) {
       const errBox = el('div', 'bf-error-state')
       errBox.setAttribute('role', 'alert')
-      errBox.appendChild(el('div', '', '暫無法讀取 Bot Fleet 狀態'))
-      const retryBtn = el('button', 'bf-btn is-active', '重新連線')
+      errBox.appendChild(el('div', '', msg.errorLoadFailed))
+      const retryBtn = el('button', 'bf-btn is-active', msg.errorReconnect)
       retryBtn.type = 'button'
       retryBtn.addEventListener('click', () => {
         this.loading = true
@@ -707,7 +765,8 @@ class BotFleetApp {
       idlePage: this.idlePage,
       filterNeedsYouOnly: this.filterNeedsYouOnly,
       organizeMode: this.organizeMode,
-      showAutoBanner: showBanner
+      showAutoBanner: showBanner,
+      locale
     })
 
     // Sync clamped pages back
@@ -715,29 +774,29 @@ class BotFleetApp {
     this.idlePage = layout.idlePage
 
     const frag = document.createDocumentFragment()
-    frag.appendChild(this.buildTopbar(snap, layout))
+    frag.appendChild(this.buildTopbar(snap, layout, locale, msg))
 
     if (this.lens === 'group' && this.organizeMode) {
-      frag.appendChild(this.buildOrganizeDock(snap))
+      frag.appendChild(this.buildOrganizeDock(snap, locale, msg))
     }
 
-    frag.appendChild(this.buildStage(snap, layout))
+    frag.appendChild(this.buildStage(snap, layout, locale, msg))
 
     if (showBanner) {
-      frag.appendChild(this.buildAutoBanner(snap))
+      frag.appendChild(this.buildAutoBanner(snap, msg))
     }
 
     if (this.searchOpen) {
-      frag.appendChild(this.buildSearchOverlay(snap))
+      frag.appendChild(this.buildSearchOverlay(snap, locale, msg))
     }
 
     if (this.popover) {
-      const popEl = this.buildPopover(snap)
+      const popEl = this.buildPopover(snap, locale, msg)
       if (popEl) frag.appendChild(popEl)
     }
 
     if (this.undoState) {
-      frag.appendChild(this.buildUndoToast(this.undoState))
+      frag.appendChild(this.buildUndoToast(this.undoState, msg))
     }
 
     this.root.replaceChildren(frag)
@@ -761,25 +820,35 @@ class BotFleetApp {
     this.root.replaceChildren(skel)
   }
 
-  private buildTopbar(snap: FleetSnapshot, layout: LayoutResult): HTMLElement {
+  private buildTopbar(
+    snap: FleetSnapshot,
+    layout: LayoutResult,
+    locale: LocaleCode,
+    msg: UiMessages
+  ): HTMLElement {
     const bar = el('header', 'bf-topbar')
     const left = el('div', 'bf-topbar-left')
     const right = el('div', 'bf-topbar-right')
 
     if (layout.lens === 'group' && this.selectedGroupId) {
       const grp = snap.groups.find((g) => g.id === this.selectedGroupId)
+      const grpLabel = grp ? getLocalizedGroupName(grp, locale) : ''
       const count = snap.bots.filter((b) => b.groupId === this.selectedGroupId).length
-      const backBtn = el('button', 'bf-back-btn', `← 全景 / ${grp?.name ?? ''} (${count})`)
+      const backBtn = el(
+        'button',
+        'bf-back-btn',
+        `${msg.backToOverviewPrefix} / ${grpLabel} (${count})`
+      )
       backBtn.type = 'button'
-      backBtn.title = '返回全景視角 (Esc)'
+      backBtn.title = msg.backToOverviewTooltip
       backBtn.addEventListener('click', () => this.exitGroupLens())
       left.appendChild(backBtn)
     } else {
-      left.appendChild(el('span', 'bf-title', '全景'))
+      left.appendChild(el('span', 'bf-title', msg.overviewTitle))
       const pill = el('span', 'bf-summary-pill')
       pill.setAttribute(
         'aria-label',
-        `待你決策 ${snap.summary.needsYouBots}，執行中 ${snap.summary.runningBots}`
+        msg.summaryAriaLabel(snap.summary.needsYouBots, snap.summary.runningBots)
       )
       const nySpan = el('span', 'bf-summary-ny')
       nySpan.appendChild(el('span', 'bf-dot bf-dot--amber'))
@@ -794,9 +863,9 @@ class BotFleetApp {
     }
 
     if (this.organizeMode) {
-      const recomputeBtn = el('button', 'bf-btn', '重算未鎖定')
+      const recomputeBtn = el('button', 'bf-btn', msg.recomputeUnlocked)
       recomputeBtn.type = 'button'
-      recomputeBtn.title = '依 SOUL.md 重算所有未鎖定 Bot 的分組（保留已鎖定 Bot）'
+      recomputeBtn.title = msg.recomputeUnlockedTooltip
       recomputeBtn.addEventListener('click', () => void this.recomputeUnlocked())
       right.appendChild(recomputeBtn)
     }
@@ -804,8 +873,8 @@ class BotFleetApp {
     if (layout.lens === 'overview') {
       const searchBtn = el('button', 'bf-btn bf-btn-icon')
       searchBtn.type = 'button'
-      searchBtn.title = '搜尋 Bot 或任務'
-      searchBtn.setAttribute('aria-label', '搜尋 Bot 或任務')
+      searchBtn.title = msg.searchLabel
+      searchBtn.setAttribute('aria-label', msg.searchLabel)
       searchBtn.setAttribute('data-search-toggle', '1')
       const iconSvg = svgEl('svg')
       iconSvg.setAttribute('width', '14')
@@ -840,7 +909,7 @@ class BotFleetApp {
       right.appendChild(searchBtn)
     }
 
-    const orgBtn = el('button', 'bf-btn', this.organizeMode ? '完成' : '整理')
+    const orgBtn = el('button', 'bf-btn', this.organizeMode ? msg.done : msg.organize)
     orgBtn.type = 'button'
     if (this.organizeMode) orgBtn.classList.add('is-active')
     orgBtn.addEventListener('click', () => {
@@ -853,8 +922,8 @@ class BotFleetApp {
     if (layout.lens === 'group' && this.selectedGroupId) {
       const grpMore = el('button', 'bf-btn bf-btn-icon', '⋯')
       grpMore.type = 'button'
-      grpMore.title = '分組操作'
-      grpMore.setAttribute('aria-label', '分組操作')
+      grpMore.title = msg.groupActionsLabel
+      grpMore.setAttribute('aria-label', msg.groupActionsLabel)
       grpMore.setAttribute('data-group-more', '1')
       grpMore.addEventListener('click', (e) => {
         e.stopPropagation()
@@ -875,14 +944,14 @@ class BotFleetApp {
     return bar
   }
 
-  private buildOrganizeDock(snap: FleetSnapshot): HTMLElement {
+  private buildOrganizeDock(snap: FleetSnapshot, locale: LocaleCode, msg: UiMessages): HTMLElement {
     const dock = el('div', 'bf-dock')
-    dock.setAttribute('aria-label', '拖曳換組停靠列')
-    dock.appendChild(el('span', 'bf-dock-label', '拖入換組:'))
+    dock.setAttribute('aria-label', msg.dockAriaLabel)
+    dock.appendChild(el('span', 'bf-dock-label', msg.dockDragPrefix))
 
     for (const grp of snap.groups) {
       if (grp.id === this.selectedGroupId) continue
-      const chip = el('button', 'bf-dock-chip', grp.name)
+      const chip = el('button', 'bf-dock-chip', getLocalizedGroupName(grp, locale))
       chip.type = 'button'
       chip.addEventListener('dragover', (e) => {
         e.preventDefault()
@@ -898,9 +967,10 @@ class BotFleetApp {
       dock.appendChild(chip)
     }
 
-    const addChip = el('button', 'bf-dock-chip', '+ 新組')
+    const addChip = el('button', 'bf-dock-chip', msg.newGroupShort)
     addChip.type = 'button'
     addChip.addEventListener('click', () => {
+      this.captureOverlayFocus()
       this.popover = {
         kind: 'new-group',
         anchorX: Math.max(8, this.width - 210),
@@ -914,7 +984,12 @@ class BotFleetApp {
     return dock
   }
 
-  private buildStage(snap: FleetSnapshot, layout: LayoutResult): HTMLElement {
+  private buildStage(
+    snap: FleetSnapshot,
+    layout: LayoutResult,
+    locale: LocaleCode,
+    msg: UiMessages
+  ): HTMLElement {
     const stage = el('main', 'bf-stage')
     if (this.inLensTransition) stage.classList.add('is-lens-transition')
     stage.style.height = `${layout.canvasHeight}px`
@@ -953,26 +1028,28 @@ class BotFleetApp {
     hub.appendChild(el('span', '', layout.hubLabel))
     hub.appendChild(el('span', 'bf-hub-sub', layout.hubSublabel))
     if (layout.lens === 'overview') {
-      hub.title = this.filterNeedsYouOnly ? '點擊顯示全部活躍 Bot' : '點擊僅看 Needs you 待辦 Bot'
+      hub.title = this.filterNeedsYouOnly ? msg.hubTooltipShowAll : msg.hubTooltipFilterNy
       hub.addEventListener('click', () => {
         this.filterNeedsYouOnly = !this.filterNeedsYouOnly
         this.activePage = 0
         this.render()
       })
     } else {
-      hub.title = '返回全景視角'
+      hub.title = msg.hubTooltipBackOverview
       hub.addEventListener('click', () => this.exitGroupLens())
     }
     nodesLayer.appendChild(hub)
 
     // Tier 2 Group Bus (Overview)
     if (layout.lens === 'overview' && layout.groupNodes.length > 0) {
-      this.appendGroupBus(nodesLayer, layout)
+      this.appendGroupBus(nodesLayer, layout, locale, msg)
     }
 
-    // Tier 3 Active Bots
+    // Tier 3 Active Bots (enlarged crisp circular avatars)
     for (const item of layout.activeBots) {
-      nodesLayer.appendChild(this.buildBotCard(item, layout.fontSizePx))
+      nodesLayer.appendChild(
+        this.buildBotCard(item, layout.fontSizePx, layout.activeAvatarSizePx, msg)
+      )
     }
 
     // Inline active row pager (+N ›)
@@ -985,7 +1062,7 @@ class BotFleetApp {
       if (layout.activePage > 0) {
         const prevBtn = el('button', 'bf-pager-btn', '‹')
         prevBtn.type = 'button'
-        prevBtn.title = '上一頁活躍 Bot'
+        prevBtn.title = msg.pagerPrevTooltip
         prevBtn.addEventListener('click', () => {
           this.activePage = Math.max(0, this.activePage - 1)
           this.render()
@@ -998,7 +1075,7 @@ class BotFleetApp {
         layout.activePage < layout.activePageCount - 1 ? `+${layout.activeHiddenCount}›` : '1'
       )
       nextBtn.type = 'button'
-      nextBtn.title = '切換更多活躍 Bot'
+      nextBtn.title = msg.pagerNextTooltip
       nextBtn.addEventListener('click', () => {
         this.activePage = (this.activePage + 1) % layout.activePageCount
         this.render()
@@ -1009,17 +1086,17 @@ class BotFleetApp {
 
     // Tier 4 Leaf Chips (Workers / Needs-you)
     for (const leaf of layout.leafNodes) {
-      nodesLayer.appendChild(this.buildLeafCard(leaf, snap))
+      nodesLayer.appendChild(this.buildLeafCard(leaf, msg))
     }
 
     // Standby Capsule (0 active bots)
     if (layout.standbyCapsuleRect) {
       const text =
         layout.lens === 'group'
-          ? '此分組目前沒有 Bot'
+          ? msg.standbyEmptyGroup
           : this.filterNeedsYouOnly
-            ? '目前無 Needs you 待辦 · 點擊 YOU 返回全部'
-            : `全員待命 · 點擊上方分組檢視全部 ${snap.summary.totalBots} 位 Bot`
+            ? msg.standbyNoNeedsYou
+            : msg.standbyAllIdle(snap.summary.totalBots)
       const cap = el('div', 'bf-standby', text)
       cap.style.left = `${layout.standbyCapsuleRect.x}px`
       cap.style.top = `${layout.standbyCapsuleRect.y}px`
@@ -1028,17 +1105,17 @@ class BotFleetApp {
       nodesLayer.appendChild(cap)
     }
 
-    // Drill-Down Idle Mini-Avatar Matrix
+    // Drill-Down Idle Mini-Avatar Matrix (enlarged 32px-36px circular avatars)
     if (layout.idleSectionRect) {
       const box = el('section', 'bf-idle-box')
-      box.setAttribute('aria-label', '閒置 Bot 矩陣')
+      box.setAttribute('aria-label', msg.idleMatrixAriaLabel)
       box.style.left = `${layout.idleSectionRect.x}px`
       box.style.top = `${layout.idleSectionRect.y}px`
       box.style.width = `${layout.idleSectionRect.w}px`
       box.style.height = `${layout.idleSectionRect.h}px`
 
       const hdr = el('div', 'bf-idle-header')
-      hdr.appendChild(el('span', '', `閒置 (${layout.idleTotalCount})`))
+      hdr.appendChild(el('span', '', msg.idleMatrixHeader(layout.idleTotalCount)))
       if (layout.idlePageCount > 1) {
         const pager = el('div', 'bf-idle-pager')
         const prev = el('button', '', '‹')
@@ -1061,7 +1138,7 @@ class BotFleetApp {
       nodesLayer.appendChild(box)
 
       for (const idleItem of layout.idleBots) {
-        nodesLayer.appendChild(this.buildIdleTile(idleItem))
+        nodesLayer.appendChild(this.buildIdleTile(idleItem, layout.idleAvatarSizePx, msg))
       }
     }
 
@@ -1069,7 +1146,12 @@ class BotFleetApp {
     return stage
   }
 
-  private appendGroupBus(container: HTMLElement, layout: LayoutResult): void {
+  private appendGroupBus(
+    container: HTMLElement,
+    layout: LayoutResult,
+    locale: LocaleCode,
+    msg: UiMessages
+  ): void {
     const first = layout.groupNodes[0]
     const strip = el('div', 'bf-group-strip')
     strip.style.top = `${first.rect.y - 2}px`
@@ -1081,12 +1163,12 @@ class BotFleetApp {
     inner.style.width = `${Math.max(layout.canvasWidth, layout.groupStripContentWidth + 20)}px`
 
     for (const gn of layout.groupNodes) {
-      inner.appendChild(this.buildGroupCard(gn, first.rect.y - 2))
+      inner.appendChild(this.buildGroupCard(gn, first.rect.y - 2, locale, msg))
     }
 
     if (layout.newGroupCardRect) {
       const r = layout.newGroupCardRect
-      const addCard = el('button', 'bf-group-card bf-group-card--new', '+ 新組')
+      const addCard = el('button', 'bf-group-card bf-group-card--new', msg.newGroupShort)
       addCard.type = 'button'
       addCard.style.left = `${r.x}px`
       addCard.style.top = '2px'
@@ -1094,6 +1176,7 @@ class BotFleetApp {
       addCard.style.height = `${r.h}px`
       addCard.addEventListener('click', (e) => {
         e.stopPropagation()
+        this.captureOverlayFocus()
         this.popover = {
           kind: 'new-group',
           anchorX: Math.min(this.width - 210, Math.max(8, r.x - 60)),
@@ -1110,16 +1193,22 @@ class BotFleetApp {
     container.appendChild(strip)
   }
 
-  private buildGroupCard(gn: GroupSummaryNode, stripTopY: number): HTMLElement {
+  private buildGroupCard(
+    gn: GroupSummaryNode,
+    stripTopY: number,
+    locale: LocaleCode,
+    msg: UiMessages
+  ): HTMLElement {
+    const displayName = getLocalizedGroupName(gn.group, locale)
     const card = el('button', `bf-group-card bf-group-card--${gn.dominantState}`)
     card.type = 'button'
     card.style.left = `${gn.rect.x}px`
     card.style.top = `${gn.rect.y - stripTopY}px`
     card.style.width = `${gn.rect.w}px`
     card.style.height = `${gn.rect.h}px`
-    card.title = `${gn.group.name}（${gn.botCount} 位 Bot）— 點擊鑽入分組`
+    card.title = msg.groupCardTooltip(displayName, gn.botCount)
 
-    card.appendChild(el('div', 'bf-group-name', gn.group.name))
+    card.appendChild(el('div', 'bf-group-name', displayName))
     const meta = el('div', 'bf-group-meta')
     meta.appendChild(el('span', '', String(gn.botCount)))
 
@@ -1128,9 +1217,14 @@ class BotFleetApp {
       dots.appendChild(el('span', 'bf-group-stat bf-group-stat--amber', `?${gn.needsYouCount}`))
     }
     if (gn.runningCount > 0) {
+      const compactRun = gn.needsYouCount > 0 && gn.rect.w < 92
       const runStat = el('span', 'bf-group-stat bf-group-stat--blue')
-      runStat.appendChild(el('span', 'bf-dot bf-dot--blue'))
-      runStat.appendChild(document.createTextNode(String(gn.runningCount)))
+      if (compactRun) {
+        runStat.appendChild(el('span', 'bf-dot bf-dot--blue'))
+        runStat.appendChild(document.createTextNode(String(gn.runningCount)))
+      } else {
+        runStat.textContent = msg.badgeRunningCount(gn.runningCount)
+      }
       dots.appendChild(runStat)
     }
     if (gn.justFinishedCount > 0 && gn.needsYouCount === 0 && gn.runningCount === 0) {
@@ -1162,7 +1256,12 @@ class BotFleetApp {
     return card
   }
 
-  private buildBotCard(item: BotLayoutNode, fontSizePx: number): HTMLElement {
+  private buildBotCard(
+    item: BotLayoutNode,
+    fontSizePx: number,
+    avatarSizePx: number,
+    msg: UiMessages
+  ): HTMLElement {
     const { bot, rect, compact } = item
     const card = el(
       'div',
@@ -1170,7 +1269,7 @@ class BotFleetApp {
     )
     card.tabIndex = 0
     card.setAttribute('role', 'button')
-    card.setAttribute('aria-label', `${bot.name}，點擊開啟 Home Chat`)
+    card.setAttribute('aria-label', msg.botCardAriaLabel(bot.name))
     card.style.left = `${rect.x}px`
     card.style.top = `${rect.y}px`
     card.style.width = `${rect.w}px`
@@ -1180,8 +1279,8 @@ class BotFleetApp {
     if (this.organizeMode && bot.groupLocked) {
       const lockBtn = el('button', 'bf-lock-btn', '🔒')
       lockBtn.type = 'button'
-      lockBtn.title = '已手動鎖定分組 — 點擊一鍵解除鎖定'
-      lockBtn.setAttribute('aria-label', `解除 ${bot.name} 的分組鎖定`)
+      lockBtn.title = msg.unlockButtonTooltip
+      lockBtn.setAttribute('aria-label', msg.unlockButtonAriaLabel(bot.name))
       lockBtn.addEventListener('click', (e) => {
         e.stopPropagation()
         void this.unlockBot(bot.id)
@@ -1191,26 +1290,30 @@ class BotFleetApp {
 
     const moreBtn = el('button', 'bf-bot-more', '⋯')
     moreBtn.type = 'button'
-    moreBtn.title = '分組與操作選單'
-    moreBtn.setAttribute('aria-label', `${bot.name} 選單`)
+    moreBtn.title = msg.botMenuTooltip
+    moreBtn.setAttribute('aria-label', msg.botMenuLabel(bot.name))
     moreBtn.addEventListener('click', (e) => {
       e.stopPropagation()
       this.openBotContextMenu(bot.id, rect.x, rect.y + 36)
     })
     card.appendChild(moreBtn)
 
-    card.appendChild(this.renderAvatarWrap(bot, true))
+    card.appendChild(this.renderAvatarWrap(bot, true, avatarSizePx))
 
     const nameEl = el('div', 'bf-bot-name', bot.name)
     nameEl.style.fontSize = `${fontSizePx}px`
     card.appendChild(nameEl)
 
-    // Badges (for composite running_needs_you: amber [?N] on left, blue [Mw] on right)
+    // Badges (for composite running_needs_you: amber [?N] on left, blue [執行 M / 运行 M / M run] on right)
     const badges = el('div', 'bf-bot-badges')
     if (bot.state === 'running_needs_you') {
       badges.appendChild(el('span', 'bf-badge bf-badge--amber', `?${bot.needsYouCount}`))
       badges.appendChild(
-        el('span', 'bf-badge bf-badge--blue', `${Math.max(1, bot.runningWorkerCount)}w`)
+        el(
+          'span',
+          'bf-badge bf-badge--blue',
+          msg.badgeRunningCount(Math.max(1, bot.runningWorkerCount))
+        )
       )
     } else if (bot.state === 'needs_you') {
       badges.appendChild(el('span', 'bf-badge bf-badge--amber', `?${bot.needsYouCount}`))
@@ -1219,13 +1322,15 @@ class BotFleetApp {
         el(
           'span',
           'bf-badge bf-badge--blue',
-          bot.runningWorkerCount > 0 ? `${bot.runningWorkerCount}w` : '執行中'
+          bot.runningWorkerCount > 0
+            ? msg.badgeRunningCount(bot.runningWorkerCount)
+            : msg.badgeRunning
         )
       )
     } else if (bot.state === 'just_finished') {
-      badges.appendChild(el('span', 'bf-badge bf-badge--emerald', '剛完成'))
+      badges.appendChild(el('span', 'bf-badge bf-badge--emerald', msg.badgeJustFinished))
     } else if (bot.state === 'waiting') {
-      badges.appendChild(el('span', 'bf-badge bf-badge--waiting', '等待中'))
+      badges.appendChild(el('span', 'bf-badge bf-badge--waiting', msg.badgeWaiting))
     }
     card.appendChild(badges)
 
@@ -1258,22 +1363,19 @@ class BotFleetApp {
     return card
   }
 
-  private buildIdleTile(item: BotLayoutNode): HTMLElement {
+  private buildIdleTile(item: BotLayoutNode, avatarSizePx: number, msg: UiMessages): HTMLElement {
     const { bot, rect } = item
     const tile = el('div', 'bf-idle-tile')
     tile.tabIndex = 0
     tile.setAttribute('role', 'button')
-    tile.setAttribute('aria-label', `${bot.name}（閒置），點擊開啟 Home Chat`)
+    tile.setAttribute('aria-label', msg.idleTileAriaLabel(bot.name))
     tile.style.left = `${rect.x}px`
     tile.style.top = `${rect.y}px`
     tile.style.width = `${rect.w}px`
     tile.style.height = `${rect.h}px`
     tile.title = bot.specialty ? `${bot.name} — ${bot.specialty}` : bot.name
 
-    const avatarWrap = this.renderAvatarWrap(bot, false)
-    avatarWrap.style.width = '24px'
-    avatarWrap.style.height = '24px'
-    tile.appendChild(avatarWrap)
+    tile.appendChild(this.renderAvatarWrap(bot, false, avatarSizePx))
     tile.appendChild(el('div', 'bf-bot-name', bot.name))
 
     tile.addEventListener('click', () => void this.focusBot(bot))
@@ -1302,7 +1404,7 @@ class BotFleetApp {
     return tile
   }
 
-  private buildLeafCard(leaf: LeafLayoutNode, snap: FleetSnapshot): HTMLElement {
+  private buildLeafCard(leaf: LeafLayoutNode, msg: UiMessages): HTMLElement {
     const card = el('div', `bf-leaf bf-leaf--${leaf.kind}`)
     card.tabIndex = 0
     card.setAttribute('role', 'button')
@@ -1312,8 +1414,8 @@ class BotFleetApp {
     card.style.height = `${leaf.rect.h}px`
     card.title =
       leaf.kind === 'worker'
-        ? `Worker: ${leaf.label} — 點擊跳轉 Worker Chat`
-        : `待你決策: ${leaf.label}`
+        ? msg.leafWorkerTooltip(leaf.label)
+        : msg.leafNeedsYouTooltip(leaf.label)
 
     const topRow = el('div', 'bf-leaf-row')
     const dotClass =
@@ -1344,9 +1446,10 @@ class BotFleetApp {
       if (leaf.overflowCount > 0) {
         const stackBtn = el('button', 'bf-stack-btn', `+${leaf.overflowCount}`)
         stackBtn.type = 'button'
-        stackBtn.title = '查看所有 Worker 與待辦項目'
+        stackBtn.title = msg.leafStackTooltip
         stackBtn.addEventListener('click', (e) => {
           e.stopPropagation()
+          this.captureOverlayFocus()
           this.popover = {
             kind: 'leaf-stack',
             anchorX: leaf.rect.x,
@@ -1374,7 +1477,6 @@ class BotFleetApp {
         activate()
       }
     })
-    void snap
     return card
   }
 
@@ -1389,18 +1491,18 @@ class BotFleetApp {
     this.render()
   }
 
-  private buildAutoBanner(snap: FleetSnapshot): HTMLElement {
+  private buildAutoBanner(snap: FleetSnapshot, msg: UiMessages): HTMLElement {
     const activeGroupsCount = snap.groups.filter((g) =>
       snap.bots.some((b) => b.groupId === g.id)
     ).length
     const bar = el('div', 'bf-banner')
-    bar.appendChild(el('span', '', `已自動分組（${activeGroupsCount} 組）`))
+    bar.appendChild(el('span', '', msg.autoBannerText(activeGroupsCount)))
 
     const actions = el('div', 'bf-banner-actions')
-    const applyBtn = el('button', 'bf-banner-btn bf-banner-btn--primary', '套用')
+    const applyBtn = el('button', 'bf-banner-btn bf-banner-btn--primary', msg.autoBannerApply)
     applyBtn.type = 'button'
     applyBtn.addEventListener('click', () => void this.dismissAutoBanner(false))
-    const editBtn = el('button', 'bf-banner-btn', '整理')
+    const editBtn = el('button', 'bf-banner-btn', msg.autoBannerEdit)
     editBtn.type = 'button'
     editBtn.addEventListener('click', () => void this.dismissAutoBanner(true))
 
@@ -1410,26 +1512,35 @@ class BotFleetApp {
     return bar
   }
 
-  private buildSearchOverlay(snap: FleetSnapshot): HTMLElement {
+  private buildSearchOverlay(
+    snap: FleetSnapshot,
+    locale: LocaleCode,
+    msg: UiMessages
+  ): HTMLElement {
     const overlay = el('div', 'bf-search-overlay')
     const input = el('input', 'bf-search-input')
     input.type = 'search'
-    input.placeholder = '搜尋 Bot 名稱、專長或運行中 Worker...'
+    input.placeholder = msg.searchPlaceholder
     input.value = this.searchQuery
     input.addEventListener('input', () => {
       this.searchQuery = input.value
       const listEl = overlay.querySelector('.bf-search-results')
-      if (listEl) this.populateSearchResults(listEl as HTMLElement, snap)
+      if (listEl) this.populateSearchResults(listEl as HTMLElement, snap, locale, msg)
     })
     overlay.appendChild(input)
 
     const results = el('div', 'bf-search-results')
-    this.populateSearchResults(results, snap)
+    this.populateSearchResults(results, snap, locale, msg)
     overlay.appendChild(results)
     return overlay
   }
 
-  private populateSearchResults(container: HTMLElement, snap: FleetSnapshot): void {
+  private populateSearchResults(
+    container: HTMLElement,
+    snap: FleetSnapshot,
+    locale: LocaleCode,
+    msg: UiMessages
+  ): void {
     const q = this.searchQuery.trim().toLowerCase()
     const matches = snap.bots.filter((b) => {
       if (!q) return true
@@ -1444,9 +1555,9 @@ class BotFleetApp {
 
     const frag = document.createDocumentFragment()
     if (matches.length === 0) {
-      frag.appendChild(el('div', 'bf-popover-title', '找不到符合的 Bot'))
+      frag.appendChild(el('div', 'bf-popover-title', msg.searchEmpty))
     } else {
-      const grpName = new Map(snap.groups.map((g) => [g.id, g.name]))
+      const grpName = new Map(snap.groups.map((g) => [g.id, getLocalizedGroupName(g, locale)]))
       for (const bot of matches.slice(0, 12)) {
         const row = el('button', 'bf-search-item')
         row.type = 'button'
@@ -1464,7 +1575,11 @@ class BotFleetApp {
     container.replaceChildren(frag)
   }
 
-  private buildPopover(snap: FleetSnapshot): HTMLElement | null {
+  private buildPopover(
+    snap: FleetSnapshot,
+    locale: LocaleCode,
+    msg: UiMessages
+  ): HTMLElement | null {
     const pop = this.popover
     if (!pop) return null
     const box = el('div', 'bf-popover')
@@ -1474,15 +1589,12 @@ class BotFleetApp {
     if (pop.kind === 'bot-menu' && pop.botId) {
       const bot = snap.bots.find((b) => b.id === pop.botId)
       if (!bot) return null
-      const lockLabel = bot.groupLocked ? '手動鎖定' : '自動歸類'
-      box.appendChild(el('div', 'bf-popover-title', `${bot.name}（${lockLabel}）· 移至分組`))
+      const lockLabel = bot.groupLocked ? msg.lockStateManual : msg.lockStateAuto
+      box.appendChild(el('div', 'bf-popover-title', msg.botMenuHeader(bot.name, lockLabel)))
 
       for (const grp of snap.groups) {
-        const item = el(
-          'button',
-          'bf-menu-item',
-          grp.id === bot.groupId ? `✓ ${grp.name}` : grp.name
-        )
+        const label = getLocalizedGroupName(grp, locale)
+        const item = el('button', 'bf-menu-item', grp.id === bot.groupId ? `✓ ${label}` : label)
         item.type = 'button'
         item.addEventListener('click', () => void this.moveBot(bot.id, grp.id))
         box.appendChild(item)
@@ -1490,10 +1602,14 @@ class BotFleetApp {
 
       if (pop.inlineInputOpen) {
         box.appendChild(
-          this.buildInlineNameForm('新分組名稱…', (name) => void this.createGroup(name, bot.id))
+          this.buildInlineNameForm(
+            msg.inlineNewGroupPlaceholder,
+            msg.inlineSubmit,
+            (name) => void this.createGroup(name, bot.id)
+          )
         )
       } else {
-        const newBtn = el('button', 'bf-menu-item', '+ 新建分組並移入…')
+        const newBtn = el('button', 'bf-menu-item', msg.botMenuCreateAndMove)
         newBtn.type = 'button'
         newBtn.addEventListener('click', (e) => {
           e.stopPropagation()
@@ -1504,7 +1620,7 @@ class BotFleetApp {
       }
 
       if (bot.groupLocked) {
-        const unlockBtn = el('button', 'bf-menu-item', '🔓 解除鎖定（恢復自動分組）')
+        const unlockBtn = el('button', 'bf-menu-item', msg.botMenuUnlock)
         unlockBtn.type = 'button'
         unlockBtn.addEventListener('click', () => void this.unlockBot(bot.id))
         box.appendChild(unlockBtn)
@@ -1515,23 +1631,25 @@ class BotFleetApp {
     if (pop.kind === 'group-menu' && pop.groupId) {
       const grp = snap.groups.find((g) => g.id === pop.groupId)
       if (!grp) return null
-      box.appendChild(el('div', 'bf-popover-title', `分組：${grp.name}`))
+      const grpLabel = getLocalizedGroupName(grp, locale)
+      box.appendChild(el('div', 'bf-popover-title', msg.groupMenuHeader(grpLabel)))
 
       if (grp.isSystemDefault) {
-        box.appendChild(el('div', 'bf-popover-title', '系統預設分組不可刪除或重命名'))
+        box.appendChild(el('div', 'bf-popover-title', msg.groupMenuSystemReadonly))
         return box
       }
 
       if (pop.inlineInputOpen && pop.inlineMode === 'rename') {
         box.appendChild(
           this.buildInlineNameForm(
-            '輸入新分組名稱…',
+            msg.inlineRenamePlaceholder,
+            msg.inlineSubmit,
             (name) => void this.renameCurrentGroup(grp.id, name),
-            grp.name
+            grpLabel
           )
         )
       } else {
-        const renameBtn = el('button', 'bf-menu-item', '✏️ 重命名分組')
+        const renameBtn = el('button', 'bf-menu-item', msg.groupMenuRename)
         renameBtn.type = 'button'
         renameBtn.addEventListener('click', (e) => {
           e.stopPropagation()
@@ -1542,7 +1660,7 @@ class BotFleetApp {
         box.appendChild(renameBtn)
       }
 
-      const delBtn = el('button', 'bf-menu-item bf-menu-item--danger', '🗑 刪除分組（不刪 Bot）')
+      const delBtn = el('button', 'bf-menu-item bf-menu-item--danger', msg.groupMenuDelete)
       delBtn.type = 'button'
       delBtn.addEventListener('click', () => void this.deleteCurrentGroup(grp.id))
       box.appendChild(delBtn)
@@ -1550,9 +1668,13 @@ class BotFleetApp {
     }
 
     if (pop.kind === 'new-group') {
-      box.appendChild(el('div', 'bf-popover-title', '新建分組'))
+      box.appendChild(el('div', 'bf-popover-title', msg.newGroupTitle))
       box.appendChild(
-        this.buildInlineNameForm('輸入分組名稱…', (name) => void this.createGroup(name))
+        this.buildInlineNameForm(
+          msg.inlineNewGroupPlaceholder,
+          msg.inlineSubmit,
+          (name) => void this.createGroup(name)
+        )
       )
       return box
     }
@@ -1560,7 +1682,7 @@ class BotFleetApp {
     if (pop.kind === 'leaf-stack' && pop.botId) {
       const bot = snap.bots.find((b) => b.id === pop.botId)
       if (!bot) return null
-      box.appendChild(el('div', 'bf-popover-title', `${bot.name} · 任務與待辦`))
+      box.appendChild(el('div', 'bf-popover-title', msg.leafStackHeader(bot.name)))
 
       for (const ny of bot.needsYouItems) {
         const btn = el('button', 'bf-menu-item', `🟡 ${ny.title}`)
@@ -1591,6 +1713,7 @@ class BotFleetApp {
 
   private buildInlineNameForm(
     placeholder: string,
+    submitLabel: string,
     onSubmit: (value: string) => void,
     initialValue = ''
   ): HTMLElement {
@@ -1604,7 +1727,7 @@ class BotFleetApp {
       if (this.popover) this.popover.draftValue = input.value
     })
 
-    const okBtn = el('button', 'bf-btn', '確定')
+    const okBtn = el('button', 'bf-btn', submitLabel)
     okBtn.type = 'submit'
     form.addEventListener('submit', (e) => {
       e.preventDefault()
@@ -1616,11 +1739,11 @@ class BotFleetApp {
     return form
   }
 
-  private buildUndoToast(undo: UndoState): HTMLElement {
+  private buildUndoToast(undo: UndoState, msg: UiMessages): HTMLElement {
     const toast = el('div', 'bf-toast')
     toast.setAttribute('role', 'status')
     toast.appendChild(el('span', '', undo.message))
-    const btn = el('button', 'bf-toast-undo', '復原')
+    const btn = el('button', 'bf-toast-undo', msg.toastUndo)
     btn.type = 'button'
     btn.addEventListener('click', () => void this.runUndo())
     toast.appendChild(btn)

@@ -934,7 +934,17 @@ export class FleetEngine {
     return {
       seq: this.seq,
       generatedAt: this.now(),
-      groups: this.groupsStore.groups.map((g) => ({ ...g })),
+      groups: this.groupsStore.groups.map((g) => {
+        const copy = {
+          id: g.id,
+          name: g.name,
+          order: g.order,
+          isCustom: g.isCustom
+        } as FleetSnapshot['groups'][number]
+        if (g.isCustomName) copy.isCustomName = true
+        if (g.isSystemDefault) copy.isSystemDefault = true
+        return copy
+      }),
       bots,
       summary,
       autoBannerVisible: !this.groupsStore.autoBannerDismissed && bots.length > 0,
@@ -999,7 +1009,17 @@ export class FleetEngine {
       summary: computeSummary(allBots),
       ...(includeGroups
         ? {
-            groups: this.groupsStore.groups.map((g) => ({ ...g })),
+            groups: this.groupsStore.groups.map((g) => {
+              const copy = {
+                id: g.id,
+                name: g.name,
+                order: g.order,
+                isCustom: g.isCustom
+              } as FleetSnapshot['groups'][number]
+              if (g.isCustomName) copy.isCustomName = true
+              if (g.isSystemDefault) copy.isSystemDefault = true
+              return copy
+            }),
             autoBannerVisible: !this.groupsStore.autoBannerDismissed && allBots.length > 0,
             expandedGroupId: this.groupsStore.expandedGroupId
           }

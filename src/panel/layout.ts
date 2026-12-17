@@ -5,6 +5,7 @@ import {
   getBotStatePriority,
   isBotActiveState
 } from '../protocol.ts'
+import { type LocaleCode, getLocalizedGroupName, getMessages } from './i18n.ts'
 
 export type LensMode = 'overview' | 'group'
 export type EdgeTone = 'amber' | 'blue' | 'emerald' | 'waiting' | 'idle'
@@ -71,6 +72,7 @@ export interface LayoutInput {
   filterNeedsYouOnly: boolean
   organizeMode: boolean
   showAutoBanner: boolean
+  locale?: LocaleCode
 }
 
 export interface LayoutResult {
@@ -80,6 +82,8 @@ export interface LayoutResult {
   dockHeight: number
   bannerHeight: number
   fontSizePx: number
+  activeAvatarSizePx: number
+  idleAvatarSizePx: number
   lens: LensMode
   hubRect: Rect
   hubLabel: string
@@ -192,6 +196,16 @@ export function getIdleGridColumns(width: number): number {
   return 4
 }
 
+export function getActiveAvatarSizePx(width: number): number {
+  if (width >= 420) return 46
+  return 40
+}
+
+export function getIdleAvatarSizePx(width: number): number {
+  if (width >= 420) return 36
+  return 32
+}
+
 function buildPrimaryLeafForBot(
   bot: FleetBotNode,
   botRect: Rect,
@@ -258,6 +272,9 @@ export function computeTopologyLayout(input: LayoutInput): LayoutResult {
   const padX = width >= 440 ? 14 : 10
   const usableW = Math.max(240, canvasWidth - padX * 2)
   const fontSizePx = width >= 460 ? 12 : MIN_FONT_SIZE_PX
+  const activeAvatarSizePx = getActiveAvatarSizePx(canvasWidth)
+  const idleAvatarSizePx = getIdleAvatarSizePx(canvasWidth)
+  const locale: LocaleCode = input.locale ?? 'zh-TW'
 
   if (input.lens === 'group' && input.selectedGroupId) {
     return computeGroupDrillDownLayout({
@@ -269,7 +286,10 @@ export function computeTopologyLayout(input: LayoutInput): LayoutResult {
       bannerHeight,
       padX,
       usableW,
-      fontSizePx
+      fontSizePx,
+      activeAvatarSizePx,
+      idleAvatarSizePx,
+      locale
     })
   }
 
@@ -282,7 +302,10 @@ export function computeTopologyLayout(input: LayoutInput): LayoutResult {
     bannerHeight,
     padX,
     usableW,
-    fontSizePx
+    fontSizePx,
+    activeAvatarSizePx,
+    idleAvatarSizePx,
+    locale
   })
 }
 
@@ -295,6 +318,9 @@ interface InternalLayoutCtx extends LayoutInput {
   padX: number
   usableW: number
   fontSizePx: number
+  activeAvatarSizePx: number
+  idleAvatarSizePx: number
+  locale: LocaleCode
 }
 
 function computeOverviewLayout(ctx: InternalLayoutCtx): LayoutResult {
@@ -464,16 +490,17 @@ function computeOverviewLayout(ctx: InternalLayoutCtx): LayoutResult {
     const hasAnyLeaves = pageBots.some(
       (b) => b.workers.some((w) => w.state !== 'done') || b.needsYouItems.length > 0
     )
-    const leafGap = hasAnyLeaves ? Math.max(18, Math.min(30, Math.round(remainingH * 0.14))) : 0
-    const leafH = hasAnyLeaves ? Math.min(54, Math.max(40, Math.round(remainingH * 0.28))) : 0
+    const leafGap = hasAnyLeaves ? Math.max(16, Math.min(28, Math.round(remainingH * 0.12))) : 0
+    const leafH = hasAnyLeaves ? Math.min(54, Math.max(40, Math.round(remainingH * 0.27))) : 0
+    const minBotH = ctx.activeAvatarSizePx + 48
     const botH = hasAnyLeaves
-      ? Math.min(118, Math.max(82, remainingH - leafGap - leafH - 8))
-      : Math.min(132, Math.max(92, Math.round(remainingH * 0.62)))
+      ? Math.min(128, Math.max(minBotH, remainingH - leafGap - leafH - 8))
+      : Math.min(138, Math.max(minBotH + 6, Math.round(remainingH * 0.62)))
 
-    // Reserve small right slot if paged
-    const pagerReserve = activePageCount > 1 ? 30 : 0
+    // Reserve compact right slot if paged
+    const pagerReserve = activePageCount > 1 ? 26 : 0
     const rowUsableW = Math.max(200, usableW - pagerReserve)
-    const botGapX = pageBots.length >= 5 ? 6 : 8
+    const botGapX = pageBots.length >= 4 && canvasWidth < 400 ? 5 : pageBots.length >= 5 ? 6 : 8
     const maxBotW = Math.min(126, Math.max(76, Math.floor(rowUsableW / Math.max(2, pageBots.length))))
     const botW = Math.min(
       maxBotW,
@@ -535,6 +562,7 @@ function computeOverviewLayout(ctx: InternalLayoutCtx): LayoutResult {
     }
   }
 
+  const msg = getMessages(ctx.locale)
   return {
     canvasWidth,
     canvasHeight,
@@ -542,10 +570,14 @@ function computeOverviewLayout(ctx: InternalLayoutCtx): LayoutResult {
     dockHeight: ctx.dockHeight,
     bannerHeight: ctx.bannerHeight,
     fontSizePx,
+    activeAvatarSizePx: ctx.activeAvatarSizePx,
+    idleAvatarSizePx: ctx.idleAvatarSizePx,
     lens: 'overview',
     hubRect,
-    hubLabel: 'YOU',
-    hubSublabel: ctx.filterNeedsYouOnly ? '僅看待辦' : `${ctx.bots.length} Bots`,
+    hubLabel: msg.hubYou,
+    hubSublabel: ctx.filterNeedsYouOnly
+      ? msg.hubFilterNeedsYou
+      : msg.hubBotsCount(ctx.bots.length),
     groupsScrollable,
     groupStripContentWidth,
     groupNodes,
@@ -614,18 +646,19 @@ function computeGroupDrillDownLayout(ctx: InternalLayoutCtx): LayoutResult {
     const hasLeaves = pageActive.some(
       (b) => b.workers.some((w) => w.state !== 'done') || b.needsYouItems.length > 0
     )
-    const gapTop = Math.max(18, Math.min(28, Math.round(canvasHeight * 0.048)))
+    const gapTop = Math.max(16, Math.min(26, Math.round(canvasHeight * 0.045)))
     const activeY = hubBottomY + gapTop
-    const upperBudget = idleMembers.length > 0 ? Math.round(canvasHeight * 0.44) : canvasHeight - activeY - 12
-    const leafGap = hasLeaves ? 16 : 0
-    const leafH = hasLeaves ? Math.min(46, Math.max(36, Math.round(upperBudget * 0.25))) : 0
+    const upperBudget = idleMembers.length > 0 ? Math.round(canvasHeight * 0.45) : canvasHeight - activeY - 12
+    const leafGap = hasLeaves ? 14 : 0
+    const leafH = hasLeaves ? Math.min(46, Math.max(36, Math.round(upperBudget * 0.24))) : 0
+    const minActiveH = ctx.activeAvatarSizePx + 46
     const botH = hasLeaves
-      ? Math.min(104, Math.max(76, upperBudget - leafGap - leafH))
-      : Math.min(116, Math.max(82, upperBudget))
+      ? Math.min(116, Math.max(minActiveH, upperBudget - leafGap - leafH))
+      : Math.min(126, Math.max(minActiveH + 4, upperBudget))
 
-    const pagerReserve = activePageCount > 1 ? 28 : 0
+    const pagerReserve = activePageCount > 1 ? 26 : 0
     const rowUsableW = Math.max(200, usableW - pagerReserve)
-    const botGapX = pageActive.length >= 5 ? 6 : 8
+    const botGapX = pageActive.length >= 4 && canvasWidth < 400 ? 5 : pageActive.length >= 5 ? 6 : 8
     const maxBotW = Math.min(120, Math.max(74, Math.floor(rowUsableW / Math.max(2, pageActive.length))))
     const botW = Math.min(
       maxBotW,
@@ -705,7 +738,8 @@ function computeGroupDrillDownLayout(ctx: InternalLayoutCtx): LayoutResult {
     const cellGapX = 6
     const cellGapY = 6
     const baseCellW = Math.floor((innerW - cellGapX * (idleCols - 1)) / idleCols)
-    const targetCellH = Math.min(72, Math.max(52, Math.round(baseCellW * 0.88)))
+    const minTileH = ctx.idleAvatarSizePx + 28
+    const targetCellH = Math.min(82, Math.max(minTileH, Math.round(baseCellW * 0.96)))
     const maxRows = Math.max(1, Math.floor((innerH + cellGapY) / (targetCellH + cellGapY)))
     const actualCellH = Math.min(
       targetCellH,
@@ -739,7 +773,12 @@ function computeGroupDrillDownLayout(ctx: InternalLayoutCtx): LayoutResult {
       h: boxH
     }
 
-    const startGridX = padX + innerPad
+    const rowCols = Math.min(effectiveCols, visibleIdle.length)
+    const rowTotalW = rowCols * cellW + Math.max(0, rowCols - 1) * cellGapX
+    const startGridX =
+      visibleIdle.length > 0 && visibleIdle.length < idleCols
+        ? Math.round(padX + (usableW - rowTotalW) / 2)
+        : padX + innerPad
     const startGridY = sectionY + sectionHeaderH + Math.round(innerPad * 0.5)
 
     for (let idx = 0; idx < visibleIdle.length; idx += 1) {
@@ -780,6 +819,7 @@ function computeGroupDrillDownLayout(ctx: InternalLayoutCtx): LayoutResult {
     }
   }
 
+  const msg = getMessages(ctx.locale)
   return {
     canvasWidth,
     canvasHeight,
@@ -787,10 +827,12 @@ function computeGroupDrillDownLayout(ctx: InternalLayoutCtx): LayoutResult {
     dockHeight: ctx.dockHeight,
     bannerHeight: ctx.bannerHeight,
     fontSizePx,
+    activeAvatarSizePx: ctx.activeAvatarSizePx,
+    idleAvatarSizePx: ctx.idleAvatarSizePx,
     lens: 'group',
     hubRect,
-    hubLabel: group.name,
-    hubSublabel: `${members.length} Bots`,
+    hubLabel: getLocalizedGroupName(group, ctx.locale),
+    hubSublabel: msg.hubBotsCount(members.length),
     groupsScrollable: false,
     groupStripContentWidth: usableW,
     groupNodes: [],

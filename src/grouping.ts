@@ -135,6 +135,7 @@ export function cloneGroupsStore(store: FleetGroupsStoreV1): FleetGroupsStoreV1 
         order: g.order,
         isCustom: Boolean(g.isCustom)
       }
+      if (g.isCustomName) copy.isCustomName = true
       if (g.isSystemDefault) copy.isSystemDefault = true
       return copy
     }),
@@ -157,6 +158,7 @@ function ensureSystemDefaultGroup(groups: FleetGroup[]): FleetGroup[] {
       order: typeof g.order === 'number' && Number.isFinite(g.order) ? g.order : cleaned.length,
       isCustom: Boolean(g.isCustom)
     }
+    if (g.isCustomName) item.isCustomName = true
     if (id === UNCATEGORIZED_GROUP_ID) {
       item.isSystemDefault = true
     }
@@ -362,6 +364,7 @@ export function renameGroup(
   const target = nextStore.groups.find((g) => g.id === groupId)
   if (!target) return { nextStore: previousStore, previousStore, ok: false }
   target.name = name
+  target.isCustomName = true
   return { nextStore, previousStore, ok: true }
 }
 

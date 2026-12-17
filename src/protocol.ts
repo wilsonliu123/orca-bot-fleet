@@ -70,6 +70,7 @@ export interface FleetGroup {
   name: string
   order: number
   isCustom: boolean
+  isCustomName?: boolean
   isSystemDefault?: boolean
 }
 
