@@ -1878,6 +1878,24 @@ describe('pipeline: Fast Path <250ms, CLI concurrency <=3, stale guard, 0-CLI wh
         )
       }
     }
+    // Verify reduced-transparency block for Liquid Glass never strips .bf-group-card border-color
+    const rtMatch = /@media\s*\(prefers-reduced-transparency:\s*reduce\)\s*\{([\s\S]*?)\n\}/.exec(css)
+    assert.ok(rtMatch, 'Missing @media (prefers-reduced-transparency: reduce) block')
+    assert.ok(
+      rtMatch[1].includes('html[data-bf-theme="glass"] .bf-group-card'),
+      'Reduced-transparency fallback must cover Liquid Glass .bf-group-card'
+    )
+    assert.equal(
+      /border-color\s*:/i.test(rtMatch[1]),
+      false,
+      'Reduced-transparency fallback must preserve semantic state border-color on cards'
+    )
+    // Verify CVD member micro-rail uses transparent background + geometric glyphs rather than color-only dots
+    assert.ok(
+      css.includes('html[data-bf-theme="cvd"] .bf-micro-dot {') &&
+        css.includes('html[data-bf-theme="cvd"] .bf-group-card--error {'),
+      'CVD theme must define geometric micro-rail and triple-encoded error group card styles'
+    )
   })
 
   it('auto-expires just_finished after 30s TTL via single authoritative timer, cleans retained done workers, and clears stale justFinishedAt while waiting', async () => {

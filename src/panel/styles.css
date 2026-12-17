@@ -78,6 +78,8 @@
   --bf-portrait-fade-idle: rgba(19, 23, 34, 0.72);
   --bf-frosted-btn-bg: rgba(15, 23, 42, 0.62);
   --bf-frosted-btn-fg: #f8fafc;
+  --bf-group-count-fg: #cbd5e1;
+  --bf-group-count-bg: #1e2636;
 
   /* 3D gloss layers (dark) */
   --bf-glare-color: rgba(255, 255, 255, 0.26);
@@ -222,6 +224,8 @@ html.light:not([data-bf-theme="glass"]):not([data-bf-theme="terminal"]):not([dat
   --bf-portrait-fade-idle: rgba(255, 255, 255, 0.65);
   --bf-frosted-btn-bg: rgba(255, 255, 255, 0.82);
   --bf-frosted-btn-fg: #0f172a;
+  --bf-group-count-fg: #334155;
+  --bf-group-count-bg: #e2e8f0;
 
   /* Pearlescent light gloss */
   --bf-glare-color: rgba(255, 255, 255, 0.56);
@@ -872,15 +876,19 @@ input {
   font-weight: 600;
 }
 
-/* Tier 2 Group Bus */
+/* Tier 2 Group Bus — Precision Bus Node (Plan A) */
 .bf-group-strip {
   position: absolute;
   left: 0;
   right: 0;
-  overflow-x: auto;
-  overflow-y: hidden;
+  overflow: visible;
   scrollbar-width: none;
   pointer-events: auto;
+}
+
+.bf-group-strip.is-scrollable {
+  overflow-x: auto;
+  overflow-y: hidden;
 }
 
 .bf-group-strip::-webkit-scrollbar {
@@ -888,20 +896,108 @@ input {
 }
 
 .bf-group-card {
+  --bf-lug-color: var(--bf-idle-edge);
   position: absolute;
   display: flex;
   flex-direction: column;
-  justify-content: center;
+  justify-content: space-between;
   gap: 3px;
-  padding: 5px 5px;
-  border-radius: 9px;
-  border: 1.5px solid var(--bf-border);
+  padding: 5px 6px;
+  border-radius: 11px;
+  border: 1px solid var(--bf-border);
   box-shadow: inset 0 1px 0 var(--bf-card-idle-hi);
   background: var(--bf-card);
   color: var(--bf-fg);
   text-align: left;
   cursor: pointer;
-  transition: border-color 140ms ease, background-color 140ms ease;
+  overflow: visible;
+  user-select: none;
+  transition: transform 140ms ease, border-color 140ms ease, background-color 140ms ease;
+}
+
+.bf-group-card.is-wide {
+  padding: 6px 9px;
+}
+
+.bf-group-card.is-active-bus {
+  border-width: 1.5px;
+}
+
+/* Optical bus lugs: concentric with SVG fiber port rings (x = rect.x + rect.w/2) */
+.bf-group-card::before,
+.bf-group-card::after {
+  content: '';
+  position: absolute;
+  left: 50%;
+  transform: translateX(-50%);
+  width: 10px;
+  height: 2px;
+  background: var(--bf-lug-color);
+  opacity: 0.72;
+  pointer-events: none;
+  transition: background-color 140ms ease, opacity 140ms ease;
+}
+
+.bf-group-card::before {
+  top: -3px;
+  border-radius: 0 0 2px 2px;
+}
+
+.bf-group-card::after {
+  bottom: -3px;
+  border-radius: 2px 2px 0 0;
+}
+
+.bf-group-card.is-active-bus::before,
+.bf-group-card.is-active-bus::after {
+  width: 16px;
+  height: 3px;
+  opacity: 1;
+}
+
+.bf-group-card.is-active-bus::before {
+  top: -3.5px;
+  border-radius: 0 0 3px 3px;
+}
+
+.bf-group-card.is-active-bus::after {
+  bottom: -3.5px;
+  border-radius: 3px 3px 0 0;
+}
+
+.bf-group-card--planned::before,
+.bf-group-card--planned::after {
+  width: 12px;
+  height: 2px;
+  opacity: 0.85;
+  background: repeating-linear-gradient(
+    90deg,
+    var(--bf-planned-border) 0px,
+    var(--bf-planned-border) 3px,
+    transparent 3px,
+    transparent 5px
+  );
+}
+
+.bf-group-card--idle::after {
+  display: none;
+}
+
+.bf-group-card--new::before,
+.bf-group-card--new::after {
+  display: none;
+}
+
+/* Top 2px status micro-rail (active states only) */
+.bf-group-rail {
+  position: absolute;
+  top: 0;
+  left: 8px;
+  right: 8px;
+  height: 2px;
+  border-radius: 0 0 2px 2px;
+  background: linear-gradient(90deg, transparent, var(--bf-lug-color), transparent);
+  pointer-events: none;
 }
 
 .bf-group-card:hover {
@@ -909,61 +1005,177 @@ input {
   border-color: var(--bf-blue-border);
 }
 
-.bf-group-card--needs_you {
-  border-color: var(--bf-amber-border);
-  background: var(--bf-amber-bg);
-  box-shadow: var(--bf-amber-glow);
+.bf-group-card.is-active-bus:hover {
+  transform: translateY(-1px);
 }
 
+.bf-group-card--needs_you,
 .bf-group-card--running_needs_you {
+  --bf-lug-color: var(--bf-amber);
   border-color: var(--bf-amber-border);
-  background: var(--bf-card);
-  box-shadow: var(--bf-amber-glow);
+  background: linear-gradient(180deg, var(--bf-amber-bg) 0%, var(--bf-card) 100%);
+  box-shadow: inset 0 1px 0 var(--bf-card-amber-hi), var(--bf-amber-glow);
 }
 
 .bf-group-card--running {
+  --bf-lug-color: var(--bf-blue);
   border-color: var(--bf-blue-border);
-  background: var(--bf-blue-bg);
-  box-shadow: var(--bf-blue-glow);
+  background: linear-gradient(180deg, var(--bf-blue-bg) 0%, var(--bf-card) 100%);
+  box-shadow: inset 0 1px 0 var(--bf-card-blue-hi), var(--bf-blue-glow);
 }
 
 .bf-group-card--just_finished {
+  --bf-lug-color: var(--bf-emerald);
   border-color: var(--bf-emerald-border);
+  background: linear-gradient(180deg, var(--bf-emerald-bg) 0%, var(--bf-card) 100%);
+  box-shadow: inset 0 1px 0 var(--bf-card-emerald-hi);
 }
 
 .bf-group-card--waiting {
+  --bf-lug-color: var(--bf-waiting);
   border-color: var(--bf-waiting-border);
-  background: var(--bf-waiting-bg);
+  background: linear-gradient(180deg, var(--bf-waiting-bg) 0%, var(--bf-card) 100%);
+  box-shadow: inset 0 1px 0 var(--bf-card-waiting-hi);
 }
 
 .bf-group-card--planned {
-  border: 1px dashed var(--bf-planned-border);
+  --bf-lug-color: var(--bf-planned-border);
+  border: 1.5px dashed var(--bf-planned-border);
+  background: var(--bf-card);
 }
 
 .bf-group-card--error {
+  --bf-lug-color: var(--bf-error);
   border-color: var(--bf-error-border);
-  background: var(--bf-error-bg);
+  background: linear-gradient(180deg, var(--bf-error-bg) 0%, var(--bf-card) 100%);
+}
+
+.bf-group-card--idle {
+  --bf-lug-color: var(--bf-idle-edge);
+  border: 1px solid var(--bf-border);
+  background: var(--bf-card);
 }
 
 .bf-group-card.is-drag-over {
-  border-color: var(--bf-blue);
+  --bf-lug-color: var(--bf-blue);
+  border: 2px dashed var(--bf-blue);
   background: var(--bf-blue-bg);
+  transform: scale(1.02);
+}
+
+.bf-group-card.is-drag-over::before,
+.bf-group-card.is-drag-over::after {
+  width: 16px;
+  height: 3px;
+  opacity: 1;
+  background: var(--bf-blue);
 }
 
 .bf-group-card--new {
-  border-style: dashed;
+  border: 1.5px dashed var(--bf-border);
   align-items: center;
+  justify-content: center;
   color: var(--bf-muted);
   font-size: 11px;
   font-weight: 600;
 }
 
+.bf-group-head {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  width: 100%;
+}
+
 .bf-group-name {
+  flex: 1 1 auto;
+  min-width: 0;
   font-size: 11px;
   font-weight: 600;
+  line-height: 1.25;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+
+.bf-group-count {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 18px;
+  height: 16px;
+  padding: 0 5px;
+  border-radius: 999px;
+  background: var(--bf-group-count-bg);
+  color: var(--bf-group-count-fg);
+  font-size: 10.5px;
+  font-weight: 700;
+  font-family: var(--bf-font-mono);
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
+}
+
+.bf-group-chev {
+  flex: 0 0 auto;
+  color: var(--bf-muted);
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1;
+  opacity: 0;
+  transition: opacity 140ms ease, max-width 140ms ease, margin-left 140ms ease, color 140ms ease;
+}
+
+.bf-group-card.is-wide .bf-group-chev {
+  max-width: 0;
+  margin-left: -4px;
+  overflow: hidden;
+}
+
+.bf-group-card.is-wide:hover .bf-group-chev,
+.bf-group-card.is-wide:focus-visible .bf-group-chev {
+  max-width: 10px;
+  margin-left: 0;
+}
+
+.bf-group-chev--compact {
+  opacity: 0.45;
+}
+
+.bf-group-card:hover .bf-group-chev,
+.bf-group-card:focus-visible .bf-group-chev {
+  opacity: 1;
+  color: var(--bf-fg);
+}
+
+.bf-group-more-btn {
+  position: relative;
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  padding: 0;
+  border: none;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--bf-muted);
+  font-size: 12px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.bf-group-more-btn::after {
+  content: '';
+  position: absolute;
+  inset: -4px;
+}
+
+.bf-group-more-btn:hover {
+  background: var(--bf-hover);
+  color: var(--bf-fg);
 }
 
 .bf-group-meta {
@@ -971,22 +1183,47 @@ input {
   align-items: center;
   justify-content: space-between;
   gap: 4px;
+  min-width: 0;
+  width: 100%;
   font-size: 11px;
   color: var(--bf-muted);
   font-family: var(--bf-font-mono);
+}
+
+.bf-group-meta-spacer {
+  flex: 1 1 auto;
 }
 
 .bf-group-dots {
   display: inline-flex;
   align-items: center;
   gap: 4px;
+  min-width: 0;
   font-variant-numeric: tabular-nums;
+}
+
+.bf-group-status-pill {
+  gap: 6px;
+  padding: 1px 5px;
+  border-radius: 999px;
+  background: var(--bf-hover);
+}
+
+.bf-group-card.is-compact .bf-group-count {
+  min-width: 15px;
+  height: 15px;
+  padding: 0 4px;
+  font-size: 10px;
+}
+
+.bf-group-card.is-compact .bf-group-dots {
+  gap: 3px;
 }
 
 .bf-group-stat {
   display: inline-flex;
   align-items: center;
-  gap: 2px;
+  gap: 3.5px;
   font-size: 11px;
   font-weight: 700;
   line-height: 1;
@@ -1011,6 +1248,68 @@ input {
 
 .bf-group-stat--planned {
   color: var(--bf-planned-fg);
+}
+
+.bf-group-stat--error {
+  color: var(--bf-error-fg);
+}
+
+/* Wide-card member state micro-rail (pure CSS, 0 animations, 0 images) */
+.bf-group-micro-rail {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+}
+
+.bf-micro-dot {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 5px;
+  height: 5px;
+  border-radius: 2px;
+  font-size: 0;
+  line-height: 1;
+  overflow: hidden;
+  background: var(--bf-idle-edge);
+}
+
+.bf-micro-dot--needs_you,
+.bf-micro-dot--running_needs_you {
+  background: var(--bf-amber);
+}
+
+.bf-micro-dot--running {
+  background: var(--bf-blue);
+}
+
+.bf-micro-dot--waiting {
+  background: var(--bf-waiting);
+}
+
+.bf-micro-dot--just_finished {
+  background: var(--bf-emerald);
+}
+
+.bf-micro-dot--planned {
+  background: var(--bf-planned-border);
+}
+
+.bf-micro-dot--error {
+  background: var(--bf-error);
+}
+
+.bf-micro-dot--idle {
+  background: var(--bf-idle-edge);
+  opacity: 0.7;
+}
+
+.bf-micro-more {
+  font-size: 10px;
+  font-weight: 700;
+  line-height: 1;
+  color: var(--bf-muted);
 }
 
 .bf-group-bell-svg {
@@ -4864,6 +5163,8 @@ html[data-bf-theme="glass"] {
   --bf-dot-grid: rgba(196, 222, 255, 0.08);
   --bf-frosted-btn-bg: rgba(16, 25, 44, 0.84);
   --bf-frosted-btn-fg: #f1f5ff;
+  --bf-group-count-fg: #d5e0f0;
+  --bf-group-count-bg: #1e2f4d;
 }
 
 /* Static deep-sea aurora backdrop (ZERO background animation!) */
@@ -4916,6 +5217,10 @@ html[data-bf-theme="glass"] .bf-group-card {
     inset 0 1px 0 rgba(255, 255, 255, 0.34),
     inset 1px 0 0 rgba(255, 255, 255, 0.14),
     inset 0 -1px 0 rgba(255, 255, 255, 0.06);
+}
+
+html[data-bf-theme="glass"] .bf-group-card {
+  border-radius: 13px;
 }
 
 /* Glass Tier 3 (Zero-blur light translucent chips) */
@@ -5078,6 +5383,8 @@ html[data-bf-theme="terminal"] {
   --bf-dot-grid: rgba(57, 255, 136, 0.07);
   --bf-frosted-btn-bg: #131c23;
   --bf-frosted-btn-fg: #e2f7ec;
+  --bf-group-count-fg: #a8cbb8;
+  --bf-group-count-bg: #152028;
 }
 
 /* Subtle static scanline (opacity 0.025, ZERO blinking cursor!) */
@@ -5102,6 +5409,44 @@ html[data-bf-theme="terminal"] .bf-btn,
 html[data-bf-theme="terminal"] .bf-popover,
 html[data-bf-theme="terminal"] .bf-detail-face {
   border-radius: 4px;
+}
+
+html[data-bf-theme="terminal"] .bf-group-card {
+  background: #0e1419;
+  box-shadow: none;
+}
+
+html[data-bf-theme="terminal"] .bf-group-card::before,
+html[data-bf-theme="terminal"] .bf-group-card::after {
+  width: 12px;
+  height: 2px;
+  border-radius: 0;
+}
+
+html[data-bf-theme="terminal"] .bf-group-card.is-active-bus::before {
+  top: -3px;
+}
+
+html[data-bf-theme="terminal"] .bf-group-card.is-active-bus::after {
+  bottom: -3px;
+}
+
+html[data-bf-theme="terminal"] .bf-group-rail {
+  left: 0;
+  right: 0;
+  border-radius: 0;
+  background: var(--bf-lug-color);
+}
+
+html[data-bf-theme="terminal"] .bf-group-count,
+html[data-bf-theme="terminal"] .bf-group-status-pill {
+  border-radius: 2px;
+}
+
+html[data-bf-theme="terminal"] .bf-micro-dot {
+  width: 4px;
+  height: 4px;
+  border-radius: 0;
 }
 
 html[data-bf-theme="terminal"] .bf-hub,
@@ -5259,6 +5604,8 @@ html[data-bf-theme="cvd"] {
   --bf-dot-grid: rgba(139, 155, 180, 0.14);
   --bf-frosted-btn-bg: #0d1117;
   --bf-frosted-btn-fg: #ffffff;
+  --bf-group-count-fg: #ffffff;
+  --bf-group-count-bg: #1c2430;
 }
 
 /* Disable 3D glare & holo sheen in CVD so white veil never degrades AAA contrast */
@@ -5288,6 +5635,131 @@ html[data-bf-theme="cvd"] .bf-squad-core-name {
 }
 
 /* Triple non-color encoding: distinct border styles & warning bars per state */
+html[data-bf-theme="cvd"] .bf-group-card {
+  border-radius: 8px;
+  background: #0d1117;
+  box-shadow: none;
+}
+
+html[data-bf-theme="cvd"] .bf-group-rail {
+  left: 4px;
+  right: 4px;
+  border-radius: 0;
+  background: var(--bf-lug-color);
+}
+
+html[data-bf-theme="cvd"] .bf-group-count {
+  border: 1px solid #8b9bb4;
+}
+
+html[data-bf-theme="cvd"] .bf-group-card--needs_you,
+html[data-bf-theme="cvd"] .bf-group-card--running_needs_you {
+  border: 3px solid #ffd60a;
+  box-shadow: inset 4px 0 0 #ffd60a;
+  padding-left: 8px;
+}
+
+html[data-bf-theme="cvd"] .bf-group-card--needs_you.is-compact,
+html[data-bf-theme="cvd"] .bf-group-card--running_needs_you.is-compact {
+  padding-left: 6px;
+  padding-right: 4px;
+}
+
+html[data-bf-theme="cvd"] .bf-group-card--needs_you.is-wide,
+html[data-bf-theme="cvd"] .bf-group-card--running_needs_you.is-wide,
+html[data-bf-theme="cvd"] .bf-group-card--error.is-wide {
+  padding-left: 11px;
+}
+
+html[data-bf-theme="cvd"] .bf-group-card.is-active-bus::before {
+  top: -5px;
+}
+
+html[data-bf-theme="cvd"] .bf-group-card.is-active-bus::after {
+  bottom: -5px;
+}
+
+html[data-bf-theme="cvd"] .bf-group-card--running {
+  border: 2px solid #56b4e9;
+}
+
+html[data-bf-theme="cvd"] .bf-group-card--waiting {
+  border: 2px dashed #e89ae5;
+}
+
+html[data-bf-theme="cvd"] .bf-group-card--just_finished {
+  border: 3px double #4be3b5;
+}
+
+html[data-bf-theme="cvd"] .bf-group-card--planned {
+  border: 1.5px dotted #9fb0c7;
+}
+
+html[data-bf-theme="cvd"] .bf-group-card--error {
+  border: 3px solid #ff7a59;
+  padding-left: 8px;
+  background-color: #0d1117;
+  background-image: repeating-linear-gradient(
+    45deg,
+    #ff7a59 0px,
+    #ff7a59 3px,
+    #000000 3px,
+    #000000 6px
+  );
+  background-size: 4px 100%;
+  background-repeat: no-repeat;
+  background-position: left top;
+}
+
+html[data-bf-theme="cvd"] .bf-group-card--idle {
+  border: 1.5px solid #8b9bb4;
+}
+
+/* CVD member micro-rail: high-contrast geometric micro-glyphs (100% grayscale distinguishable) */
+html[data-bf-theme="cvd"] .bf-group-micro-rail {
+  gap: 2px;
+}
+
+html[data-bf-theme="cvd"] .bf-micro-dot {
+  width: auto;
+  height: auto;
+  border-radius: 0;
+  background: transparent;
+  font-size: 9px;
+  font-weight: 700;
+  line-height: 1;
+  opacity: 1;
+}
+
+html[data-bf-theme="cvd"] .bf-micro-dot--needs_you,
+html[data-bf-theme="cvd"] .bf-micro-dot--running_needs_you {
+  color: #ffd60a;
+}
+
+html[data-bf-theme="cvd"] .bf-micro-dot--running {
+  color: #56b4e9;
+}
+
+html[data-bf-theme="cvd"] .bf-micro-dot--waiting {
+  color: #e89ae5;
+}
+
+html[data-bf-theme="cvd"] .bf-micro-dot--just_finished {
+  color: #4be3b5;
+}
+
+html[data-bf-theme="cvd"] .bf-micro-dot--planned {
+  color: #cbd5e1;
+}
+
+html[data-bf-theme="cvd"] .bf-micro-dot--error {
+  color: #ff7a59;
+}
+
+html[data-bf-theme="cvd"] .bf-micro-dot--idle {
+  color: #8b9bb4;
+}
+
 html[data-bf-theme="cvd"] .bf-bot-card--needs_you .bf-card-chrome,
 html[data-bf-theme="cvd"] .bf-bot-card--running_needs_you .bf-card-chrome {
   border: 3px solid #ffd60a;

@@ -2136,19 +2136,22 @@ class BotFleetApp {
     msg: UiMessages
   ): void {
     const first = layout.groupNodes[0]
-    const strip = el('div', 'bf-group-strip')
-    strip.style.top = `${first.rect.y - 2}px`
-    strip.style.height = `${first.rect.h + 4}px`
+    const stripBuffer = 4
+    const strip = el('div', `bf-group-strip${layout.groupsScrollable ? ' is-scrollable' : ''}`)
+    strip.style.top = `${first.rect.y - stripBuffer}px`
+    strip.style.height = `${first.rect.h + stripBuffer * 2}px`
 
     const inner = el('div')
     inner.style.position = 'relative'
-    inner.style.height = `${first.rect.h + 4}px`
+    inner.style.height = `${first.rect.h + stripBuffer * 2}px`
     inner.style.width = `${Math.max(layout.canvasWidth, layout.groupStripContentWidth + 20)}px`
 
     const expandedBots = layout.activeBots.map((b) => b.bot)
     for (const gn of layout.groupNodes) {
       const ringGroupBell = shouldGroupBellRing(gn.group.id, gn.needsYouCount, expandedBots)
-      inner.appendChild(this.buildGroupCard(gn, first.rect.y - 2, ringGroupBell, locale, msg))
+      inner.appendChild(
+        this.buildGroupCard(gn, first.rect.y - stripBuffer, ringGroupBell, locale, msg)
+      )
     }
 
     if (layout.newGroupCardRect) {
@@ -2156,7 +2159,7 @@ class BotFleetApp {
       const addCard = el('button', 'bf-group-card bf-group-card--new', msg.newGroupShort)
       addCard.type = 'button'
       addCard.style.left = `${r.x}px`
-      addCard.style.top = '2px'
+      addCard.style.top = `${stripBuffer}px`
       addCard.style.width = `${r.w}px`
       addCard.style.height = `${r.h}px`
       addCard.addEventListener('click', (e) => {
@@ -2178,26 +2181,40 @@ class BotFleetApp {
     container.appendChild(strip)
   }
 
-  private buildGroupCard(
+  private buildGroupMicroRail(memberStates: readonly FleetBotNode['state'][]): HTMLElement {
+    const rail = el('span', 'bf-group-micro-rail')
+    rail.setAttribute('aria-hidden', 'true')
+    const overflow = memberStates.length > 6
+    const shown = overflow ? memberStates.slice(0, 5) : memberStates
+    for (const st of shown) {
+      const glyph =
+        st === 'needs_you' || st === 'running_needs_you'
+          ? '▲'
+          : st === 'running'
+            ? '●'
+            : st === 'waiting'
+              ? '◆'
+              : st === 'just_finished'
+                ? '✓'
+                : st === 'planned'
+                  ? '□'
+                  : st === 'error'
+                    ? '✕'
+                    : '○'
+      const dot = el('span', `bf-micro-dot bf-micro-dot--${st}`, glyph)
+      rail.appendChild(dot)
+    }
+    if (overflow) {
+      rail.appendChild(el('span', 'bf-micro-more', '+'))
+    }
+    return rail
+  }
+
+  private buildGroupStatusContent(
     gn: GroupSummaryNode,
-    stripTopY: number,
     ringBell: boolean,
-    locale: LocaleCode,
     msg: UiMessages
   ): HTMLElement {
-    const displayName = getLocalizedGroupName(gn.group, locale)
-    const card = el('button', `bf-group-card bf-group-card--${gn.dominantState}`)
-    card.type = 'button'
-    card.style.left = `${gn.rect.x}px`
-    card.style.top = `${gn.rect.y - stripTopY}px`
-    card.style.width = `${gn.rect.w}px`
-    card.style.height = `${gn.rect.h}px`
-    card.title = msg.groupCardTooltip(displayName, gn.botCount)
-
-    card.appendChild(el('div', 'bf-group-name', displayName))
-    const meta = el('div', 'bf-group-meta')
-    meta.appendChild(el('span', '', String(gn.botCount)))
-
     const dots = el('span', 'bf-group-dots')
     if (gn.needsYouCount > 0) {
       const nyStat = el('span', 'bf-group-stat bf-group-stat--amber')
@@ -2208,13 +2225,16 @@ class BotFleetApp {
       dots.appendChild(nyStat)
     }
     if (gn.runningCount > 0) {
-      const compactRun = gn.needsYouCount > 0 && gn.rect.w < 96
+      const compactRun = gn.needsYouCount > 0 && gn.rect.w < 120
       const runStat = el('span', 'bf-group-stat bf-group-stat--blue')
       if (compactRun) {
         runStat.appendChild(el('span', 'bf-dot bf-dot--blue'))
         runStat.appendChild(document.createTextNode(String(gn.runningCount)))
       } else {
-        runStat.textContent = msg.badgeRunningCount(gn.runningCount)
+        if (!gn.compact) {
+          runStat.appendChild(el('span', 'bf-dot bf-dot--blue'))
+        }
+        runStat.appendChild(document.createTextNode(msg.badgeRunningCount(gn.runningCount)))
       }
       dots.appendChild(runStat)
     }
@@ -2233,11 +2253,119 @@ class BotFleetApp {
       planStat.appendChild(createPlannedSvg('bf-group-check-svg'))
       planStat.appendChild(document.createTextNode(String(gn.plannedCount)))
       dots.appendChild(planStat)
+    } else if (
+      gn.dominantState === 'error' &&
+      gn.needsYouCount === 0 &&
+      gn.runningCount === 0 &&
+      gn.waitingCount === 0 &&
+      gn.justFinishedCount === 0 &&
+      gn.plannedCount === 0
+    ) {
+      const errCount = gn.memberStates.filter((s) => s === 'error').length
+      const errStat = el('span', 'bf-group-stat bf-group-stat--error', `!${errCount}`)
+      dots.appendChild(errStat)
     }
-    meta.appendChild(dots)
+    return dots
+  }
+
+  private buildGroupCard(
+    gn: GroupSummaryNode,
+    stripTopY: number,
+    ringBell: boolean,
+    locale: LocaleCode,
+    msg: UiMessages
+  ): HTMLElement {
+    const displayName = getLocalizedGroupName(gn.group, locale)
+    const isActive =
+      gn.dominantState === 'needs_you' ||
+      gn.dominantState === 'running_needs_you' ||
+      gn.dominantState === 'running' ||
+      gn.dominantState === 'waiting' ||
+      gn.dominantState === 'just_finished' ||
+      gn.dominantState === 'error'
+    const card = el(
+      'div',
+      `bf-group-card bf-group-card--${gn.dominantState}${gn.compact ? ' is-compact' : ' is-wide'}${isActive ? ' is-active-bus' : ''}`
+    )
+    card.setAttribute('role', 'button')
+    card.tabIndex = 0
+    card.dataset.groupId = gn.group.id
+    card.style.left = `${gn.rect.x}px`
+    card.style.top = `${gn.rect.y - stripTopY}px`
+    card.style.width = `${gn.rect.w}px`
+    card.style.height = `${gn.rect.h}px`
+    card.title = msg.groupCardTooltip(displayName, gn.botCount)
+    card.setAttribute('aria-label', msg.groupCardTooltip(displayName, gn.botCount))
+
+    if (isActive) {
+      const rail = el('span', 'bf-group-rail')
+      rail.setAttribute('aria-hidden', 'true')
+      card.appendChild(rail)
+    }
+
+    const head = el('div', 'bf-group-head')
+    head.appendChild(el('div', 'bf-group-name', displayName))
+
+    if (!gn.compact) {
+      head.appendChild(el('span', 'bf-group-count', String(gn.botCount)))
+      if (this.organizeMode) {
+        const moreBtn = el('button', 'bf-group-more-btn', '⋯')
+        moreBtn.type = 'button'
+        moreBtn.title = msg.groupActionsLabel
+        moreBtn.setAttribute('aria-label', `${displayName} · ${msg.groupActionsLabel}`)
+        moreBtn.addEventListener('click', (e) => {
+          e.stopPropagation()
+          this.captureOverlayFocus()
+          this.popover = {
+            kind: 'group-menu',
+            anchorX: Math.min(this.width - 200, Math.max(8, gn.rect.x)),
+            anchorY: gn.rect.y + gn.rect.h + 42,
+            groupId: gn.group.id
+          }
+          this.render()
+        })
+        head.appendChild(moreBtn)
+      } else {
+        const chev = el('span', 'bf-group-chev', '›')
+        chev.setAttribute('aria-hidden', 'true')
+        head.appendChild(chev)
+      }
+    }
+    card.appendChild(head)
+
+    const meta = el('div', 'bf-group-meta')
+    const statusDots = this.buildGroupStatusContent(gn, ringBell, msg)
+
+    if (gn.compact) {
+      meta.appendChild(el('span', 'bf-group-count', String(gn.botCount)))
+      if (statusDots.childNodes.length > 0) {
+        meta.appendChild(statusDots)
+      } else {
+        const chev = el('span', 'bf-group-chev bf-group-chev--compact', '›')
+        chev.setAttribute('aria-hidden', 'true')
+        meta.appendChild(chev)
+      }
+    } else {
+      if (statusDots.childNodes.length > 0) {
+        statusDots.classList.add('bf-group-status-pill')
+        meta.appendChild(statusDots)
+      } else {
+        meta.appendChild(el('span', 'bf-group-meta-spacer'))
+      }
+      if (gn.memberStates.length > 0) {
+        meta.appendChild(this.buildGroupMicroRail(gn.memberStates))
+      }
+    }
     card.appendChild(meta)
 
     card.addEventListener('click', () => this.enterGroupLens(gn.group.id))
+    card.addEventListener('keydown', (e) => {
+      if (e.target !== card) return
+      if (e.key === 'Enter' || e.key === ' ') {
+        e.preventDefault()
+        this.enterGroupLens(gn.group.id)
+      }
+    })
 
     // Drop target in organize mode
     card.addEventListener('dragover', (e) => {

@@ -502,4 +502,152 @@ describe('layout: responsive single-screen geometry across 18/30/50 bots and 340
     assert.ok(busEdge)
     assert.equal(busEdge.y1, dd340.hubRect.y + dd340.hubRect.h)
   })
+
+  it('caps Tier 2 Precision Bus Node group cards at 156px on wide viewports, centers the row, caps scrollable cards at 124px, and sorts memberStates by priority', () => {
+    const allStatesBots: FleetBotNode[] = [
+      'idle',
+      'error',
+      'planned',
+      'just_finished',
+      'waiting',
+      'running',
+      'needs_you',
+      'running_needs_you'
+    ].map((st, idx) => ({
+      id: `bot-st-${idx}`,
+      name: `Bot ${idx}`,
+      groupId: 'grp-sipx',
+      groupLocked: false,
+      homePath: `/tmp/bot-st-${idx}`,
+      homeWorkspaceListId: `ws-st-${idx}`,
+      homeWorktreeId: `wt-st-${idx}`,
+      avatarKey: null,
+      state: st as FleetBotNode['state'],
+      unread: false,
+      needsYouCount: st === 'needs_you' || st === 'running_needs_you' ? 1 : 0,
+      needsYouItems: [],
+      waitingCount: st === 'waiting' ? 1 : 0,
+      plannedCount: st === 'planned' ? 1 : 0,
+      inProgressCount: st === 'running' || st === 'running_needs_you' ? 1 : 0,
+      waitingLabel: null,
+      peerEdges: [],
+      runningWorkerCount: st === 'running' || st === 'running_needs_you' ? 1 : 0,
+      workers: [],
+      lastActivityAt: 1000 + idx,
+      justFinishedAt: st === 'just_finished' ? 1000 : null,
+      specialty: ''
+    }))
+    // Add 1 bot to each of the other 3 groups so all 4 groups render
+    const otherBots: FleetBotNode[] = ['grp-project', 'grp-staff', 'grp-bridge'].map((gid, idx) => ({
+      ...allStatesBots[0],
+      id: `bot-other-${idx}`,
+      name: `Other ${idx}`,
+      groupId: gid,
+      state: idx === 0 ? 'running' : idx === 1 ? 'planned' : 'idle'
+    }))
+    const bots = [...allStatesBots, ...otherBots]
+
+    // Wide viewport (1200x700): 4 groups capped at 156px with 12px gap => 660px centered row
+    const ovWide = computeTopologyLayout({
+      width: 1200,
+      height: 700,
+      lens: 'overview',
+      selectedGroupId: null,
+      groups: TEST_GROUPS,
+      bots,
+      activePage: 0,
+      idlePage: 0,
+      filterNeedsYouOnly: false,
+      organizeMode: false,
+      showAutoBanner: false
+    })
+    assert.equal(ovWide.groupsScrollable, false)
+    assert.equal(ovWide.groupNodes.length, 4)
+    assert.equal(ovWide.groupStripContentWidth, 4 * 156 + 3 * 12)
+    for (const gn of ovWide.groupNodes) {
+      assert.equal(gn.rect.w, 156)
+      assert.equal(gn.rect.h, 54)
+      assert.equal(gn.compact, false)
+    }
+    const rowLeft = ovWide.groupNodes[0].rect.x
+    const lastGn = ovWide.groupNodes[ovWide.groupNodes.length - 1]
+    const rowRight = lastGn.rect.x + lastGn.rect.w
+    const rowCenter = (rowLeft + rowRight) / 2
+    assert.ok(
+      Math.abs(rowCenter - ovWide.canvasWidth / 2) <= 1,
+      `Expected centered group row at ${ovWide.canvasWidth / 2}, got ${rowCenter}`
+    )
+    // Verify zero overlap & concentric hub-to-group fiber port alignment
+    for (let i = 0; i < ovWide.groupNodes.length - 1; i += 1) {
+      assert.equal(
+        ovWide.groupNodes[i + 1].rect.x - (ovWide.groupNodes[i].rect.x + ovWide.groupNodes[i].rect.w),
+        12
+      )
+    }
+    for (const gn of ovWide.groupNodes) {
+      const edge = ovWide.edges.find((e) => e.id === `edge-hub-${gn.group.id}`)
+      assert.ok(edge, `Missing hub edge for ${gn.group.id}`)
+      assert.equal(edge.x2, gn.rect.x + gn.rect.w / 2)
+      assert.equal(edge.y2, gn.rect.y)
+    }
+    // Verify memberStates sorted strictly by priority
+    const sipxNode = ovWide.groupNodes.find((g) => g.group.id === 'grp-sipx')
+    assert.deepEqual(sipxNode?.memberStates, [
+      'running_needs_you',
+      'needs_you',
+      'running',
+      'waiting',
+      'just_finished',
+      'planned',
+      'error',
+      'idle'
+    ])
+
+    // Narrow viewport (340x540): compact mode, 48px height, fills usable width cleanly
+    const ovNarrow = computeTopologyLayout({
+      width: 340,
+      height: 540,
+      lens: 'overview',
+      selectedGroupId: null,
+      groups: TEST_GROUPS,
+      bots,
+      activePage: 0,
+      idlePage: 0,
+      filterNeedsYouOnly: false,
+      organizeMode: false,
+      showAutoBanner: false
+    })
+    assert.equal(ovNarrow.groupsScrollable, false)
+    for (const gn of ovNarrow.groupNodes) {
+      assert.equal(gn.compact, true)
+      assert.equal(gn.rect.h, 48)
+      assert.ok(gn.rect.w >= 72 && gn.rect.w <= 80, `Expected narrow group width 72..80, got ${gn.rect.w}`)
+    }
+
+    // >= 5 groups scrollable mode at 1200px: capped strictly at 124px
+    const sixGroups: FleetGroup[] = [
+      ...TEST_GROUPS,
+      { id: 'grp-5', name: 'Infra', order: 4, isSystemDefault: false, isCustom: true },
+      { id: 'grp-6', name: 'QA', order: 5, isSystemDefault: false, isCustom: true }
+    ]
+    const ovScroll = computeTopologyLayout({
+      width: 1200,
+      height: 700,
+      lens: 'overview',
+      selectedGroupId: null,
+      groups: sixGroups,
+      bots,
+      activePage: 0,
+      idlePage: 0,
+      filterNeedsYouOnly: false,
+      organizeMode: false,
+      showAutoBanner: false
+    })
+    assert.equal(ovScroll.groupsScrollable, true)
+    assert.equal(ovScroll.groupNodes.length, 6)
+    for (const gn of ovScroll.groupNodes) {
+      assert.equal(gn.rect.w, 124)
+      assert.equal(gn.compact, false)
+    }
+  })
 })
