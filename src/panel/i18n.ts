@@ -97,6 +97,60 @@ export interface UiMessages {
   defaultGroupStaff: string
   defaultGroupBridge: string
   defaultGroupUncategorized: string
+  // v0.2b: Topbar mode switcher & quick-chat
+  modeFleetOverview: string
+  modeSquadCollab: string
+  modeSquadCollabCount: (count: number) => string
+  modeSwitchAriaLabel: string
+  quickChatTooltip: string
+  quickChatAriaLabel: (name: string) => string
+  // v0.2b: 3D Flip Detail Card
+  detailDialogAriaLabel: (name: string) => string
+  detailFlipBackTooltip: string
+  detailStatWorking: string
+  detailStatWaiting: string
+  detailStatPlanned: string
+  detailStatNeedsYou: string
+  detailSectionWorking: string
+  detailSectionWaiting: string
+  detailSectionNeedsYou: string
+  detailSectionCollabLead: string
+  detailSectionCollabHelper: string
+  detailSectionPlanned: string
+  detailExpandMore: (count: number) => string
+  detailCollapseList: string
+  detailGoDecide: string
+  detailOpenSquadView: string
+  detailCtaSquad: string
+  detailCtaHomeChat: string
+  detailEmptyStandby: string
+  detailJustFinishedNote: string
+  detailLoadError: string
+  detailRetry: string
+  detailWaitingExternal: string
+  detailRelJustNow: string
+  detailRelMinutes: (n: number) => string
+  detailRelHours: (n: number) => string
+  detailRelDays: (n: number) => string
+  // v0.2b: Squad Stage & Layer 0 Spotlight
+  collabBadgeLeadTooltip: (count: number) => string
+  collabBadgeHelperTooltip: (count: number) => string
+  squadSwitcherAriaLabel: string
+  squadCoreTooltip: (name: string) => string
+  squadSatelliteTooltip: (name: string) => string
+  squadPivotTooltip: (name: string) => string
+  squadMultiLeadTooltip: (count: number) => string
+  squadTopicPickerTitle: (name: string) => string
+  squadOverflowTitle: string
+  squadSummaryJumpHint: string
+  squadSummaryLeadWaiting: (helperName: string) => string
+  squadSummaryActiveCollab: (helperName: string) => string
+  squadSummaryRecentCollab: (helperName: string) => string
+  squadSummaryHelperNeedsYou: (helperName: string) => string
+  squadEmptyTitle: string
+  squadEmptySubtitle: string
+  squadStatusPending: string
+  squadStatusRecent: string
 }
 
 export const MESSAGES: Record<LocaleCode, UiMessages> = {
@@ -138,8 +192,8 @@ export const MESSAGES: Record<LocaleCode, UiMessages> = {
     sealPlannedAriaLabel: (n) => `${n} planned item${n > 1 ? 's' : ''}`,
     sealErrorAriaLabel: 'Error or disconnected',
     groupCardTooltip: (name, n) => `${name} (${n} bots) — click to inspect group`,
-    botCardAriaLabel: (name) => `${name}, click to open Home Chat`,
-    idleTileAriaLabel: (name) => `${name} (standby), click to open Home Chat`,
+    botCardAriaLabel: (name) => `${name}, click to inspect details, Cmd/Ctrl+click for Home Chat`,
+    idleTileAriaLabel: (name) => `${name} (standby), click to inspect details, Cmd/Ctrl+click for Home Chat`,
     botMenuLabel: (name) => `${name} menu`,
     botMenuTooltip: 'Group & bot actions',
     unlockButtonTooltip: 'Locked to group — click to unlock',
@@ -192,7 +246,60 @@ export const MESSAGES: Record<LocaleCode, UiMessages> = {
     defaultGroupProject: 'Projects',
     defaultGroupStaff: 'Staff Ops',
     defaultGroupBridge: 'Bridges',
-    defaultGroupUncategorized: 'Other'
+    defaultGroupUncategorized: 'Other',
+    modeFleetOverview: 'Fleet',
+    modeSquadCollab: 'Squads',
+    modeSquadCollabCount: (n) => `Squads (${n})`,
+    modeSwitchAriaLabel: 'Switch view mode',
+    quickChatTooltip: 'Open Home Chat',
+    quickChatAriaLabel: (name) => `Open ${name} Home Chat`,
+    detailDialogAriaLabel: (name) => `${name} details`,
+    detailFlipBackTooltip: 'Flip back (Esc)',
+    detailStatWorking: 'Working',
+    detailStatWaiting: 'Waiting',
+    detailStatPlanned: 'Planned',
+    detailStatNeedsYou: 'Needs you',
+    detailSectionWorking: 'In Progress',
+    detailSectionWaiting: 'Waiting On',
+    detailSectionNeedsYou: 'Needs Your Decision',
+    detailSectionCollabLead: 'Collaborating Helpers',
+    detailSectionCollabHelper: 'Supporting Lead Bots',
+    detailSectionPlanned: 'Planned Queue',
+    detailExpandMore: (n) => `Show ${n} more`,
+    detailCollapseList: 'Show less',
+    detailGoDecide: 'Review ↗',
+    detailOpenSquadView: 'Open Squad View ✦',
+    detailCtaSquad: 'Squad ✦',
+    detailCtaHomeChat: 'Open Home Chat ↗',
+    detailEmptyStandby: 'Standing by',
+    detailJustFinishedNote: 'Task just completed',
+    detailLoadError: 'Unable to load latest details',
+    detailRetry: 'Retry',
+    detailWaitingExternal: 'External condition',
+    detailRelJustNow: 'just now',
+    detailRelMinutes: (n) => `${n}m ago`,
+    detailRelHours: (n) => `${n}h ago`,
+    detailRelDays: (n) => `${n}d ago`,
+    collabBadgeLeadTooltip: (n) =>
+      `${n} active helper${Number(n) === 1 ? '' : 's'} — click for Squad View`,
+    collabBadgeHelperTooltip: (n) =>
+      `Supporting ${n} lead bot${Number(n) === 1 ? '' : 's'} — click for Squad View`,
+    squadSwitcherAriaLabel: 'Lead bot squads',
+    squadCoreTooltip: (name) => `${name} — click to inspect details`,
+    squadSatelliteTooltip: (name) => `${name} — click to open collab chat`,
+    squadPivotTooltip: (name) => `Switch squad camera to ${name}`,
+    squadMultiLeadTooltip: (n) => `Also supporting ${n} other squads`,
+    squadTopicPickerTitle: (name) => `${name} · Choose thread`,
+    squadOverflowTitle: 'More squad helpers',
+    squadSummaryJumpHint: 'Click to open ↗',
+    squadSummaryLeadWaiting: (name) => `Waiting on ${name}`,
+    squadSummaryActiveCollab: (name) => `Collaborating with ${name}`,
+    squadSummaryRecentCollab: (name) => `Recent collab with ${name}`,
+    squadSummaryHelperNeedsYou: (name) => `${name} needs your decision`,
+    squadEmptyTitle: 'No active bot squads',
+    squadEmptySubtitle: 'Cross-bot handoffs and helper collaborations will orbit here automatically.',
+    squadStatusPending: 'Active',
+    squadStatusRecent: 'Recent'
   },
   'zh-TW': {
     appAriaLabel: 'Orca Bot Fleet 拓樸圖',
@@ -232,8 +339,8 @@ export const MESSAGES: Record<LocaleCode, UiMessages> = {
     sealPlannedAriaLabel: (n) => `計劃中 ${n} 項`,
     sealErrorAriaLabel: '異常或斷線',
     groupCardTooltip: (name, n) => `${name}（${n} 位 Bot）— 點擊鑽入分組`,
-    botCardAriaLabel: (name) => `${name}，點擊開啟 Home Chat`,
-    idleTileAriaLabel: (name) => `${name}（待機），點擊開啟 Home Chat`,
+    botCardAriaLabel: (name) => `${name}，點擊檢視詳情，Cmd/Ctrl+點擊直進 Home Chat`,
+    idleTileAriaLabel: (name) => `${name}（待機），點擊檢視詳情，Cmd/Ctrl+點擊直進 Home Chat`,
     botMenuLabel: (name) => `${name} 選單`,
     botMenuTooltip: '分組與操作選單',
     unlockButtonTooltip: '已手動鎖定分組 — 點擊一鍵解除鎖定',
@@ -286,7 +393,58 @@ export const MESSAGES: Record<LocaleCode, UiMessages> = {
     defaultGroupProject: '專案維護',
     defaultGroupStaff: '跨專案幕僚',
     defaultGroupBridge: '群組橋接',
-    defaultGroupUncategorized: '未分類'
+    defaultGroupUncategorized: '未分類',
+    modeFleetOverview: '艦隊總覽',
+    modeSquadCollab: '戰隊協作',
+    modeSquadCollabCount: (n) => `戰隊協作 (${n})`,
+    modeSwitchAriaLabel: '切換檢視模式',
+    quickChatTooltip: '直進 Home Chat',
+    quickChatAriaLabel: (name) => `直進 ${name} 的 Home Chat`,
+    detailDialogAriaLabel: (name) => `${name} 詳細資訊`,
+    detailFlipBackTooltip: '翻回正面 (Esc)',
+    detailStatWorking: '進行中',
+    detailStatWaiting: '等待中',
+    detailStatPlanned: '計劃中',
+    detailStatNeedsYou: '待拍板',
+    detailSectionWorking: '進行中任務',
+    detailSectionWaiting: '等待回饋中',
+    detailSectionNeedsYou: '待拍板摘要',
+    detailSectionCollabLead: '協作輔助 Bot',
+    detailSectionCollabHelper: '目前同時支援的主 Bot',
+    detailSectionPlanned: '已排程計劃',
+    detailExpandMore: (n) => `展開其餘 ${n} 項`,
+    detailCollapseList: '收合',
+    detailGoDecide: '去拍板 ↗',
+    detailOpenSquadView: '開啟戰隊視圖 ✦',
+    detailCtaSquad: '戰隊 ✦',
+    detailCtaHomeChat: '進入 Home Chat ↗',
+    detailEmptyStandby: '目前待命',
+    detailJustFinishedNote: '剛完成任務',
+    detailLoadError: '暫無法載入最新詳情',
+    detailRetry: '重試',
+    detailWaitingExternal: '外部條件',
+    detailRelJustNow: '剛剛',
+    detailRelMinutes: (n) => `${n} 分鐘前`,
+    detailRelHours: (n) => `${n} 小時前`,
+    detailRelDays: (n) => `${n} 天前`,
+    collabBadgeLeadTooltip: (n) => `${n} 位活躍輔助 Bot — 點擊進入戰隊鏡頭`,
+    collabBadgeHelperTooltip: (n) => `正在支援 ${n} 位主 Bot — 點擊進入戰隊鏡頭`,
+    squadSwitcherAriaLabel: '主 Bot 戰隊清單',
+    squadCoreTooltip: (name) => `${name} — 點擊翻看屬性大卡`,
+    squadSatelliteTooltip: (name) => `${name} — 點擊直跳協作對話`,
+    squadPivotTooltip: (name) => `切鏡至 ${name} 的戰隊`,
+    squadMultiLeadTooltip: (n) => `同時支援其他 ${n} 支戰隊`,
+    squadTopicPickerTitle: (name) => `${name} · 選擇協作主題`,
+    squadOverflowTitle: '更多戰隊輔助 Bot',
+    squadSummaryJumpHint: '點擊直跳 ↗',
+    squadSummaryLeadWaiting: (name) => `等待 ${name} 回覆`,
+    squadSummaryActiveCollab: (name) => `與 ${name} 協作中`,
+    squadSummaryRecentCollab: (name) => `近期曾與 ${name} 協作`,
+    squadSummaryHelperNeedsYou: (name) => `${name} 等待你拍板`,
+    squadEmptyTitle: '目前沒有活躍戰隊協作',
+    squadEmptySubtitle: '當主 Bot 與輔助 Bot 展開跨對話協作時，太陽系戰隊軌道會自動浮現於此。',
+    squadStatusPending: '協作中',
+    squadStatusRecent: '近期'
   },
   'zh-CN': {
     appAriaLabel: 'Orca Bot Fleet 拓扑图',
@@ -326,8 +484,8 @@ export const MESSAGES: Record<LocaleCode, UiMessages> = {
     sealPlannedAriaLabel: (n) => `计划中 ${n} 项`,
     sealErrorAriaLabel: '异常或断线',
     groupCardTooltip: (name, n) => `${name}（${n} 位 Bot）— 点击钻入分组`,
-    botCardAriaLabel: (name) => `${name}，点击打开 Home Chat`,
-    idleTileAriaLabel: (name) => `${name}（待机），点击打开 Home Chat`,
+    botCardAriaLabel: (name) => `${name}，点击查看详情，Cmd/Ctrl+点击直进 Home Chat`,
+    idleTileAriaLabel: (name) => `${name}（待机），点击查看详情，Cmd/Ctrl+点击直进 Home Chat`,
     botMenuLabel: (name) => `${name} 菜单`,
     botMenuTooltip: '分组与操作菜单',
     unlockButtonTooltip: '已手动锁定分组 — 点击一键解除锁定',
@@ -380,7 +538,58 @@ export const MESSAGES: Record<LocaleCode, UiMessages> = {
     defaultGroupProject: '项目维护',
     defaultGroupStaff: '跨项目幕僚',
     defaultGroupBridge: '群组桥接',
-    defaultGroupUncategorized: '未分类'
+    defaultGroupUncategorized: '未分类',
+    modeFleetOverview: '舰队总览',
+    modeSquadCollab: '战队协作',
+    modeSquadCollabCount: (n) => `战队协作 (${n})`,
+    modeSwitchAriaLabel: '切换视图模式',
+    quickChatTooltip: '直进 Home Chat',
+    quickChatAriaLabel: (name) => `直进 ${name} 的 Home Chat`,
+    detailDialogAriaLabel: (name) => `${name} 详细信息`,
+    detailFlipBackTooltip: '翻回正面 (Esc)',
+    detailStatWorking: '进行中',
+    detailStatWaiting: '等待中',
+    detailStatPlanned: '计划中',
+    detailStatNeedsYou: '待拍板',
+    detailSectionWorking: '进行中任务',
+    detailSectionWaiting: '等待反馈中',
+    detailSectionNeedsYou: '待拍板摘要',
+    detailSectionCollabLead: '协作辅助 Bot',
+    detailSectionCollabHelper: '当前同时支援的主 Bot',
+    detailSectionPlanned: '已排程计划',
+    detailExpandMore: (n) => `展开其余 ${n} 项`,
+    detailCollapseList: '收起',
+    detailGoDecide: '去拍板 ↗',
+    detailOpenSquadView: '开启战队视图 ✦',
+    detailCtaSquad: '战队 ✦',
+    detailCtaHomeChat: '进入 Home Chat ↗',
+    detailEmptyStandby: '目前待命',
+    detailJustFinishedNote: '刚完成任务',
+    detailLoadError: '暂无法加载最新详情',
+    detailRetry: '重试',
+    detailWaitingExternal: '外部条件',
+    detailRelJustNow: '刚刚',
+    detailRelMinutes: (n) => `${n} 分钟前`,
+    detailRelHours: (n) => `${n} 小时前`,
+    detailRelDays: (n) => `${n} 天前`,
+    collabBadgeLeadTooltip: (n) => `${n} 位活跃辅助 Bot — 点击进入战队镜头`,
+    collabBadgeHelperTooltip: (n) => `正在支援 ${n} 位主 Bot — 点击进入战队镜头`,
+    squadSwitcherAriaLabel: '主 Bot 战队列表',
+    squadCoreTooltip: (name) => `${name} — 点击翻看属性大卡`,
+    squadSatelliteTooltip: (name) => `${name} — 点击直跳协作对话`,
+    squadPivotTooltip: (name) => `切镜至 ${name} 的战队`,
+    squadMultiLeadTooltip: (n) => `同时支援其他 ${n} 支战队`,
+    squadTopicPickerTitle: (name) => `${name} · 选择协作主题`,
+    squadOverflowTitle: '更多战队辅助 Bot',
+    squadSummaryJumpHint: '点击直跳 ↗',
+    squadSummaryLeadWaiting: (name) => `等待 ${name} 回复`,
+    squadSummaryActiveCollab: (name) => `与 ${name} 协作中`,
+    squadSummaryRecentCollab: (name) => `近期曾与 ${name} 协作`,
+    squadSummaryHelperNeedsYou: (name) => `${name} 等待你拍板`,
+    squadEmptyTitle: '目前没有活跃战队协作',
+    squadEmptySubtitle: '当主 Bot 与辅助 Bot 展开跨对话协作时，太阳系战队轨道会自动浮现于此。',
+    squadStatusPending: '协作中',
+    squadStatusRecent: '近期'
   }
 }
 

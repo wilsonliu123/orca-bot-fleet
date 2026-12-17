@@ -35,8 +35,17 @@ import {
   createGearSvg,
   createHourglassSvg,
   createPlannedSvg,
+  createQuickChatSvg,
   svgEl
 } from './svg-icons.ts'
+import { CardDetailController } from './card-detail.ts'
+import {
+  type OverviewCollabIndicator,
+  type SquadGraph,
+  OverviewSpotlightController,
+  SquadStageController,
+  buildSquadGraph
+} from './squad-stage.ts'
 
 const SKELETON_DELAY_MS = 180
 const SKELETON_MIN_HOLD_MS = 300
@@ -216,8 +225,15 @@ async function cropAndCompressOwnerAvatar(file: File): Promise<string | null> {
 
 class BotFleetApp {
   private readonly root: HTMLElement
+  private readonly contentHost: HTMLElement
+  private readonly detailHost: HTMLElement
   private readonly fileInput: HTMLInputElement
+  private readonly cardDetail: CardDetailController
+  private readonly spotlight = new OverviewSpotlightController()
+  private readonly squadStage: SquadStageController
   private snapshot: FleetSnapshot | null = null
+  private latestSquadGraph: SquadGraph = buildSquadGraph([])
+  private viewMode: 'fleet' | 'squad' = 'fleet'
   private lens: LensMode = 'overview'
   private selectedGroupId: string | null = null
   private activePage = 0
@@ -258,6 +274,38 @@ class BotFleetApp {
 
   constructor(root: HTMLElement) {
     this.root = root
+    this.contentHost = el('div', 'bf-content-host')
+    this.detailHost = el('div', 'bf-detail-host')
+    this.root.replaceChildren(this.contentHost, this.detailHost)
+
+    this.cardDetail = new CardDetailController(this.detailHost, {
+      getViewportSize: () => ({ width: this.width, height: this.height }),
+      getShellRect: () => this.root.getBoundingClientRect(),
+      getLocaleAndMsg: () => this.getMsg(),
+      getBotById: (botId) => this.snapshot?.bots.find((b) => b.id === botId),
+      getGroupById: (groupId) => this.snapshot?.groups.find((g) => g.id === groupId),
+      getSquadGraph: () => this.latestSquadGraph,
+      fetchBotDetail: (botId) => orca.plugin.request('fleet.botDetail', { botId }),
+      populateAvatarSlot: (slot, bot) => this.populateAvatarSlot(slot, bot),
+      onFocusBot: (bot) => void this.focusBot(bot),
+      onFocusWorker: (botId, workerId) => void this.focusWorker(botId, workerId),
+      onFocusNeedsYou: (botId, itemUid, chatId) => void this.focusNeedsYou(botId, itemUid, chatId),
+      onFocusPeerCollab: (helperBotId, targetChatId, topicShort) =>
+        void this.focusPeerCollab(helperBotId, targetChatId, topicShort),
+      onOpenSquadView: (leadBotId) => this.openSquadView(leadBotId),
+      findOriginCardElement: (botId) =>
+        this.contentHost.querySelector<HTMLElement>(`[data-bot-id="${CSS.escape(botId)}"]`),
+      prefersReducedMotion
+    })
+
+    this.squadStage = new SquadStageController({
+      populateAvatarSlot: (slot, bot) => this.populateAvatarSlot(slot, bot),
+      onOpenBotDetail: (bot, originEl) => this.openBotDetail(bot, originEl),
+      onFocusPeerCollab: (helperBotId, targetChatId, topicShort) =>
+        void this.focusPeerCollab(helperBotId, targetChatId, topicShort),
+      prefersReducedMotion
+    })
+
     this.fileInput = document.createElement('input')
     this.fileInput.type = 'file'
     this.fileInput.accept = 'image/png,image/jpeg,image/webp'
@@ -317,6 +365,7 @@ class BotFleetApp {
         if (nextW >= 200 && nextH >= 200 && (nextW !== this.width || nextH !== this.height)) {
           this.width = nextW
           this.height = nextH
+          this.cardDetail.onViewportResized()
           this.scheduleRender()
         }
       }
@@ -511,6 +560,19 @@ class BotFleetApp {
       this.lens = 'overview'
       this.selectedGroupId = null
     }
+
+    const openDetailBotId = this.cardDetail.getOpenBotId()
+    if (openDetailBotId) {
+      if (patch.removedBotIds.includes(openDetailBotId)) {
+        this.cardDetail.onBotPatched(null)
+      } else {
+        const updatedOpenBot = patch.updatedBots.find((b) => b.id === openDetailBotId)
+        if (updatedOpenBot) {
+          this.cardDetail.onBotPatched(updatedOpenBot)
+        }
+      }
+    }
+
     this.scheduleRender(true)
   }
 
@@ -541,6 +603,9 @@ class BotFleetApp {
     })
 
     document.addEventListener('keydown', (e) => {
+      if (this.cardDetail.handleKeyDown(e)) {
+        return
+      }
       if (e.key === 'Escape') {
         if (this.popover) {
           this.popover = null
@@ -548,11 +613,20 @@ class BotFleetApp {
           this.restoreOverlayFocus()
           return
         }
+        if (this.squadStage.closeSubPopover()) {
+          this.render()
+          return
+        }
         if (this.searchOpen) {
           this.searchOpen = false
           this.searchQuery = ''
           this.render()
           this.restoreOverlayFocus()
+          return
+        }
+        if (this.viewMode === 'squad') {
+          this.viewMode = 'fleet'
+          this.render()
           return
         }
         if (this.lens === 'group') {
@@ -770,11 +844,25 @@ class BotFleetApp {
     }
   }
 
-  private buildPortraitFrame(bot: FleetBotNode): HTMLElement {
-    const frame = el('div', 'bf-portrait-frame')
-    const slot = el('div', 'bf-portrait-slot')
-    slot.setAttribute('data-avatar-bot', bot.id)
+  private openSquadView(leadBotId?: string | null): void {
+    this.spotlight.clear()
+    this.popover = null
+    this.searchOpen = false
+    this.organizeMode = false
+    this.viewMode = 'squad'
+    if (leadBotId) {
+      this.squadStage.selectLeadBot(leadBotId, false)
+    }
+    this.render()
+  }
 
+  private openBotDetail(bot: FleetBotNode, originEl: HTMLElement | null): void {
+    this.spotlight.clear()
+    this.popover = null
+    this.cardDetail.open(bot, originEl)
+  }
+
+  private populateAvatarSlot(slot: HTMLElement, bot: FleetBotNode): void {
     const cached = this.avatarCache.get(bot.id)
     if (!bot.avatarKey) {
       if (cached) this.avatarCache.delete(bot.id)
@@ -787,6 +875,13 @@ class BotFleetApp {
       slot.textContent = computeInitials(bot.name)
       this.requestAvatarLazy(bot)
     }
+  }
+
+  private buildPortraitFrame(bot: FleetBotNode): HTMLElement {
+    const frame = el('div', 'bf-portrait-frame')
+    const slot = el('div', 'bf-portrait-slot')
+    slot.setAttribute('data-avatar-bot', bot.id)
+    this.populateAvatarSlot(slot, bot)
     frame.appendChild(slot)
     return frame
   }
@@ -967,6 +1062,27 @@ class BotFleetApp {
     }
   }
 
+  private async focusPeerCollab(
+    helperBotId: string,
+    targetChatId?: string | null,
+    topicShort?: string | null
+  ): Promise<void> {
+    try {
+      const res = await orca.plugin.request('fleet.focusPeerCollab', {
+        helperBotId,
+        targetChatId,
+        topicShort
+      })
+      if (!res.ok) {
+        const { msg } = this.getMsg()
+        this.showUndoToast(msg.toastFocusFailed)
+      }
+    } catch {
+      const { msg } = this.getMsg()
+      this.showUndoToast(msg.toastFocusFailed)
+    }
+  }
+
   private openExternalPr(url: string): void {
     if (!isSafeExternalUrl(url)) return
     void orca.shell?.openExternal(url).catch(() => {})
@@ -1085,7 +1201,8 @@ class BotFleetApp {
 
   render(): void {
     const { locale, msg } = this.getMsg()
-    this.root.classList.toggle('is-organize', this.organizeMode)
+    this.spotlight.clear()
+    this.root.classList.toggle('is-organize', this.organizeMode && this.viewMode === 'fleet')
     this.root.classList.toggle('is-wide', this.width >= 420)
     this.root.setAttribute('aria-label', msg.appAriaLabel)
 
@@ -1108,11 +1225,41 @@ class BotFleetApp {
         void this.connectAndLoad()
       })
       errBox.appendChild(retryBtn)
-      this.root.replaceChildren(errBox)
+      this.contentHost.replaceChildren(errBox)
       return
     }
 
     const snap = this.snapshot
+    this.latestSquadGraph = buildSquadGraph(snap.bots)
+
+    if (this.viewMode === 'squad') {
+      const frag = document.createDocumentFragment()
+      frag.appendChild(this.buildTopbar(snap, null, locale, msg))
+      const stageH = Math.max(260, this.height - 36)
+      frag.appendChild(
+        this.squadStage.buildStageElement({
+          graph: this.latestSquadGraph,
+          width: this.width,
+          height: stageH,
+          msg,
+          onRequestRerender: () => this.render()
+        })
+      )
+      if (this.searchOpen) {
+        frag.appendChild(this.buildSearchOverlay(snap, locale, msg))
+      }
+      if (this.undoState) {
+        frag.appendChild(this.buildUndoToast(this.undoState, msg))
+      }
+      this.contentHost.replaceChildren(frag)
+      this.cardDetail.syncGhostSlot()
+      if (this.searchOpen) {
+        const input = this.contentHost.querySelector<HTMLInputElement>('.bf-search-input')
+        input?.focus()
+      }
+      return
+    }
+
     const showBanner = snap.autoBannerVisible && !this.organizeMode && this.lens === 'overview'
     const layout = computeTopologyLayout({
       width: this.width,
@@ -1159,13 +1306,14 @@ class BotFleetApp {
       frag.appendChild(this.buildUndoToast(this.undoState, msg))
     }
 
-    this.root.replaceChildren(frag)
+    this.contentHost.replaceChildren(frag)
+    this.cardDetail.syncGhostSlot()
 
     if (this.searchOpen) {
-      const input = this.root.querySelector<HTMLInputElement>('.bf-search-input')
+      const input = this.contentHost.querySelector<HTMLInputElement>('.bf-search-input')
       input?.focus()
     } else if (this.popover?.inlineInputOpen) {
-      const input = this.root.querySelector<HTMLInputElement>('.bf-inline-input')
+      const input = this.contentHost.querySelector<HTMLInputElement>('.bf-inline-input')
       input?.focus()
     }
   }
@@ -1177,12 +1325,12 @@ class BotFleetApp {
     const row = el('div', 'bf-skel-row')
     for (let i = 0; i < 4; i += 1) row.appendChild(el('div', 'bf-skel-card'))
     skel.appendChild(row)
-    this.root.replaceChildren(skel)
+    this.contentHost.replaceChildren(skel)
   }
 
   private buildTopbar(
     snap: FleetSnapshot,
-    layout: LayoutResult,
+    layout: LayoutResult | null,
     locale: LocaleCode,
     msg: UiMessages
   ): HTMLElement {
@@ -1190,7 +1338,9 @@ class BotFleetApp {
     const left = el('div', 'bf-topbar-left')
     const right = el('div', 'bf-topbar-right')
 
-    if (layout.lens === 'group' && this.selectedGroupId) {
+    const isGroupLens = this.viewMode === 'fleet' && layout?.lens === 'group' && Boolean(this.selectedGroupId)
+
+    if (isGroupLens && this.selectedGroupId) {
       const grp = snap.groups.find((g) => g.id === this.selectedGroupId)
       const grpLabel = grp ? getLocalizedGroupName(grp, locale) : ''
       const count = snap.bots.filter((b) => b.groupId === this.selectedGroupId).length
@@ -1204,25 +1354,68 @@ class BotFleetApp {
       backBtn.addEventListener('click', () => this.exitGroupLens())
       left.appendChild(backBtn)
     } else {
-      left.appendChild(el('span', 'bf-title', msg.overviewTitle))
-      const pill = el('span', 'bf-summary-pill')
-      pill.setAttribute(
-        'aria-label',
-        msg.summaryAriaLabel(snap.summary.needsYouBots, snap.summary.runningBots)
+      // Explicit Topbar Segmented Control: [ 艦隊總覽 | 戰隊協作 (N) ]
+      const seg = el('div', 'bf-mode-seg')
+      seg.setAttribute('role', 'tablist')
+      seg.setAttribute('aria-label', msg.modeSwitchAriaLabel)
+
+      const fleetTab = el(
+        'button',
+        `bf-mode-tab${this.viewMode === 'fleet' ? ' is-active' : ''}`,
+        msg.modeFleetOverview
       )
-      const nySpan = el('span', 'bf-summary-ny')
-      nySpan.appendChild(el('span', 'bf-dot bf-dot--amber'))
-      nySpan.appendChild(document.createTextNode(String(snap.summary.needsYouBots)))
-      const runSpan = el('span', 'bf-summary-run')
-      runSpan.appendChild(el('span', 'bf-dot bf-dot--blue'))
-      runSpan.appendChild(document.createTextNode(String(snap.summary.runningBots)))
-      pill.appendChild(nySpan)
-      pill.appendChild(el('span', 'bf-summary-sep', '·'))
-      pill.appendChild(runSpan)
-      left.appendChild(pill)
+      fleetTab.type = 'button'
+      fleetTab.setAttribute('role', 'tab')
+      fleetTab.setAttribute('aria-selected', String(this.viewMode === 'fleet'))
+      fleetTab.dataset.viewMode = 'fleet'
+      fleetTab.addEventListener('click', () => {
+        if (this.viewMode === 'fleet') return
+        this.viewMode = 'fleet'
+        this.popover = null
+        this.render()
+      })
+
+      const activeEdges = this.latestSquadGraph.activeCollabEdgeCount
+      const squadLabel =
+        activeEdges > 0 ? msg.modeSquadCollabCount(activeEdges) : msg.modeSquadCollab
+      const squadTab = el(
+        'button',
+        `bf-mode-tab${this.viewMode === 'squad' ? ' is-active' : ''}`,
+        squadLabel
+      )
+      squadTab.type = 'button'
+      squadTab.setAttribute('role', 'tab')
+      squadTab.setAttribute('aria-selected', String(this.viewMode === 'squad'))
+      squadTab.dataset.viewMode = 'squad'
+      squadTab.addEventListener('click', () => {
+        if (this.viewMode === 'squad') return
+        this.openSquadView()
+      })
+
+      seg.appendChild(fleetTab)
+      seg.appendChild(squadTab)
+      left.appendChild(seg)
+
+      if (this.viewMode === 'fleet' && !this.organizeMode) {
+        const pill = el('span', 'bf-summary-pill')
+        pill.setAttribute(
+          'aria-label',
+          msg.summaryAriaLabel(snap.summary.needsYouBots, snap.summary.runningBots)
+        )
+        const nySpan = el('span', 'bf-summary-ny')
+        nySpan.appendChild(el('span', 'bf-dot bf-dot--amber'))
+        nySpan.appendChild(document.createTextNode(String(snap.summary.needsYouBots)))
+        const runSpan = el('span', 'bf-summary-run')
+        runSpan.appendChild(el('span', 'bf-dot bf-dot--blue'))
+        runSpan.appendChild(document.createTextNode(String(snap.summary.runningBots)))
+        pill.appendChild(nySpan)
+        pill.appendChild(el('span', 'bf-summary-sep', '·'))
+        pill.appendChild(runSpan)
+        left.appendChild(pill)
+      }
     }
 
-    if (this.organizeMode) {
+    if (this.viewMode === 'fleet' && this.organizeMode) {
       const recomputeBtn = el('button', 'bf-btn', msg.recomputeUnlocked)
       recomputeBtn.type = 'button'
       recomputeBtn.title = msg.recomputeUnlockedTooltip
@@ -1230,7 +1423,7 @@ class BotFleetApp {
       right.appendChild(recomputeBtn)
     }
 
-    if (layout.lens === 'overview') {
+    if (!isGroupLens) {
       const searchBtn = el('button', 'bf-btn bf-btn-icon')
       searchBtn.type = 'button'
       searchBtn.title = msg.searchLabel
@@ -1269,17 +1462,19 @@ class BotFleetApp {
       right.appendChild(searchBtn)
     }
 
-    const orgBtn = el('button', 'bf-btn', this.organizeMode ? msg.done : msg.organize)
-    orgBtn.type = 'button'
-    if (this.organizeMode) orgBtn.classList.add('is-active')
-    orgBtn.addEventListener('click', () => {
-      this.organizeMode = !this.organizeMode
-      this.popover = null
-      this.render()
-    })
-    right.appendChild(orgBtn)
+    if (this.viewMode === 'fleet') {
+      const orgBtn = el('button', 'bf-btn', this.organizeMode ? msg.done : msg.organize)
+      orgBtn.type = 'button'
+      if (this.organizeMode) orgBtn.classList.add('is-active')
+      orgBtn.addEventListener('click', () => {
+        this.organizeMode = !this.organizeMode
+        this.popover = null
+        this.render()
+      })
+      right.appendChild(orgBtn)
+    }
 
-    if (layout.lens === 'group' && this.selectedGroupId) {
+    if (isGroupLens && this.selectedGroupId) {
       const grpMore = el('button', 'bf-btn bf-btn-icon', '⋯')
       grpMore.type = 'button'
       grpMore.title = msg.groupActionsLabel
@@ -1448,7 +1643,7 @@ class BotFleetApp {
     for (const item of layout.activeBots) {
       const seal = getCardSealState(item.bot)
       const currentBellIdx = seal?.kind === 'bell' ? bellIdx++ : 0
-      nodesLayer.appendChild(this.buildBotCard(item, layout.fontSizePx, currentBellIdx, msg))
+      nodesLayer.appendChild(this.buildBotCard(item, layout.fontSizePx, currentBellIdx, stage, snap, msg))
     }
 
     // Inline active row pager (+N ›)
@@ -1673,10 +1868,107 @@ class BotFleetApp {
     return card
   }
 
+  private buildQuickChatButton(
+    bot: FleetBotNode,
+    cardEl: HTMLElement,
+    msg: UiMessages
+  ): HTMLElement {
+    const btn = el('button', 'bf-quick-chat-btn')
+    btn.type = 'button'
+    btn.dataset.quickChat = '1'
+    btn.title = msg.quickChatTooltip
+    btn.setAttribute('aria-label', msg.quickChatAriaLabel(bot.name))
+    btn.appendChild(createQuickChatSvg('bf-quick-chat-svg'))
+    btn.addEventListener('click', (e) => {
+      e.stopPropagation()
+      void this.focusBot(bot, cardEl)
+    })
+    btn.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter' || e.key === ' ') {
+        e.stopPropagation()
+      }
+    })
+    return btn
+  }
+
+  private buildOverviewCollabBadge(
+    indicator: OverviewCollabIndicator,
+    stageEl: HTMLElement,
+    snap: FleetSnapshot,
+    msg: UiMessages
+  ): HTMLElement {
+    const isLead = indicator.activeHelpers.length > 0
+    const badge = el(
+      'button',
+      `bf-collab-badge${isLead ? ' bf-collab-badge--lead' : ' bf-collab-badge--helper'}`
+    )
+    badge.type = 'button'
+    badge.dataset.collabBadge = indicator.botId
+    const tooltip = isLead
+      ? msg.collabBadgeLeadTooltip(indicator.activeHelpers.length + indicator.activeHelperOverflow)
+      : msg.collabBadgeHelperTooltip(indicator.supportedLeads.length)
+    badge.title = tooltip
+    badge.setAttribute('aria-label', tooltip)
+
+    if (isLead) {
+      const stack = el('span', 'bf-collab-av-stack')
+      for (const h of indicator.activeHelpers) {
+        const helperBot = snap.bots.find((b) => b.id === h.helperBotId)
+        const av = el('span', 'bf-collab-mini-av')
+        if (helperBot) {
+          av.dataset.avatarBot = helperBot.id
+          this.populateAvatarSlot(av, helperBot)
+        } else {
+          av.textContent = computeInitials(h.helperBotName)
+        }
+        stack.appendChild(av)
+      }
+      if (indicator.activeHelperOverflow > 0) {
+        stack.appendChild(el('span', 'bf-collab-av-more', `+${indicator.activeHelperOverflow}`))
+      }
+      badge.appendChild(stack)
+    }
+
+    if (indicator.supportedLeads.length > 0) {
+      const dotRow = el('span', 'bf-collab-dot-row')
+      for (const lead of indicator.supportedLeads.slice(0, 4)) {
+        dotRow.appendChild(el('span', `bf-collab-dot bf-squad-dot--${lead.colorSlot}`))
+      }
+      badge.appendChild(dotRow)
+    }
+
+    const triggerSpotlight = () => {
+      if (this.organizeMode || this.draggingBotId !== null) return
+      this.spotlight.scheduleSpotlight({
+        stageEl,
+        sourceBotId: indicator.botId,
+        indicator,
+        allBots: snap.bots,
+        onOpenSquad: (leadId) => this.openSquadView(leadId)
+      })
+    }
+    badge.addEventListener('pointerenter', triggerSpotlight)
+    badge.addEventListener('focus', triggerSpotlight)
+    badge.addEventListener('pointerleave', () => this.spotlight.clear())
+    badge.addEventListener('blur', () => this.spotlight.clear())
+    badge.addEventListener('click', (e) => {
+      e.stopPropagation()
+      this.spotlight.clear()
+      if (indicator.primarySquadLeadId) {
+        this.openSquadView(indicator.primarySquadLeadId)
+      } else {
+        this.openSquadView()
+      }
+    })
+    return badge
+  }
+
   private buildBotCard(
     item: BotLayoutNode,
     fontSizePx: number,
     bellIndex: number,
+    stageEl: HTMLElement,
+    snap: FleetSnapshot,
     msg: UiMessages
   ): HTMLElement {
     const { bot, rect, compact } = item
@@ -1685,6 +1977,7 @@ class BotFleetApp {
       'div',
       `bf-bot-card bf-bot-card--${bot.state}${compact ? ' is-compact' : ''}`
     )
+    card.dataset.botId = bot.id
     card.tabIndex = 0
     card.setAttribute('role', 'button')
     card.setAttribute('aria-label', msg.botCardAriaLabel(bot.name))
@@ -1731,8 +2024,10 @@ class BotFleetApp {
       chrome.appendChild(this.buildInsetPlannedSeal(sealState.count, msg))
     }
 
-    // Upper near-full-bleed hero portrait
-    chrome.appendChild(this.buildPortraitFrame(bot))
+    // Upper near-full-bleed hero portrait + bottom-right quick-chat corner badge (physically isolated)
+    const portraitFrame = this.buildPortraitFrame(bot)
+    portraitFrame.appendChild(this.buildQuickChatButton(bot, card, msg))
+    chrome.appendChild(portraitFrame)
 
     // Lower nameplate (z-index 2, always sharp above gloss; zero redundant ?N pill!)
     const nameplate = el('div', 'bf-nameplate')
@@ -1789,14 +2084,34 @@ class BotFleetApp {
     const sealEl = this.buildRaisedSeal(sealState, bellIndex, bot.waitingLabel, msg)
     if (sealEl) card3d.appendChild(sealEl)
 
+    // Layer 0 bottom-left collab micro-badge (active helpers stacked avatars / multi-lead color dots)
+    const collabIndicator = this.latestSquadGraph.overviewIndicatorsByBotId.get(bot.id)
+    if (collabIndicator) {
+      card3d.appendChild(this.buildOverviewCollabBadge(collabIndicator, stageEl, snap, msg))
+    }
+
     card.appendChild(card3d)
     this.attachCardTilt(card, card3d, 8.5)
 
-    card.addEventListener('click', () => void this.focusBot(bot, card))
+    // 4-Layer Zero-Delay Interaction Routing:
+    // - Cmd/Ctrl + Click -> 1-click Home Chat
+    // - Single click (non-organize) -> 0ms FLIP 3D detail back card
+    card.addEventListener('click', (e) => {
+      if (e.metaKey || e.ctrlKey) {
+        void this.focusBot(bot, card)
+        return
+      }
+      if (this.organizeMode) return
+      this.openBotDetail(bot, card)
+    })
     card.addEventListener('keydown', (e) => {
       if (e.key === 'Enter' || e.key === ' ') {
         e.preventDefault()
-        void this.focusBot(bot, card)
+        if (e.metaKey || e.ctrlKey) {
+          void this.focusBot(bot, card)
+        } else if (!this.organizeMode) {
+          this.openBotDetail(bot, card)
+        }
       }
     })
     card.addEventListener('contextmenu', (e) => {
@@ -1825,6 +2140,7 @@ class BotFleetApp {
   private buildIdleTile(item: BotLayoutNode, msg: UiMessages): HTMLElement {
     const { bot, rect } = item
     const tile = el('div', 'bf-idle-tile')
+    tile.dataset.botId = bot.id
     tile.tabIndex = 0
     tile.setAttribute('role', 'button')
     tile.setAttribute('aria-label', msg.idleTileAriaLabel(bot.name))
@@ -1838,7 +2154,9 @@ class BotFleetApp {
     const chrome = el('div', 'bf-card-chrome')
     chrome.appendChild(el('div', 'bf-card-glare'))
     chrome.appendChild(el('div', 'bf-card-holo'))
-    chrome.appendChild(this.buildPortraitFrame(bot))
+    const portraitFrame = this.buildPortraitFrame(bot)
+    portraitFrame.appendChild(this.buildQuickChatButton(bot, tile, msg))
+    chrome.appendChild(portraitFrame)
 
     const nameplate = el('div', 'bf-nameplate')
     nameplate.appendChild(el('div', 'bf-bot-name', bot.name))
@@ -1848,11 +2166,22 @@ class BotFleetApp {
 
     this.attachCardTilt(tile, card3d, 6)
 
-    tile.addEventListener('click', () => void this.focusBot(bot, tile))
+    tile.addEventListener('click', (e) => {
+      if (e.metaKey || e.ctrlKey) {
+        void this.focusBot(bot, tile)
+        return
+      }
+      if (this.organizeMode) return
+      this.openBotDetail(bot, tile)
+    })
     tile.addEventListener('keydown', (e) => {
       if (e.key === 'Enter' || e.key === ' ') {
         e.preventDefault()
-        void this.focusBot(bot, tile)
+        if (e.metaKey || e.ctrlKey) {
+          void this.focusBot(bot, tile)
+        } else if (!this.organizeMode) {
+          this.openBotDetail(bot, tile)
+        }
       }
     })
     tile.addEventListener('contextmenu', (e) => {

@@ -1,0 +1,1549 @@
+import {
+  type BotState,
+  type FleetBotNode,
+  type FleetPeerEdge,
+  getBotStatePriority
+} from '../protocol.ts'
+import { shortenPeerBotName } from '../collab.ts'
+import type { UiMessages } from './i18n.ts'
+import type { Rect } from './layout.ts'
+import { svgEl } from './svg-icons.ts'
+
+export type SquadColorSlot = 0 | 1 | 2 | 3
+
+export const SQUAD_PALETTE_DARK: readonly [string, string, string, string] = [
+  '#38BDF8', // Cyan
+  '#FB7185', // Rose
+  '#34D399', // Emerald
+  '#FACC15'  // Gold
+]
+
+export const SQUAD_PALETTE_LIGHT: readonly [string, string, string, string] = [
+  '#0284C7', // Cyan
+  '#E11D48', // Rose
+  '#059669', // Emerald
+  '#B45309'  // Gold/Amber
+]
+
+export const MAX_VISIBLE_SATELLITES = 6
+export const MAX_SQUAD_ANIMATED_FLOWS = 12
+export const SPOTLIGHT_HOVER_DELAY_MS = 160
+export const ORBITAL_PIVOT_DURATION_MS = 420
+
+export type SquadFlowKind = 'lead_to_helper' | 'helper_to_lead' | 'needs_you' | 'static'
+
+export interface OtherLeadRef {
+  leadBotId: string
+  leadBotName: string
+  colorSlot: SquadColorSlot
+}
+
+export interface SquadSatellite {
+  helperBot: FleetBotNode
+  edges: FleetPeerEdge[]
+  primaryTopic: string
+  hasPending: boolean
+  flowKind: SquadFlowKind
+  otherLeadRefs: OtherLeadRef[]
+  allLeadSlots: SquadColorSlot[]
+}
+
+export interface SquadModel {
+  leadBot: FleetBotNode
+  colorSlot: SquadColorSlot
+  satellites: SquadSatellite[]
+  pendingEdgeCount: number
+  hasActiveCollab: boolean
+}
+
+export interface OverviewLeadHelperBadge {
+  helperBotId: string
+  helperBotName: string
+}
+
+export interface OverviewHelperLeadDot {
+  leadBotId: string
+  leadBotName: string
+  colorSlot: SquadColorSlot
+}
+
+export interface OverviewCollabIndicator {
+  botId: string
+  activeHelpers: OverviewLeadHelperBadge[]
+  activeHelperOverflow: number
+  supportedLeads: OverviewHelperLeadDot[]
+  connectedPeerIds: string[]
+  primarySquadLeadId: string | null
+}
+
+export interface SquadGraph {
+  squads: SquadModel[]
+  activeCollabEdgeCount: number
+  leadColorSlotById: Map<string, SquadColorSlot>
+  squadByLeadId: Map<string, SquadModel>
+  primaryLeadByHelperId: Map<string, string>
+  overviewIndicatorsByBotId: Map<string, OverviewCollabIndicator>
+}
+
+export interface SplitRingArc {
+  colorSlot: SquadColorSlot
+  dashArray: string
+  dashOffset: number
+}
+
+export interface OrbitSatellitePlacement {
+  kind: 'satellite' | 'overflow'
+  angleDeg: number
+  cx: number
+  cy: number
+  hitRect: Rect
+  satellite?: SquadSatellite
+  overflowCount?: number
+  overflowSatellites?: SquadSatellite[]
+}
+
+export interface OrbitBeamLayout {
+  id: string
+  x1: number
+  y1: number
+  x2: number
+  y2: number
+  flowKind: SquadFlowKind
+  colorSlot: SquadColorSlot
+  animated: boolean
+  targetBotId: string
+}
+
+export interface SquadOrbitLayout {
+  stageWidth: number
+  stageHeight: number
+  centerX: number
+  centerY: number
+  coreDiameter: number
+  coreHitRect: Rect
+  orbitRadius: number
+  satelliteAvatarSize: number
+  nodes: OrbitSatellitePlacement[]
+  beams: OrbitBeamLayout[]
+  animatedFlowCount: number
+}
+
+export interface SpotlightBeam {
+  id: string
+  peerBotId: string
+  d: string
+  x1: number
+  y1: number
+  x2: number
+  y2: number
+  animated: boolean
+}
+
+export interface SpotlightOffscreenCapsule {
+  peerBotId: string
+  label: string
+  direction: 'up' | 'down' | 'left' | 'right'
+  arrow: '↑' | '↓' | '←' | '→'
+}
+
+export interface SpotlightGeometry {
+  sourceBotId: string
+  beams: SpotlightBeam[]
+  offscreenCapsules: SpotlightOffscreenCapsule[]
+  litBotIds: string[]
+  animatedCount: number
+}
+
+export interface Point2D {
+  x: number
+  y: number
+}
+
+export function assignSquadColorSlot(
+  leadBotId: string,
+  orderedLeadIds: readonly string[]
+): SquadColorSlot {
+  const idx = orderedLeadIds.indexOf(leadBotId)
+  if (idx >= 0) {
+    return (idx % 4) as SquadColorSlot
+  }
+  let h = 2166136261
+  for (let i = 0; i < leadBotId.length; i += 1) {
+    h ^= leadBotId.charCodeAt(i)
+    h = Math.imul(h, 16777619)
+  }
+  return (Math.abs(h) % 4) as SquadColorSlot
+}
+
+export function deriveSquadFlowKind(
+  leadState: BotState,
+  helperState: BotState,
+  hasPending: boolean
+): SquadFlowKind {
+  if (!hasPending) return 'static'
+  if (helperState === 'needs_you' || helperState === 'running_needs_you') {
+    return 'needs_you'
+  }
+  if (
+    leadState === 'waiting' &&
+    (helperState === 'running' || helperState === 'waiting')
+  ) {
+    return 'helper_to_lead'
+  }
+  if (
+    (leadState === 'running' || leadState === 'running_needs_you') &&
+    helperState === 'running'
+  ) {
+    return 'lead_to_helper'
+  }
+  if (leadState === 'waiting') return 'helper_to_lead'
+  return 'lead_to_helper'
+}
+
+interface PairEdgeBucket {
+  leadBotId: string
+  helperBotId: string
+  edges: Map<string, FleetPeerEdge>
+}
+
+export function buildSquadGraph(bots: readonly FleetBotNode[]): SquadGraph {
+  const botById = new Map<string, FleetBotNode>()
+  for (const bot of bots) {
+    botById.set(bot.id, bot)
+  }
+
+  // Reconcile directed Lead -> Helper edges from both outbound and inbound sides
+  const pairBuckets = new Map<string, PairEdgeBucket>()
+  const upsertDirectedEdge = (leadBotId: string, helperBotId: string, edge: FleetPeerEdge) => {
+    if (leadBotId === helperBotId) return
+    const leadBot = botById.get(leadBotId)
+    const helperBot = botById.get(helperBotId)
+    if (!leadBot || !helperBot) return
+
+    const pairKey = `${leadBotId}::${helperBotId}`
+    let bucket = pairBuckets.get(pairKey)
+    if (!bucket) {
+      bucket = { leadBotId, helperBotId, edges: new Map() }
+      pairBuckets.set(pairKey, bucket)
+    }
+
+    const edgeKey = `${edge.targetChatId ?? ''}::${edge.topicShort}`
+    const normalized: FleetPeerEdge = {
+      peerBotId: helperBotId,
+      peerBotName: helperBot.name,
+      direction: 'outbound',
+      kind: edge.kind,
+      targetChatId: edge.targetChatId,
+      topicShort: edge.topicShort
+    }
+    const existing = bucket.edges.get(edgeKey)
+    if (!existing || (existing.kind !== 'pending' && normalized.kind === 'pending')) {
+      bucket.edges.set(edgeKey, normalized)
+    }
+  }
+
+  for (const bot of bots) {
+    for (const edge of bot.peerEdges) {
+      if (edge.direction === 'outbound') {
+        upsertDirectedEdge(bot.id, edge.peerBotId, edge)
+      } else {
+        upsertDirectedEdge(edge.peerBotId, bot.id, edge)
+      }
+    }
+  }
+
+  // Group buckets by Lead Bot and Helper Bot
+  const bucketsByLead = new Map<string, PairEdgeBucket[]>()
+  const leadsByHelper = new Map<string, Set<string>>()
+  let activeCollabEdgeCount = 0
+
+  for (const bucket of pairBuckets.values()) {
+    const leadArr = bucketsByLead.get(bucket.leadBotId) ?? []
+    leadArr.push(bucket)
+    bucketsByLead.set(bucket.leadBotId, leadArr)
+
+    let helperLeads = leadsByHelper.get(bucket.helperBotId)
+    if (!helperLeads) {
+      helperLeads = new Set()
+      leadsByHelper.set(bucket.helperBotId, helperLeads)
+    }
+    helperLeads.add(bucket.leadBotId)
+
+    for (const e of bucket.edges.values()) {
+      if (e.kind === 'pending') activeCollabEdgeCount += 1
+    }
+  }
+
+  // Deterministic Lead ordering: active pending squads first, then pending edge count, then state priority, then name
+  const orderedLeadIds = [...bucketsByLead.keys()].sort((aId, bId) => {
+    const aBuckets = bucketsByLead.get(aId) ?? []
+    const bBuckets = bucketsByLead.get(bId) ?? []
+    const aPending = aBuckets.reduce(
+      (sum, b) => sum + [...b.edges.values()].filter((e) => e.kind === 'pending').length,
+      0
+    )
+    const bPending = bBuckets.reduce(
+      (sum, b) => sum + [...b.edges.values()].filter((e) => e.kind === 'pending').length,
+      0
+    )
+    const aActive = aPending > 0 ? 0 : 1
+    const bActive = bPending > 0 ? 0 : 1
+    if (aActive !== bActive) return aActive - bActive
+    if (bPending !== aPending) return bPending - aPending
+    const aBot = botById.get(aId)!
+    const bBot = botById.get(bId)!
+    const pDiff = getBotStatePriority(aBot.state) - getBotStatePriority(bBot.state)
+    if (pDiff !== 0) return pDiff
+    return aBot.name.localeCompare(bBot.name)
+  })
+
+  const leadColorSlotById = new Map<string, SquadColorSlot>()
+  orderedLeadIds.forEach((leadId) => {
+    leadColorSlotById.set(leadId, assignSquadColorSlot(leadId, orderedLeadIds))
+  })
+
+  const squads: SquadModel[] = []
+  const squadByLeadId = new Map<string, SquadModel>()
+  const primaryLeadByHelperId = new Map<string, string>()
+
+  for (const leadId of orderedLeadIds) {
+    const leadBot = botById.get(leadId)!
+    const colorSlot = leadColorSlotById.get(leadId) ?? 0
+    const rawBuckets = bucketsByLead.get(leadId) ?? []
+
+    let pendingEdgeCount = 0
+    const satellites: SquadSatellite[] = rawBuckets
+      .map((bucket) => {
+        const helperBot = botById.get(bucket.helperBotId)!
+        const edges = [...bucket.edges.values()].sort((a, b) => {
+          const aRank = a.kind === 'pending' ? 0 : 1
+          const bRank = b.kind === 'pending' ? 0 : 1
+          if (aRank !== bRank) return aRank - bRank
+          return a.topicShort.localeCompare(b.topicShort)
+        })
+        const hasPending = edges.some((e) => e.kind === 'pending')
+        if (hasPending) {
+          pendingEdgeCount += edges.filter((e) => e.kind === 'pending').length
+        }
+
+        const helperLeadIds = orderedLeadIds.filter(
+          (id) => leadsByHelper.get(helperBot.id)?.has(id)
+        )
+        const otherLeadRefs: OtherLeadRef[] = helperLeadIds
+          .filter((id) => id !== leadId)
+          .map((otherId) => ({
+            leadBotId: otherId,
+            leadBotName: botById.get(otherId)?.name ?? otherId,
+            colorSlot: leadColorSlotById.get(otherId) ?? 0
+          }))
+
+        const allLeadSlots: SquadColorSlot[] = [
+          colorSlot,
+          ...otherLeadRefs.map((ref) => ref.colorSlot)
+        ]
+
+        return {
+          helperBot,
+          edges,
+          primaryTopic: edges[0]?.topicShort ?? '',
+          hasPending,
+          flowKind: deriveSquadFlowKind(leadBot.state, helperBot.state, hasPending),
+          otherLeadRefs,
+          allLeadSlots
+        }
+      })
+      .sort((a, b) => {
+        const aP = a.hasPending ? 0 : 1
+        const bP = b.hasPending ? 0 : 1
+        if (aP !== bP) return aP - bP
+        const pDiff =
+          getBotStatePriority(a.helperBot.state) - getBotStatePriority(b.helperBot.state)
+        if (pDiff !== 0) return pDiff
+        return a.helperBot.name.localeCompare(b.helperBot.name)
+      })
+
+    const squad: SquadModel = {
+      leadBot,
+      colorSlot,
+      satellites,
+      pendingEdgeCount,
+      hasActiveCollab: pendingEdgeCount > 0
+    }
+    squads.push(squad)
+    squadByLeadId.set(leadId, squad)
+
+    for (const sat of satellites) {
+      if (!primaryLeadByHelperId.has(sat.helperBot.id)) {
+        primaryLeadByHelperId.set(sat.helperBot.id, leadId)
+      }
+    }
+  }
+
+  // Layer 0 Overview micro-indicators (strictly for active pending collabs)
+  const overviewIndicatorsByBotId = new Map<string, OverviewCollabIndicator>()
+  for (const bot of bots) {
+    const squad = squadByLeadId.get(bot.id)
+    const activeHelperSats = squad ? squad.satellites.filter((s) => s.hasPending) : []
+    const activeHelpers: OverviewLeadHelperBadge[] = activeHelperSats.slice(0, 3).map((s) => ({
+      helperBotId: s.helperBot.id,
+      helperBotName: s.helperBot.name
+    }))
+    const activeHelperOverflow = Math.max(0, activeHelperSats.length - 3)
+
+    const supportedLeads: OverviewHelperLeadDot[] = []
+    for (const s of squads) {
+      const match = s.satellites.find((sat) => sat.helperBot.id === bot.id && sat.hasPending)
+      if (match) {
+        supportedLeads.push({
+          leadBotId: s.leadBot.id,
+          leadBotName: s.leadBot.name,
+          colorSlot: s.colorSlot
+        })
+      }
+    }
+
+    const connectedSet = new Set<string>()
+    for (const s of activeHelperSats) connectedSet.add(s.helperBot.id)
+    for (const l of supportedLeads) connectedSet.add(l.leadBotId)
+
+    if (activeHelpers.length > 0 || supportedLeads.length > 0) {
+      overviewIndicatorsByBotId.set(bot.id, {
+        botId: bot.id,
+        activeHelpers,
+        activeHelperOverflow,
+        supportedLeads,
+        connectedPeerIds: [...connectedSet],
+        primarySquadLeadId:
+          activeHelpers.length > 0
+            ? bot.id
+            : supportedLeads[0]?.leadBotId ?? primaryLeadByHelperId.get(bot.id) ?? null
+      })
+    }
+  }
+
+  return {
+    squads,
+    activeCollabEdgeCount,
+    leadColorSlotById,
+    squadByLeadId,
+    primaryLeadByHelperId,
+    overviewIndicatorsByBotId
+  }
+}
+
+/**
+ * Pure SVG Split-Ring arc geometry for shared many-to-many helper satellites.
+ * Equal circumference division with crisp 3.2px gaps; zero blur/SMIL.
+ */
+export function computeSplitRingArcs(
+  colorSlots: readonly SquadColorSlot[],
+  radius: number
+): SplitRingArc[] {
+  const safeSlots: SquadColorSlot[] = colorSlots.length > 0 ? [...colorSlots] : [0]
+  const circumference = 2 * Math.PI * radius
+  if (safeSlots.length === 1) {
+    return [
+      {
+        colorSlot: safeSlots[0],
+        dashArray: `${circumference.toFixed(2)} 0`,
+        dashOffset: 0
+      }
+    ]
+  }
+  const count = safeSlots.length
+  const segmentSpan = circumference / count
+  const gap = Math.min(3.2, segmentSpan * 0.25)
+  const arcLen = Math.max(2, segmentSpan - gap)
+  return safeSlots.map((colorSlot, idx) => ({
+    colorSlot,
+    dashArray: `${arcLen.toFixed(2)} ${(circumference - arcLen).toFixed(2)}`,
+    dashOffset: Math.round(-idx * segmentSpan * 100) / 100
+  }))
+}
+
+/**
+ * Pure satellite angle formula following UI/UX v0.2 specification:
+ * - k=1: 0°
+ * - k=2: -20°, 200°
+ * - k=3..6: equally spaced starting from -30° (avoids top/bottom core text collision)
+ */
+export function computeSatelliteAngles(slotCount: number): number[] {
+  if (slotCount <= 0) return []
+  if (slotCount === 1) return [0]
+  if (slotCount === 2) return [-20, 200]
+  const count = Math.min(MAX_VISIBLE_SATELLITES, slotCount)
+  const step = 360 / count
+  return Array.from({ length: count }, (_, idx) => -30 + idx * step)
+}
+
+/**
+ * Pure Solar System orbit layout guaranteeing 0 overlap for k=1..8+ satellites across 340px..560px.
+ */
+export function computeSquadOrbitLayout(
+  stageWidth: number,
+  stageHeight: number,
+  squad: SquadModel
+): SquadOrbitLayout {
+  const safeW = Math.max(280, Math.floor(stageWidth))
+  const safeH = Math.max(236, Math.floor(stageHeight))
+  const centerX = Math.round(safeW / 2)
+  const centerY = Math.round(safeH / 2)
+
+  const coreDiameter = safeW >= 400 ? 68 : 66
+  const coreRadius = coreDiameter / 2
+  const satelliteAvatarSize = 48
+  const hitW = 54
+  const hitH = 62
+
+  // R = min(stageWidth * 0.31, 112), clamped cleanly within stage bounds so zero clipping
+  const specRadius = Math.min(safeW * 0.31, 112)
+  const maxVertR = Math.max(76, Math.floor(safeH / 2) - 38)
+  const maxHorizR = Math.max(76, Math.floor(safeW / 2) - 34)
+  const orbitRadius = Math.round(Math.min(specRadius, maxVertR, maxHorizR) * 10) / 10
+
+  const coreHitRect: Rect = {
+    x: Math.round(centerX - coreRadius - 4),
+    y: Math.round(centerY - coreRadius - 4),
+    w: coreDiameter + 8,
+    h: coreDiameter + 20
+  }
+
+  const totalSats = squad.satellites.length
+  const hasOverflow = totalSats > MAX_VISIBLE_SATELLITES
+  const slotCount = hasOverflow ? MAX_VISIBLE_SATELLITES : totalSats
+  const angles = computeSatelliteAngles(slotCount)
+
+  const nodes: OrbitSatellitePlacement[] = []
+  const beams: OrbitBeamLayout[] = []
+  let animatedFlowCount = 0
+
+  for (let i = 0; i < slotCount; i += 1) {
+    const angleDeg = angles[i]
+    const rad = (angleDeg * Math.PI) / 180
+    const nx = Math.round((centerX + orbitRadius * Math.cos(rad)) * 10) / 10
+    const ny = Math.round((centerY + orbitRadius * Math.sin(rad)) * 10) / 10
+
+    const hitRect: Rect = {
+      x: Math.round(nx - hitW / 2),
+      y: Math.round(ny - satelliteAvatarSize / 2),
+      w: hitW,
+      h: hitH
+    }
+
+    const isOverflowSlot = hasOverflow && i === MAX_VISIBLE_SATELLITES - 1
+    if (isOverflowSlot) {
+      const overflowSatellites = squad.satellites.slice(MAX_VISIBLE_SATELLITES - 1)
+      nodes.push({
+        kind: 'overflow',
+        angleDeg,
+        cx: nx,
+        cy: ny,
+        hitRect,
+        overflowCount: overflowSatellites.length,
+        overflowSatellites
+      })
+      const startDist = coreRadius + 8
+      const endDist = Math.max(startDist + 8, orbitRadius - satelliteAvatarSize / 2 - 4)
+      beams.push({
+        id: `beam-overflow-${squad.leadBot.id}`,
+        x1: Math.round((centerX + startDist * Math.cos(rad)) * 10) / 10,
+        y1: Math.round((centerY + startDist * Math.sin(rad)) * 10) / 10,
+        x2: Math.round((centerX + endDist * Math.cos(rad)) * 10) / 10,
+        y2: Math.round((centerY + endDist * Math.sin(rad)) * 10) / 10,
+        flowKind: 'static',
+        colorSlot: squad.colorSlot,
+        animated: false,
+        targetBotId: 'overflow'
+      })
+      continue
+    }
+
+    const sat = squad.satellites[i]
+    nodes.push({
+      kind: 'satellite',
+      angleDeg,
+      cx: nx,
+      cy: ny,
+      hitRect,
+      satellite: sat
+    })
+
+    const startDist = coreRadius + 8
+    const endDist = Math.max(startDist + 8, orbitRadius - satelliteAvatarSize / 2 - 4)
+    const wantsAnimation = sat.flowKind !== 'static'
+    const animated = wantsAnimation && animatedFlowCount < MAX_SQUAD_ANIMATED_FLOWS
+    if (animated) animatedFlowCount += 1
+
+    beams.push({
+      id: `beam-${squad.leadBot.id}-${sat.helperBot.id}`,
+      x1: Math.round((centerX + startDist * Math.cos(rad)) * 10) / 10,
+      y1: Math.round((centerY + startDist * Math.sin(rad)) * 10) / 10,
+      x2: Math.round((centerX + endDist * Math.cos(rad)) * 10) / 10,
+      y2: Math.round((centerY + endDist * Math.sin(rad)) * 10) / 10,
+      flowKind: sat.flowKind,
+      colorSlot: squad.colorSlot,
+      animated,
+      targetBotId: sat.helperBot.id
+    })
+  }
+
+  return {
+    stageWidth: safeW,
+    stageHeight: safeH,
+    centerX,
+    centerY,
+    coreDiameter,
+    coreHitRect,
+    orbitRadius,
+    satelliteAvatarSize,
+    nodes,
+    beams,
+    animatedFlowCount
+  }
+}
+
+/**
+ * Computes Orbital Pivot FLIP deltas (old center - new center) for bots present in both frames.
+ */
+export function computeOrbitalPivotDeltas(
+  prevPositions: ReadonlyMap<string, Point2D>,
+  nextPositions: ReadonlyMap<string, Point2D>
+): Map<string, { dx: number; dy: number }> {
+  const deltas = new Map<string, { dx: number; dy: number }>()
+  for (const [botId, nextPt] of nextPositions) {
+    const prevPt = prevPositions.get(botId)
+    if (!prevPt) continue
+    const dx = Math.round((prevPt.x - nextPt.x) * 10) / 10
+    const dy = Math.round((prevPt.y - nextPt.y) * 10) / 10
+    if (Math.abs(dx) >= 0.5 || Math.abs(dy) >= 0.5) {
+      deltas.set(botId, { dx, dy })
+    }
+  }
+  return deltas
+}
+
+/**
+ * Pure Layer 0 Single-Source In-Viewport Spotlight Geometry:
+ * - Strictly draws quadratic Bézier beams ONLY to peers currently visible inside viewportRect.
+ * - Off-viewport or paged-away peers convert to directional micro-capsules (NEVER broken stub lines!).
+ * - Caps active animated beams at <= maxAnimatedFlows (12).
+ */
+export function computeSpotlightGeometry(options: {
+  sourceBotId: string
+  peerBotIds: readonly string[]
+  cardRects: ReadonlyMap<string, Rect>
+  peerNames: ReadonlyMap<string, string>
+  viewportRect: Rect
+  maxAnimatedFlows?: number
+}): SpotlightGeometry {
+  const { sourceBotId, peerBotIds, cardRects, peerNames, viewportRect } = options
+  const maxAnimated = Math.max(0, options.maxAnimatedFlows ?? MAX_SQUAD_ANIMATED_FLOWS)
+  const sourceRect = cardRects.get(sourceBotId)
+
+  const beams: SpotlightBeam[] = []
+  const offscreenCapsules: SpotlightOffscreenCapsule[] = []
+  const litBotIds: string[] = [sourceBotId]
+
+  if (!sourceRect) {
+    return {
+      sourceBotId,
+      beams,
+      offscreenCapsules,
+      litBotIds,
+      animatedCount: 0
+    }
+  }
+
+  const isInViewport = (r: Rect): boolean =>
+    r.x + r.w > viewportRect.x + 2 &&
+    r.x < viewportRect.x + viewportRect.w - 2 &&
+    r.y + r.h > viewportRect.y + 2 &&
+    r.y < viewportRect.y + viewportRect.h - 2
+
+  const srcCx = sourceRect.x + sourceRect.w / 2
+  const srcCy = sourceRect.y + sourceRect.h / 2
+  let animatedCount = 0
+
+  for (const peerId of peerBotIds) {
+    if (peerId === sourceBotId) continue
+    const peerRect = cardRects.get(peerId)
+    const shortName = shortenPeerBotName(peerNames.get(peerId) ?? peerId)
+
+    if (!peerRect || !isInViewport(peerRect)) {
+      let direction: 'up' | 'down' | 'left' | 'right' = 'up'
+      if (peerRect) {
+        const dx = peerRect.x + peerRect.w / 2 - srcCx
+        const dy = peerRect.y + peerRect.h / 2 - srcCy
+        if (Math.abs(dy) >= Math.abs(dx)) {
+          direction = dy < 0 ? 'up' : 'down'
+        } else {
+          direction = dx < 0 ? 'left' : 'right'
+        }
+      }
+      const arrow =
+        direction === 'up'
+          ? '↑'
+          : direction === 'down'
+            ? '↓'
+            : direction === 'left'
+              ? '←'
+              : '→'
+      offscreenCapsules.push({
+        peerBotId: peerId,
+        label: shortName,
+        direction,
+        arrow
+      })
+      continue
+    }
+
+    litBotIds.push(peerId)
+    const dstCx = peerRect.x + peerRect.w / 2
+    const dstCy = peerRect.y + peerRect.h / 2
+
+    // Quadratic Bézier control point lifted slightly perpendicular to the chord
+    const midX = (srcCx + dstCx) / 2
+    const midY = (srcCy + dstCy) / 2
+    const dx = dstCx - srcCx
+    const dy = dstCy - srcCy
+    const dist = Math.hypot(dx, dy) || 1
+    const lift = Math.min(34, Math.max(16, dist * 0.2))
+    // Arch upward cleanly when roughly horizontal
+    const nx = -dy / dist
+    const ny = dx / dist
+    const sign = ny > 0 ? -1 : 1
+    const qx = Math.round((midX + nx * lift * sign) * 10) / 10
+    const qy = Math.round((midY + ny * lift * sign) * 10) / 10
+
+    const x1 = Math.round(srcCx * 10) / 10
+    const y1 = Math.round(srcCy * 10) / 10
+    const x2 = Math.round(dstCx * 10) / 10
+    const y2 = Math.round(dstCy * 10) / 10
+    const animated = animatedCount < maxAnimated
+    if (animated) animatedCount += 1
+
+    beams.push({
+      id: `spot-${sourceBotId}-${peerId}`,
+      peerBotId: peerId,
+      d: `M ${x1} ${y1} Q ${qx} ${qy} ${x2} ${y2}`,
+      x1,
+      y1,
+      x2,
+      y2,
+      animated
+    })
+  }
+
+  return {
+    sourceBotId,
+    beams,
+    offscreenCapsules,
+    litBotIds,
+    animatedCount
+  }
+}
+
+// ============================================================================
+// DOM Controllers: Layer 0 Spotlight + Layer 2 Solar System Squad Stage
+// ============================================================================
+
+function el<K extends keyof HTMLElementTagNameMap>(
+  tag: K,
+  className?: string,
+  text?: string
+): HTMLElementTagNameMap[K] {
+  const node = document.createElement(tag)
+  if (className) node.className = className
+  if (text !== undefined) node.textContent = text
+  return node
+}
+
+export interface SquadStageCallbacks {
+  populateAvatarSlot: (slot: HTMLElement, bot: FleetBotNode) => void
+  onOpenBotDetail: (bot: FleetBotNode, originEl: HTMLElement) => void
+  onFocusPeerCollab: (helperBotId: string, targetChatId?: string | null, topicShort?: string | null) => void
+  onSelectedLeadChanged?: (leadBotId: string | null) => void
+  prefersReducedMotion: () => boolean
+}
+
+export class OverviewSpotlightController {
+  private hoverTimer: ReturnType<typeof setTimeout> | null = null
+  private activeSourceBotId: string | null = null
+  private overlaySvg: SVGSVGElement | null = null
+  private capsuleBox: HTMLElement | null = null
+  private stageEl: HTMLElement | null = null
+
+  scheduleSpotlight(options: {
+    stageEl: HTMLElement
+    sourceBotId: string
+    indicator: OverviewCollabIndicator
+    allBots: readonly FleetBotNode[]
+    onOpenSquad: (leadBotId: string) => void
+  }): void {
+    this.cancelTimer()
+    this.hoverTimer = setTimeout(() => {
+      this.hoverTimer = null
+      this.activateSpotlight(options)
+    }, SPOTLIGHT_HOVER_DELAY_MS)
+  }
+
+  private cancelTimer(): void {
+    if (this.hoverTimer) {
+      clearTimeout(this.hoverTimer)
+      this.hoverTimer = null
+    }
+  }
+
+  clear(): void {
+    this.cancelTimer()
+    if (this.stageEl) {
+      this.stageEl.classList.remove('is-spotlight-active')
+      for (const card of Array.from(
+        this.stageEl.querySelectorAll<HTMLElement>('.is-spotlight-lit, .is-spotlight-dimmed')
+      )) {
+        card.classList.remove('is-spotlight-lit', 'is-spotlight-dimmed')
+      }
+    }
+    this.overlaySvg?.remove()
+    this.overlaySvg = null
+    this.capsuleBox?.remove()
+    this.capsuleBox = null
+    this.activeSourceBotId = null
+    this.stageEl = null
+  }
+
+  private activateSpotlight(options: {
+    stageEl: HTMLElement
+    sourceBotId: string
+    indicator: OverviewCollabIndicator
+    allBots: readonly FleetBotNode[]
+    onOpenSquad: (leadBotId: string) => void
+  }): void {
+    this.clear()
+    const { stageEl, sourceBotId, indicator, allBots, onOpenSquad } = options
+    if (!stageEl.isConnected) return
+    this.stageEl = stageEl
+    this.activeSourceBotId = sourceBotId
+
+    const stageRect = stageEl.getBoundingClientRect()
+    if (stageRect.width <= 0 || stageRect.height <= 0) return
+
+    const cardRects = new Map<string, Rect>()
+    const cardEls = new Map<string, HTMLElement>()
+    for (const node of Array.from(stageEl.querySelectorAll<HTMLElement>('[data-bot-id]'))) {
+      const id = node.dataset.botId
+      if (!id) continue
+      const r = node.getBoundingClientRect()
+      cardRects.set(id, {
+        x: r.left - stageRect.left,
+        y: r.top - stageRect.top,
+        w: r.width,
+        h: r.height
+      })
+      cardEls.set(id, node)
+    }
+
+    const peerNames = new Map<string, string>()
+    for (const b of allBots) peerNames.set(b.id, b.name)
+
+    const geom = computeSpotlightGeometry({
+      sourceBotId,
+      peerBotIds: indicator.connectedPeerIds,
+      cardRects,
+      peerNames,
+      viewportRect: { x: 0, y: 0, w: stageRect.width, h: stageRect.height }
+    })
+
+    const litSet = new Set(geom.litBotIds)
+    stageEl.classList.add('is-spotlight-active')
+    for (const [id, node] of cardEls) {
+      if (litSet.has(id)) {
+        node.classList.add('is-spotlight-lit')
+      } else {
+        node.classList.add('is-spotlight-dimmed')
+      }
+    }
+
+    // Draw in-viewport quadratic Bézier single-source beams (0 SMIL!)
+    if (geom.beams.length > 0) {
+      const svg = svgEl('svg')
+      svg.setAttribute('class', 'bf-spotlight-svg')
+      svg.setAttribute('viewBox', `0 0 ${Math.round(stageRect.width)} ${Math.round(stageRect.height)}`)
+      svg.setAttribute('aria-hidden', 'true')
+
+      for (const beam of geom.beams) {
+        const base = svgEl('path')
+        base.setAttribute('class', 'bf-spotlight-base')
+        base.setAttribute('d', beam.d)
+        svg.appendChild(base)
+
+        const flow = svgEl('path')
+        flow.setAttribute(
+          'class',
+          `bf-spotlight-flow${beam.animated ? ' is-animated' : ''}`
+        )
+        flow.setAttribute('d', beam.d)
+        svg.appendChild(flow)
+
+        const dot = svgEl('circle')
+        dot.setAttribute('class', 'bf-spotlight-dot')
+        dot.setAttribute('cx', String(beam.x2))
+        dot.setAttribute('cy', String(beam.y2))
+        dot.setAttribute('r', '3')
+        svg.appendChild(dot)
+      }
+      stageEl.appendChild(svg)
+      this.overlaySvg = svg
+    }
+
+    // Off-viewport directional micro-capsules anchored to source card top edge
+    const srcRect = cardRects.get(sourceBotId)
+    if (geom.offscreenCapsules.length > 0 && srcRect) {
+      const box = el('div', 'bf-spotlight-offscreen')
+      const topY = Math.max(4, srcRect.y - 24)
+      const leftX = Math.max(
+        6,
+        Math.min(stageRect.width - 130, srcRect.x + srcRect.w / 2 - 58)
+      )
+      box.style.left = `${Math.round(leftX)}px`
+      box.style.top = `${Math.round(topY)}px`
+
+      for (const cap of geom.offscreenCapsules.slice(0, 2)) {
+        const pill = el('button', 'bf-spotlight-capsule', `${cap.arrow} ${cap.label}`)
+        pill.type = 'button'
+        pill.addEventListener('click', (e) => {
+          e.stopPropagation()
+          const targetLead = indicator.primarySquadLeadId
+          this.clear()
+          if (targetLead) onOpenSquad(targetLead)
+        })
+        box.appendChild(pill)
+      }
+      stageEl.appendChild(box)
+      this.capsuleBox = box
+    }
+  }
+
+  getActiveSourceBotId(): string | null {
+    return this.activeSourceBotId
+  }
+}
+
+type SquadSubPopover =
+  | { kind: 'topic-picker'; helperBotId: string; anchorX: number; anchorY: number }
+  | { kind: 'lead-pivot'; helperBotId: string; anchorX: number; anchorY: number }
+  | { kind: 'overflow-helpers'; anchorX: number; anchorY: number }
+
+export class SquadStageController {
+  private readonly callbacks: SquadStageCallbacks
+  private selectedLeadBotId: string | null = null
+  private focusedHelperBotId: string | null = null
+  private subPopover: SquadSubPopover | null = null
+  private lastNodePositions = new Map<string, Point2D>()
+  private pendingPivotFrom: Map<string, Point2D> | null = null
+
+  constructor(callbacks: SquadStageCallbacks) {
+    this.callbacks = callbacks
+  }
+
+  getSelectedLeadBotId(): string | null {
+    return this.selectedLeadBotId
+  }
+
+  selectLeadBot(leadBotId: string | null, capturePositions = false): void {
+    if (capturePositions && this.lastNodePositions.size > 0) {
+      this.pendingPivotFrom = new Map(this.lastNodePositions)
+    } else {
+      this.pendingPivotFrom = null
+    }
+    this.selectedLeadBotId = leadBotId
+    this.focusedHelperBotId = null
+    this.subPopover = null
+    this.callbacks.onSelectedLeadChanged?.(leadBotId)
+  }
+
+  closeSubPopover(): boolean {
+    if (!this.subPopover) return false
+    this.subPopover = null
+    return true
+  }
+
+  hasSubPopover(): boolean {
+    return this.subPopover !== null
+  }
+
+  /**
+   * Builds the complete Layer 2 Solar System Squad Stage element (strictly <= 1 squad mounted in DOM).
+   */
+  buildStageElement(options: {
+    graph: SquadGraph
+    width: number
+    height: number
+    msg: UiMessages
+    onRequestRerender: () => void
+  }): HTMLElement {
+    const { graph, width, height, msg, onRequestRerender } = options
+    const wrapper = el('main', 'bf-squad-view')
+    wrapper.style.height = `${height}px`
+
+    if (graph.squads.length === 0) {
+      this.selectedLeadBotId = null
+      this.lastNodePositions.clear()
+      const empty = el('div', 'bf-squad-empty')
+      const icon = el('div', 'bf-squad-empty-ring')
+      icon.setAttribute('aria-hidden', 'true')
+      empty.appendChild(icon)
+      empty.appendChild(el('div', 'bf-squad-empty-title', msg.squadEmptyTitle))
+      empty.appendChild(el('div', 'bf-squad-empty-sub', msg.squadEmptySubtitle))
+      wrapper.appendChild(empty)
+      return wrapper
+    }
+
+    // Resolve active squad (keep selected lead if still present, else pick top-ranked squad)
+    const activeSquad =
+      (this.selectedLeadBotId ? graph.squadByLeadId.get(this.selectedLeadBotId) : undefined) ??
+      graph.squads[0]
+    this.selectedLeadBotId = activeSquad.leadBot.id
+
+    // 1. Top Lead-Bot Quick Switcher Pill Bar (horizontal scroll, no wrap)
+    const switcher = el('div', 'bf-squad-switcher')
+    switcher.setAttribute('role', 'tablist')
+    switcher.setAttribute('aria-label', msg.squadSwitcherAriaLabel)
+
+    for (const squad of graph.squads) {
+      const isSelected = squad.leadBot.id === activeSquad.leadBot.id
+      const pill = el(
+        'button',
+        `bf-squad-pill bf-squad-slot--${squad.colorSlot}${isSelected ? ' is-selected' : ''}`
+      )
+      pill.type = 'button'
+      pill.setAttribute('role', 'tab')
+      pill.setAttribute('aria-selected', String(isSelected))
+      pill.dataset.squadLeadId = squad.leadBot.id
+
+      pill.appendChild(el('span', `bf-squad-pill-dot bf-squad-dot--${squad.colorSlot}`))
+      pill.appendChild(el('span', 'bf-squad-pill-name', squad.leadBot.name))
+      pill.appendChild(el('span', 'bf-squad-pill-count', String(squad.satellites.length)))
+      pill.addEventListener('click', () => {
+        if (squad.leadBot.id === this.selectedLeadBotId) return
+        this.selectLeadBot(squad.leadBot.id, true)
+        onRequestRerender()
+      })
+      switcher.appendChild(pill)
+    }
+    wrapper.appendChild(switcher)
+
+    // 2. Solar Orbit Stage (strictly 1 squad mounted; ~296-336px cohesive height on tall monitors, zero scroll on short!)
+    const switcherH = 38
+    const summaryH = 44
+    const availableOrbitH = Math.max(236, height - switcherH - summaryH)
+    const orbitH = Math.min(336, availableOrbitH)
+    const layout = computeSquadOrbitLayout(width, orbitH, activeSquad)
+
+    const orbitStage = el('div', `bf-squad-orbit bf-squad-slot--${activeSquad.colorSlot}`)
+    orbitStage.style.height = `${layout.stageHeight}px`
+    orbitStage.style.flex = `0 0 ${layout.stageHeight}px`
+    orbitStage.addEventListener('click', (e) => {
+      const target = e.target as HTMLElement | null
+      if (this.subPopover && target && !target.closest('.bf-squad-popover')) {
+        this.subPopover = null
+        onRequestRerender()
+      }
+    })
+
+    // Reference subtle static orbit ring + energy flow beams (0 SMIL!)
+    const svg = svgEl('svg')
+    svg.setAttribute('class', 'bf-squad-svg')
+    svg.setAttribute('viewBox', `0 0 ${layout.stageWidth} ${layout.stageHeight}`)
+    svg.setAttribute('aria-hidden', 'true')
+
+    const orbitGuide = svgEl('circle')
+    orbitGuide.setAttribute('class', 'bf-squad-orbit-guide')
+    orbitGuide.setAttribute('cx', String(layout.centerX))
+    orbitGuide.setAttribute('cy', String(layout.centerY))
+    orbitGuide.setAttribute('r', String(layout.orbitRadius))
+    svg.appendChild(orbitGuide)
+
+    for (const beam of layout.beams) {
+      if (beam.flowKind === 'helper_to_lead') {
+        const rail = svgEl('line')
+        rail.setAttribute('class', 'bf-squad-beam-rail bf-squad-beam-rail--waiting')
+        rail.setAttribute('x1', String(beam.x1))
+        rail.setAttribute('y1', String(beam.y1))
+        rail.setAttribute('x2', String(beam.x2))
+        rail.setAttribute('y2', String(beam.y2))
+        svg.appendChild(rail)
+
+        const flow = svgEl('line')
+        flow.setAttribute(
+          'class',
+          `bf-squad-beam bf-squad-beam--in${beam.animated ? ' is-animated' : ''}`
+        )
+        flow.setAttribute('x1', String(beam.x1))
+        flow.setAttribute('y1', String(beam.y1))
+        flow.setAttribute('x2', String(beam.x2))
+        flow.setAttribute('y2', String(beam.y2))
+        svg.appendChild(flow)
+      } else if (beam.flowKind === 'lead_to_helper') {
+        const rail = svgEl('line')
+        rail.setAttribute(
+          'class',
+          `bf-squad-beam-rail bf-squad-beam-rail--slot-${beam.colorSlot}`
+        )
+        rail.setAttribute('x1', String(beam.x1))
+        rail.setAttribute('y1', String(beam.y1))
+        rail.setAttribute('x2', String(beam.x2))
+        rail.setAttribute('y2', String(beam.y2))
+        svg.appendChild(rail)
+
+        const flow = svgEl('line')
+        flow.setAttribute(
+          'class',
+          `bf-squad-beam bf-squad-beam--out bf-squad-stroke--${beam.colorSlot}${beam.animated ? ' is-animated' : ''}`
+        )
+        flow.setAttribute('x1', String(beam.x1))
+        flow.setAttribute('y1', String(beam.y1))
+        flow.setAttribute('x2', String(beam.x2))
+        flow.setAttribute('y2', String(beam.y2))
+        svg.appendChild(flow)
+      } else if (beam.flowKind === 'needs_you') {
+        const flow = svgEl('line')
+        flow.setAttribute(
+          'class',
+          `bf-squad-beam bf-squad-beam--amber${beam.animated ? ' is-animated' : ''}`
+        )
+        flow.setAttribute('x1', String(beam.x1))
+        flow.setAttribute('y1', String(beam.y1))
+        flow.setAttribute('x2', String(beam.x2))
+        flow.setAttribute('y2', String(beam.y2))
+        svg.appendChild(flow)
+      } else {
+        const line = svgEl('line')
+        line.setAttribute('class', 'bf-squad-beam bf-squad-beam--static')
+        line.setAttribute('x1', String(beam.x1))
+        line.setAttribute('y1', String(beam.y1))
+        line.setAttribute('x2', String(beam.x2))
+        line.setAttribute('y2', String(beam.y2))
+        svg.appendChild(line)
+      }
+    }
+    orbitStage.appendChild(svg)
+
+    // Summary bar ref updated on satellite hover/focus without re-rendering whole orbit
+    const summaryBar = el('div', 'bf-squad-summary')
+    const renderSummaryFor = (sat: SquadSatellite | null) => {
+      this.populateSummaryBar(summaryBar, activeSquad, sat, msg)
+    }
+
+    const nextPositions = new Map<string, Point2D>()
+    const pivotElements = new Map<string, HTMLElement>()
+
+    // Central Lead Core (66-68px avatar + dual slow-rotating dashed rings via CSS transform)
+    const leadBot = activeSquad.leadBot
+    const coreWrap = el(
+      'div',
+      `bf-squad-core-wrap bf-squad-core--${leadBot.state} bf-squad-slot--${activeSquad.colorSlot}`
+    )
+    coreWrap.style.left = `${layout.centerX}px`
+    coreWrap.style.top = `${layout.centerY}px`
+    coreWrap.dataset.botId = leadBot.id
+    nextPositions.set(leadBot.id, { x: layout.centerX, y: layout.centerY })
+    pivotElements.set(leadBot.id, coreWrap)
+
+    const outerRing = el('span', 'bf-squad-ring bf-squad-ring--outer')
+    outerRing.setAttribute('aria-hidden', 'true')
+    const innerRing = el('span', 'bf-squad-ring bf-squad-ring--inner')
+    innerRing.setAttribute('aria-hidden', 'true')
+    coreWrap.appendChild(outerRing)
+    coreWrap.appendChild(innerRing)
+
+    const coreBtn = el('button', 'bf-squad-core-btn')
+    coreBtn.type = 'button'
+    coreBtn.style.width = `${layout.coreDiameter}px`
+    coreBtn.style.height = `${layout.coreDiameter}px`
+    coreBtn.title = msg.squadCoreTooltip(leadBot.name)
+    coreBtn.setAttribute('aria-label', msg.squadCoreTooltip(leadBot.name))
+    const coreAvatar = el('div', 'bf-squad-avatar-slot')
+    coreAvatar.dataset.avatarBot = leadBot.id
+    this.callbacks.populateAvatarSlot(coreAvatar, leadBot)
+    coreBtn.appendChild(coreAvatar)
+    coreBtn.addEventListener('click', (e) => {
+      e.stopPropagation()
+      this.callbacks.onOpenBotDetail(leadBot, coreBtn)
+    })
+    coreWrap.appendChild(coreBtn)
+    coreWrap.appendChild(el('div', 'bf-squad-core-name', shortenPeerBotName(leadBot.name)))
+    orbitStage.appendChild(coreWrap)
+
+    // Satellites (max 6 visible; 6th becomes +N overflow if >6)
+    const defaultSat =
+      activeSquad.satellites.find((s) => s.helperBot.id === this.focusedHelperBotId) ??
+      activeSquad.satellites[0] ??
+      null
+
+    for (const node of layout.nodes) {
+      if (node.kind === 'overflow') {
+        const ovWrap = el('div', 'bf-squad-sat-wrap bf-squad-sat-wrap--overflow')
+        ovWrap.style.left = `${node.cx}px`
+        ovWrap.style.top = `${node.cy}px`
+
+        const ovBtn = el('button', 'bf-squad-overflow-btn', `+${node.overflowCount ?? 1}`)
+        ovBtn.type = 'button'
+        ovBtn.title = msg.squadOverflowTitle
+        ovBtn.setAttribute('aria-label', msg.squadOverflowTitle)
+        ovBtn.addEventListener('click', (e) => {
+          e.stopPropagation()
+          this.subPopover = {
+            kind: 'overflow-helpers',
+            anchorX: node.cx,
+            anchorY: node.cy
+          }
+          onRequestRerender()
+        })
+        ovWrap.appendChild(ovBtn)
+        orbitStage.appendChild(ovWrap)
+        continue
+      }
+
+      const sat = node.satellite!
+      const helper = sat.helperBot
+      const satWrap = el(
+        'div',
+        `bf-squad-sat-wrap bf-squad-sat--${helper.state}${sat.hasPending ? ' is-pending' : ' is-recent'}`
+      )
+      satWrap.style.left = `${node.cx}px`
+      satWrap.style.top = `${node.cy}px`
+      satWrap.dataset.botId = helper.id
+      nextPositions.set(helper.id, { x: node.cx, y: node.cy })
+      pivotElements.set(helper.id, satWrap)
+
+      const satBtn = el('button', 'bf-squad-sat-btn')
+      satBtn.type = 'button'
+      satBtn.title = msg.squadSatelliteTooltip(helper.name)
+      satBtn.setAttribute('aria-label', msg.squadSatelliteTooltip(helper.name))
+
+      // Split-Ring SVG around 48px satellite avatar (dual-encoded multi-lead ring)
+      const ringSvg = svgEl('svg')
+      ringSvg.setAttribute('class', 'bf-split-ring')
+      ringSvg.setAttribute('viewBox', '0 0 56 56')
+      ringSvg.setAttribute('aria-hidden', 'true')
+      const arcs = computeSplitRingArcs(sat.allLeadSlots, 25.5)
+      for (const arc of arcs) {
+        const circle = svgEl('circle')
+        circle.setAttribute('class', `bf-split-ring-arc bf-squad-stroke--${arc.colorSlot}`)
+        circle.setAttribute('cx', '28')
+        circle.setAttribute('cy', '28')
+        circle.setAttribute('r', '25.5')
+        circle.setAttribute('stroke-dasharray', arc.dashArray)
+        circle.setAttribute('stroke-dashoffset', String(arc.dashOffset))
+        ringSvg.appendChild(circle)
+      }
+      satBtn.appendChild(ringSvg)
+
+      const satAvatar = el('div', 'bf-squad-avatar-slot bf-squad-avatar-slot--sat')
+      satAvatar.dataset.avatarBot = helper.id
+      this.callbacks.populateAvatarSlot(satAvatar, helper)
+      satBtn.appendChild(satAvatar)
+
+      // Live helper status micro-dot on bottom-right of satellite circle
+      if (helper.state !== 'idle') {
+        const stateDot = el('span', `bf-squad-state-dot bf-squad-state-dot--${helper.state}`)
+        stateDot.setAttribute('aria-hidden', 'true')
+        satBtn.appendChild(stateDot)
+      }
+
+      satBtn.addEventListener('pointerenter', () => {
+        this.focusedHelperBotId = helper.id
+        renderSummaryFor(sat)
+      })
+      satBtn.addEventListener('focus', () => {
+        this.focusedHelperBotId = helper.id
+        renderSummaryFor(sat)
+      })
+      satBtn.addEventListener('click', (e) => {
+        e.stopPropagation()
+        if (sat.edges.length >= 2) {
+          this.subPopover = {
+            kind: 'topic-picker',
+            helperBotId: helper.id,
+            anchorX: node.cx,
+            anchorY: node.cy
+          }
+          onRequestRerender()
+        } else {
+          const edge = sat.edges[0]
+          this.callbacks.onFocusPeerCollab(helper.id, edge?.targetChatId, edge?.topicShort)
+        }
+      })
+
+      satWrap.appendChild(satBtn)
+
+      // Top-right Other-Lead Micro-Avatar Corner Badge (20x20px visual, 24x24px hit area, Orbital Pivot!)
+      if (sat.otherLeadRefs.length === 1) {
+        const other = sat.otherLeadRefs[0]
+        const otherLeadBot = graph.squadByLeadId.get(other.leadBotId)?.leadBot
+        const pivotBtn = el(
+          'button',
+          `bf-squad-pivot-badge bf-squad-slot--${other.colorSlot}`
+        )
+        pivotBtn.type = 'button'
+        pivotBtn.title = msg.squadPivotTooltip(other.leadBotName)
+        pivotBtn.setAttribute('aria-label', msg.squadPivotTooltip(other.leadBotName))
+        pivotBtn.dataset.pivotLeadId = other.leadBotId
+
+        if (otherLeadBot) {
+          const miniSlot = el('span', 'bf-squad-pivot-avatar')
+          miniSlot.dataset.avatarBot = otherLeadBot.id
+          this.callbacks.populateAvatarSlot(miniSlot, otherLeadBot)
+          pivotBtn.appendChild(miniSlot)
+        } else {
+          pivotBtn.textContent = shortenPeerBotName(other.leadBotName).slice(0, 2)
+        }
+
+        pivotBtn.addEventListener('click', (e) => {
+          e.stopPropagation()
+          this.selectLeadBot(other.leadBotId, true)
+          onRequestRerender()
+        })
+        satWrap.appendChild(pivotBtn)
+      } else if (sat.otherLeadRefs.length >= 2) {
+        const multiBtn = el('button', 'bf-squad-pivot-badge bf-squad-pivot-badge--multi')
+        multiBtn.type = 'button'
+        multiBtn.title = msg.squadMultiLeadTooltip(sat.otherLeadRefs.length)
+        multiBtn.setAttribute('aria-label', msg.squadMultiLeadTooltip(sat.otherLeadRefs.length))
+        multiBtn.appendChild(el('span', 'bf-squad-pivot-plus', `+${sat.otherLeadRefs.length}`))
+        const dotRow = el('span', 'bf-squad-pivot-dots')
+        for (const ref of sat.otherLeadRefs.slice(0, 3)) {
+          dotRow.appendChild(el('span', `bf-squad-mini-dot bf-squad-dot--${ref.colorSlot}`))
+        }
+        multiBtn.appendChild(dotRow)
+        multiBtn.addEventListener('click', (e) => {
+          e.stopPropagation()
+          this.subPopover = {
+            kind: 'lead-pivot',
+            helperBotId: helper.id,
+            anchorX: node.cx,
+            anchorY: node.cy
+          }
+          onRequestRerender()
+        })
+        satWrap.appendChild(multiBtn)
+      }
+
+      satWrap.appendChild(el('div', 'bf-squad-sat-name', shortenPeerBotName(helper.name)))
+      orbitStage.appendChild(satWrap)
+    }
+
+    // Inline Sub-Popovers (Topic Quick-Pick, Multi-Lead Pivot, +N Overflow Helpers)
+    if (this.subPopover) {
+      const pop = this.buildSubPopover(activeSquad, layout, msg, onRequestRerender)
+      if (pop) orbitStage.appendChild(pop)
+    }
+
+    wrapper.appendChild(orbitStage)
+
+    // 3. Bottom Summary Bar (44px)
+    renderSummaryFor(defaultSat)
+    wrapper.appendChild(summaryBar)
+
+    // Apply Orbital Pivot FLIP animation (420ms cubic-bezier(0.22,1,0.36,1)) for shared nodes
+    const prevPositions = this.pendingPivotFrom
+    this.pendingPivotFrom = null
+    this.lastNodePositions = nextPositions
+
+    if (prevPositions && prevPositions.size > 0) {
+      this.applyOrbitalPivotTransition(orbitStage, prevPositions, nextPositions, pivotElements)
+    }
+
+    return wrapper
+  }
+
+  private applyOrbitalPivotTransition(
+    orbitStage: HTMLElement,
+    prevPositions: ReadonlyMap<string, Point2D>,
+    nextPositions: ReadonlyMap<string, Point2D>,
+    elements: ReadonlyMap<string, HTMLElement>
+  ): void {
+    if (this.callbacks.prefersReducedMotion()) {
+      orbitStage.classList.add('is-pivot-fade')
+      requestAnimationFrame(() => {
+        orbitStage.classList.remove('is-pivot-fade')
+      })
+      return
+    }
+
+    const deltas = computeOrbitalPivotDeltas(prevPositions, nextPositions)
+    if (deltas.size === 0) return
+
+    const animatedNodes: HTMLElement[] = []
+    for (const [botId, { dx, dy }] of deltas) {
+      const node = elements.get(botId)
+      if (!node) continue
+      node.style.transition = 'none'
+      node.style.willChange = 'transform'
+      node.style.transform = `translate3d(calc(-50% + ${dx}px), calc(-50% + ${dy}px), 0)`
+      animatedNodes.push(node)
+    }
+
+    if (animatedNodes.length === 0) return
+
+    requestAnimationFrame(() => {
+      // Trigger single reflow then animate to target orbital slots
+      void orbitStage.offsetWidth
+      for (const node of animatedNodes) {
+        node.style.transition = `transform ${ORBITAL_PIVOT_DURATION_MS}ms cubic-bezier(0.22, 1, 0.36, 1)`
+        node.style.transform = 'translate3d(-50%, -50%, 0)'
+        const cleanup = () => {
+          node.style.willChange = ''
+          node.style.transition = ''
+          node.style.transform = ''
+        }
+        node.addEventListener('transitionend', cleanup, { once: true })
+        setTimeout(cleanup, ORBITAL_PIVOT_DURATION_MS + 60)
+      }
+    })
+  }
+
+  private populateSummaryBar(
+    bar: HTMLElement,
+    squad: SquadModel,
+    sat: SquadSatellite | null,
+    msg: UiMessages
+  ): void {
+    bar.replaceChildren()
+    if (!sat) return
+
+    const left = el('div', 'bf-squad-summary-main')
+    const statusText = sat.hasPending ? msg.squadStatusPending : msg.squadStatusRecent
+    const badgeCls =
+      sat.flowKind === 'needs_you'
+        ? 'bf-badge--amber'
+        : sat.flowKind === 'helper_to_lead'
+          ? 'bf-badge--waiting'
+          : sat.hasPending
+            ? 'bf-badge--blue'
+            : 'bf-badge--planned'
+    left.appendChild(el('span', `bf-squad-summary-pill ${badgeCls}`, statusText))
+
+    const topicText =
+      sat.primaryTopic ||
+      (sat.flowKind === 'needs_you'
+        ? msg.squadSummaryHelperNeedsYou(sat.helperBot.name)
+        : sat.flowKind === 'helper_to_lead'
+          ? msg.squadSummaryLeadWaiting(sat.helperBot.name)
+          : sat.hasPending
+            ? msg.squadSummaryActiveCollab(sat.helperBot.name)
+            : msg.squadSummaryRecentCollab(sat.helperBot.name))
+
+    const titleEl = el(
+      'span',
+      'bf-squad-summary-topic',
+      `${shortenPeerBotName(sat.helperBot.name)} · ${topicText}`
+    )
+    titleEl.title = `${sat.helperBot.name}: ${topicText}`
+    left.appendChild(titleEl)
+
+    const jumpBtn = el('button', 'bf-squad-summary-cta', msg.squadSummaryJumpHint)
+    jumpBtn.type = 'button'
+    jumpBtn.addEventListener('click', () => {
+      const edge = sat.edges[0]
+      this.callbacks.onFocusPeerCollab(sat.helperBot.id, edge?.targetChatId, edge?.topicShort)
+    })
+
+    bar.appendChild(left)
+    bar.appendChild(jumpBtn)
+    bar.dataset.leadId = squad.leadBot.id
+  }
+
+  private buildSubPopover(
+    squad: SquadModel,
+    layout: SquadOrbitLayout,
+    msg: UiMessages,
+    onRequestRerender: () => void
+  ): HTMLElement | null {
+    const pop = this.subPopover
+    if (!pop) return null
+
+    const box = el('div', 'bf-popover bf-squad-popover')
+    const left = Math.max(8, Math.min(layout.stageWidth - 208, pop.anchorX - 96))
+    const top = Math.max(8, Math.min(layout.stageHeight - 150, pop.anchorY + 18))
+    box.style.left = `${Math.round(left)}px`
+    box.style.top = `${Math.round(top)}px`
+
+    if (pop.kind === 'topic-picker') {
+      const sat = squad.satellites.find((s) => s.helperBot.id === pop.helperBotId)
+      if (!sat) return null
+      box.appendChild(el('div', 'bf-popover-title', msg.squadTopicPickerTitle(sat.helperBot.name)))
+      for (const edge of sat.edges.slice(0, 6)) {
+        const btn = el('button', 'bf-menu-item bf-squad-topic-row')
+        btn.type = 'button'
+        btn.appendChild(
+          el(
+            'span',
+            `bf-dot ${edge.kind === 'pending' ? 'bf-dot--blue' : 'bf-dot--emerald'}`
+          )
+        )
+        btn.appendChild(
+          el('span', 'bf-stack-label', edge.topicShort || msg.squadSummaryActiveCollab(sat.helperBot.name))
+        )
+        btn.addEventListener('click', (e) => {
+          e.stopPropagation()
+          this.subPopover = null
+          onRequestRerender()
+          this.callbacks.onFocusPeerCollab(sat.helperBot.id, edge.targetChatId, edge.topicShort)
+        })
+        box.appendChild(btn)
+      }
+      return box
+    }
+
+    if (pop.kind === 'lead-pivot') {
+      const sat = squad.satellites.find((s) => s.helperBot.id === pop.helperBotId)
+      if (!sat) return null
+      box.appendChild(
+        el('div', 'bf-popover-title', msg.squadMultiLeadTooltip(sat.otherLeadRefs.length))
+      )
+      for (const ref of sat.otherLeadRefs) {
+        const btn = el('button', 'bf-menu-item')
+        btn.type = 'button'
+        const leftWrap = el('span', 'bf-squad-pivot-row')
+        leftWrap.appendChild(el('span', `bf-squad-pill-dot bf-squad-dot--${ref.colorSlot}`))
+        leftWrap.appendChild(el('span', '', ref.leadBotName))
+        btn.appendChild(leftWrap)
+        btn.appendChild(el('span', 'bf-hub-sub', '✦'))
+        btn.addEventListener('click', (e) => {
+          e.stopPropagation()
+          this.selectLeadBot(ref.leadBotId, true)
+          onRequestRerender()
+        })
+        box.appendChild(btn)
+      }
+      return box
+    }
+
+    if (pop.kind === 'overflow-helpers') {
+      const rest = squad.satellites.slice(MAX_VISIBLE_SATELLITES - 1)
+      if (rest.length === 0) return null
+      box.appendChild(el('div', 'bf-popover-title', msg.squadOverflowTitle))
+      for (const sat of rest) {
+        const btn = el('button', 'bf-menu-item')
+        btn.type = 'button'
+        btn.appendChild(el('span', 'bf-stack-label', sat.helperBot.name))
+        btn.appendChild(
+          el('span', 'bf-hub-sub', sat.hasPending ? msg.squadStatusPending : msg.squadStatusRecent)
+        )
+        btn.addEventListener('click', (e) => {
+          e.stopPropagation()
+          this.subPopover = null
+          onRequestRerender()
+          const edge = sat.edges[0]
+          this.callbacks.onFocusPeerCollab(sat.helperBot.id, edge?.targetChatId, edge?.topicShort)
+        })
+        box.appendChild(btn)
+      }
+      return box
+    }
+
+    return null
+  }
+}

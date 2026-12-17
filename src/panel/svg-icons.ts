@@ -165,6 +165,55 @@ export function createErrorSvg(className: string): SVGSVGElement {
   return svg
 }
 
+/**
+ * Quick-chat corner badge icon: crisp speech bubble + north-east arrow (13x13px).
+ */
+export function createQuickChatSvg(className: string): SVGSVGElement {
+  const svg = svgEl('svg')
+  svg.setAttribute('class', className)
+  svg.setAttribute('viewBox', '0 0 24 24')
+  svg.setAttribute('fill', 'none')
+  svg.setAttribute('stroke', 'currentColor')
+  svg.setAttribute('stroke-width', '2.1')
+  svg.setAttribute('stroke-linecap', 'round')
+  svg.setAttribute('stroke-linejoin', 'round')
+  svg.setAttribute('aria-hidden', 'true')
+
+  const bubble = svgEl('path')
+  bubble.setAttribute(
+    'd',
+    'M19 12.5a6.5 6.5 0 0 1-6.5 6.5H7.2L4 21v-4.2A6.5 6.5 0 0 1 11.5 5'
+  )
+  const arrow = svgEl('path')
+  arrow.setAttribute('d', 'M14.5 4.5H20V10M20 4.5l-6.2 6.2')
+  svg.appendChild(bubble)
+  svg.appendChild(arrow)
+  return svg
+}
+
+/**
+ * Flip-back icon (↺) for the 3D detail card header.
+ */
+export function createFlipBackSvg(className: string): SVGSVGElement {
+  const svg = svgEl('svg')
+  svg.setAttribute('class', className)
+  svg.setAttribute('viewBox', '0 0 24 24')
+  svg.setAttribute('fill', 'none')
+  svg.setAttribute('stroke', 'currentColor')
+  svg.setAttribute('stroke-width', '2.2')
+  svg.setAttribute('stroke-linecap', 'round')
+  svg.setAttribute('stroke-linejoin', 'round')
+  svg.setAttribute('aria-hidden', 'true')
+
+  const head = svgEl('path')
+  head.setAttribute('d', 'M9 14L4 9l5-5')
+  const arc = svgEl('path')
+  arc.setAttribute('d', 'M4 9h10.5a5.5 5.5 0 1 1 0 11H11')
+  svg.appendChild(head)
+  svg.appendChild(arc)
+  return svg
+}
+
 const PORT_TONE_RANK: Record<EdgeTone, number> = {
   amber: 0,
   blue: 1,

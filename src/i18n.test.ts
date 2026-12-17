@@ -132,4 +132,18 @@ describe('i18n: tri-locale completeness, Orca host locale detection, custom grou
     assert.equal(getMessages('zh-TW').badgeError, '異常')
     assert.equal(getMessages('zh-CN').badgeError, '异常')
   })
+
+  it('covers v0.2b segmented mode switcher, 3D detail card stats, and squad stage labels across all 3 locales', () => {
+    assert.equal(getMessages('en').modeSquadCollabCount(3), 'Squads (3)')
+    assert.equal(getMessages('zh-TW').modeSquadCollabCount(3), '戰隊協作 (3)')
+    assert.equal(getMessages('zh-CN').modeSquadCollabCount(3), '战队协作 (3)')
+
+    assert.equal(getMessages('en').detailEmptyStandby, 'Standing by')
+    assert.equal(getMessages('zh-TW').detailEmptyStandby, '目前待命')
+    assert.equal(getMessages('zh-CN').detailEmptyStandby, '目前待命')
+
+    assert.equal(getMessages('en').detailCtaHomeChat, 'Open Home Chat ↗')
+    assert.equal(getMessages('zh-TW').detailCtaHomeChat, '進入 Home Chat ↗')
+    assert.equal(getMessages('zh-CN').detailCtaHomeChat, '进入 Home Chat ↗')
+  })
 })
