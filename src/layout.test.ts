@@ -2,9 +2,11 @@ import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 import type { BotState, FleetBotNode, FleetGroup } from './protocol.ts'
 import {
+  MAX_ANIMATED_EDGES,
   MIN_FONT_SIZE_PX,
   type Rect,
   YOU_HUB_HEIGHT,
+  applyEdgeAnimationCap,
   computeTopologyLayout,
   getActiveAvatarSizePx,
   getActiveRowCapacity,
@@ -30,9 +32,10 @@ function makeSyntheticBots(total: number): FleetBotNode[] {
     'running_needs_you',
     'needs_you',
     'running',
-    'running',
+    'waiting',
     'just_finished',
-    'waiting'
+    'planned',
+    'error'
   ]
   const groupIds = ['grp-sipx', 'grp-project', 'grp-staff', 'grp-bridge']
   const bots: FleetBotNode[] = []
@@ -67,6 +70,11 @@ function makeSyntheticBots(total: number): FleetBotNode[] {
             }
           ]
         : [],
+      waitingCount: state === 'waiting' ? 1 : 0,
+      plannedCount: state === 'planned' ? 2 : 0,
+      inProgressCount: isRunning ? 1 : 0,
+      waitingLabel: state === 'waiting' ? 'UI/UX' : null,
+      peerEdges: [],
       runningWorkerCount: isRunning ? 1 : 0,
       workers: isRunning
         ? [
@@ -117,6 +125,7 @@ describe('layout: responsive single-screen geometry across 18/30/50 bots and 340
   const VIEWPORTS = [
     { width: 340, height: 540 },
     { width: 420, height: 680 },
+    { width: 480, height: 680 },
     { width: 560, height: 800 }
   ] as const
 
@@ -166,8 +175,12 @@ describe('layout: responsive single-screen geometry across 18/30/50 bots and 340
           assert.ok(r.x >= 0 && r.x + r.w <= layout.canvasWidth, `Box x=${r.x}..${r.x + r.w} exceeds width ${layout.canvasWidth}`)
         }
 
-        // Zero card overlaps
+        // Zero card overlaps & <= 12 animated edges cap
         assertNoOverlaps(allRects, `Overview ${count}@${vp.width}x${vp.height}`)
+        assert.ok(
+          layout.edges.filter((e) => e.animated).length <= MAX_ANIMATED_EDGES,
+          `Animated edges exceeded cap ${MAX_ANIMATED_EDGES}`
+        )
       })
 
       it(`Group Drill-Down Lens (${count} bots @ ${vp.width}x${vp.height}): 0 overlaps, single-screen bounds, adaptive idle grid`, () => {
@@ -232,7 +245,7 @@ describe('layout: responsive single-screen geometry across 18/30/50 bots and 340
     assert.equal(getIdleAvatarSizePx(480), 44)
   })
 
-  it('enforces single-slot seal mutual exclusion and Tier 2 group bell quiet rule', () => {
+  it('enforces 5-state seal mutual exclusion and Tier 2 group bell quiet rule', () => {
     // Needs you & composite running_needs_you always take bell slot
     assert.deepEqual(getCardSealState({ state: 'needs_you', needsYouCount: 1 }), {
       kind: 'bell',
@@ -242,13 +255,28 @@ describe('layout: responsive single-screen geometry across 18/30/50 bots and 340
       kind: 'bell',
       count: 3
     })
+    // Pure running takes 6-tooth rotating gear seal
+    assert.deepEqual(getCardSealState({ state: 'running', needsYouCount: 0 }), {
+      kind: 'gear'
+    })
+    // Waiting takes flipping hourglass seal
+    assert.deepEqual(getCardSealState({ state: 'waiting', needsYouCount: 0 }), {
+      kind: 'hourglass'
+    })
     // Just finished takes emerald check slot
     assert.deepEqual(getCardSealState({ state: 'just_finished', needsYouCount: 0 }), {
       kind: 'done'
     })
-    // Pure running / waiting / idle have NO top-right seal
-    assert.equal(getCardSealState({ state: 'running', needsYouCount: 0 }), null)
-    assert.equal(getCardSealState({ state: 'waiting', needsYouCount: 0 }), null)
+    // Planned takes inset flat blueprint square seal
+    assert.deepEqual(getCardSealState({ state: 'planned', needsYouCount: 0, plannedCount: 2 }), {
+      kind: 'planned',
+      count: 2
+    })
+    // Error takes static crimson alert seal
+    assert.deepEqual(getCardSealState({ state: 'error', needsYouCount: 0 }), {
+      kind: 'error'
+    })
+    // Idle has NO seal
     assert.equal(getCardSealState({ state: 'idle', needsYouCount: 0 }), null)
 
     // Group bell stays quiet when its Needs-you bot is expanded in Tier 3, rings only when folded away
@@ -319,7 +347,7 @@ describe('layout: responsive single-screen geometry across 18/30/50 bots and 340
     }
   })
 
-  it('encodes exact 6-state edge motion grammar (including composite running_needs_you)', () => {
+  it('encodes exact 8-state edge motion grammar and caps animated comet edges at <= 12', () => {
     assert.deepEqual(stateToEdgeVisual('needs_you'), {
       tone: 'amber',
       direction: 'up',
@@ -346,10 +374,40 @@ describe('layout: responsive single-screen geometry across 18/30/50 bots and 340
       direction: 'static',
       style: 'solid'
     })
+    assert.deepEqual(stateToEdgeVisual('planned'), {
+      tone: 'planned',
+      direction: 'static',
+      style: 'dashed'
+    })
+    assert.deepEqual(stateToEdgeVisual('error'), {
+      tone: 'error',
+      direction: 'static',
+      style: 'solid'
+    })
     assert.deepEqual(stateToEdgeVisual('idle'), {
       tone: 'idle',
       direction: 'static',
       style: 'solid'
     })
+
+    // Hard 60fps guardrail: 24 active flow edges -> strictly <= 12 animated, prioritized by urgency
+    const syntheticEdges = Array.from({ length: 24 }, (_, idx) => ({
+      id: `e-${idx}`,
+      d: `M 0 0 C 0 10, 10 10, 10 20`,
+      x1: 0,
+      y1: 0,
+      x2: 10,
+      y2: 20,
+      tone: idx % 2 === 0 ? ('amber' as const) : ('blue' as const),
+      direction: idx % 2 === 0 ? ('up' as const) : ('down' as const),
+      style: 'dashed' as const,
+      priority: idx % 2 === 0 ? 1 : 2,
+      animated: false
+    }))
+    const capped = applyEdgeAnimationCap(syntheticEdges)
+    const animated = capped.filter((e) => e.animated)
+    assert.equal(animated.length, MAX_ANIMATED_EDGES)
+    // All 12 priority-1 amber edges win the 12 slots before priority-2 blue edges
+    assert.equal(animated.every((e) => e.tone === 'amber'), true)
   })
 })

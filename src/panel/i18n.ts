@@ -36,7 +36,11 @@ export interface UiMessages {
   ownerAvatarTooLarge: string
   badgeNeedsYou: string
   sealNeedsYouAriaLabel: (count: number) => string
+  sealRunningAriaLabel: string
+  sealWaitingAriaLabel: (target: string | null) => string
   sealJustFinishedAriaLabel: string
+  sealPlannedAriaLabel: (count: number) => string
+  sealErrorAriaLabel: string
   groupCardTooltip: (name: string, count: number) => string
   botCardAriaLabel: (name: string) => string
   idleTileAriaLabel: (name: string) => string
@@ -48,6 +52,9 @@ export interface UiMessages {
   badgeRunningCount: (count: number) => string
   badgeJustFinished: string
   badgeWaiting: string
+  badgeWaitingTarget: (target: string) => string
+  badgePlannedCount: (count: number) => string
+  badgeError: string
   pagerPrevTooltip: string
   pagerNextTooltip: string
   leafWorkerTooltip: (label: string) => string
@@ -125,7 +132,11 @@ export const MESSAGES: Record<LocaleCode, UiMessages> = {
     ownerAvatarTooLarge: 'Image could not be compressed under 64 KB',
     badgeNeedsYou: 'Review',
     sealNeedsYouAriaLabel: (n) => `${n} pending decision${n > 1 ? 's' : ''}`,
+    sealRunningAriaLabel: 'Running',
+    sealWaitingAriaLabel: (t) => (t ? `Waiting on ${t}` : 'Waiting'),
     sealJustFinishedAriaLabel: 'Just finished',
+    sealPlannedAriaLabel: (n) => `${n} planned item${n > 1 ? 's' : ''}`,
+    sealErrorAriaLabel: 'Error or disconnected',
     groupCardTooltip: (name, n) => `${name} (${n} bots) — click to inspect group`,
     botCardAriaLabel: (name) => `${name}, click to open Home Chat`,
     idleTileAriaLabel: (name) => `${name} (standby), click to open Home Chat`,
@@ -137,6 +148,9 @@ export const MESSAGES: Record<LocaleCode, UiMessages> = {
     badgeRunningCount: (n) => (n === 1 ? '1 run' : `${n} runs`),
     badgeJustFinished: 'Done',
     badgeWaiting: 'Wait',
+    badgeWaitingTarget: (t) => `Wait ${t}`,
+    badgePlannedCount: (n) => `${n} plan`,
+    badgeError: 'Error',
     pagerPrevTooltip: 'Previous active bots page',
     pagerNextTooltip: 'Show more active bots',
     leafWorkerTooltip: (label) => `Worker: ${label} — click to open Worker Chat`,
@@ -212,7 +226,11 @@ export const MESSAGES: Record<LocaleCode, UiMessages> = {
     ownerAvatarTooLarge: '圖片無法壓縮至 64 KB 以內',
     badgeNeedsYou: '待拍板',
     sealNeedsYouAriaLabel: (n) => `待你決策 ${n} 筆`,
+    sealRunningAriaLabel: '執行中',
+    sealWaitingAriaLabel: (t) => (t ? `等待 ${t}` : '等待中'),
     sealJustFinishedAriaLabel: '剛完成任務',
+    sealPlannedAriaLabel: (n) => `計劃中 ${n} 項`,
+    sealErrorAriaLabel: '異常或斷線',
     groupCardTooltip: (name, n) => `${name}（${n} 位 Bot）— 點擊鑽入分組`,
     botCardAriaLabel: (name) => `${name}，點擊開啟 Home Chat`,
     idleTileAriaLabel: (name) => `${name}（待機），點擊開啟 Home Chat`,
@@ -224,6 +242,9 @@ export const MESSAGES: Record<LocaleCode, UiMessages> = {
     badgeRunningCount: (n) => `執行 ${n}`,
     badgeJustFinished: '剛完成',
     badgeWaiting: '等待中',
+    badgeWaitingTarget: (t) => `等 ${t}`,
+    badgePlannedCount: (n) => `計劃 ${n}`,
+    badgeError: '異常',
     pagerPrevTooltip: '上一頁活躍 Bot',
     pagerNextTooltip: '切換更多活躍 Bot',
     leafWorkerTooltip: (label) => `Worker: ${label} — 點擊跳轉 Worker Chat`,
@@ -299,7 +320,11 @@ export const MESSAGES: Record<LocaleCode, UiMessages> = {
     ownerAvatarTooLarge: '图片无法压缩至 64 KB 以内',
     badgeNeedsYou: '待拍板',
     sealNeedsYouAriaLabel: (n) => `待你决策 ${n} 项`,
+    sealRunningAriaLabel: '执行中',
+    sealWaitingAriaLabel: (t) => (t ? `等待 ${t}` : '等待中'),
     sealJustFinishedAriaLabel: '刚完成任务',
+    sealPlannedAriaLabel: (n) => `计划中 ${n} 项`,
+    sealErrorAriaLabel: '异常或断线',
     groupCardTooltip: (name, n) => `${name}（${n} 位 Bot）— 点击钻入分组`,
     botCardAriaLabel: (name) => `${name}，点击打开 Home Chat`,
     idleTileAriaLabel: (name) => `${name}（待机），点击打开 Home Chat`,
@@ -311,6 +336,9 @@ export const MESSAGES: Record<LocaleCode, UiMessages> = {
     badgeRunningCount: (n) => `运行 ${n}`,
     badgeJustFinished: '刚完成',
     badgeWaiting: '等待中',
+    badgeWaitingTarget: (t) => `等 ${t}`,
+    badgePlannedCount: (n) => `计划 ${n}`,
+    badgeError: '异常',
     pagerPrevTooltip: '上一页活跃 Bot',
     pagerNextTooltip: '切换更多活跃 Bot',
     leafWorkerTooltip: (label) => `Worker: ${label} — 点击跳转 Worker Chat`,

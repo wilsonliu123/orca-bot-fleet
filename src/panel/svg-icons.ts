@@ -1,0 +1,299 @@
+import type { EdgeLayout, EdgeTone } from './layout.ts'
+
+export function svgEl<K extends keyof SVGElementTagNameMap>(tag: K): SVGElementTagNameMap[K] {
+  return document.createElementNS('http://www.w3.org/2000/svg', tag)
+}
+
+export function createBellSvg(className: string, includeStaticWaves: boolean): SVGSVGElement {
+  const svg = svgEl('svg')
+  svg.setAttribute('class', className)
+  svg.setAttribute('viewBox', '0 0 24 24')
+  svg.setAttribute('fill', 'currentColor')
+  svg.setAttribute('aria-hidden', 'true')
+
+  const body = svgEl('path')
+  body.setAttribute(
+    'd',
+    'M12 2.5a1.5 1.5 0 0 0-1.5 1.5v.55A6.5 6.5 0 0 0 5.5 11v4.2l-1.35 1.68A1 1 0 0 0 4.93 18.5h14.14a1 1 0 0 0 .78-1.62L18.5 15.2V11a6.5 6.5 0 0 0-5-6.45V4A1.5 1.5 0 0 0 12 2.5zm-2.2 17a2.4 2.4 0 0 0 4.4 0h-4.4z'
+  )
+  svg.appendChild(body)
+
+  if (includeStaticWaves) {
+    const waves = svgEl('g')
+    waves.setAttribute('class', 'bf-bell-waves')
+    waves.setAttribute('fill', 'none')
+    waves.setAttribute('stroke', 'currentColor')
+    waves.setAttribute('stroke-width', '2')
+    waves.setAttribute('stroke-linecap', 'round')
+    const leftArc = svgEl('path')
+    leftArc.setAttribute('d', 'M3.2 7.8a8.8 8.8 0 0 0-1.1 4.2')
+    const rightArc = svgEl('path')
+    rightArc.setAttribute('d', 'M20.8 7.8a8.8 8.8 0 0 1 1.1 4.2')
+    waves.appendChild(leftArc)
+    waves.appendChild(rightArc)
+    svg.appendChild(waves)
+  }
+  return svg
+}
+
+/**
+ * Precision 6-tooth gear icon (12x12px in seals and worker cards).
+ * Pure symmetric silhouette for smooth constant rotation (transform only).
+ */
+export function createGearSvg(className: string): SVGSVGElement {
+  const svg = svgEl('svg')
+  svg.setAttribute('class', className)
+  svg.setAttribute('viewBox', '0 0 24 24')
+  svg.setAttribute('fill', 'currentColor')
+  svg.setAttribute('aria-hidden', 'true')
+
+  const gear = svgEl('path')
+  gear.setAttribute('fill-rule', 'evenodd')
+  gear.setAttribute('clip-rule', 'evenodd')
+  gear.setAttribute(
+    'd',
+    'M10.35 2.4h3.3l.52 2.42a7.5 7.5 0 0 1 1.78 1.03l2.36-.76 1.65 2.86-1.84 1.66a7.6 7.6 0 0 1 0 2.06l1.84 1.66-1.65 2.86-2.36-.76a7.5 7.5 0 0 1-1.78 1.03l-.52 2.42h-3.3l-.52-2.42a7.5 7.5 0 0 1-1.78-1.03l-2.36.76-1.65-2.86 1.84-1.66a7.6 7.6 0 0 1 0-2.06L4.04 7.95l1.65-2.86 2.36.76a7.5 7.5 0 0 1 1.78-1.03L10.35 2.4ZM12 8.75a3.25 3.25 0 1 0 0 6.5 3.25 3.25 0 0 0 0-6.5Z'
+  )
+  svg.appendChild(gear)
+  return svg
+}
+
+/**
+ * Geometric hourglass icon with optional breathing broken arc ring for Agent Waiting seal.
+ */
+export function createHourglassSvg(className: string, includeBrokenArc: boolean): SVGSVGElement {
+  const svg = svgEl('svg')
+  svg.setAttribute('class', className)
+  svg.setAttribute('viewBox', '0 0 24 24')
+  svg.setAttribute('fill', 'none')
+  svg.setAttribute('stroke', 'currentColor')
+  svg.setAttribute('stroke-width', '2')
+  svg.setAttribute('stroke-linecap', 'round')
+  svg.setAttribute('stroke-linejoin', 'round')
+  svg.setAttribute('aria-hidden', 'true')
+
+  if (includeBrokenArc) {
+    const arc = svgEl('circle')
+    arc.setAttribute('class', 'bf-wait-arc')
+    arc.setAttribute('cx', '12')
+    arc.setAttribute('cy', '12')
+    arc.setAttribute('r', '10.4')
+    arc.setAttribute('stroke-width', '1.4')
+    arc.setAttribute('stroke-dasharray', '14 8 10 8')
+    svg.appendChild(arc)
+  }
+
+  const body = svgEl('g')
+  body.setAttribute('class', 'bf-hourglass-body')
+
+  const frame = svgEl('path')
+  frame.setAttribute('d', 'M7.5 5.2h9M7.5 18.8h9M8.5 5.2v2.4c0 1.8 1.7 3.2 3.5 4.4 1.8 1.2 3.5 2.6 3.5 4.4v2.4M15.5 5.2v2.4c0 1.8-1.7 3.2-3.5 4.4-1.8 1.2-3.5 2.6-3.5 4.4v2.4')
+  body.appendChild(frame)
+
+  const sand = svgEl('path')
+  sand.setAttribute('d', 'M10.1 17.3h3.8L12 14.8l-1.9 2.5z')
+  sand.setAttribute('fill', 'currentColor')
+  sand.setAttribute('stroke', 'none')
+  body.appendChild(sand)
+
+  svg.appendChild(body)
+  return svg
+}
+
+export function createCheckSvg(className: string, animatePath: boolean): SVGSVGElement {
+  const svg = svgEl('svg')
+  svg.setAttribute('class', className)
+  svg.setAttribute('viewBox', '0 0 24 24')
+  svg.setAttribute('fill', 'none')
+  svg.setAttribute('stroke', 'currentColor')
+  svg.setAttribute('stroke-width', '2.5')
+  svg.setAttribute('stroke-linecap', 'round')
+  svg.setAttribute('stroke-linejoin', 'round')
+  svg.setAttribute('aria-hidden', 'true')
+
+  const path = svgEl('path')
+  path.setAttribute('d', 'M5 13l4.2 4.2L19 7.5')
+  if (animatePath) path.setAttribute('class', 'bf-check-path')
+  svg.appendChild(path)
+  return svg
+}
+
+/**
+ * Flat blueprint plan icon (inset 18x18 rounded square on Planned cards, 0 glow, 0 motion).
+ */
+export function createPlannedSvg(className: string): SVGSVGElement {
+  const svg = svgEl('svg')
+  svg.setAttribute('class', className)
+  svg.setAttribute('viewBox', '0 0 24 24')
+  svg.setAttribute('fill', 'none')
+  svg.setAttribute('stroke', 'currentColor')
+  svg.setAttribute('stroke-width', '2.1')
+  svg.setAttribute('stroke-linecap', 'round')
+  svg.setAttribute('stroke-linejoin', 'round')
+  svg.setAttribute('aria-hidden', 'true')
+
+  const lines = svgEl('path')
+  lines.setAttribute('d', 'M8 7h10M8 12h10M8 17h6M4.5 7h.01M4.5 12h.01M4.5 17h.01')
+  svg.appendChild(lines)
+  return svg
+}
+
+/**
+ * Static exclamation icon for Failed / Error state (strictly zero blinking).
+ */
+export function createErrorSvg(className: string): SVGSVGElement {
+  const svg = svgEl('svg')
+  svg.setAttribute('class', className)
+  svg.setAttribute('viewBox', '0 0 24 24')
+  svg.setAttribute('fill', 'none')
+  svg.setAttribute('stroke', 'currentColor')
+  svg.setAttribute('stroke-width', '2.4')
+  svg.setAttribute('stroke-linecap', 'round')
+  svg.setAttribute('stroke-linejoin', 'round')
+  svg.setAttribute('aria-hidden', 'true')
+
+  const stem = svgEl('path')
+  stem.setAttribute('d', 'M12 6.5v6.5')
+  const dot = svgEl('circle')
+  dot.setAttribute('cx', '12')
+  dot.setAttribute('cy', '17.2')
+  dot.setAttribute('r', '1.15')
+  dot.setAttribute('fill', 'currentColor')
+  dot.setAttribute('stroke', 'none')
+  svg.appendChild(stem)
+  svg.appendChild(dot)
+  return svg
+}
+
+const PORT_TONE_RANK: Record<EdgeTone, number> = {
+  amber: 0,
+  blue: 1,
+  waiting: 2,
+  error: 3,
+  emerald: 4,
+  planned: 5,
+  idle: 6
+}
+
+/**
+ * Style 1 Fiber-Optic Dual-Track Edge Renderer:
+ * - Zero SMIL motion tags and zero animated SVG blur/shadow filters!
+ * - Active edges render 3 lightweight paths: base rail + gradient core + capped comet tail (<=12).
+ * - Waiting edges render static soft indigo-violet base rail + dotted 3 6 line.
+ * - Idle edges render a single 1.15px static line with 0 animation.
+ * - Non-idle endpoints snap metallic port rings (r=2.2 + halo) cleanly onto card borders.
+ */
+export function createFiberEdgesSvg(
+  edges: readonly EdgeLayout[],
+  width: number,
+  height: number
+): SVGSVGElement {
+  const svg = svgEl('svg')
+  svg.setAttribute('class', 'bf-svg')
+  svg.setAttribute('viewBox', `0 0 ${width} ${height}`)
+  svg.setAttribute('aria-hidden', 'true')
+
+  const defs = svgEl('defs')
+  const tones: Array<{ id: string; a: string; b: string }> = [
+    { id: 'bf-grad-blue', a: 'var(--bf-fiber-blue-a)', b: 'var(--bf-fiber-blue-b)' },
+    { id: 'bf-grad-amber', a: 'var(--bf-fiber-amber-a)', b: 'var(--bf-fiber-amber-b)' },
+    { id: 'bf-grad-waiting', a: 'var(--bf-fiber-waiting-a)', b: 'var(--bf-fiber-waiting-b)' },
+    { id: 'bf-grad-emerald', a: 'var(--bf-fiber-emerald-a)', b: 'var(--bf-fiber-emerald-b)' },
+    { id: 'bf-grad-planned', a: 'var(--bf-fiber-planned-a)', b: 'var(--bf-fiber-planned-b)' },
+    { id: 'bf-grad-error', a: 'var(--bf-fiber-error-a)', b: 'var(--bf-fiber-error-b)' }
+  ]
+  for (const t of tones) {
+    const grad = svgEl('linearGradient')
+    grad.setAttribute('id', t.id)
+    // userSpaceOnUse guarantees perfectly vertical paths (x1 === x2, zero bbox width) render cleanly!
+    grad.setAttribute('gradientUnits', 'userSpaceOnUse')
+    grad.setAttribute('x1', '0')
+    grad.setAttribute('y1', '0')
+    grad.setAttribute('x2', '0')
+    grad.setAttribute('y2', String(Math.max(1, height)))
+    const s1 = svgEl('stop')
+    s1.setAttribute('offset', '0%')
+    s1.setAttribute('stop-color', t.a)
+    const s2 = svgEl('stop')
+    s2.setAttribute('offset', '100%')
+    s2.setAttribute('stop-color', t.b)
+    grad.appendChild(s1)
+    grad.appendChild(s2)
+    defs.appendChild(grad)
+  }
+  svg.appendChild(defs)
+
+  const portMap = new Map<string, { x: number; y: number; tone: EdgeTone }>()
+  const recordPort = (x: number, y: number, tone: EdgeTone) => {
+    if (tone === 'idle') return
+    const key = `${Math.round(x)},${Math.round(y)}`
+    const existing = portMap.get(key)
+    if (!existing || PORT_TONE_RANK[tone] < PORT_TONE_RANK[existing.tone]) {
+      portMap.set(key, { x, y, tone })
+    }
+  }
+
+  for (const edge of edges) {
+    if (edge.tone === 'idle') {
+      const idlePath = svgEl('path')
+      idlePath.setAttribute('class', 'bf-edge bf-edge--idle')
+      idlePath.setAttribute('d', edge.d)
+      if (edge.opacity !== undefined) idlePath.setAttribute('opacity', String(edge.opacity))
+      svg.appendChild(idlePath)
+      continue
+    }
+
+    recordPort(edge.x1, edge.y1, edge.tone)
+    recordPort(edge.x2, edge.y2, edge.tone)
+
+    const isActiveFlow = edge.tone === 'blue' || edge.tone === 'amber'
+
+    // Layer 1: Wide soft base rail (static)
+    const basePath = svgEl('path')
+    basePath.setAttribute('class', `bf-fiber-base bf-fiber-base--${edge.tone}`)
+    basePath.setAttribute('d', edge.d)
+    svg.appendChild(basePath)
+
+    // Layer 2: Crisp gradient core filament
+    const corePath = svgEl('path')
+    const coreClasses = ['bf-fiber-core', `bf-fiber-core--${edge.tone}`]
+    if (edge.style === 'dotted') coreClasses.push('bf-fiber-core--dotted')
+    if (edge.style === 'dashed' && !isActiveFlow) coreClasses.push('bf-fiber-core--dashed')
+    corePath.setAttribute('class', coreClasses.join(' '))
+    corePath.setAttribute('d', edge.d)
+    corePath.setAttribute('stroke', `url(#bf-grad-${edge.tone})`)
+    svg.appendChild(corePath)
+
+    // Layer 3: Capped round-cap comet tail (<=12 animated edges total)
+    if (isActiveFlow && edge.animated) {
+      const cometPath = svgEl('path')
+      const flowCls = edge.direction === 'up' ? 'bf-fiber-comet--up' : 'bf-fiber-comet--down'
+      cometPath.setAttribute('class', `bf-fiber-comet bf-fiber-comet--${edge.tone} ${flowCls}`)
+      cometPath.setAttribute('d', edge.d)
+      svg.appendChild(cometPath)
+    }
+  }
+
+  if (portMap.size > 0) {
+    const portsGroup = svgEl('g')
+    portsGroup.setAttribute('class', 'bf-ports')
+    for (const port of portMap.values()) {
+      const halo = svgEl('circle')
+      halo.setAttribute('class', `bf-port-halo bf-port-halo--${port.tone}`)
+      halo.setAttribute('cx', String(port.x))
+      halo.setAttribute('cy', String(port.y))
+      halo.setAttribute('r', '4.2')
+      portsGroup.appendChild(halo)
+
+      const ring = svgEl('circle')
+      ring.setAttribute('class', `bf-port-ring bf-port-ring--${port.tone}`)
+      ring.setAttribute('cx', String(port.x))
+      ring.setAttribute('cy', String(port.y))
+      ring.setAttribute('r', '2.2')
+      portsGroup.appendChild(ring)
+    }
+    svg.appendChild(portsGroup)
+  }
+
+  return svg
+}

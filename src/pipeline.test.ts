@@ -4,7 +4,9 @@ import os from 'node:os'
 import path from 'node:path'
 import { after, before, describe, it } from 'node:test'
 import type { OrcaWorkerApi, PluginEventName, PluginEvents } from 'orca/worker'
-import { BoundedCliRunner } from './orca-cli.ts'
+import { BoundedCliRunner, OPEN_ITEM_STATUSES_ARG } from './orca-cli.ts'
+import { syncVisibilityPauseClass } from './panel/app.ts'
+import type { FleetBotDetail, FleetSnapshot } from './protocol.ts'
 import { FleetEngine } from './worker.ts'
 
 function createFakeOrca(options?: {
@@ -1157,5 +1159,463 @@ describe('pipeline: Fast Path <250ms, CLI concurrency <=3, stale guard, 0-CLI wh
       'Stale Side Chat session must not be reopened after idle recovery'
     )
     engine.dispose()
+  })
+
+  it('fetches 4-status open items in 1 CLI call, enforces waiting > just_finished > planned priority, and never uses --full or hot-path bot chats', async () => {
+    const botOPath = fs.realpathSync(path.join(tmpBots, 'o'))
+    const botSipxPath = fs.realpathSync(path.join(tmpBots, 'sipx-agent'))
+    const nowTs = 1_800_000_000_000
+    const cliCommands: string[][] = []
+
+    const fake = createFakeOrca({
+      workspaces: [
+        {
+          id: 'folder:bot-o',
+          kind: 'folder',
+          name: 'orca pluginer',
+          path: botOPath,
+          branch: null,
+          hostId: 'local',
+          status: { state: 'inactive', unread: false, terminalCount: 0, lastActivityAt: nowTs - 10_000 }
+        },
+        {
+          id: 'folder:bot-sipx',
+          kind: 'folder',
+          name: 'sipx agent',
+          path: botSipxPath,
+          branch: null,
+          hostId: 'local',
+          status: { state: 'working', unread: false, terminalCount: 0, lastActivityAt: nowTs - 2_000 }
+        }
+      ]
+    })
+
+    const engine = new FleetEngine(fake.orca, {
+      botsRoot: tmpBots,
+      enableWatchers: false,
+      patchDebounceMs: 20,
+      now: () => nowTs,
+      cliExecFn: async (args) => {
+        cliCommands.push([...args])
+        if (args[0] === 'worktree' && args[1] === 'ps') {
+          return {
+            ok: true,
+            result: {
+              worktrees: [
+                {
+                  worktreeId: 'folder:bot-o',
+                  path: botOPath,
+                  displayName: 'orca pluginer',
+                  bot: 'orca pluginer',
+                  botHome: true,
+                  status: 'done',
+                  lastActivityAt: nowTs - 5_000,
+                  agents: [{ state: 'done', orcaSessionId: 'sess-o-home', updatedAt: nowTs - 5_000 }]
+                },
+                {
+                  worktreeId: 'folder:bot-sipx',
+                  path: botSipxPath,
+                  displayName: 'sipx agent',
+                  bot: 'sipx agent',
+                  botHome: true,
+                  status: 'working',
+                  lastActivityAt: nowTs - 1_000,
+                  agents: [{ state: 'working', orcaSessionId: 'sess-sipx-collab', updatedAt: nowTs - 1_000 }]
+                }
+              ]
+            }
+          }
+        }
+        if (args[0] === 'orchestration' && args[1] === 'worker-list') {
+          return { ok: true, result: { workers: [] } }
+        }
+        if (args[0] === 'orchestration' && args[1] === 'inbox') {
+          return {
+            ok: true,
+            result: {
+              messages: [
+                {
+                  id: 'msg_ask_99',
+                  type: 'question',
+                  from: 'orca_session_id:sess-o-home',
+                  to: 'orca_session_id:sess-sipx-collab',
+                  subject: 'Check sipx API contract',
+                  handled: true, // Trap: delivered ask still has handled: true!
+                  payload: {}
+                }
+              ]
+            }
+          }
+        }
+        if (args[0] === 'bot' && args[1] === 'item' && args[2] === 'list') {
+          const botName = args[args.indexOf('--bot') + 1]
+          if (botName === 'orca pluginer') {
+            return {
+              ok: true,
+              result: {
+                items: [
+                  {
+                    uid: 'item-wait-1',
+                    number: 601,
+                    status: 'waiting',
+                    title: 'Wait for sipx contract',
+                    wait: { text: '等待 bot:sipx agent 回覆 API 規格', at: nowTs - 3_000 },
+                    chat: { id: 'sess-o-home', kind: 'home' }
+                  },
+                  {
+                    uid: 'item-plan-1',
+                    number: 602,
+                    status: 'planned',
+                    title: 'Ship v0.2b solar system',
+                    chat: { id: 'sess-o-home', kind: 'home' }
+                  },
+                  {
+                    uid: 'item-ip-1',
+                    number: 603,
+                    status: 'in_progress',
+                    title: 'Build v0.2a fiber links',
+                    chat: { id: 'sess-o-home', kind: 'home' }
+                  }
+                ]
+              }
+            }
+          }
+          return { ok: true, result: { items: [] } }
+        }
+        return { ok: true, result: {} }
+      }
+    })
+    await engine.start()
+
+    // Simulate bot-o just finished a run, then connect panel so inbox + open items load
+    fake.emit('agent.status.changed', {
+      workspaceId: 'folder:bot-o',
+      workspaceListId: 'folder:bot-o',
+      paneKey: 'pane-o',
+      state: 'working',
+      receivedAt: nowTs - 10_000
+    })
+    fake.emit('agent.status.changed', {
+      workspaceId: 'folder:bot-o',
+      workspaceListId: 'folder:bot-o',
+      paneKey: 'pane-o',
+      state: 'done',
+      receivedAt: nowTs - 5_000
+    })
+
+    await fake.request('fleet.connect', { visible: true })
+    await new Promise((r) => setTimeout(r, 80))
+
+    // Verify exact CLI hygiene on hot path
+    const itemListCmds = cliCommands.filter((c) => c[0] === 'bot' && c[1] === 'item' && c[2] === 'list')
+    assert.ok(itemListCmds.length >= 1)
+    assert.ok(
+      itemListCmds.every((c) => c.includes(OPEN_ITEM_STATUSES_ARG)),
+      `Expected single multi-status query ${OPEN_ITEM_STATUSES_ARG}`
+    )
+    assert.equal(
+      cliCommands.some((c) => c[0] === 'bot' && c[1] === 'item' && c[2] === 'show'),
+      false,
+      'Hot path must NEVER call bot item show'
+    )
+    assert.equal(
+      cliCommands.some((c) => c.includes('--full')),
+      false,
+      'Global inbox must NEVER pass --full'
+    )
+    assert.equal(
+      cliCommands.some((c) => c[0] === 'bot' && c[1] === 'chats' && c[2] !== 'open'),
+      false,
+      'Hot path must NEVER call per-bot bot chats'
+    )
+
+    const snap = (await fake.request('fleet.snapshot')) as FleetSnapshot
+    const botO = snap.bots.find((b) => b.id === 'bot-o')!
+    // Waiting strictly overrides just_finished!
+    assert.equal(botO.state, 'waiting')
+    assert.equal(botO.justFinishedAt !== null, true)
+    assert.equal(botO.waitingCount, 2) // 1 waiting item + 1 outbound pending peer ask
+    assert.equal(botO.plannedCount, 1)
+    assert.equal(botO.inProgressCount, 1)
+    assert.equal(botO.waitingLabel, 'sipx agent')
+    assert.equal(botO.peerEdges.length, 1)
+    assert.equal(botO.peerEdges[0].kind, 'pending')
+    assert.equal(botO.peerEdges[0].targetChatId, 'sess-sipx-collab')
+
+    // On-demand fleet.botDetail RPC: 0 CLI spawns, < 5ms, < 8 KiB, live targetPeerState!
+    const callsBeforeDetail = cliCommands.length
+    const t0 = performance.now()
+    const detail = (await fake.request('fleet.botDetail', { botId: 'bot-o' })) as FleetBotDetail
+    const detailMs = performance.now() - t0
+    const detailBytes = Buffer.byteLength(JSON.stringify(detail), 'utf8')
+    assert.equal(cliCommands.length, callsBeforeDetail, 'fleet.botDetail must spawn 0 CLI commands')
+    assert.ok(detailMs < 50, `fleet.botDetail took ${detailMs.toFixed(2)}ms`)
+    assert.ok(detailBytes < 8 * 1024, `fleet.botDetail exceeded 8 KiB: ${detailBytes} bytes`)
+    assert.equal(detail.ok, true)
+    assert.ok(detail.roleSummary.length > 0)
+    assert.equal(detail.inProgressItems.length, 1)
+    assert.equal(detail.waitingItems.length, 1)
+    assert.equal(detail.waitingItems[0].waitText, '等待 bot:sipx agent 回覆 API 規格')
+    assert.equal(detail.waitingItems[0].targetPeerBotId, 'bot-sipx')
+    assert.equal(detail.waitingItems[0].targetPeerState, 'running')
+    assert.equal(detail.plannedItems.length, 1)
+    assert.equal(detail.peerEdges.length, 1)
+
+    // Clear waiting item AND reply to inbox ask -> just_finished surfaces, then clearing just_finished surfaces planned!
+    engine.applyOpenItems(
+      'bot-o',
+      {
+        needsYouItems: [],
+        waitingItems: [],
+        plannedItems: [
+          {
+            uid: 'item-plan-1',
+            number: 602,
+            status: 'planned',
+            title: 'Ship v0.2b solar system',
+            question: null,
+            wait: null,
+            chatId: 'sess-o-home',
+            chatKind: 'home',
+            prLink: null,
+            updatedAt: nowTs
+          }
+        ],
+        inProgressItems: [],
+        allItems: []
+      },
+      nowTs + 10
+    )
+    engine.applyInboxMessages([
+      {
+        id: 'msg_reply_99',
+        type: 'status',
+        from: 'orca_session_id:sess-sipx-collab',
+        to: 'orca_session_id:sess-o-home',
+        subject: 'Re: Check sipx API contract',
+        handled: true,
+        requestId: 'msg_ask_99',
+        createdAt: nowTs + 10
+      },
+      {
+        id: 'msg_ask_99',
+        type: 'question',
+        from: 'orca_session_id:sess-o-home',
+        to: 'orca_session_id:sess-sipx-collab',
+        subject: 'Check sipx API contract',
+        handled: true,
+        requestId: null,
+        createdAt: nowTs - 1_000
+      }
+    ])
+
+    const snapAfterReply = (await fake.request('fleet.snapshot')) as FleetSnapshot
+    assert.equal(snapAfterReply.bots.find((b) => b.id === 'bot-o')?.state, 'just_finished')
+
+    // Click bot home clears just_finished -> planned surfaces cleanly!
+    await fake.request('fleet.focusBot', { botId: 'bot-o' })
+    const snapPlanned = (await fake.request('fleet.snapshot')) as FleetSnapshot
+    assert.equal(snapPlanned.bots.find((b) => b.id === 'bot-o')?.state, 'planned')
+    assert.equal(snapPlanned.summary.plannedBots, 1)
+    engine.dispose()
+  })
+
+  it('focusPeerCollab jumps directly with targetChatId (0 bot chats CLI), falls back to 1 on-demand bot chats call on failure, then workspace.open', async () => {
+    const botSipxPath = fs.realpathSync(path.join(tmpBots, 'sipx-agent'))
+    const cliCommands: string[][] = []
+    let failDirectOpen = false
+    let failAllOpen = false
+
+    const fake = createFakeOrca({
+      workspaces: [
+        {
+          id: 'folder:bot-sipx',
+          kind: 'folder',
+          name: 'sipx agent',
+          path: botSipxPath,
+          branch: null,
+          hostId: 'local',
+          status: { state: 'inactive', unread: false, terminalCount: 0, lastActivityAt: 1000 }
+        }
+      ]
+    })
+
+    const engine = new FleetEngine(fake.orca, {
+      botsRoot: tmpBots,
+      enableWatchers: false,
+      cliExecFn: async (args) => {
+        cliCommands.push([...args])
+        if (args[0] === 'bot' && args[1] === 'chats' && args[2] === 'open') {
+          if (failAllOpen) return { ok: false }
+          if (failDirectOpen && args[3] === 'chat:stale-chat-1') return { ok: false }
+          return { ok: true }
+        }
+        if (args[0] === 'bot' && args[1] === 'chats') {
+          return {
+            ok: true,
+            result: {
+              chats: [
+                {
+                  id: 'recovered-chat-2',
+                  title: 'orca pluginer: API contract check',
+                  closed: false,
+                  home: false,
+                  lastActivityAt: 2000
+                }
+              ]
+            }
+          }
+        }
+        return { ok: true, result: { worktrees: [], workers: [], items: [], messages: [] } }
+      }
+    })
+    await engine.start()
+
+    // Case 1: Direct jump with targetChatId -> 0 bot chats list queries!
+    const res1 = (await fake.request('fleet.focusPeerCollab', {
+      helperBotId: 'bot-sipx',
+      targetChatId: 'direct-chat-1',
+      topicShort: 'API contract check'
+    })) as { ok: boolean; method: string }
+    assert.equal(res1.ok, true)
+    assert.equal(res1.method, 'bot.chats.open')
+    assert.equal(
+      cliCommands.filter((c) => c[0] === 'bot' && c[1] === 'chats' && c[2] !== 'open').length,
+      0
+    )
+
+    // Case 2: Direct open fails -> exactly 1 on-demand bot chats query recovers chat!
+    cliCommands.length = 0
+    failDirectOpen = true
+    const res2 = (await fake.request('fleet.focusPeerCollab', {
+      helperBotId: 'bot-sipx',
+      targetChatId: 'stale-chat-1',
+      topicShort: 'API contract check'
+    })) as { ok: boolean; method: string }
+    assert.equal(res2.ok, true)
+    assert.equal(res2.method, 'bot.chats.open')
+    assert.equal(
+      cliCommands.filter((c) => c[0] === 'bot' && c[1] === 'chats' && c[2] !== 'open').length,
+      1
+    )
+
+    // Case 3: Both fail -> safe fallback to workspace.open (Bot Home)
+    cliCommands.length = 0
+    failAllOpen = true
+    const res3 = (await fake.request('fleet.focusPeerCollab', {
+      helperBotId: 'bot-sipx',
+      targetChatId: 'stale-chat-1',
+      topicShort: 'API contract check'
+    })) as { ok: boolean; method: string }
+    assert.equal(res3.ok, true)
+    assert.equal(res3.method, 'workspace.open')
+    engine.dispose()
+  })
+
+  it('keeps 30-Bot fleet.snapshot strictly under 48 KiB IPC budget and enforces 60fps CSS/SVG guardrails', async () => {
+    const bigBotsDir = fs.mkdtempSync(path.join(os.tmpdir(), 'orca-fleet-30-'))
+    try {
+      for (let i = 0; i < 30; i += 1) {
+        const dir = path.join(bigBotsDir, `bot-${i}`)
+        fs.mkdirSync(dir, { recursive: true })
+        fs.writeFileSync(
+          path.join(dir, 'bot.json'),
+          JSON.stringify({ id: `bot-${i}`, name: `Bot Agent ${i}`, agent: 'antigravity' })
+        )
+        fs.writeFileSync(path.join(dir, 'SOUL.md'), `# Bot Agent ${i}\nHandles domain ${i}`)
+      }
+      const fake = createFakeOrca()
+      const nowTs = 1_800_000_000_000
+      const engine = new FleetEngine(fake.orca, {
+        botsRoot: bigBotsDir,
+        enableWatchers: false,
+        now: () => nowTs
+      })
+      await engine.start()
+
+      // Populate realistic worktree sessions + 40 inbox messages so bots carry peerEdges
+      const worktrees = Array.from({ length: 30 }, (_, i) => ({
+        worktreeId: `folder:bot-${i}`,
+        path: fs.realpathSync(path.join(bigBotsDir, `bot-${i}`)),
+        displayName: `Bot Agent ${i}`,
+        repo: 'Bots',
+        branch: null,
+        botName: `Bot Agent ${i}`,
+        botHome: true,
+        status: i < 6 ? 'working' : 'done',
+        unread: false,
+        lastActivityAt: nowTs - i * 1000,
+        prLink: null,
+        agents: [
+          {
+            state: (i < 6 ? 'working' : 'done') as 'working' | 'done',
+            outcome: null,
+            agentType: 'antigravity',
+            taskTitle: null,
+            displayName: null,
+            conversationName: null,
+            paneKey: null,
+            orcaSessionId: `sess-bot-${i}`,
+            updatedAt: nowTs - i * 1000
+          }
+        ]
+      }))
+      engine.applyWorktreePsSnapshot(worktrees, [], nowTs)
+      engine.applyInboxMessages(
+        Array.from({ length: 30 }, (_, i) => ({
+          id: `msg-${i}`,
+          type: 'question',
+          from: `orca_session_id:sess-bot-${i}`,
+          to: `orca_session_id:sess-bot-${(i + 1) % 30}`,
+          subject: `Cross-bot collaboration task #${i} verification`,
+          handled: true,
+          requestId: null,
+          createdAt: nowTs - i * 1000
+        }))
+      )
+
+      const snap = engine.buildSnapshot()
+      assert.equal(snap.bots.length, 30)
+      const bytes = Buffer.byteLength(JSON.stringify(snap), 'utf8')
+      assert.ok(bytes < 48 * 1024, `30-bot snapshot exceeded 48 KiB budget: ${bytes} bytes`)
+      engine.dispose()
+    } finally {
+      fs.rmSync(bigBotsDir, { recursive: true, force: true })
+    }
+
+    // 60fps guardrail audit: 0 <animateMotion>, 0 feGaussianBlur, 0 animated drop-shadow
+    const srcDir = path.dirname(new URL(import.meta.url).pathname)
+    const svgSrc = fs.readFileSync(path.join(srcDir, 'panel/svg-icons.ts'), 'utf8')
+    const appSrc = fs.readFileSync(path.join(srcDir, 'panel/app.ts'), 'utf8')
+    const cssSrc = fs.readFileSync(path.join(srcDir, 'panel/styles.css'), 'utf8')
+    for (const [name, src] of [
+      ['svg-icons.ts', svgSrc],
+      ['app.ts', appSrc],
+      ['styles.css', cssSrc]
+    ] as const) {
+      assert.equal(src.includes('animateMotion'), false, `${name} must NOT use SMIL <animateMotion>`)
+      assert.equal(src.includes('feGaussianBlur'), false, `${name} must NOT use feGaussianBlur`)
+      assert.equal(src.includes('drop-shadow'), false, `${name} must NOT use drop-shadow`)
+    }
+    assert.ok(
+      cssSrc.includes('.fleet-paused') && cssSrc.includes('animation-play-state: paused !important'),
+      'styles.css must pause all animations under .fleet-paused'
+    )
+
+    // visibilityState === 'hidden' pauses via .fleet-paused
+    const classes = new Set<string>()
+    const fakeRoot = {
+      classList: {
+        toggle(token: string, force?: boolean) {
+          if (force) classes.add(token)
+          else classes.delete(token)
+          return classes.has(token)
+        }
+      }
+    }
+    assert.equal(syncVisibilityPauseClass(fakeRoot, 'hidden'), true)
+    assert.equal(classes.has('fleet-paused'), true)
+    assert.equal(syncVisibilityPauseClass(fakeRoot, 'visible'), false)
+    assert.equal(classes.has('fleet-paused'), false)
   })
 })

@@ -3,12 +3,23 @@ import fs from 'node:fs'
 import os from 'node:os'
 import { win32 } from 'node:path'
 import {
+  type ParsedBotChatEntry,
+  type ParsedInboxMessage,
+  parseBotChatsPayload,
+  parseOrchestrationInboxPayload
+} from './collab.ts'
+import {
+  type BotItemStatus,
+  type FleetBotItem,
+  type FleetItemWaitInfo,
   type FleetNeedsYouItem,
   type WorkerPrLink,
   type WorkerRunState,
   isSafeExternalUrl,
   normalizeFsPath
 } from './protocol.ts'
+
+export const OPEN_ITEM_STATUSES_ARG = 'needs-you,waiting,planned,in-progress'
 
 const MAC_ORCA_BIN = '/Applications/Orca.app/Contents/Resources/bin/orca'
 
@@ -243,12 +254,14 @@ export interface ParsedWorktreePsEntry {
   prLink: WorkerPrLink | null
   agents: Array<{
     state: WorkerRunState
+    outcome?: string | null
     agentType: string | null
     taskTitle: string | null
     displayName: string | null
     conversationName: string | null
     paneKey: string | null
     orcaSessionId: string | null
+    updatedAt?: number
   }>
 }
 
@@ -265,10 +278,13 @@ export interface ParsedOrchestrationWorker {
   workspacePath: string
 }
 
-function normalizeWorkerState(raw: unknown): WorkerRunState {
+function normalizeWorkerState(raw: unknown, outcome?: unknown): WorkerRunState {
   if (raw === 'working') return 'working'
   if (raw === 'blocked') return 'blocked'
   if (raw === 'waiting') return 'waiting'
+  if (raw === 'failed' || raw === 'error' || outcome === 'failed' || outcome === 'error') {
+    return 'failed'
+  }
   return 'done'
 }
 
@@ -323,22 +339,38 @@ export function parseWorktreePsPayload(payload: unknown): ParsedWorktreePsEntry[
     if (!rawPath) continue
     const worktreeId = typeof wt.worktreeId === 'string' ? wt.worktreeId : rawPath
     const botName = typeof wt.bot === 'string' && wt.bot.trim() ? wt.bot.trim() : null
+    const wtLastActivityAt = typeof wt.lastActivityAt === 'number' ? wt.lastActivityAt : 0
     const agentsRaw = Array.isArray(wt.agents) ? wt.agents : []
     const agents = agentsRaw
       .filter((a): a is Record<string, unknown> => Boolean(a && typeof a === 'object'))
-      .map((a) => ({
-        state: normalizeWorkerState(a.state),
-        agentType: typeof a.agentType === 'string' ? a.agentType : null,
-        taskTitle: typeof a.taskTitle === 'string' && a.taskTitle.trim() ? a.taskTitle.trim() : null,
-        displayName:
-          typeof a.displayName === 'string' && a.displayName.trim() ? a.displayName.trim() : null,
-        conversationName:
-          typeof a.conversationName === 'string' && a.conversationName.trim()
-            ? a.conversationName.trim()
-            : null,
-        paneKey: typeof a.paneKey === 'string' ? a.paneKey : null,
-        orcaSessionId: typeof a.orcaSessionId === 'string' ? a.orcaSessionId : null
-      }))
+      .map((a) => {
+        const mainAgent =
+          a.mainAgent && typeof a.mainAgent === 'object'
+            ? (a.mainAgent as Record<string, unknown>)
+            : null
+        const outcome = typeof mainAgent?.outcome === 'string' ? mainAgent.outcome : null
+        const updatedAt =
+          typeof a.updatedAt === 'number' && a.updatedAt > 0
+            ? a.updatedAt
+            : typeof a.stateStartedAt === 'number' && a.stateStartedAt > 0
+              ? a.stateStartedAt
+              : wtLastActivityAt
+        return {
+          state: normalizeWorkerState(a.state, outcome),
+          outcome,
+          agentType: typeof a.agentType === 'string' ? a.agentType : null,
+          taskTitle: typeof a.taskTitle === 'string' && a.taskTitle.trim() ? a.taskTitle.trim() : null,
+          displayName:
+            typeof a.displayName === 'string' && a.displayName.trim() ? a.displayName.trim() : null,
+          conversationName:
+            typeof a.conversationName === 'string' && a.conversationName.trim()
+              ? a.conversationName.trim()
+              : null,
+          paneKey: typeof a.paneKey === 'string' ? a.paneKey : null,
+          orcaSessionId: typeof a.orcaSessionId === 'string' ? a.orcaSessionId : null,
+          updatedAt
+        }
+      })
 
     out.push({
       worktreeId,
@@ -353,7 +385,7 @@ export function parseWorktreePsPayload(payload: unknown): ParsedWorktreePsEntry[
       botHome: Boolean(wt.botHome),
       status: typeof wt.status === 'string' ? wt.status : 'inactive',
       unread: Boolean(wt.unread),
-      lastActivityAt: typeof wt.lastActivityAt === 'number' ? wt.lastActivityAt : 0,
+      lastActivityAt: wtLastActivityAt,
       prLink: extractPrLinkFromWorktree(wt),
       agents
     })
@@ -390,49 +422,119 @@ export function parseOrchestrationWorkersPayload(payload: unknown): ParsedOrches
   return out
 }
 
-export function parseBotNeedsYouItemsPayload(payload: unknown): FleetNeedsYouItem[] {
+export interface ParsedBotOpenItems {
+  needsYouItems: FleetNeedsYouItem[]
+  waitingItems: FleetBotItem[]
+  plannedItems: FleetBotItem[]
+  inProgressItems: FleetBotItem[]
+  allItems: FleetBotItem[]
+}
+
+function normalizeBotItemStatus(raw: unknown): BotItemStatus {
+  if (raw === 'waiting') return 'waiting'
+  if (raw === 'planned') return 'planned'
+  if (raw === 'in_progress' || raw === 'in-progress') return 'in_progress'
+  return 'needs_you'
+}
+
+function extractPrLinkFromItemLinks(links: unknown[]): WorkerPrLink | null {
+  for (const l of links) {
+    if (!l || typeof l !== 'object') continue
+    const linkObj = l as Record<string, unknown>
+    const ref = typeof linkObj.ref === 'string' ? linkObj.ref : ''
+    if (isSafeExternalUrl(ref)) {
+      const prMatch = ref.match(/\/pull\/(\d+)/)
+      const mrMatch = ref.match(/\/merge_requests\/(\d+)/)
+      if (prMatch) return { label: `PR #${prMatch[1]}`, url: ref }
+      if (mrMatch) return { label: `MR !${mrMatch[1]}`, url: ref }
+    }
+  }
+  return null
+}
+
+function parseWaitInfo(raw: unknown): FleetItemWaitInfo | null {
+  if (!raw || typeof raw !== 'object') return null
+  const rec = raw as Record<string, unknown>
+  const text = typeof rec.text === 'string' && rec.text.trim() ? rec.text.trim() : ''
+  if (!text) return null
+  const at = typeof rec.at === 'number' && Number.isFinite(rec.at) ? rec.at : null
+  return { text, at }
+}
+
+export function parseBotOpenItemsPayload(payload: unknown): ParsedBotOpenItems {
   const root = payload as { ok?: boolean; result?: { items?: unknown[] } } | null
-  if (!root?.ok || !Array.isArray(root.result?.items)) return []
-  const out: FleetNeedsYouItem[] = []
+  const needsYouItems: FleetNeedsYouItem[] = []
+  const waitingItems: FleetBotItem[] = []
+  const plannedItems: FleetBotItem[] = []
+  const inProgressItems: FleetBotItem[] = []
+  const allItems: FleetBotItem[] = []
+  if (!root?.ok || !Array.isArray(root.result?.items)) {
+    return { needsYouItems, waitingItems, plannedItems, inProgressItems, allItems }
+  }
 
   for (const raw of root.result.items) {
     if (!raw || typeof raw !== 'object') continue
     const item = raw as Record<string, unknown>
     const uid = typeof item.uid === 'string' && item.uid.trim() ? item.uid.trim() : ''
     if (!uid) continue
-    const chat = item.chat && typeof item.chat === 'object' ? (item.chat as Record<string, unknown>) : null
+    const status = normalizeBotItemStatus(item.status)
+    const chat =
+      item.chat && typeof item.chat === 'object' ? (item.chat as Record<string, unknown>) : null
     const links = Array.isArray(item.links) ? item.links : []
-    let prLink: WorkerPrLink | null = null
-    for (const l of links) {
-      if (!l || typeof l !== 'object') continue
-      const linkObj = l as Record<string, unknown>
-      const ref = typeof linkObj.ref === 'string' ? linkObj.ref : ''
-      if (isSafeExternalUrl(ref)) {
-        const prMatch = ref.match(/\/pull\/(\d+)/)
-        const mrMatch = ref.match(/\/merge_requests\/(\d+)/)
-        if (prMatch) {
-          prLink = { label: `PR #${prMatch[1]}`, url: ref }
-          break
-        }
-        if (mrMatch) {
-          prLink = { label: `MR !${mrMatch[1]}`, url: ref }
-          break
-        }
-      }
-    }
+    const prLink = extractPrLinkFromItemLinks(links)
+    const number = typeof item.number === 'number' ? item.number : null
+    const title =
+      typeof item.title === 'string' && item.title.trim() ? item.title.trim() : 'Untitled item'
+    const question =
+      typeof item.question === 'string' && item.question.trim() ? item.question.trim() : null
+    const chatId = typeof chat?.id === 'string' && chat.id.trim() ? chat.id.trim() : null
+    const chatKind = typeof chat?.kind === 'string' && chat.kind.trim() ? chat.kind.trim() : null
+    const wait = parseWaitInfo(item.wait)
+    const updatedAt =
+      typeof item.updatedAt === 'number' && Number.isFinite(item.updatedAt)
+        ? item.updatedAt
+        : typeof item.lastActivityAt === 'number' && Number.isFinite(item.lastActivityAt)
+          ? item.lastActivityAt
+          : 0
 
-    out.push({
+    const botItem: FleetBotItem = {
       uid,
-      number: typeof item.number === 'number' ? item.number : null,
-      title: typeof item.title === 'string' && item.title.trim() ? item.title.trim() : 'Needs you',
-      question:
-        typeof item.question === 'string' && item.question.trim() ? item.question.trim() : null,
-      chatId: typeof chat?.id === 'string' && chat.id.trim() ? chat.id.trim() : null,
-      chatKind: typeof chat?.kind === 'string' && chat.kind.trim() ? chat.kind.trim() : null,
-      prLink
-    })
+      number,
+      status,
+      title,
+      question,
+      wait,
+      chatId,
+      chatKind,
+      prLink,
+      updatedAt
+    }
+    allItems.push(botItem)
+
+    if (status === 'needs_you') {
+      needsYouItems.push({
+        uid,
+        number,
+        title: title || 'Needs you',
+        question,
+        chatId,
+        chatKind,
+        prLink
+      })
+    } else if (status === 'waiting') {
+      waitingItems.push(botItem)
+    } else if (status === 'planned') {
+      plannedItems.push(botItem)
+    } else if (status === 'in_progress') {
+      inProgressItems.push(botItem)
+    }
   }
-  return out
+
+  return { needsYouItems, waitingItems, plannedItems, inProgressItems, allItems }
+}
+
+export function parseBotNeedsYouItemsPayload(payload: unknown): FleetNeedsYouItem[] {
+  return parseBotOpenItemsPayload(payload).needsYouItems
 }
 
 export async function fetchWorktreePsLocal(
@@ -455,10 +557,25 @@ export async function fetchOrchestrationWorkersLocal(
   return parseOrchestrationWorkersPayload(payload)
 }
 
-export async function fetchBotNeedsYouItemsLocal(
+export async function fetchOrchestrationInboxLocal(
+  runner: BoundedCliRunner,
+  limit = 40
+): Promise<ParsedInboxMessage[]> {
+  // NEVER pass --full! Keep global inbox lightweight under WAL doorbell & reconcile throttling.
+  const payload = await runner.runJson([
+    'orchestration',
+    'inbox',
+    '--limit',
+    String(Math.max(1, Math.min(40, limit))),
+    '--json'
+  ])
+  return parseOrchestrationInboxPayload(payload)
+}
+
+export async function fetchBotOpenItemsLocal(
   runner: BoundedCliRunner,
   botName: string
-): Promise<FleetNeedsYouItem[]> {
+): Promise<ParsedBotOpenItems> {
   const payload = await runner.runJson([
     'bot',
     'item',
@@ -466,12 +583,38 @@ export async function fetchBotNeedsYouItemsLocal(
     '--bot',
     botName,
     '--status',
-    'needs-you',
+    OPEN_ITEM_STATUSES_ARG,
     '--environment',
     'local',
     '--json'
   ])
-  return parseBotNeedsYouItemsPayload(payload)
+  return parseBotOpenItemsPayload(payload)
+}
+
+export async function fetchBotNeedsYouItemsLocal(
+  runner: BoundedCliRunner,
+  botName: string
+): Promise<FleetNeedsYouItem[]> {
+  const parsed = await fetchBotOpenItemsLocal(runner, botName)
+  return parsed.needsYouItems
+}
+
+export async function fetchBotChatsLocal(
+  runner: BoundedCliRunner,
+  botName: string
+): Promise<ParsedBotChatEntry[]> {
+  // On-demand fallback ONLY (never called on hot path).
+  const payload = await runner.runJson([
+    'bot',
+    'chats',
+    '--bot',
+    botName,
+    '--all',
+    '--environment',
+    'local',
+    '--json'
+  ])
+  return parseBotChatsPayload(payload)
 }
 
 export async function openBotChatFocusLocal(

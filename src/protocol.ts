@@ -4,11 +4,80 @@ export type BotState =
   | 'running_needs_you'
   | 'needs_you'
   | 'running'
-  | 'just_finished'
   | 'waiting'
+  | 'just_finished'
+  | 'planned'
+  | 'error'
   | 'idle'
 
-export type WorkerRunState = 'working' | 'waiting' | 'blocked' | 'done'
+export type WorkerRunState = 'working' | 'waiting' | 'blocked' | 'done' | 'failed'
+
+export type BotItemStatus = 'needs_you' | 'waiting' | 'planned' | 'in_progress'
+
+export interface FleetItemWaitInfo {
+  text: string
+  at: number | null
+}
+
+export interface FleetBotItem {
+  uid: string
+  number: number | null
+  status: BotItemStatus
+  title: string
+  question: string | null
+  wait: FleetItemWaitInfo | null
+  chatId: string | null
+  chatKind: string | null
+  prLink: WorkerPrLink | null
+  updatedAt: number
+}
+
+export interface FleetPeerEdge {
+  peerBotId: string
+  peerBotName: string
+  direction: 'outbound' | 'inbound'
+  kind: 'pending' | 'recent'
+  targetChatId: string | null
+  topicShort: string
+}
+
+export interface FleetWaitingDetailItem {
+  uid: string
+  number: number | null
+  title: string
+  waitText: string | null
+  waitAt: number | null
+  chatId: string | null
+  prLink: WorkerPrLink | null
+  targetPeerBotId: string | null
+  targetPeerBotName: string | null
+  targetPeerState: BotState | null
+}
+
+export interface FleetDetailItem {
+  uid: string
+  number: number | null
+  title: string
+  question: string | null
+  chatId: string | null
+  prLink: WorkerPrLink | null
+}
+
+export interface FleetBotDetail {
+  ok: boolean
+  botId: string
+  name: string
+  roleSummary: string
+  state: BotState
+  waitingLabel: string | null
+  inProgressItems: FleetDetailItem[]
+  waitingItems: FleetWaitingDetailItem[]
+  needsYouItems: FleetNeedsYouItem[]
+  plannedItems: FleetDetailItem[]
+  peerEdges: FleetPeerEdge[]
+  generatedAt: number
+  error?: string
+}
 
 export interface WorkerPrLink {
   label: string
@@ -58,6 +127,11 @@ export interface FleetBotNode {
   unread: boolean
   needsYouCount: number
   needsYouItems: FleetNeedsYouItem[]
+  waitingCount: number
+  plannedCount: number
+  inProgressCount: number
+  waitingLabel: string | null
+  peerEdges: FleetPeerEdge[]
   runningWorkerCount: number
   workers: FleetWorkerNode[]
   lastActivityAt: number
@@ -95,6 +169,7 @@ export interface FleetSummaryCounts {
   runningWorkers: number
   waitingBots: number
   justFinishedBots: number
+  plannedBots: number
 }
 
 export interface FleetSnapshot {
@@ -178,12 +253,16 @@ export function getBotStatePriority(state: BotState): number {
       return 1
     case 'running':
       return 2
-    case 'just_finished':
-      return 3
     case 'waiting':
+      return 3
+    case 'just_finished':
       return 4
-    case 'idle':
+    case 'planned':
       return 5
+    case 'error':
+      return 6
+    case 'idle':
+      return 7
   }
 }
 
@@ -194,6 +273,7 @@ export function computeSummary(bots: readonly FleetBotNode[]): FleetSummaryCount
   let runningWorkers = 0
   let waitingBots = 0
   let justFinishedBots = 0
+  let plannedBots = 0
 
   for (const bot of bots) {
     if (bot.state === 'needs_you' || bot.state === 'running_needs_you') {
@@ -209,6 +289,9 @@ export function computeSummary(bots: readonly FleetBotNode[]): FleetSummaryCount
     if (bot.state === 'just_finished') {
       justFinishedBots += 1
     }
+    if (bot.state === 'planned') {
+      plannedBots += 1
+    }
     runningWorkers += bot.runningWorkerCount
   }
 
@@ -219,7 +302,8 @@ export function computeSummary(bots: readonly FleetBotNode[]): FleetSummaryCount
     runningBots,
     runningWorkers,
     waitingBots,
-    justFinishedBots
+    justFinishedBots,
+    plannedBots
   }
 }
 
@@ -264,8 +348,16 @@ declare module 'orca' {
       input: { botId: string }
       output: AvatarPayload
     }
+    'fleet.botDetail': {
+      input: { botId: string }
+      output: FleetBotDetail
+    }
     'fleet.focusBot': {
       input: { botId: string }
+      output: FocusResult
+    }
+    'fleet.focusPeerCollab': {
+      input: { helperBotId: string; targetChatId?: string | null; topicShort?: string | null }
       output: FocusResult
     }
     'fleet.focusWorker': {

@@ -4,6 +4,16 @@ import path from 'node:path'
 import type { Disposable, OrcaWorkerApi, PluginEvents } from 'orca/worker'
 import { AvatarLoader, type LocalBotMetadata, getDefaultBotsRoot, scanLocalBots } from './avatars.ts'
 import {
+  type BotCollabSummary,
+  type ParsedInboxMessage,
+  type SessionLookupEntry,
+  buildSessionLookupFromWorktreePs,
+  deriveWaitingLabel,
+  extractMentionedBotFromWaitText,
+  matchPeerCollabChatId,
+  resolveCollabGraph
+} from './collab.ts'
+import {
   createCustomGroup,
   deleteGroup,
   moveBotToGroup,
@@ -15,9 +25,12 @@ import {
 import {
   BoundedCliRunner,
   type CliExecJsonFn,
+  type ParsedBotOpenItems,
   type ParsedOrchestrationWorker,
   type ParsedWorktreePsEntry,
-  fetchBotNeedsYouItemsLocal,
+  fetchBotChatsLocal,
+  fetchBotOpenItemsLocal,
+  fetchOrchestrationInboxLocal,
   fetchOrchestrationWorkersLocal,
   fetchWorktreePsLocal,
   openBotChatFocusLocal
@@ -25,11 +38,15 @@ import {
 import {
   type AvatarPayload,
   type BotState,
+  type FleetBotDetail,
+  type FleetBotItem,
   type FleetBotNode,
+  type FleetDetailItem,
   type FleetGroupsStoreV1,
   type FleetNeedsYouItem,
   type FleetPatch,
   type FleetSnapshot,
+  type FleetWaitingDetailItem,
   type FleetWorkerNode,
   type FocusResult,
   GROUPS_STORAGE_KEY,
@@ -68,6 +85,9 @@ interface InternalBotRecord {
   lastActivityAt: number
   justFinishedAt: number | null
   needsYouItems: FleetNeedsYouItem[]
+  waitingItems: FleetBotItem[]
+  plannedItems: FleetBotItem[]
+  inProgressItems: FleetBotItem[]
   lastFastEventTs: number
   lastNeedsYouCliStartedAt: number
   lastNeedsYouSyncAt: number
@@ -134,9 +154,18 @@ function rankOrchestrationWorker(ow: ParsedOrchestrationWorker): number {
   return 0
 }
 
+function truncateDetailText(raw: string | null | undefined, maxLen: number): string {
+  if (!raw || typeof raw !== 'string') return ''
+  const clean = raw.replace(/\s+/g, ' ').trim()
+  const chars = Array.from(clean)
+  if (chars.length <= maxLen) return clean
+  return `${chars.slice(0, Math.max(1, maxLen - 1)).join('').trimEnd()}…`
+}
+
 export function deriveBotState(
   bot: InternalBotRecord,
-  workers: readonly FleetWorkerNode[]
+  workers: readonly FleetWorkerNode[],
+  collab?: BotCollabSummary
 ): { state: BotState; runningWorkerCount: number; needsYouCount: number } {
   const runningWorkerCount = workers.filter((w) => w.state === 'working').length
   const selfWorking = bot.agentState === 'working' || bot.hostState === 'working'
@@ -163,12 +192,26 @@ export function deriveBotState(
   if (isRunning) {
     return { state: 'running', runningWorkerCount, needsYouCount: 0 }
   }
+  // Waiting strictly overrides just_finished (covers waiting items, outbound pending peer asks, and waiting agent/worker)
+  const outboundPendingAsks = collab?.outboundPendingCount ?? 0
+  const anyWorkerWaiting = workers.some((w) => w.state === 'waiting' || w.state === 'blocked')
+  const isWaiting =
+    bot.waitingItems.length > 0 ||
+    outboundPendingAsks > 0 ||
+    bot.agentState === 'waiting' ||
+    bot.hostState === 'active' ||
+    anyWorkerWaiting
+  if (isWaiting) {
+    return { state: 'waiting', runningWorkerCount: 0, needsYouCount: 0 }
+  }
   if (bot.justFinishedAt !== null) {
     return { state: 'just_finished', runningWorkerCount: 0, needsYouCount: 0 }
   }
-  const anyWorkerWaiting = workers.some((w) => w.state === 'waiting' || w.state === 'blocked')
-  if (bot.agentState === 'waiting' || bot.hostState === 'active' || anyWorkerWaiting) {
-    return { state: 'waiting', runningWorkerCount: 0, needsYouCount: 0 }
+  if (bot.plannedItems.length > 0) {
+    return { state: 'planned', runningWorkerCount: 0, needsYouCount: 0 }
+  }
+  if (bot.agentState === 'failed') {
+    return { state: 'error', runningWorkerCount: 0, needsYouCount: 0 }
   }
   return { state: 'idle', runningWorkerCount: 0, needsYouCount: 0 }
 }
@@ -196,6 +239,12 @@ export class FleetEngine {
   private readonly workerPathByWorkspaceListId = new Map<string, string>()
   private readonly workerPathByWorktreeId = new Map<string, string>()
   private readonly hostWorkspacesByPath = new Map<string, WorkspaceHostRow>()
+
+  // Cross-bot collaboration state (purely resolved by src/collab.ts)
+  private sessionLookup = new Map<string, SessionLookupEntry>()
+  private latestInboxMessages: ParsedInboxMessage[] = []
+  private collabByBotId = new Map<string, BotCollabSummary>()
+  private idleRotationCursor = 0
 
   private groupsStore: FleetGroupsStoreV1 = reconcileGroupsStore(null, [])
   private ownerAvatarDataUrl: string | null = null
@@ -336,18 +385,28 @@ export class FleetEngine {
     if (!this.hasActivePanels() || this.disposed) return
     await this.syncHostWorkspaces()
     this.scheduleWorktreePsRefresh()
-    // Refresh needs-you for active or recently updated bots (bounded <= 3 via cliRunner)
+    // Refresh open items for active/unread bots immediately; rotate stale idle bots gently
+    const staleIdleBotIds: string[] = []
     for (const bot of this.botsById.values()) {
       const workers = this.getWorkersForBot(bot.meta.name)
-      const derived = deriveBotState(bot, workers)
-      if (
-        derived.state !== 'idle' ||
-        bot.unread ||
-        this.now() - bot.lastNeedsYouSyncAt > 60_000
-      ) {
+      const derived = deriveBotState(bot, workers, this.collabByBotId.get(bot.meta.id))
+      if (derived.state !== 'idle' || bot.unread) {
         this.scheduleBotNeedsYouRefresh(bot.meta.id)
+      } else if (this.now() - bot.lastNeedsYouSyncAt > 60_000) {
+        staleIdleBotIds.push(bot.meta.id)
       }
     }
+    this.scheduleIdleRotationRefresh(staleIdleBotIds, 4)
+  }
+
+  private scheduleIdleRotationRefresh(idleBotIds: readonly string[], maxCount: number): void {
+    if (idleBotIds.length === 0 || maxCount <= 0) return
+    const count = Math.min(maxCount, idleBotIds.length)
+    for (let i = 0; i < count; i += 1) {
+      const idx = (this.idleRotationCursor + i) % idleBotIds.length
+      this.scheduleBotNeedsYouRefresh(idleBotIds[idx])
+    }
+    this.idleRotationCursor = (this.idleRotationCursor + count) % Math.max(1, idleBotIds.length)
   }
 
   private async loadLocalBotsAndGroups(): Promise<void> {
@@ -370,6 +429,9 @@ export class FleetEngine {
           lastActivityAt: 0,
           justFinishedAt: null,
           needsYouItems: [],
+          waitingItems: [],
+          plannedItems: [],
+          inProgressItems: [],
           lastFastEventTs: 0,
           lastNeedsYouCliStartedAt: 0,
           lastNeedsYouSyncAt: 0
@@ -576,7 +638,11 @@ export class FleetEngine {
     if (botId) {
       const bot = this.botsById.get(botId)
       if (bot) {
-        const prevDerived = deriveBotState(bot, this.getWorkersForBot(bot.meta.name))
+        const prevDerived = deriveBotState(
+          bot,
+          this.getWorkersForBot(bot.meta.name),
+          this.collabByBotId.get(bot.meta.id)
+        )
         bot.lastFastEventTs = Math.max(bot.lastFastEventTs, eventTs)
         bot.agentState = nextState
         if (nextState === 'done') {
@@ -702,11 +768,13 @@ export class FleetEngine {
     if (!this.hasActivePanels() || this.disposed) return
     const cliStartedAt = this.now()
     try {
-      const [worktrees, orchWorkers] = await Promise.all([
+      const [worktrees, orchWorkers, inboxMessages] = await Promise.all([
         fetchWorktreePsLocal(this.cliRunner),
-        fetchOrchestrationWorkersLocal(this.cliRunner).catch(() => [] as ParsedOrchestrationWorker[])
+        fetchOrchestrationWorkersLocal(this.cliRunner).catch(() => [] as ParsedOrchestrationWorker[]),
+        fetchOrchestrationInboxLocal(this.cliRunner, 40).catch(() => this.latestInboxMessages)
       ])
       this.cliUnavailable = false
+      this.latestInboxMessages = inboxMessages
       this.applyWorktreePsSnapshot(worktrees, orchWorkers, cliStartedAt)
     } catch (err) {
       this.cliUnavailable = true
@@ -731,11 +799,11 @@ export class FleetEngine {
       if (!currentBot) return
       const cliStartedAt = this.now()
       try {
-        const items = await fetchBotNeedsYouItemsLocal(this.cliRunner, currentBot.meta.name)
+        const parsed = await fetchBotOpenItemsLocal(this.cliRunner, currentBot.meta.name)
         this.cliUnavailable = false
-        this.applyNeedsYouItems(botId, items, cliStartedAt)
+        this.applyOpenItems(botId, parsed, cliStartedAt)
       } catch {
-        // Keep previous needs-you list on transient timeout/error
+        // Keep previous open items on transient timeout/error
       }
     })
   }
@@ -814,9 +882,14 @@ export class FleetEngine {
             ? 'blocked'
             : primaryAgent?.state === 'waiting'
               ? 'waiting'
-              : orch?.outcome === 'in_progress' && orch.liveness === 'live'
-                ? 'working'
-                : 'done'
+              : wt.status === 'error' ||
+                  wt.status === 'failed' ||
+                  primaryAgent?.state === 'failed' ||
+                  orch?.outcome === 'failed'
+                ? 'failed'
+                : orch?.outcome === 'in_progress' && orch.liveness === 'live'
+                  ? 'working'
+                  : 'done'
 
       const isRelevant =
         cliState !== 'done' ||
@@ -885,16 +958,73 @@ export class FleetEngine {
       }
     }
 
+    // Rebuild hot-path session lookup from worktree ps (0 per-bot bot chats calls!)
+    const botNameById = new Map<string, string>()
+    for (const [id, rec] of this.botsById) {
+      botNameById.set(id, rec.meta.name)
+    }
+    this.sessionLookup = buildSessionLookupFromWorktreePs(
+      worktrees,
+      this.botIdByPath,
+      this.botIdByNameLower,
+      botNameById
+    )
+    const collabTouched = this.recomputeCollabGraph()
+    for (const botId of collabTouched) {
+      touchedBotIds.add(botId)
+    }
+
     for (const botId of touchedBotIds) {
       this.markBotDirty(botId)
     }
   }
 
+  applyInboxMessages(messages: readonly ParsedInboxMessage[]): void {
+    this.latestInboxMessages = [...messages]
+    const touched = this.recomputeCollabGraph()
+    for (const botId of touched) {
+      this.markBotDirty(botId)
+    }
+  }
+
+  private recomputeCollabGraph(): Set<string> {
+    const prev = this.collabByBotId
+    const next = resolveCollabGraph({
+      messages: this.latestInboxMessages,
+      sessionLookup: this.sessionLookup,
+      nowMs: this.now()
+    })
+    this.collabByBotId = next
+    const changed = new Set<string>()
+    const allIds = new Set<string>([...prev.keys(), ...next.keys()])
+    for (const id of allIds) {
+      const a = prev.get(id)
+      const b = next.get(id)
+      if (JSON.stringify(a ?? null) !== JSON.stringify(b ?? null)) {
+        changed.add(id)
+      }
+    }
+    return changed
+  }
+
+  applyOpenItems(botId: string, parsed: ParsedBotOpenItems, cliStartedAt: number): void {
+    const bot = this.botsById.get(botId)
+    if (!bot) return
+    // Guard strictly against out-of-order open-item CLI calls for the same bot
+    // (Layer 0 agent.status.changed events never touch open items and must not swallow Layer 1 results).
+    if (cliStartedAt < bot.lastNeedsYouCliStartedAt) return
+    bot.lastNeedsYouCliStartedAt = cliStartedAt
+    bot.needsYouItems = parsed.needsYouItems
+    bot.waitingItems = parsed.waitingItems
+    bot.plannedItems = parsed.plannedItems
+    bot.inProgressItems = parsed.inProgressItems
+    bot.lastNeedsYouSyncAt = this.now()
+    this.markBotDirty(botId)
+  }
+
   applyNeedsYouItems(botId: string, items: FleetNeedsYouItem[], cliStartedAt: number): void {
     const bot = this.botsById.get(botId)
     if (!bot) return
-    // Guard strictly against out-of-order needs-you CLI calls for the same bot
-    // (Layer 0 agent.status.changed events never touch needsYouItems and must not swallow Layer 1 results).
     if (cliStartedAt < bot.lastNeedsYouCliStartedAt) return
     bot.lastNeedsYouCliStartedAt = cliStartedAt
     bot.needsYouItems = items
@@ -926,7 +1056,8 @@ export class FleetEngine {
       })
     }
     list.sort((a, b) => {
-      const rank = (s: WorkerRunState) => (s === 'working' ? 0 : s === 'blocked' ? 1 : s === 'waiting' ? 2 : 3)
+      const rank = (s: WorkerRunState) =>
+        s === 'working' ? 0 : s === 'blocked' ? 1 : s === 'failed' ? 2 : s === 'waiting' ? 3 : 4
       return rank(a.state) - rank(b.state) || b.lastActivityAt - a.lastActivityAt
     })
     return list
@@ -934,8 +1065,11 @@ export class FleetEngine {
 
   private toFleetBotNode(bot: InternalBotRecord): FleetBotNode {
     const workers = this.getWorkersForBot(bot.meta.name)
-    const derived = deriveBotState(bot, workers)
+    const collab = this.collabByBotId.get(bot.meta.id)
+    const derived = deriveBotState(bot, workers, collab)
     const assignment = this.groupsStore.assignments[bot.meta.id]
+    const waitingCount = bot.waitingItems.length + (collab?.outboundPendingCount ?? 0)
+    const waitingLabel = deriveWaitingLabel(collab, bot.waitingItems)
     return {
       id: bot.meta.id,
       dirName: bot.meta.dirName,
@@ -951,11 +1085,125 @@ export class FleetEngine {
       unread: bot.unread,
       needsYouCount: derived.needsYouCount,
       needsYouItems: bot.needsYouItems,
+      waitingCount,
+      plannedCount: bot.plannedItems.length,
+      inProgressCount: bot.inProgressItems.length,
+      waitingLabel,
+      peerEdges: collab?.peerEdges ?? [],
       runningWorkerCount: derived.runningWorkerCount,
       workers,
       lastActivityAt: bot.lastActivityAt,
       justFinishedAt: bot.justFinishedAt,
       specialty: bot.meta.specialty
+    }
+  }
+
+  /**
+   * On-demand detail payload assembled strictly from in-memory state (< 5ms, 0 CLI spawns, < 8 KiB).
+   * Prepares backend contract for v0.2b 3D flip detail card without bloating fleet.snapshot.
+   */
+  buildBotDetail(botId: string): FleetBotDetail {
+    const bot = this.botsById.get(botId)
+    const nowTs = this.now()
+    if (!bot) {
+      return {
+        ok: false,
+        botId,
+        name: '',
+        roleSummary: '',
+        state: 'idle',
+        waitingLabel: null,
+        inProgressItems: [],
+        waitingItems: [],
+        needsYouItems: [],
+        plannedItems: [],
+        peerEdges: [],
+        generatedAt: nowTs,
+        error: 'Bot not found'
+      }
+    }
+
+    const workers = this.getWorkersForBot(bot.meta.name)
+    const collab = this.collabByBotId.get(botId)
+    const derived = deriveBotState(bot, workers, collab)
+    const waitingLabel = deriveWaitingLabel(collab, bot.waitingItems)
+
+    const rawRole =
+      bot.meta.specialty ||
+      bot.meta.soulSnippet
+        .split('\n')
+        .map((line) => line.replace(/^#+\s*/, '').trim())
+        .filter(Boolean)
+        .slice(0, 3)
+        .join(' · ')
+    const roleSummary = truncateDetailText(rawRole, 320)
+
+    const toDetailItem = (item: FleetBotItem): FleetDetailItem => ({
+      uid: item.uid,
+      number: item.number,
+      title: truncateDetailText(item.title, 120),
+      question: item.question ? truncateDetailText(item.question, 160) : null,
+      chatId: item.chatId,
+      prLink: item.prLink
+    })
+
+    const waitingItems: FleetWaitingDetailItem[] = bot.waitingItems.slice(0, 10).map((item) => {
+      const mentionedName = extractMentionedBotFromWaitText(item.wait?.text)
+      let peerBotId: string | null = mentionedName
+        ? (this.botIdByNameLower.get(mentionedName.toLowerCase()) ?? null)
+        : null
+      if (!peerBotId && mentionedName) {
+        const needle = mentionedName.toLowerCase()
+        for (const [nameLower, id] of this.botIdByNameLower) {
+          if (nameLower.startsWith(needle) || needle.startsWith(nameLower)) {
+            peerBotId = id
+            break
+          }
+        }
+      }
+      if (!peerBotId && collab?.primaryWaitingPeerBotId) {
+        peerBotId = collab.primaryWaitingPeerBotId
+      }
+      const peerRec = peerBotId ? this.botsById.get(peerBotId) : undefined
+      const peerState = peerRec
+        ? deriveBotState(
+            peerRec,
+            this.getWorkersForBot(peerRec.meta.name),
+            this.collabByBotId.get(peerRec.meta.id)
+          ).state
+        : null
+
+      return {
+        uid: item.uid,
+        number: item.number,
+        title: truncateDetailText(item.title, 120),
+        waitText: item.wait?.text ? truncateDetailText(item.wait.text, 200) : null,
+        waitAt: item.wait?.at ?? null,
+        chatId: item.chatId,
+        prLink: item.prLink,
+        targetPeerBotId: peerRec ? peerRec.meta.id : null,
+        targetPeerBotName: peerRec ? peerRec.meta.name : mentionedName,
+        targetPeerState: peerState
+      }
+    })
+
+    return {
+      ok: true,
+      botId: bot.meta.id,
+      name: bot.meta.name,
+      roleSummary,
+      state: derived.state,
+      waitingLabel,
+      inProgressItems: bot.inProgressItems.slice(0, 10).map(toDetailItem),
+      waitingItems,
+      needsYouItems: bot.needsYouItems.slice(0, 10).map((item) => ({
+        ...item,
+        title: truncateDetailText(item.title, 120),
+        question: item.question ? truncateDetailText(item.question, 160) : null
+      })),
+      plannedItems: bot.plannedItems.slice(0, 10).map(toDetailItem),
+      peerEdges: collab?.allPeerEdges ?? [],
+      generatedAt: nowTs
     }
   }
 
@@ -1104,12 +1352,23 @@ export class FleetEngine {
         this.scheduleWorktreePsRefresh()
       }
       if (triggerBotItems) {
+        const nowTs = this.now()
+        const idleBotIds: string[] = []
         for (const bot of this.botsById.values()) {
-          const derived = deriveBotState(bot, this.getWorkersForBot(bot.meta.name))
-          if (derived.state !== 'idle' || bot.unread) {
+          const derived = deriveBotState(
+            bot,
+            this.getWorkersForBot(bot.meta.name),
+            this.collabByBotId.get(bot.meta.id)
+          )
+          const recentlyInteracted = bot.lastActivityAt > 0 && nowTs - bot.lastActivityAt < 180_000
+          if (derived.state !== 'idle' || bot.unread || recentlyInteracted) {
             this.scheduleBotNeedsYouRefresh(bot.meta.id)
+          } else {
+            idleBotIds.push(bot.meta.id)
           }
         }
+        // Low-frequency rotation for idle bots to catch newly added planned/waiting items
+        this.scheduleIdleRotationRefresh(idleBotIds, 2)
       }
     }, debounceMs)
   }
@@ -1319,6 +1578,42 @@ export class FleetEngine {
     return this.focusBotHome(botId)
   }
 
+  private async focusPeerCollab(
+    helperBotId: string,
+    targetChatId?: string | null,
+    topicShort?: string | null
+  ): Promise<FocusResult> {
+    const helperBot = this.botsById.get(helperBotId)
+    if (!helperBot) return { ok: false, method: 'none', error: 'Helper bot not found' }
+
+    // Fast path: 0 extra CLI queries — open targetChatId directly!
+    if (targetChatId) {
+      try {
+        const opened = await openBotChatFocusLocal(this.cliRunner, helperBot.meta.name, targetChatId)
+        if (opened) return { ok: true, method: 'bot.chats.open' }
+      } catch {
+        // Proceed to single on-demand bot chats fallback below
+      }
+    }
+
+    // On-demand fallback ONLY when targetChatId is missing or direct chats open failed:
+    // call `orca bot chats --bot <helper> --all --json` at most ONCE.
+    try {
+      const chats = await fetchBotChatsLocal(this.cliRunner, helperBot.meta.name)
+      const matchedId = matchPeerCollabChatId(chats, targetChatId, topicShort)
+      const normMatched = matchedId?.replace(/^chat:/, '') ?? ''
+      const normTarget = targetChatId?.replace(/^chat:/, '') ?? ''
+      if (matchedId && normMatched !== normTarget) {
+        const opened = await openBotChatFocusLocal(this.cliRunner, helperBot.meta.name, matchedId)
+        if (opened) return { ok: true, method: 'bot.chats.open' }
+      }
+    } catch {
+      // Fall back safely to Bot Home workspace.open
+    }
+
+    return this.focusBotHome(helperBotId)
+  }
+
   private registerRpcHandlers(): void {
     this.disposables.push(
       this.orca.panels.handle('fleet.connect', async (input, ctx) => {
@@ -1334,7 +1629,11 @@ export class FleetEngine {
             this.scheduleWorktreePsRefresh()
           }
           for (const bot of this.botsById.values()) {
-            const derived = deriveBotState(bot, this.getWorkersForBot(bot.meta.name))
+            const derived = deriveBotState(
+              bot,
+              this.getWorkersForBot(bot.meta.name),
+              this.collabByBotId.get(bot.meta.id)
+            )
             if (derived.state !== 'idle' || bot.unread || bot.lastNeedsYouSyncAt === 0) {
               this.scheduleBotNeedsYouRefresh(bot.meta.id)
             }
@@ -1389,7 +1688,19 @@ export class FleetEngine {
     )
 
     this.disposables.push(
+      this.orca.panels.handle('fleet.botDetail', (input): FleetBotDetail =>
+        this.buildBotDetail(input.botId)
+      )
+    )
+
+    this.disposables.push(
       this.orca.panels.handle('fleet.focusBot', (input) => this.focusBotHome(input.botId))
+    )
+
+    this.disposables.push(
+      this.orca.panels.handle('fleet.focusPeerCollab', (input) =>
+        this.focusPeerCollab(input.helperBotId, input.targetChatId, input.topicShort)
+      )
     )
 
     this.disposables.push(

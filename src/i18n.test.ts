@@ -118,4 +118,18 @@ describe('i18n: tri-locale completeness, Orca host locale detection, custom grou
     assert.equal(getMessages('zh-CN').badgeRunningCount(1), '运行 1')
     assert.equal(getMessages('zh-CN').badgeRunningCount(2), '运行 2')
   })
+
+  it('renders tri-locale Waiting target, Planned count, and Error badges concisely', () => {
+    assert.equal(getMessages('en').badgeWaitingTarget('UI/UX'), 'Wait UI/UX')
+    assert.equal(getMessages('zh-TW').badgeWaitingTarget('UI/UX'), '等 UI/UX')
+    assert.equal(getMessages('zh-CN').badgeWaitingTarget('UI/UX'), '等 UI/UX')
+
+    assert.equal(getMessages('en').badgePlannedCount(2), '2 plan')
+    assert.equal(getMessages('zh-TW').badgePlannedCount(2), '計劃 2')
+    assert.equal(getMessages('zh-CN').badgePlannedCount(2), '计划 2')
+
+    assert.equal(getMessages('en').badgeError, 'Error')
+    assert.equal(getMessages('zh-TW').badgeError, '異常')
+    assert.equal(getMessages('zh-CN').badgeError, '异常')
+  })
 })
