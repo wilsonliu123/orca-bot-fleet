@@ -262,6 +262,7 @@ class BotFleetApp {
   private lens: LensMode = 'overview'
   private selectedGroupId: string | null = null
   private fadeTimers: Array<ReturnType<typeof setTimeout>> = []
+  private fadeRafIds: number[] = []
   private activePage = 0
   private idlePage = 0
   private filterNeedsYouOnly = false
@@ -515,6 +516,10 @@ class BotFleetApp {
   private clearFadeTimers(): void {
     for (const timer of this.fadeTimers) clearTimeout(timer)
     this.fadeTimers = []
+    if (typeof cancelAnimationFrame === 'function') {
+      for (const id of this.fadeRafIds) cancelAnimationFrame(id)
+    }
+    this.fadeRafIds = []
   }
 
   private scheduleJustFinishedFadeOuts(bots: readonly FleetBotNode[]): void {
@@ -525,7 +530,7 @@ class BotFleetApp {
       const delayMs = computeJustFinishedFadeDelayMs(bot.justFinishedAt, nowMs)
       if (delayMs === null) continue
       const botId = bot.id
-      const timer = setTimeout(() => {
+      const applyFade = () => {
         // Do not startle the user if they are currently reading this Bot's 3D detail back card
         if (this.cardDetail.isOpen() && this.cardDetail.getOpenBotId() === botId) {
           return
@@ -540,8 +545,18 @@ class BotFleetApp {
         for (const leafEl of Array.from(leafEls)) {
           leafEl.classList.add('bf-card--fading-out')
         }
-      }, delayMs)
-      this.fadeTimers.push(timer)
+      }
+      if (delayMs === 0) {
+        // Double rAF guarantees Chromium paints initial opacity:1 before smoothly fading to 0 after live re-render
+        const raf1 = requestAnimationFrame(() => {
+          const raf2 = requestAnimationFrame(applyFade)
+          this.fadeRafIds.push(raf2)
+        })
+        this.fadeRafIds.push(raf1)
+      } else {
+        const timer = setTimeout(applyFade, delayMs)
+        this.fadeTimers.push(timer)
+      }
     }
   }
 
@@ -618,6 +633,7 @@ class BotFleetApp {
           .request('fleet.connect', { visible: true })
           .then((snap) => {
             this.snapshot = snap
+            this.applyThemeToDocument(snap.theme)
             this.render()
           })
           .catch(() => {})
@@ -1562,10 +1578,18 @@ class BotFleetApp {
           msg.summaryAriaLabel(snap.summary.needsYouBots, snap.summary.runningBots)
         )
         const nySpan = el('span', 'bf-summary-ny')
-        nySpan.appendChild(el('span', 'bf-dot bf-dot--amber'))
+        if (this.theme === 'cvd') {
+          nySpan.appendChild(el('span', 'bf-summary-cvd-glyph bf-summary-cvd-glyph--amber', '▲'))
+        } else {
+          nySpan.appendChild(el('span', 'bf-dot bf-dot--amber'))
+        }
         nySpan.appendChild(document.createTextNode(String(snap.summary.needsYouBots)))
         const runSpan = el('span', 'bf-summary-run')
-        runSpan.appendChild(el('span', 'bf-dot bf-dot--blue'))
+        if (this.theme === 'cvd') {
+          runSpan.appendChild(el('span', 'bf-summary-cvd-glyph bf-summary-cvd-glyph--blue', '●'))
+        } else {
+          runSpan.appendChild(el('span', 'bf-dot bf-dot--blue'))
+        }
         runSpan.appendChild(document.createTextNode(String(snap.summary.runningBots)))
         pill.appendChild(nySpan)
         pill.appendChild(el('span', 'bf-summary-sep', '·'))
@@ -2335,7 +2359,9 @@ class BotFleetApp {
       badge.appendChild(
         document.createTextNode(
           isCvd
-            ? msg.cvdBadgeRunning
+            ? bot.runningWorkerCount > 0
+              ? `${msg.cvdBadgeRunning} ${bot.runningWorkerCount}`
+              : msg.cvdBadgeRunning
             : bot.runningWorkerCount > 0
               ? msg.badgeRunningCount(bot.runningWorkerCount)
               : msg.badgeRunning
@@ -2348,7 +2374,9 @@ class BotFleetApp {
           'span',
           'bf-badge bf-badge--blue',
           isCvd
-            ? msg.cvdBadgeRunning
+            ? bot.runningWorkerCount > 0
+              ? `${msg.cvdBadgeRunning} ${bot.runningWorkerCount}`
+              : msg.cvdBadgeRunning
             : bot.runningWorkerCount > 0
               ? msg.badgeRunningCount(bot.runningWorkerCount)
               : msg.badgeRunning
@@ -2359,24 +2387,29 @@ class BotFleetApp {
         el('span', 'bf-badge bf-badge--amber', isCvd ? msg.cvdBadgeNeedsYou : msg.badgeNeedsYou)
       )
     } else if (bot.state === 'waiting') {
+      const fullWaitLabel = bot.waitingLabel
+        ? msg.badgeWaitingTarget(bot.waitingLabel)
+        : msg.badgeWaiting
+      // Avoid ugly "Wait o..." truncation on narrow 340px 4-col cards; full peer stays in tooltip & back card
       const waitText = isCvd
         ? msg.cvdBadgeWaiting
-        : bot.waitingLabel
-          ? msg.badgeWaitingTarget(bot.waitingLabel)
-          : msg.badgeWaiting
+        : rect.w < 96
+          ? msg.badgeWaiting
+          : fullWaitLabel
       const waitBadge = el('span', 'bf-badge bf-badge--waiting', waitText)
-      waitBadge.title = bot.waitingLabel ? msg.badgeWaitingTarget(bot.waitingLabel) : waitText
+      waitBadge.title = fullWaitLabel
       badges.appendChild(waitBadge)
     } else if (bot.state === 'just_finished') {
       badges.appendChild(
         el('span', 'bf-badge bf-badge--emerald', isCvd ? msg.cvdBadgeDone : msg.badgeJustFinished)
       )
     } else if (bot.state === 'planned') {
+      const plannedCount = Math.max(1, bot.plannedCount)
       badges.appendChild(
         el(
           'span',
           'bf-badge bf-badge--planned',
-          isCvd ? msg.cvdBadgePlanned : msg.badgePlannedCount(Math.max(1, bot.plannedCount))
+          isCvd ? `${msg.cvdBadgePlanned} ${plannedCount}` : msg.badgePlannedCount(plannedCount)
         )
       )
     } else if (bot.state === 'error') {

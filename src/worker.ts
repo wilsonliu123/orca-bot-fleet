@@ -684,6 +684,7 @@ export class FleetEngine {
         if (nextState === 'working') {
           if (bot.justFinishedAt !== null) {
             bot.justFinishedAt = null
+            this.pruneDoneWorkersForBot(bot.meta.name)
             this.scheduleJustFinishedExpiry()
           }
         } else if (wasRunning && nextState === 'done') {
@@ -736,6 +737,7 @@ export class FleetEngine {
             } else if (nextState === 'working') {
               if (owner.justFinishedAt !== null) {
                 owner.justFinishedAt = null
+                this.pruneDoneWorkersForBot(owner.meta.name)
                 this.scheduleJustFinishedExpiry()
               }
             }
@@ -1301,6 +1303,17 @@ export class FleetEngine {
     }, delayMs)
   }
 
+  private pruneDoneWorkersForBot(botName: string): void {
+    const botNameLower = botName.toLowerCase()
+    for (const [wkPath, wk] of [...this.workersByPath.entries()]) {
+      if (wk.state === 'done' && wk.botName?.toLowerCase() === botNameLower) {
+        this.workersByPath.delete(wkPath)
+        if (wk.workspaceListId) this.workerPathByWorkspaceListId.delete(wk.workspaceListId)
+        if (wk.worktreeId) this.workerPathByWorktreeId.delete(wk.worktreeId)
+      }
+    }
+  }
+
   private expireJustFinishedBots(): void {
     if (this.disposed) return
     const nowTs = this.now()
@@ -1310,14 +1323,7 @@ export class FleetEngine {
 
       bot.justFinishedAt = null
       bot.unread = false
-      const botNameLower = bot.meta.name.toLowerCase()
-      for (const [wkPath, wk] of [...this.workersByPath.entries()]) {
-        if (wk.state === 'done' && wk.botName?.toLowerCase() === botNameLower) {
-          this.workersByPath.delete(wkPath)
-          if (wk.workspaceListId) this.workerPathByWorkspaceListId.delete(wk.workspaceListId)
-          if (wk.worktreeId) this.workerPathByWorktreeId.delete(wk.worktreeId)
-        }
-      }
+      this.pruneDoneWorkersForBot(bot.meta.name)
       this.markBotDirty(bot.meta.id)
     }
     this.scheduleJustFinishedExpiry()
@@ -1523,6 +1529,7 @@ export class FleetEngine {
           if (bot && bot.justFinishedAt !== null) {
             bot.justFinishedAt = null
             bot.unread = false
+            this.pruneDoneWorkersForBot(bot.meta.name)
             this.scheduleJustFinishedExpiry()
             this.markBotDirty(botId)
           }
@@ -1539,6 +1546,7 @@ export class FleetEngine {
     if (bot.justFinishedAt !== null || bot.unread) {
       bot.justFinishedAt = null
       bot.unread = false
+      this.pruneDoneWorkersForBot(bot.meta.name)
       this.scheduleJustFinishedExpiry()
       this.markBotDirty(botId)
     }

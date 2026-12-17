@@ -304,6 +304,11 @@ body {
   user-select: none;
 }
 
+button,
+input {
+  font-family: inherit;
+}
+
 .bf-shell {
   position: relative;
   width: 100%;
@@ -4693,6 +4698,20 @@ body {
   font-weight: 800;
 }
 
+.bf-summary-cvd-glyph {
+  font-size: 8px;
+  line-height: 1;
+  font-weight: 800;
+}
+
+.bf-summary-cvd-glyph--amber {
+  color: var(--bf-amber);
+}
+
+.bf-summary-cvd-glyph--blue {
+  color: var(--bf-blue);
+}
+
 /* ==========================================================================
  * v0.2b-2: Requirement B — Just Finished 30s Smooth Fade-Out (opacity + scale)
  * ========================================================================== */
@@ -4808,7 +4827,12 @@ html[data-bf-theme="glass"] {
 }
 
 /* Static deep-sea aurora backdrop (ZERO background animation!) */
-html[data-bf-theme="glass"] .bf-shell {
+html[data-bf-theme="glass"] button,
+input {
+  font-family: inherit;
+}
+
+.bf-shell {
   background-color: #070b14;
   background-image:
     radial-gradient(ellipse 80% 55% at 18% 12%, rgba(15, 34, 71, 0.92), transparent 68%),
@@ -4816,20 +4840,31 @@ html[data-bf-theme="glass"] .bf-shell {
     radial-gradient(ellipse 85% 60% at 50% 88%, rgba(9, 37, 48, 0.82), transparent 70%);
 }
 
-/* Glass Tier 1 (True blur, strictly <= 3 concurrent layers): topbar, YOU hub, active overlay */
+/* Glass Tier 1 (True blur, strictly <= 3 concurrent layers): topbar, YOU hub, active settled overlay */
 html[data-bf-theme="glass"] .bf-topbar,
 html[data-bf-theme="glass"] .bf-hub,
-html[data-bf-theme="glass"] .bf-detail-face--back,
+html[data-bf-theme="glass"] .bf-detail-overlay.is-open.is-content-ready .bf-detail-face--back,
 html[data-bf-theme="glass"] .bf-search-overlay,
 html[data-bf-theme="glass"] .bf-popover,
 html[data-bf-theme="glass"] .bf-theme-menu {
-  background: rgba(16, 25, 44, 0.74);
+  background: rgba(16, 25, 44, 0.78);
   backdrop-filter: blur(16px) saturate(165%);
   -webkit-backdrop-filter: blur(16px) saturate(165%);
   box-shadow:
     inset 0 1px 0 rgba(255, 255, 255, 0.34),
     inset 1px 0 0 rgba(255, 255, 255, 0.14),
     var(--bf-shadow);
+}
+
+/* Keep Liquid Glass scrim blur-free so concurrent Tier 1 blur layers stay strictly <= 3 during 3D detail view */
+html[data-bf-theme="glass"] .bf-detail-scrim {
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+}
+
+/* Flight-phase back face stays translucent solid dark sapphire until settled (zero preserve-3d blur flicker) */
+html[data-bf-theme="glass"] .bf-detail-face--back {
+  background: rgba(16, 25, 44, 0.88);
 }
 
 /* Glass Tier 2 (Zero-blur synthetic specular glass on cards to preserve 3D preserve-3d & 60fps!) */
@@ -4869,11 +4904,16 @@ html[data-bf-theme="glass"] .bf-fiber-prism {
   display: block;
 }
 
-/* Mandatory reduced-transparency fallback for Liquid Glass */
+/* Mandatory reduced-transparency fallback for Liquid Glass (preserves semantic state borders!) */
 @media (prefers-reduced-transparency: reduce) {
+  html[data-bf-theme="glass"] {
+    --bf-border: rgba(196, 222, 255, 0.42);
+    --bf-border-subtle: rgba(196, 222, 255, 0.28);
+  }
   html[data-bf-theme="glass"] .bf-topbar,
   html[data-bf-theme="glass"] .bf-hub,
   html[data-bf-theme="glass"] .bf-detail-face--back,
+  html[data-bf-theme="glass"] .bf-detail-overlay.is-open.is-content-ready .bf-detail-face--back,
   html[data-bf-theme="glass"] .bf-search-overlay,
   html[data-bf-theme="glass"] .bf-popover,
   html[data-bf-theme="glass"] .bf-theme-menu,
@@ -4881,7 +4921,6 @@ html[data-bf-theme="glass"] .bf-fiber-prism {
     backdrop-filter: none !important;
     -webkit-backdrop-filter: none !important;
     background: #162138 !important;
-    border-color: rgba(196, 222, 255, 0.42);
   }
   html[data-bf-theme="glass"] .bf-detail-scrim {
     background: rgba(7, 11, 20, 0.82) !important;
@@ -4891,7 +4930,6 @@ html[data-bf-theme="glass"] .bf-fiber-prism {
   html[data-bf-theme="glass"] .bf-idle-tile .bf-card-chrome,
   html[data-bf-theme="glass"] .bf-leaf {
     background: #111a2d !important;
-    border-color: rgba(196, 222, 255, 0.36);
   }
 }
 

@@ -1971,6 +1971,55 @@ describe('pipeline: Fast Path <250ms, CLI concurrency <=3, stale guard, 0-CLI wh
     assert.equal(botO.justFinishedAt, null)
     assert.equal(botO.workers.length, 0, 'Retained done worker must be cleaned up on TTL expiry')
 
+    // Manual focusBot early clear must ALSO immediately prune retained done workers (zero stale leaf!)
+    const wkPath2 = path.join(tmpBots, 'wt-done-manual')
+    nowMs = 15_000
+    engine.applyWorktreePsSnapshot(
+      [
+        {
+          worktreeId: 'wt-2',
+          path: wkPath2,
+          displayName: 'feat-manual',
+          repo: 'orca-bot-fleet',
+          branch: 'feat/manual',
+          botName: 'orca pluginer',
+          botHome: false,
+          status: 'working',
+          unread: false,
+          lastActivityAt: nowMs,
+          prLink: null,
+          agents: [
+            {
+              state: 'working',
+              outcome: 'in_progress',
+              agentType: 'codex',
+              taskTitle: 'Manual clear test',
+              displayName: null,
+              conversationName: null,
+              paneKey: null,
+              orcaSessionId: 'sess-w-2',
+              updatedAt: nowMs
+            }
+          ]
+        }
+      ],
+      [],
+      nowMs
+    )
+    nowMs = 15_010
+    fake.emit('agent.status.changed', {
+      workspaceId: 'wt-2',
+      path: wkPath2,
+      state: 'done',
+      receivedAt: nowMs
+    })
+    assert.equal(engine.buildSnapshot().bots.find((b) => b.id === 'bot-o')?.workers.length, 1)
+    await fake.request('fleet.focusBot', { botId: 'bot-o' })
+    const afterManualFocus = engine.buildSnapshot().bots.find((b) => b.id === 'bot-o')!
+    assert.equal(afterManualFocus.state, 'idle')
+    assert.equal(afterManualFocus.justFinishedAt, null)
+    assert.equal(afterManualFocus.workers.length, 0, 'Manual focusBot clear must prune retained done workers immediately')
+
     // Edge case: Bot enters just_finished, then enters waiting BEFORE TTL expires -> TTL still clears stale justFinishedAt!
     nowMs = 20_000
     fake.emit('agent.status.changed', {
