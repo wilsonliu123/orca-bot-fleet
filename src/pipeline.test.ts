@@ -5,7 +5,13 @@ import path from 'node:path'
 import { after, before, describe, it } from 'node:test'
 import type { OrcaWorkerApi, PluginEventName, PluginEvents } from 'orca/worker'
 import { BoundedCliRunner, OPEN_ITEM_STATUSES_ARG } from './orca-cli.ts'
-import { computeJustFinishedFadeDelayMs, syncVisibilityPauseClass } from './panel/app.ts'
+import {
+  computeJustFinishedFadeDelayMs,
+  computeStackPopoverPosition,
+  formatStackNeedsYouSublabel,
+  formatStackWorkerSublabel,
+  syncVisibilityPauseClass
+} from './panel/app.ts'
 import {
   type FleetBotDetail,
   type FleetSnapshot,
@@ -2070,5 +2076,76 @@ describe('pipeline: Fast Path <250ms, CLI concurrency <=3, stale guard, 0-CLI wh
     assert.equal(engine.buildSnapshot().bots.find((b) => b.id === 'bot-o')?.state, 'idle')
 
     engine.dispose()
+  })
+
+  it('clamps 2-line task stack popover cleanly at 340px, derives concise sublabels without duplication, and passes CSS guardrails', () => {
+    // 1. Right-edge & bottom-edge clamping at 340x540 (single item vs 10 items)
+    const pRight = computeStackPopoverPosition(255, 320, 340, 540, 2)
+    assert.equal(pRight.width, 280)
+    assert.ok(pRight.left >= 8 && pRight.left + pRight.width <= 340 - 8, `Right edge clipped: ${JSON.stringify(pRight)}`)
+    assert.ok(pRight.top >= 40 && pRight.top + 146 <= 540 - 12, `Bottom edge clipped: ${JSON.stringify(pRight)}`)
+
+    const pTall = computeStackPopoverPosition(220, 460, 340, 540, 10)
+    assert.equal(pTall.maxHeight, 300)
+    assert.ok(pTall.top >= 40 && pTall.top + pTall.maxHeight <= 540 - 12, `Tall popover clipped: ${JSON.stringify(pTall)}`)
+
+    // 2. Worker sublabel priority: distinct worker.name -> branch tail -> null on duplicate
+    assert.equal(
+      formatStackWorkerSublabel({
+        name: 'tapd-1011383',
+        branch: 'refs/heads/fix/tapd-1011383',
+        taskTitle: '只讀排查 TAPD #1011383/SIP 註冊超時原因'
+      }),
+      'tapd-1011383'
+    )
+    assert.equal(
+      formatStackWorkerSublabel({
+        name: '只讀排查 TAPD #1011368',
+        branch: 'refs/heads/wilsonliu123/tapd-1011368',
+        taskTitle: '只讀排查 TAPD #1011368'
+      }),
+      'tapd-1011368'
+    )
+    assert.equal(
+      formatStackWorkerSublabel({
+        name: 'same-name',
+        branch: 'refs/heads/same-name',
+        taskTitle: 'same-name'
+      }),
+      null
+    )
+
+    // 3. Needs-you sublabel priority: question -> prLink.label -> null
+    assert.equal(
+      formatStackNeedsYouSublabel({
+        title: '確認發布 v0.2.0',
+        question: '是否同步更新 Marketplace 描述？',
+        prLink: { label: 'PR #12', url: 'https://github.com/org/repo/pull/12' }
+      }),
+      '是否同步更新 Marketplace 描述？'
+    )
+    assert.equal(
+      formatStackNeedsYouSublabel({
+        title: '合併審核',
+        question: null,
+        prLink: { label: 'PR #12', url: 'https://github.com/org/repo/pull/12' }
+      }),
+      'PR #12'
+    )
+    assert.equal(
+      formatStackNeedsYouSublabel({ title: 'PR #12', question: null, prLink: { label: 'PR #12', url: 'https://github.com/org/repo/pull/12' } }),
+      null
+    )
+
+    // 4. Static CSS guardrails for 2-line stack popover & CVD AAA sublabel
+    const srcDir = path.dirname(new URL(import.meta.url).pathname)
+    const css = fs.readFileSync(path.join(srcDir, 'panel/styles.css'), 'utf8')
+    const stackRowMatch = css.match(/\.bf-stack-row\s*\{[^}]*\}/)
+    assert.ok(stackRowMatch, '.bf-stack-row rule must exist')
+    assert.equal(stackRowMatch![0].includes('max-height: 40px'), false, '.bf-stack-row must NOT lock max-height: 40px')
+    assert.ok(css.includes('.bf-popover--stack'), '.bf-popover--stack modifier must exist')
+    const stackTitleMatch = css.match(/\.bf-stack-title\s*\{[^}]*\}/)
+    assert.ok(stackTitleMatch && stackTitleMatch[0].includes('-webkit-line-clamp: 2'), '.bf-stack-title must clamp to 2 lines')
+    assert.ok(css.includes('html[data-bf-theme="cvd"] .bf-stack-sub'), 'CVD theme must explicitly bump .bf-stack-sub to >= 11.5px AAA')
   })
 })

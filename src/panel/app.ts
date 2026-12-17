@@ -4,9 +4,11 @@ import {
   FLEET_THEMES,
   type FleetBotNode,
   type FleetGroupsStoreV1,
+  type FleetNeedsYouItem,
   type FleetPatch,
   type FleetSnapshot,
   type FleetTheme,
+  type FleetWorkerNode,
   JUST_FINISHED_FADE_WINDOW_MS,
   JUST_FINISHED_TTL_MS,
   isSafeExternalUrl,
@@ -144,6 +146,70 @@ export function computeJustFinishedFadeDelayMs(
   if (typeof justFinishedAt !== 'number' || !Number.isFinite(justFinishedAt)) return null
   const fadeStartAt = justFinishedAt + Math.max(0, ttlMs - fadeWindowMs)
   return Math.max(0, fadeStartAt - nowMs)
+}
+
+export interface StackPopoverPosition {
+  left: number
+  top: number
+  width: number
+  maxHeight: number
+}
+
+export function computeStackPopoverPosition(
+  anchorX: number,
+  anchorY: number,
+  viewportW: number,
+  viewportH: number,
+  itemCount: number
+): StackPopoverPosition {
+  const safeW = Math.max(200, Math.floor(viewportW))
+  const safeH = Math.max(200, Math.floor(viewportH))
+  const width = Math.min(280, Math.max(184, safeW - 16))
+  const maxHeight = Math.min(300, Math.max(120, safeH - 52))
+  const estHeight = Math.min(maxHeight, 34 + Math.max(1, itemCount) * 56)
+  const left = Math.max(8, Math.min(safeW - width - 8, Math.round(anchorX)))
+  const top = Math.max(40, Math.min(safeH - estHeight - 12, Math.round(anchorY)))
+  return { left, top, width, maxHeight }
+}
+
+export function formatStackWorkerSublabel(
+  worker: Pick<FleetWorkerNode, 'name' | 'branch' | 'taskTitle'>
+): string | null {
+  const mainTitle = (worker.taskTitle || worker.name || '').trim()
+  const mainLower = mainTitle.toLowerCase()
+
+  const cleanName = worker.name?.trim() || ''
+  if (cleanName && cleanName.toLowerCase() !== mainLower) {
+    return cleanName
+  }
+
+  const rawBranch = worker.branch?.trim() || ''
+  if (rawBranch) {
+    const stripped = rawBranch
+      .replace(/^refs\/(?:heads|remotes\/origin|tags)\//, '')
+      .trim()
+    const segments = stripped.split('/').filter(Boolean)
+    const tail = (segments.length > 1 ? segments[segments.length - 1] : stripped).trim()
+    if (tail && tail.toLowerCase() !== mainLower) {
+      return tail
+    }
+  }
+  return null
+}
+
+export function formatStackNeedsYouSublabel(
+  item: Pick<FleetNeedsYouItem, 'title' | 'question' | 'prLink'>
+): string | null {
+  const mainLower = item.title.trim().toLowerCase()
+  const cleanQuestion = item.question?.replace(/\s+/g, ' ').trim() || ''
+  if (cleanQuestion && cleanQuestion.toLowerCase() !== mainLower) {
+    return cleanQuestion
+  }
+  const prLabel = item.prLink?.label?.trim() || ''
+  if (prLabel && prLabel.toLowerCase() !== mainLower) {
+    return prLabel
+  }
+  return null
 }
 
 function prefersReducedMotion(): boolean {
@@ -2884,14 +2950,33 @@ class BotFleetApp {
     if (pop.kind === 'leaf-stack' && pop.botId) {
       const bot = snap.bots.find((b) => b.id === pop.botId)
       if (!bot) return null
+      const visibleWorkers = getVisibleWorkersForBot(bot)
+      const totalItems = bot.needsYouItems.length + visibleWorkers.length
+      const pos = computeStackPopoverPosition(
+        pop.anchorX,
+        pop.anchorY,
+        this.width,
+        this.height,
+        totalItems
+      )
+      box.classList.add('bf-popover--stack')
+      box.style.left = `${pos.left}px`
+      box.style.top = `${pos.top}px`
+      box.style.maxHeight = `${pos.maxHeight}px`
+
       box.appendChild(el('div', 'bf-popover-title', msg.leafStackHeader(bot.name)))
 
-      // +N expanded stack rows (36-40px): strictly NO bottom scan bar, only left 3px state bar + embedded icon
+      // +N expanded stack rows (2-line title + optional 1-line sublabel): NO bottom scan bar, left 3px state bar + top-aligned icon
       for (const ny of bot.needsYouItems) {
         const btn = el('button', 'bf-menu-item bf-stack-row bf-stack-row--blocked')
         btn.type = 'button'
+        const sub = formatStackNeedsYouSublabel(ny)
+        btn.title = sub ? `${ny.title} — ${sub}` : ny.title
         btn.appendChild(createBellSvg('bf-stack-icon bf-stack-icon--blocked', false))
-        btn.appendChild(el('span', 'bf-stack-label', ny.title))
+        const body = el('span', 'bf-stack-body')
+        body.appendChild(el('span', 'bf-stack-title', ny.title))
+        if (sub) body.appendChild(el('span', 'bf-stack-sub', sub))
+        btn.appendChild(body)
         btn.addEventListener('click', () => {
           this.popover = null
           this.render()
@@ -2900,7 +2985,7 @@ class BotFleetApp {
         box.appendChild(btn)
       }
 
-      for (const wk of getVisibleWorkersForBot(bot)) {
+      for (const wk of visibleWorkers) {
         const wkVisual =
           wk.state === 'working'
             ? 'working'
@@ -2913,6 +2998,9 @@ class BotFleetApp {
                   : 'waiting'
         const btn = el('button', `bf-menu-item bf-stack-row bf-stack-row--${wkVisual}`)
         btn.type = 'button'
+        const title = wk.taskTitle || wk.name
+        const sub = formatStackWorkerSublabel(wk)
+        btn.title = sub ? `${title} — ${sub}` : title
         if (wkVisual === 'working') {
           btn.appendChild(createGearSvg('bf-stack-icon bf-stack-icon--working'))
         } else if (wkVisual === 'blocked') {
@@ -2924,7 +3012,10 @@ class BotFleetApp {
         } else {
           btn.appendChild(createHourglassSvg('bf-stack-icon bf-stack-icon--waiting', false))
         }
-        btn.appendChild(el('span', 'bf-stack-label', wk.taskTitle || wk.name))
+        const body = el('span', 'bf-stack-body')
+        body.appendChild(el('span', 'bf-stack-title', title))
+        if (sub) body.appendChild(el('span', 'bf-stack-sub', sub))
+        btn.appendChild(body)
         btn.addEventListener('click', () => {
           this.popover = null
           this.render()
