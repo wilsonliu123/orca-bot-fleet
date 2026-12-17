@@ -265,6 +265,7 @@ class BotFleetApp {
   private lastFocusedBeforeOverlay: HTMLElement | null = null
   private draggingBotId: string | null = null
   private isComposing = false
+  private isPointerDown = false
   private renderDeferred = false
   private lensTransitionTimer: ReturnType<typeof setTimeout> | null = null
   private inLensTransition = false
@@ -281,8 +282,11 @@ class BotFleetApp {
   private height = 540
   private rafPending = false
 
-  // Lazy avatar cache (botId -> AvatarPayload)
-  private readonly avatarCache = new Map<string, AvatarPayload>()
+  // Lazy avatar cache (botId -> { requestedKey, payload })
+  private readonly avatarCache = new Map<
+    string,
+    { requestedKey: string | null; payload: AvatarPayload }
+  >()
   private readonly avatarPending = new Set<string>()
   private heartbeatTimer: ReturnType<typeof setInterval> | null = null
 
@@ -360,7 +364,12 @@ class BotFleetApp {
   }
 
   private shouldDeferLiveRender(): boolean {
-    return this.draggingBotId !== null || this.isComposing || this.isTextInputActive()
+    return (
+      this.draggingBotId !== null ||
+      this.isComposing ||
+      this.isPointerDown ||
+      this.isTextInputActive()
+    )
   }
 
   private flushDeferredRenderIfReady(): void {
@@ -587,6 +596,15 @@ class BotFleetApp {
     document.addEventListener('pointerdown', (e) => {
       const target = e.target as HTMLElement | null
       if (
+        target &&
+        (target.closest('.bf-bot-card') ||
+          target.closest('.bf-idle-tile') ||
+          target.closest('.bf-leaf') ||
+          target.closest('.bf-group-card'))
+      ) {
+        this.isPointerDown = true
+      }
+      if (
         this.popover &&
         target &&
         !target.closest('.bf-popover') &&
@@ -610,6 +628,15 @@ class BotFleetApp {
         this.render()
       }
     })
+
+    const clearPointerDown = () => {
+      if (!this.isPointerDown) return
+      this.isPointerDown = false
+      // Flush after click event fires on the intact DOM node
+      setTimeout(() => this.flushDeferredRenderIfReady(), 0)
+    }
+    document.addEventListener('pointerup', clearPointerDown)
+    document.addEventListener('pointercancel', clearPointerDown)
   }
 
   private async handleOwnerAvatarFile(file: File): Promise<void> {
@@ -712,16 +739,17 @@ class BotFleetApp {
   }
 
   private requestAvatarLazy(bot: FleetBotNode): void {
-    const cacheKey = `${bot.id}:${bot.avatarKey ?? 'none'}`
+    const requestedKey = bot.avatarKey ?? null
+    const cacheKey = `${bot.id}:${requestedKey ?? 'none'}`
     const cached = this.avatarCache.get(bot.id)
-    if (cached && `${cached.botId}:${cached.avatarKey ?? 'none'}` === cacheKey) return
+    if (cached && cached.requestedKey === requestedKey) return
     if (this.avatarPending.has(cacheKey)) return
     this.avatarPending.add(cacheKey)
 
     void orca.plugin
       .request('fleet.avatar', { botId: bot.id })
       .then((payload) => {
-        this.avatarCache.set(bot.id, payload)
+        this.avatarCache.set(bot.id, { requestedKey, payload })
         this.avatarPending.delete(cacheKey)
         this.updateAvatarElementInPlace(bot.id, payload)
       })
@@ -730,23 +758,43 @@ class BotFleetApp {
       })
   }
 
+  private applyAvatarToSlot(
+    slot: HTMLElement,
+    payload: AvatarPayload,
+    explicitColor?: string | null
+  ): void {
+    if (payload.dataUrl) {
+      const isMascot = payload.kind === 'mascot'
+      if (isMascot) {
+        slot.dataset.avatarKind = 'mascot'
+        slot.style.background =
+          explicitColor && /^#[0-9a-fA-F]{3,8}$/.test(explicitColor.trim())
+            ? `radial-gradient(circle at 50% 42%, color-mix(in srgb, ${explicitColor.trim()} 38%, var(--bf-card-elev)), color-mix(in srgb, ${explicitColor.trim()} 14%, var(--bf-bg)))`
+            : ''
+      } else {
+        delete slot.dataset.avatarKind
+        slot.style.background = ''
+      }
+      const img = document.createElement('img')
+      img.className = isMascot ? 'bf-portrait-img bf-portrait-img--mascot' : 'bf-portrait-img'
+      img.src = payload.dataUrl
+      img.alt = ''
+      img.decoding = 'async'
+      slot.replaceChildren(img)
+    } else {
+      delete slot.dataset.avatarKind
+      slot.style.background = payload.bgColor
+      slot.replaceChildren(document.createTextNode(payload.initials))
+    }
+  }
+
   private updateAvatarElementInPlace(botId: string, payload: AvatarPayload): void {
+    const bot = this.snapshot?.bots.find((b) => b.id === botId)
     const nodes = this.root.querySelectorAll<HTMLElement>(
       `[data-avatar-bot="${CSS.escape(botId)}"]`
     )
     for (const node of Array.from(nodes)) {
-      if (payload.dataUrl) {
-        node.style.background = ''
-        const img = document.createElement('img')
-        img.className = 'bf-portrait-img'
-        img.src = payload.dataUrl
-        img.alt = ''
-        img.decoding = 'async'
-        node.replaceChildren(img)
-      } else {
-        node.style.background = payload.bgColor
-        node.replaceChildren(document.createTextNode(payload.initials))
-      }
+      this.applyAvatarToSlot(node, payload, bot?.avatarColor)
     }
   }
 
@@ -760,13 +808,8 @@ class BotFleetApp {
       if (cached) this.avatarCache.delete(bot.id)
       slot.style.background = pickColor(bot.id, bot.avatarColor)
       slot.textContent = computeInitials(bot.name)
-    } else if (cached && cached.avatarKey === bot.avatarKey && cached.dataUrl) {
-      const img = document.createElement('img')
-      img.className = 'bf-portrait-img'
-      img.src = cached.dataUrl
-      img.alt = ''
-      img.decoding = 'async'
-      slot.appendChild(img)
+    } else if (cached && cached.requestedKey === bot.avatarKey) {
+      this.applyAvatarToSlot(slot, cached.payload, bot.avatarColor)
     } else {
       slot.style.background = pickColor(bot.id, bot.avatarColor)
       slot.textContent = computeInitials(bot.name)
@@ -881,17 +924,27 @@ class BotFleetApp {
       }
     }
     try {
-      await orca.plugin.request('fleet.focusBot', { botId: bot.id })
+      const res = await orca.plugin.request('fleet.focusBot', { botId: bot.id })
+      if (!res.ok) {
+        const { msg } = this.getMsg()
+        this.showUndoToast(msg.toastFocusFailed)
+      }
     } catch {
-      // ignore
+      const { msg } = this.getMsg()
+      this.showUndoToast(msg.toastFocusFailed)
     }
   }
 
   private async focusWorker(botId: string, workerId: string): Promise<void> {
     try {
-      await orca.plugin.request('fleet.focusWorker', { botId, workerId })
+      const res = await orca.plugin.request('fleet.focusWorker', { botId, workerId })
+      if (!res.ok) {
+        const { msg } = this.getMsg()
+        this.showUndoToast(msg.toastFocusFailed)
+      }
     } catch {
-      // ignore
+      const { msg } = this.getMsg()
+      this.showUndoToast(msg.toastFocusFailed)
     }
   }
 
@@ -901,9 +954,14 @@ class BotFleetApp {
     chatId?: string | null
   ): Promise<void> {
     try {
-      await orca.plugin.request('fleet.focusNeedsYou', { botId, itemUid, chatId })
+      const res = await orca.plugin.request('fleet.focusNeedsYou', { botId, itemUid, chatId })
+      if (!res.ok) {
+        const { msg } = this.getMsg()
+        this.showUndoToast(msg.toastFocusFailed)
+      }
     } catch {
-      // ignore
+      const { msg } = this.getMsg()
+      this.showUndoToast(msg.toastFocusFailed)
     }
   }
 

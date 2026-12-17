@@ -42,6 +42,34 @@ export function getDefaultBotsRoot(): string {
   return path.join(os.homedir(), '.orca', 'bots')
 }
 
+export function getDefaultOrcaMascotDirs(
+  platform: NodeJS.Platform = process.platform,
+  env: Record<string, string | undefined> = process.env,
+  resourcesPath = (process as { resourcesPath?: string }).resourcesPath,
+  execPath = process.execPath
+): string[] {
+  if (platform === 'win32') {
+    const installed = [
+      env.LOCALAPPDATA ? `${env.LOCALAPPDATA}\\Programs\\orca` : '',
+      env.ProgramFiles ? `${env.ProgramFiles}\\orca` : '',
+      env['ProgramFiles(x86)'] ? `${env['ProgramFiles(x86)']}\\orca` : ''
+    ]
+    const roots = [
+      resourcesPath ?? '',
+      execPath ? path.win32.join(path.win32.dirname(execPath), 'resources') : '',
+      ...installed.map((dir) => (dir ? `${dir}\\resources` : ''))
+    ].filter(Boolean)
+    return [...new Set(roots.map((r) => `${r}\\app.asar.unpacked\\out\\renderer\\assets`))]
+  }
+
+  const dirs: string[] = []
+  if (resourcesPath) {
+    dirs.push(path.join(resourcesPath, 'app.asar.unpacked', 'out', 'renderer', 'assets'))
+  }
+  dirs.push('/Applications/Orca.app/Contents/Resources/app.asar.unpacked/out/renderer/assets')
+  return [...new Set(dirs)]
+}
+
 export function detectImageMime(bytes: Uint8Array): string | null {
   if (bytes.length < 12) return null
   // PNG: 89 50 4E 47 0D 0A 1A 0A
@@ -116,32 +144,95 @@ export function pickDeterministicColor(seed: string, preferred?: string | null):
   return FALLBACK_PALETTE[Math.abs(hash) % FALLBACK_PALETTE.length]
 }
 
-function escapeXml(raw: string): string {
-  return raw
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;')
-    .replace(/'/g, '&#39;')
+const MASCOT_CODE_RE = /^mascot:([A-Z][0-9])$/i
+const MASCOT_FILE_RE = /^([A-Z][0-9])-(?!cut-|rim-)[A-Za-z0-9_-]{4,24}\.(webp|svg)$/
+const SVG_FORBIDDEN_RE =
+  /<script|<foreignObject|\son[a-z]+\s*=|href\s*=\s*["'](?!#)|url\(\s*["']?(?!#)/i
+
+export function extractMascotCode(avatar: string | null | undefined): string | null {
+  if (!avatar) return null
+  const match = avatar.trim().match(MASCOT_CODE_RE)
+  return match ? match[1].toUpperCase() : null
 }
 
-export function buildMascotDataUrl(mascotCode: string, bgColor: string): string {
-  const label = escapeXml(mascotCode.replace(/^mascot:/i, '').slice(0, 3) || 'BOT')
-  const safeBg = escapeXml(bgColor)
-  // Crisp minimalist Orca-inspired mascot badge SVG (no external URLs, CSP-safe)
-  const svg =
-    `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">` +
-    `<rect width="64" height="64" rx="14" fill="${safeBg}"/>` +
-    `<circle cx="32" cy="27" r="15" fill="#0f172a" fill-opacity="0.82"/>` +
-    `<ellipse cx="26" cy="25" rx="3.2" ry="2.2" fill="#f8fafc"/>` +
-    `<ellipse cx="38" cy="25" rx="3.2" ry="2.2" fill="#f8fafc"/>` +
-    `<circle cx="26.5" cy="25" r="1.2" fill="#0f172a"/>` +
-    `<circle cx="38.5" cy="25" r="1.2" fill="#0f172a"/>` +
-    `<path d="M26 32 Q32 36 38 32" fill="none" stroke="#f8fafc" stroke-width="2" stroke-linecap="round"/>` +
-    `<rect x="17" y="45" width="30" height="13" rx="6.5" fill="#0f172a" fill-opacity="0.72"/>` +
-    `<text x="32" y="54.5" text-anchor="middle" font-family="system-ui,sans-serif" font-size="9.5" font-weight="700" fill="#f8fafc">${label}</text>` +
-    `</svg>`
-  return `data:image/svg+xml;base64,${Buffer.from(svg, 'utf8').toString('base64')}`
+export function isSafeSvgContent(svgText: string): boolean {
+  if (!/<svg[\s>]/i.test(svgText)) return false
+  return !SVG_FORBIDDEN_RE.test(svgText)
+}
+
+interface MascotAssetCandidate {
+  code: string
+  ext: 'webp' | 'svg'
+  filePath: string
+  rootDir: string
+}
+
+function discoverMascotAssets(mascotDirs: readonly string[]): Map<string, MascotAssetCandidate> {
+  const index = new Map<string, MascotAssetCandidate>()
+  for (const rawDir of mascotDirs) {
+    let resolvedDir: string
+    try {
+      resolvedDir = fs.realpathSync(rawDir)
+    } catch {
+      continue
+    }
+    let entries: fs.Dirent[]
+    try {
+      entries = fs.readdirSync(resolvedDir, { withFileTypes: true })
+    } catch {
+      continue
+    }
+    for (const entry of entries) {
+      if (entry.isSymbolicLink() || !entry.isFile()) continue
+      const match = entry.name.match(MASCOT_FILE_RE)
+      if (!match) continue
+      const code = match[1].toUpperCase()
+      const ext = match[2].toLowerCase() as 'webp' | 'svg'
+      const existing = index.get(code)
+      // Prefer shaded illustrated .webp over .svg; keep first matching dir in priority order
+      if (existing && (existing.ext === 'webp' || ext !== 'webp')) continue
+      index.set(code, {
+        code,
+        ext,
+        filePath: path.join(resolvedDir, entry.name),
+        rootDir: resolvedDir
+      })
+    }
+  }
+  return index
+}
+
+function loadSafeMascotDataUrl(
+  candidate: MascotAssetCandidate
+): { dataUrl: string; mtimeMs: number; size: number } | null {
+  try {
+    const lst = fs.lstatSync(candidate.filePath)
+    if (lst.isSymbolicLink() || !lst.isFile()) return null
+    if (lst.size <= 0 || lst.size > MAX_AVATAR_BYTES) return null
+    const real = fs.realpathSync(candidate.filePath)
+    if (!isPathInsideRoot(candidate.rootDir, real)) return null
+    const bytes = fs.readFileSync(real)
+    if (bytes.length <= 0 || bytes.length > MAX_AVATAR_BYTES) return null
+
+    if (candidate.ext === 'webp') {
+      if (detectImageMime(bytes) !== 'image/webp') return null
+      return {
+        dataUrl: `data:image/webp;base64,${bytes.toString('base64')}`,
+        mtimeMs: Math.trunc(lst.mtimeMs),
+        size: bytes.length
+      }
+    }
+
+    const svgText = bytes.toString('utf8')
+    if (!isSafeSvgContent(svgText)) return null
+    return {
+      dataUrl: `data:image/svg+xml;base64,${bytes.toString('base64')}`,
+      mtimeMs: Math.trunc(lst.mtimeMs),
+      size: bytes.length
+    }
+  } catch {
+    return null
+  }
 }
 
 function readSoulSnippet(botDir: string): string {
@@ -247,11 +338,12 @@ export function scanLocalBots(botsRoot = getDefaultBotsRoot()): LocalBotMetadata
       typeof parsed?.avatarColor === 'string' && parsed.avatarColor.trim() ? parsed.avatarColor.trim() : null
 
     const avatarFile = findSafeAvatarFile(resolvedRoot, realBotDir)
+    const mascotCode = extractMascotCode(avatar)
     let avatarKey: string | null = null
     if (avatarFile) {
       avatarKey = `file:${entry.name}:${avatarFile.mtimeMs}:${avatarFile.size}`
-    } else if (avatar && avatar.startsWith('mascot:')) {
-      avatarKey = `${avatar}:${avatarColor ?? ''}`
+    } else if (mascotCode) {
+      avatarKey = `mascot:${mascotCode}:${avatarColor ?? ''}`
     }
 
     const soulSnippet = readSoulSnippet(realBotDir)
@@ -275,14 +367,25 @@ export function scanLocalBots(botsRoot = getDefaultBotsRoot()): LocalBotMetadata
 
 export class AvatarLoader {
   private readonly botsRoot: string
+  private readonly mascotDirs: readonly string[]
   private readonly cache = new Map<string, AvatarPayload>()
+  private mascotIndex: Map<string, MascotAssetCandidate> | null = null
 
-  constructor(botsRoot = getDefaultBotsRoot()) {
+  constructor(botsRoot = getDefaultBotsRoot(), mascotDirs?: readonly string[]) {
     this.botsRoot = botsRoot
+    this.mascotDirs = mascotDirs ?? getDefaultOrcaMascotDirs()
   }
 
   clear(): void {
     this.cache.clear()
+    this.mascotIndex = null
+  }
+
+  private getMascotIndex(): Map<string, MascotAssetCandidate> {
+    if (!this.mascotIndex) {
+      this.mascotIndex = discoverMascotAssets(this.mascotDirs)
+    }
+    return this.mascotIndex
   }
 
   loadAvatar(meta: Pick<LocalBotMetadata, 'id' | 'dirName' | 'name' | 'avatar' | 'avatarColor'>): AvatarPayload {
@@ -340,20 +443,27 @@ export class AvatarLoader {
       }
     }
 
-    if (meta.avatar && meta.avatar.startsWith('mascot:')) {
-      const mascotKey = `${meta.id}:${meta.avatar}:${bgColor}`
-      const cached = this.cache.get(mascotKey)
-      if (cached) return cached
-      const payload: AvatarPayload = {
-        botId: meta.id,
-        avatarKey: `${meta.avatar}:${meta.avatarColor ?? ''}`,
-        dataUrl: buildMascotDataUrl(meta.avatar, bgColor),
-        kind: 'mascot',
-        initials,
-        bgColor
+    const mascotCode = extractMascotCode(meta.avatar)
+    if (mascotCode) {
+      const candidate = this.getMascotIndex().get(mascotCode)
+      if (candidate) {
+        const mascotCacheKey = `${meta.id}:mascot:${mascotCode}:${candidate.filePath}:${meta.avatarColor ?? ''}`
+        const cached = this.cache.get(mascotCacheKey)
+        if (cached) return cached
+        const loaded = loadSafeMascotDataUrl(candidate)
+        if (loaded) {
+          const payload: AvatarPayload = {
+            botId: meta.id,
+            avatarKey: `mascot:${mascotCode}:${meta.avatarColor ?? ''}`,
+            dataUrl: loaded.dataUrl,
+            kind: 'mascot',
+            initials,
+            bgColor
+          }
+          this.cache.set(mascotCacheKey, payload)
+          return payload
+        }
       }
-      this.cache.set(mascotKey, payload)
-      return payload
     }
 
     return {

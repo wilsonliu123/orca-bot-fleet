@@ -947,12 +947,22 @@ body {
   font-size: 14px;
 }
 
+.bf-portrait-slot[data-avatar-kind='mascot'] {
+  background: radial-gradient(circle at 50% 42%, var(--bf-card-elev) 0%, var(--bf-bg) 100%);
+}
+
 .bf-portrait-img {
   width: 100%;
   height: 100%;
   object-fit: cover;
   object-position: 50% 22%;
   display: block;
+}
+
+.bf-portrait-img--mascot {
+  object-fit: contain;
+  object-position: 50% 54%;
+  padding: 3px 3px 2px;
 }
 
 /* Lower obsidian / embossed nameplate (z-index 2, always sharp above gloss) */

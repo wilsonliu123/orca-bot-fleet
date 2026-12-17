@@ -746,4 +746,294 @@ describe('pipeline: Fast Path <250ms, CLI concurrency <=3, stale guard, 0-CLI wh
     assert.equal(engine2.buildSnapshot().ownerAvatarDataUrl, null)
     engine2.dispose()
   })
+
+  it('prioritizes in_progress live worker over older succeeded live worker on same path', async () => {
+    const botOPath = fs.realpathSync(path.join(tmpBots, 'o'))
+    const workerPath = '/tmp/orca-test-orch-priority'
+    const fake = createFakeOrca({
+      workspaces: [
+        {
+          id: 'folder:bot-o',
+          kind: 'folder',
+          name: 'orca pluginer',
+          path: botOPath,
+          branch: null,
+          hostId: null,
+          status: { state: 'inactive', unread: false, terminalCount: 0, lastActivityAt: 100 }
+        },
+        {
+          id: 'identity:wt2:local:wk-prio',
+          kind: 'worktree',
+          name: 'slice6d',
+          path: workerPath,
+          branch: 'feat/slice6d',
+          hostId: 'local',
+          status: { state: 'working', unread: false, terminalCount: 0, lastActivityAt: 1000 }
+        }
+      ]
+    })
+
+    const engine = new FleetEngine(fake.orca, { botsRoot: tmpBots, enableWatchers: false })
+    await engine.start()
+
+    engine.applyWorktreePsSnapshot(
+      [
+        {
+          worktreeId: 'repo::' + workerPath,
+          path: workerPath,
+          displayName: 'slice6d',
+          repo: 'sipx-next',
+          branch: 'feat/slice6d',
+          botName: 'orca pluginer',
+          botHome: false,
+          status: 'working',
+          unread: false,
+          lastActivityAt: 1000,
+          prLink: null,
+          agents: [
+            {
+              state: 'working',
+              agentType: 'antigravity',
+              taskTitle: 'Active slice',
+              displayName: 'Active slice',
+              conversationName: 'Active slice',
+              paneKey: 'pane-2',
+              orcaSessionId: 'sess-2'
+            }
+          ]
+        }
+      ],
+      [
+        // Newest in_progress worker appears first in worker-list
+        {
+          dispatchId: 'ctx_active_new',
+          taskId: 'task_new',
+          state: 'ready',
+          outcome: 'in_progress',
+          liveness: 'live',
+          agent: 'antigravity',
+          terminal: 'structworker_new',
+          terminalState: 'active',
+          workspaceId: 'repo::' + workerPath,
+          workspacePath: workerPath
+        },
+        // Older succeeded worker still live/retained appears later -> must NOT overwrite ctx_active_new!
+        {
+          dispatchId: 'ctx_old_done',
+          taskId: 'task_old',
+          state: 'ready',
+          outcome: 'succeeded',
+          liveness: 'live',
+          agent: 'antigravity',
+          terminal: 'structworker_old',
+          terminalState: 'retained',
+          workspaceId: 'repo::' + workerPath,
+          workspacePath: workerPath
+        }
+      ],
+      1000
+    )
+
+    const botO = engine.buildSnapshot().bots.find((b) => b.id === 'bot-o')!
+    assert.equal(botO.workers.length, 1)
+    assert.equal(botO.workers[0].dispatchId, 'ctx_active_new')
+    assert.equal(botO.workers[0].id, 'ctx_active_new')
+    engine.dispose()
+  })
+
+  it('focusBot focuses active working Side Chat via bot chats open --focus and falls back to workspace.open when idle or failed', async () => {
+    const botOPath = fs.realpathSync(path.join(tmpBots, 'o'))
+    const cliCommands: string[][] = []
+    let failBotChatOpen = false
+    const fake = createFakeOrca({
+      workspaces: [
+        {
+          id: 'folder:bot-o',
+          kind: 'folder',
+          name: 'orca pluginer',
+          path: botOPath,
+          branch: null,
+          hostId: null,
+          status: { state: 'working', unread: false, terminalCount: 0, lastActivityAt: 1000 }
+        }
+      ]
+    })
+
+    const engine = new FleetEngine(fake.orca, {
+      botsRoot: tmpBots,
+      enableWatchers: false,
+      cliExecFn: async (args) => {
+        cliCommands.push([...args])
+        if (args[0] === 'bot' && args[1] === 'chats' && args[2] === 'open') {
+          if (failBotChatOpen) throw new Error('chat unavailable')
+          return { ok: true, result: { focused: true } }
+        }
+        return { ok: true, result: {} }
+      }
+    })
+    await engine.start()
+
+    // Mark bot-o as actively working in a specific Side Chat session
+    engine.applyWorktreePsSnapshot(
+      [
+        {
+          worktreeId: 'folder:bot-o',
+          path: botOPath,
+          displayName: 'orca pluginer',
+          repo: null,
+          branch: null,
+          botName: 'orca pluginer',
+          botHome: true,
+          status: 'working',
+          unread: false,
+          lastActivityAt: 1000,
+          prLink: null,
+          agents: [
+            {
+              state: 'working',
+              agentType: 'antigravity',
+              taskTitle: 'Reviewing PR',
+              displayName: 'Reviewing PR',
+              conversationName: 'Side Chat',
+              paneKey: 'pane-side',
+              orcaSessionId: 'side-chat-123'
+            }
+          ]
+        }
+      ],
+      [],
+      1000
+    )
+
+    // 1. Active working Bot -> calls `orca bot chats open chat:side-chat-123 --bot "orca pluginer" --focus`
+    const res1 = (await fake.request('fleet.focusBot', { botId: 'bot-o' })) as {
+      ok: boolean
+      method: string
+    }
+    assert.equal(res1.ok, true)
+    assert.equal(res1.method, 'bot.chats.open')
+    assert.deepEqual(cliCommands[cliCommands.length - 1], [
+      'bot',
+      'chats',
+      'open',
+      'chat:side-chat-123',
+      '--bot',
+      'orca pluginer',
+      '--focus',
+      '--environment',
+      'local',
+      '--json'
+    ])
+
+    // 2. If bot chats open throws -> seamlessly falls back to official workspace.open
+    failBotChatOpen = true
+    const res2 = (await fake.request('fleet.focusBot', { botId: 'bot-o' })) as {
+      ok: boolean
+      method: string
+    }
+    assert.equal(res2.ok, true)
+    assert.equal(res2.method, 'workspace.open')
+    assert.deepEqual(fake.hostCalls[fake.hostCalls.length - 1], {
+      method: 'workspace.open',
+      params: { workspaceId: 'folder:bot-o' }
+    })
+
+    // 3. Once Bot finishes (done) -> skips CLI and goes directly to workspace.open
+    failBotChatOpen = false
+    const cliCountBefore = cliCommands.length
+    fake.emit('agent.status.changed', {
+      workspaceId: 'folder:bot-o',
+      workspaceListId: 'folder:bot-o',
+      paneKey: 'pane-side',
+      state: 'done',
+      receivedAt: Date.now()
+    })
+    const res3 = (await fake.request('fleet.focusBot', { botId: 'bot-o' })) as {
+      ok: boolean
+      method: string
+    }
+    assert.equal(res3.ok, true)
+    assert.equal(res3.method, 'workspace.open')
+    assert.equal(cliCommands.length, cliCountBefore, 'Idle Bot focus must NOT spawn CLI')
+    engine.dispose()
+  })
+
+  it('focusWorker hydrates PTY terminalId on demand via agents.list before falling back to workspace.open', async () => {
+    const botOPath = fs.realpathSync(path.join(tmpBots, 'o'))
+    const workerPath = '/tmp/orca-test-ondemand-pty'
+    const fake = createFakeOrca({
+      workspaces: [
+        {
+          id: 'folder:bot-o',
+          kind: 'folder',
+          name: 'orca pluginer',
+          path: botOPath,
+          branch: null,
+          hostId: null,
+          status: { state: 'inactive', unread: false, terminalCount: 0, lastActivityAt: 100 }
+        },
+        {
+          id: 'identity:wt2:local:wk-pty',
+          kind: 'worktree',
+          name: 'pty-worker',
+          path: workerPath,
+          branch: 'feat/pty',
+          hostId: 'local',
+          status: { state: 'working', unread: false, terminalCount: 1, lastActivityAt: 1000 }
+        }
+      ],
+      agentsByWs: {
+        'identity:wt2:local:wk-pty': [
+          {
+            terminalId: 'pty-term-77',
+            title: 'codex',
+            agent: 'codex',
+            state: 'working',
+            stateStartedAt: 1000
+          }
+        ]
+      }
+    })
+
+    const engine = new FleetEngine(fake.orca, { botsRoot: tmpBots, enableWatchers: false })
+    await engine.start()
+
+    // Populate worker via worktree ps (terminalId starts as null)
+    engine.applyWorktreePsSnapshot(
+      [
+        {
+          worktreeId: 'repo::' + workerPath,
+          path: workerPath,
+          displayName: 'pty-worker',
+          repo: 'demo',
+          branch: 'feat/pty',
+          botName: 'orca pluginer',
+          botHome: false,
+          status: 'working',
+          unread: false,
+          lastActivityAt: 1000,
+          prLink: null,
+          agents: []
+        }
+      ],
+      [],
+      1000
+    )
+
+    const workerId = engine.buildSnapshot().bots.find((b) => b.id === 'bot-o')!.workers[0].id
+    assert.equal(engine.buildSnapshot().bots.find((b) => b.id === 'bot-o')!.workers[0].terminalId, null)
+
+    // Clicking worker hydrates agents.list on demand -> finds pty-term-77 -> calls terminal.focus!
+    const res = (await fake.request('fleet.focusWorker', {
+      botId: 'bot-o',
+      workerId
+    })) as { ok: boolean; method: string }
+    assert.equal(res.ok, true)
+    assert.equal(res.method, 'terminal.focus')
+    assert.deepEqual(fake.hostCalls[fake.hostCalls.length - 1], {
+      method: 'terminal.focus',
+      params: { terminalId: 'pty-term-77' }
+    })
+    engine.dispose()
+  })
 })

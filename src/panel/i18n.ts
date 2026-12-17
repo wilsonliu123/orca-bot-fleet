@@ -82,6 +82,7 @@ export interface UiMessages {
   toastDeletedGroup: (name: string) => string
   toastRecomputed: string
   toastUndo: string
+  toastFocusFailed: string
   errorLoadFailed: string
   errorReconnect: string
   defaultGroupSipx: string
@@ -170,6 +171,7 @@ export const MESSAGES: Record<LocaleCode, UiMessages> = {
     toastDeletedGroup: (n) => `Deleted "${n}" (bots preserved)`,
     toastRecomputed: 'Recomputed unlocked bots',
     toastUndo: 'Undo',
+    toastFocusFailed: 'Unable to open target workspace',
     errorLoadFailed: 'Unable to load Bot Fleet status',
     errorReconnect: 'Reconnect',
     defaultGroupSipx: 'SIPX Line',
@@ -256,6 +258,7 @@ export const MESSAGES: Record<LocaleCode, UiMessages> = {
     toastDeletedGroup: (n) => `已刪除「${n}」（Bot 已安全歸位）`,
     toastRecomputed: '已重算未鎖定 Bot 分組',
     toastUndo: '復原',
+    toastFocusFailed: '暫無法跳轉至目標對話工作區',
     errorLoadFailed: '暫無法讀取 Bot Fleet 狀態',
     errorReconnect: '重新連線',
     defaultGroupSipx: 'SIPX 專案線',
@@ -342,6 +345,7 @@ export const MESSAGES: Record<LocaleCode, UiMessages> = {
     toastDeletedGroup: (n) => `已删除「${n}」（Bot 已安全归位）`,
     toastRecomputed: '已重算未锁定 Bot 分组',
     toastUndo: '撤销',
+    toastFocusFailed: '暂无法跳转至目标对话工作区',
     errorLoadFailed: '暂无法读取 Bot Fleet 状态',
     errorReconnect: '重新连接',
     defaultGroupSipx: 'SIPX 项目线',
