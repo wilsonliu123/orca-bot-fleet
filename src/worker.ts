@@ -66,6 +66,7 @@ interface InternalBotRecord {
   justFinishedAt: number | null
   needsYouItems: FleetNeedsYouItem[]
   lastFastEventTs: number
+  lastNeedsYouCliStartedAt: number
   lastNeedsYouSyncAt: number
 }
 
@@ -194,6 +195,8 @@ export class FleetEngine {
   private patchTimer: ReturnType<typeof setTimeout> | null = null
   private reconcileTimer: ReturnType<typeof setInterval> | null = null
   private walDebounceTimer: ReturnType<typeof setTimeout> | null = null
+  private pendingOrchWal = false
+  private pendingBotItemsWal = false
   private botsDirDebounceTimer: ReturnType<typeof setTimeout> | null = null
 
   private botsWatcher: fs.FSWatcher | null = null
@@ -356,6 +359,7 @@ export class FleetEngine {
           justFinishedAt: null,
           needsYouItems: [],
           lastFastEventTs: 0,
+          lastNeedsYouCliStartedAt: 0,
           lastNeedsYouSyncAt: 0
         })
       }
@@ -436,20 +440,32 @@ export class FleetEngine {
       if (botId) {
         const bot = this.botsById.get(botId)
         if (bot) {
-          bot.workspaceListId = row.id
+          let changed = false
+          if (bot.workspaceListId !== row.id) {
+            bot.workspaceListId = row.id
+            changed = true
+          }
           this.botIdByWorkspaceListId.set(row.id, botId)
-          if (row.status && bot.lastFastEventTs === 0) {
-            bot.hostState = row.status.state
-            bot.unread = Boolean(row.status.unread)
-            if (row.status.lastActivityAt) {
-              bot.lastActivityAt = Math.max(bot.lastActivityAt, row.status.lastActivityAt)
+          if (row.status && (bot.lastFastEventTs === 0 || nowTs - bot.lastFastEventTs > 10_000)) {
+            const nextAgentState = mapHostStatusToAgentState(row.status.state)
+            if (bot.hostState !== row.status.state) {
+              bot.hostState = row.status.state
+              changed = true
             }
-          } else if (row.status && nowTs - bot.lastFastEventTs > 10_000) {
-            bot.hostState = row.status.state
-            if (row.status.lastActivityAt) {
-              bot.lastActivityAt = Math.max(bot.lastActivityAt, row.status.lastActivityAt)
+            if (bot.agentState !== nextAgentState) {
+              bot.agentState = nextAgentState
+              changed = true
+            }
+            if (bot.lastFastEventTs === 0 && bot.unread !== Boolean(row.status.unread)) {
+              bot.unread = Boolean(row.status.unread)
+              changed = true
+            }
+            if (row.status.lastActivityAt && row.status.lastActivityAt > bot.lastActivityAt) {
+              bot.lastActivityAt = row.status.lastActivityAt
+              changed = true
             }
           }
+          if (changed) this.markBotDirty(botId)
         }
         continue
       }
@@ -457,13 +473,26 @@ export class FleetEngine {
       // Check if we already know a Worker at this path
       const worker = this.workersByPath.get(normPath)
       if (worker) {
-        worker.workspaceListId = row.id
+        let workerChanged = false
+        if (worker.workspaceListId !== row.id) {
+          worker.workspaceListId = row.id
+          workerChanged = true
+        }
         this.workerPathByWorkspaceListId.set(row.id, normPath)
         if (row.status && nowTs - worker.lastFastEventTs > 5_000) {
-          worker.state = mapHostStatusToAgentState(row.status.state)
-          if (row.status.lastActivityAt) {
-            worker.lastActivityAt = Math.max(worker.lastActivityAt, row.status.lastActivityAt)
+          const nextWorkerState = mapHostStatusToAgentState(row.status.state)
+          if (worker.state !== nextWorkerState) {
+            worker.state = nextWorkerState
+            workerChanged = true
           }
+          if (row.status.lastActivityAt && row.status.lastActivityAt > worker.lastActivityAt) {
+            worker.lastActivityAt = row.status.lastActivityAt
+            workerChanged = true
+          }
+        }
+        if (workerChanged && worker.botName) {
+          const ownerId = this.botIdByNameLower.get(worker.botName.toLowerCase())
+          if (ownerId) this.markBotDirty(ownerId)
         }
       }
     }
@@ -485,9 +514,23 @@ export class FleetEngine {
               res.agents.find((a) => a.state === 'blocked' || a.state === 'waiting') ??
               res.agents[0]
             if (primary) {
-              if (primary.terminalId) worker.terminalId = primary.terminalId
-              if (primary.task?.title) worker.taskTitle = primary.task.title
-              if (primary.agent) worker.agent = primary.agent
+              let metaChanged = false
+              if (primary.terminalId && worker.terminalId !== primary.terminalId) {
+                worker.terminalId = primary.terminalId
+                metaChanged = true
+              }
+              if (primary.task?.title && worker.taskTitle !== primary.task.title) {
+                worker.taskTitle = primary.task.title
+                metaChanged = true
+              }
+              if (primary.agent && worker.agent !== primary.agent) {
+                worker.agent = primary.agent
+                metaChanged = true
+              }
+              if (metaChanged && worker.botName) {
+                const ownerId = this.botIdByNameLower.get(worker.botName.toLowerCase())
+                if (ownerId) this.markBotDirty(ownerId)
+              }
             }
           } catch {
             // ignore per-workspace agents.list failure
@@ -819,8 +862,10 @@ export class FleetEngine {
   applyNeedsYouItems(botId: string, items: FleetNeedsYouItem[], cliStartedAt: number): void {
     const bot = this.botsById.get(botId)
     if (!bot) return
-    // Stale guard: if a newer fast event happened after CLI started and items became empty/stale, skip stale overwrite
-    if (bot.lastFastEventTs > cliStartedAt) return
+    // Guard strictly against out-of-order needs-you CLI calls for the same bot
+    // (Layer 0 agent.status.changed events never touch needsYouItems and must not swallow Layer 1 results).
+    if (cliStartedAt < bot.lastNeedsYouCliStartedAt) return
+    bot.lastNeedsYouCliStartedAt = cliStartedAt
     bot.needsYouItems = items
     bot.lastNeedsYouSyncAt = this.now()
     this.markBotDirty(botId)
@@ -984,6 +1029,38 @@ export class FleetEngine {
     }
   }
 
+  handleWalDoorbellEvent(filename: string | null, debounceMs = 400): void {
+    if (!filename || !this.hasActivePanels()) return
+    if (filename === 'bot-items.sqlite-wal') {
+      this.pendingBotItemsWal = true
+    } else if (filename === 'orchestration.db-wal') {
+      this.pendingOrchWal = true
+    } else {
+      return
+    }
+
+    if (this.walDebounceTimer) clearTimeout(this.walDebounceTimer)
+    this.walDebounceTimer = setTimeout(() => {
+      this.walDebounceTimer = null
+      const triggerOrch = this.pendingOrchWal
+      const triggerBotItems = this.pendingBotItemsWal
+      this.pendingOrchWal = false
+      this.pendingBotItemsWal = false
+      if (!this.hasActivePanels()) return
+      if (triggerOrch) {
+        this.scheduleWorktreePsRefresh()
+      }
+      if (triggerBotItems) {
+        for (const bot of this.botsById.values()) {
+          const derived = deriveBotState(bot, this.getWorkersForBot(bot.meta.name))
+          if (derived.state !== 'idle' || bot.unread) {
+            this.scheduleBotNeedsYouRefresh(bot.meta.id)
+          }
+        }
+      }
+    }, debounceMs)
+  }
+
   /**
    * Zero-coupling WAL doorbell: ONLY observes filename notifications for
    * `bot-items.sqlite-wal` and `orchestration.db-wal`. NEVER opens or reads SQLite files.
@@ -996,28 +1073,7 @@ export class FleetEngine {
         return
       }
       this.walWatcher = fs.watch(this.appSupportDir, { persistent: false }, (_eventType, filename) => {
-        if (!filename || !this.hasActivePanels()) return
-        const isBotItemsWal = filename === 'bot-items.sqlite-wal'
-        const isOrchWal = filename === 'orchestration.db-wal'
-        if (!isBotItemsWal && !isOrchWal) return
-
-        if (this.walDebounceTimer) clearTimeout(this.walDebounceTimer)
-        this.walDebounceTimer = setTimeout(() => {
-          this.walDebounceTimer = null
-          if (!this.hasActivePanels()) return
-          if (isOrchWal) {
-            this.scheduleWorktreePsRefresh()
-          }
-          if (isBotItemsWal) {
-            // Bounded refresh of active/recent bots (capped <= 3 by BoundedCliRunner)
-            for (const bot of this.botsById.values()) {
-              const derived = deriveBotState(bot, this.getWorkersForBot(bot.meta.name))
-              if (derived.state !== 'idle' || bot.unread) {
-                this.scheduleBotNeedsYouRefresh(bot.meta.id)
-              }
-            }
-          }
-        }, 400)
+        this.handleWalDoorbellEvent(filename)
       })
       this.walWatcher.on('error', () => {
         this.walWatcherActive = false

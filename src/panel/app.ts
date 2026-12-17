@@ -36,6 +36,7 @@ interface PopoverState {
   groupId?: string
   inlineInputOpen?: boolean
   inlineMode?: 'create' | 'rename'
+  draftValue?: string
 }
 
 const FALLBACK_COLORS = [
@@ -102,6 +103,8 @@ class BotFleetApp {
   private undoState: UndoState | null = null
   private lastFocusedBeforeOverlay: HTMLElement | null = null
   private draggingBotId: string | null = null
+  private isComposing = false
+  private renderDeferred = false
   private lensTransitionTimer: ReturnType<typeof setTimeout> | null = null
   private inLensTransition = false
 
@@ -158,11 +161,37 @@ class BotFleetApp {
     ro.observe(this.root)
   }
 
-  private scheduleRender(): void {
+  private isTextInputActive(): boolean {
+    const active = document.activeElement
+    if (!(active instanceof HTMLInputElement)) return false
+    return active.classList.contains('bf-search-input') || active.classList.contains('bf-inline-input')
+  }
+
+  private shouldDeferLiveRender(): boolean {
+    return this.draggingBotId !== null || this.isComposing || this.isTextInputActive()
+  }
+
+  private flushDeferredRenderIfReady(): void {
+    if (this.renderDeferred && !this.shouldDeferLiveRender()) {
+      this.renderDeferred = false
+      this.scheduleRender()
+    }
+  }
+
+  private scheduleRender(fromLiveUpdate = false): void {
+    if (fromLiveUpdate && this.shouldDeferLiveRender()) {
+      this.renderDeferred = true
+      return
+    }
     if (this.rafPending) return
     this.rafPending = true
     requestAnimationFrame(() => {
       this.rafPending = false
+      if (fromLiveUpdate && this.shouldDeferLiveRender()) {
+        this.renderDeferred = true
+        return
+      }
+      this.renderDeferred = false
       this.render()
     })
   }
@@ -309,7 +338,7 @@ class BotFleetApp {
       this.lens = 'overview'
       this.selectedGroupId = null
     }
-    this.scheduleRender()
+    this.scheduleRender(true)
   }
 
   private restoreOverlayFocus(): void {
@@ -327,6 +356,17 @@ class BotFleetApp {
   }
 
   private setupGlobalEvents(): void {
+    document.addEventListener('compositionstart', () => {
+      this.isComposing = true
+    })
+    document.addEventListener('compositionend', () => {
+      this.isComposing = false
+      this.flushDeferredRenderIfReady()
+    })
+    document.addEventListener('focusout', () => {
+      queueMicrotask(() => this.flushDeferredRenderIfReady())
+    })
+
     document.addEventListener('keydown', (e) => {
       if (e.key === 'Escape') {
         if (this.popover) {
@@ -443,15 +483,19 @@ class BotFleetApp {
   }
 
   private updateAvatarElementInPlace(botId: string, payload: AvatarPayload): void {
-    const nodes = this.root.querySelectorAll(`[data-avatar-bot="${CSS.escape(botId)}"]`)
+    const nodes = this.root.querySelectorAll<HTMLElement>(`[data-avatar-bot="${CSS.escape(botId)}"]`)
     for (const node of Array.from(nodes)) {
       if (payload.dataUrl) {
+        node.style.background = ''
         const img = document.createElement('img')
         img.className = 'bf-avatar'
         img.src = payload.dataUrl
         img.alt = ''
         img.decoding = 'async'
         node.replaceChildren(img)
+      } else {
+        node.style.background = payload.bgColor
+        node.replaceChildren(document.createTextNode(payload.initials))
       }
     }
   }
@@ -462,7 +506,11 @@ class BotFleetApp {
     slot.setAttribute('data-avatar-bot', bot.id)
 
     const cached = this.avatarCache.get(bot.id)
-    if (cached?.dataUrl) {
+    if (!bot.avatarKey) {
+      if (cached) this.avatarCache.delete(bot.id)
+      slot.style.background = pickColor(bot.id, bot.avatarColor)
+      slot.textContent = computeInitials(bot.name)
+    } else if (cached && cached.avatarKey === bot.avatarKey && cached.dataUrl) {
       const img = document.createElement('img')
       img.className = 'bf-avatar'
       img.src = cached.dataUrl
@@ -1203,6 +1251,7 @@ class BotFleetApp {
       card.addEventListener('dragend', () => {
         this.draggingBotId = null
         card.classList.remove('is-dragging')
+        this.flushDeferredRenderIfReady()
       })
     }
 
@@ -1247,6 +1296,7 @@ class BotFleetApp {
       })
       tile.addEventListener('dragend', () => {
         this.draggingBotId = null
+        this.flushDeferredRenderIfReady()
       })
     }
     return tile
@@ -1548,8 +1598,11 @@ class BotFleetApp {
     const input = el('input', 'bf-inline-input')
     input.type = 'text'
     input.placeholder = placeholder
-    input.value = initialValue
+    input.value = this.popover?.draftValue ?? initialValue
     input.maxLength = 32
+    input.addEventListener('input', () => {
+      if (this.popover) this.popover.draftValue = input.value
+    })
 
     const okBtn = el('button', 'bf-btn', '確定')
     okBtn.type = 'submit'

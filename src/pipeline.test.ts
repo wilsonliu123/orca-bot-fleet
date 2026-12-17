@@ -488,4 +488,197 @@ describe('pipeline: Fast Path <250ms, CLI concurrency <=3, stale guard, 0-CLI wh
 
     engine.dispose()
   })
+
+  it('semaphore strictly enforces <= 3 concurrency even under microtask race interleaving', async () => {
+    let inFlight = 0
+    let maxObserved = 0
+    const runner = new BoundedCliRunner({
+      maxConcurrency: 3,
+      timeoutMs: 2_000,
+      execFn: async () => {
+        inFlight += 1
+        if (inFlight > maxObserved) maxObserved = inFlight
+        await new Promise((r) => setTimeout(r, 8))
+        inFlight -= 1
+        return { ok: true, result: {} }
+      }
+    })
+
+    // Fire initial 12 direct runJson calls + interleave 8 more as slots release to trigger wakeup race
+    const tasks: Array<Promise<unknown>> = []
+    for (let i = 0; i < 12; i += 1) {
+      tasks.push(
+        runner.runJson(['worktree', 'ps', '--environment', 'local', '--json']).then(async () => {
+          if (i < 8) {
+            await runner.runJson(['worktree', 'ps', '--environment', 'local', '--json'])
+          }
+        })
+      )
+    }
+    await Promise.all(tasks)
+    assert.ok(maxObserved <= 3, `Expected maxObserved <= 3 under race, got ${maxObserved}`)
+    assert.ok(runner.getStats().peakConcurrency <= 3)
+    runner.dispose()
+  })
+
+  it('preserves Layer 1 needs-you items even when Layer 0 agent.status.changed arrives mid-flight (composite running_needs_you)', async () => {
+    let fakeNow = 2_000
+    const botOPath = fs.realpathSync(path.join(tmpBots, 'o'))
+    const fake = createFakeOrca({
+      workspaces: [
+        {
+          id: 'folder:bot-o',
+          kind: 'folder',
+          name: 'orca pluginer',
+          path: botOPath,
+          branch: null,
+          hostId: null,
+          status: { state: 'working', unread: false, terminalCount: 0, lastActivityAt: 1_900 }
+        }
+      ]
+    })
+
+    const engine = new FleetEngine(fake.orca, {
+      botsRoot: tmpBots,
+      now: () => fakeNow,
+      enableWatchers: false
+    })
+    await engine.start()
+
+    const cliStartedAt = 2_000
+    // Layer 0 native event arrives while needs-you CLI is in flight
+    fakeNow = 2_300
+    fake.emit('agent.status.changed', {
+      workspaceId: 'folder:bot-o',
+      workspaceListId: 'folder:bot-o',
+      paneKey: 'p-1',
+      state: 'working',
+      receivedAt: 2_300
+    })
+
+    // Layer 1 needs-you CLI resolves -> must NOT be dropped by Layer 0 lastFastEventTs!
+    fakeNow = 2_500
+    engine.applyNeedsYouItems(
+      'bot-o',
+      [
+        {
+          uid: 'ny-1',
+          number: 12,
+          title: 'Approve PR merge',
+          question: 'Merge now?',
+          chatId: 'chat-1',
+          chatKind: 'home',
+          prLink: null
+        }
+      ],
+      cliStartedAt
+    )
+
+    const botO = engine.buildSnapshot().bots.find((b) => b.id === 'bot-o')!
+    assert.equal(botO.state, 'running_needs_you')
+    assert.equal(botO.needsYouCount, 1)
+    assert.equal(botO.needsYouItems.length, 1)
+
+    // Out-of-order older needs-you CLI result IS still discarded
+    engine.applyNeedsYouItems('bot-o', [], cliStartedAt - 500)
+    assert.equal(engine.buildSnapshot().bots.find((b) => b.id === 'bot-o')!.needsYouItems.length, 1)
+
+    engine.dispose()
+  })
+
+  it('accumulates dual WAL doorbell signals within debounce window so neither orchestration nor bot-items refresh is dropped', async () => {
+    const botOPath = fs.realpathSync(path.join(tmpBots, 'o'))
+    const commandsRun: string[] = []
+    const fake = createFakeOrca({
+      workspaces: [
+        {
+          id: 'folder:bot-o',
+          kind: 'folder',
+          name: 'orca pluginer',
+          path: botOPath,
+          branch: null,
+          hostId: null,
+          status: { state: 'working', unread: false, terminalCount: 0, lastActivityAt: 1_000 }
+        }
+      ]
+    })
+
+    const engine = new FleetEngine(fake.orca, {
+      botsRoot: tmpBots,
+      enableWatchers: false,
+      cliExecFn: async (args) => {
+        commandsRun.push(args.slice(0, 3).join(' '))
+        return { ok: true, result: { worktrees: [], workers: [], items: [] } }
+      }
+    })
+    await engine.start()
+    await fake.request('fleet.connect', { visible: true }, 'p-wal')
+    await new Promise((r) => setTimeout(r, 40))
+    commandsRun.length = 0
+
+    // Fire orchestration.db-wal then bot-items.sqlite-wal within 10ms (same debounce window)
+    engine.handleWalDoorbellEvent('orchestration.db-wal', 30)
+    engine.handleWalDoorbellEvent('bot-items.sqlite-wal', 30)
+
+    await new Promise((r) => setTimeout(r, 100))
+    assert.ok(
+      commandsRun.some((c) => c.startsWith('worktree ps')),
+      `Expected worktree ps refresh, saw: ${JSON.stringify(commandsRun)}`
+    )
+    assert.ok(
+      commandsRun.some((c) => c.startsWith('bot item list')),
+      `Expected bot item list refresh, saw: ${JSON.stringify(commandsRun)}`
+    )
+
+    engine.dispose()
+  })
+
+  it('syncHostWorkspaces recovers stuck bot.agentState after >10s stale threshold and broadcasts patch', async () => {
+    let fakeNow = 10_000
+    const botOPath = fs.realpathSync(path.join(tmpBots, 'o'))
+    const workspaces = [
+      {
+        id: 'folder:bot-o',
+        kind: 'folder',
+        name: 'orca pluginer',
+        path: botOPath,
+        branch: null,
+        hostId: null,
+        status: { state: 'working', unread: false, terminalCount: 0, lastActivityAt: 9_000 }
+      }
+    ]
+    const fake = createFakeOrca({ workspaces })
+    const engine = new FleetEngine(fake.orca, {
+      botsRoot: tmpBots,
+      now: () => fakeNow,
+      patchDebounceMs: 20,
+      enableWatchers: false,
+      cliExecFn: async () => ({ ok: true, result: { worktrees: [], workers: [], items: [] } })
+    })
+    await engine.start()
+    await fake.request('fleet.connect', { visible: true }, 'p-sync')
+
+    // Native event marks bot-o working at t = 10_000, then done event is missed
+    fake.emit('agent.status.changed', {
+      workspaceId: 'folder:bot-o',
+      workspaceListId: 'folder:bot-o',
+      paneKey: 'p1',
+      state: 'working',
+      receivedAt: 10_000
+    })
+    await new Promise((r) => setTimeout(r, 40))
+    fake.posts.length = 0
+
+    // At t = 25_000 (>10s later), workspace.list reports inactive -> syncHostWorkspaces must recover agentState & push patch!
+    fakeNow = 25_000
+    workspaces[0].status = { state: 'inactive', unread: false, terminalCount: 0, lastActivityAt: 24_000 }
+    await engine.syncHostWorkspaces()
+    await new Promise((r) => setTimeout(r, 50))
+
+    const botO = engine.buildSnapshot().bots.find((b) => b.id === 'bot-o')!
+    assert.equal(botO.state, 'idle', 'Expected bot to recover from stuck running state to idle')
+    assert.ok(fake.posts.length >= 1, 'Expected syncHostWorkspaces recovery to emit fleet.patch')
+
+    engine.dispose()
+  })
 })

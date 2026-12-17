@@ -213,10 +213,12 @@ export function reconcileGroupsStore(
   const rawAssignments =
     candidate.assignments && typeof candidate.assignments === 'object' ? candidate.assignments : {}
   const assignments: Record<string, FleetGroupAssignment> = {}
+  const liveBotIds = new Set(bots.map((b) => b.id))
 
-  // Preserve existing assignments (including bots temporarily offline)
+  // Preserve assignments for offline bots (clamping invalid groupIds to uncategorized)
   for (const [botId, rawEntry] of Object.entries(rawAssignments)) {
     if (!rawEntry || typeof rawEntry !== 'object') continue
+    if (liveBotIds.has(botId)) continue
     const entry = rawEntry as Partial<FleetGroupAssignment>
     const groupId =
       typeof entry.groupId === 'string' && validGroupIds.has(entry.groupId)
@@ -228,18 +230,28 @@ export function reconcileGroupsStore(
     }
   }
 
-  // Classify any current bot that has no assignment yet (or whose unlocked group vanished)
+  // Reconcile live bots: preserve valid groupIds, safely move locked bots with missing groups
+  // to uncategorized, and deterministically reclassify unlocked bots with missing/absent groups
   for (const bot of bots) {
-    const existing = assignments[bot.id]
-    if (!existing) {
+    const rawEntry = rawAssignments[bot.id] as Partial<FleetGroupAssignment> | undefined
+    if (!rawEntry || typeof rawEntry !== 'object') {
       assignments[bot.id] = {
         groupId: classifyBotDeterministic(bot, validGroupIds),
         locked: false
       }
-    } else if (!validGroupIds.has(existing.groupId)) {
-      assignments[bot.id] = existing.locked
-        ? { groupId: UNCATEGORIZED_GROUP_ID, locked: true }
-        : { groupId: classifyBotDeterministic(bot, validGroupIds), locked: false }
+      continue
+    }
+    const locked = Boolean(rawEntry.locked)
+    const hasValidGroup = typeof rawEntry.groupId === 'string' && validGroupIds.has(rawEntry.groupId)
+    if (hasValidGroup) {
+      assignments[bot.id] = { groupId: rawEntry.groupId as string, locked }
+    } else if (locked) {
+      assignments[bot.id] = { groupId: UNCATEGORIZED_GROUP_ID, locked: true }
+    } else {
+      assignments[bot.id] = {
+        groupId: classifyBotDeterministic(bot, validGroupIds),
+        locked: false
+      }
     }
   }
 

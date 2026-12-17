@@ -152,15 +152,11 @@ export class BoundedCliRunner {
   }
 
   private async acquire(): Promise<boolean> {
-    if (this.disposed) return false
-    if (this.activeCount < this.maxConcurrency) {
-      this.activeCount += 1
-      if (this.activeCount > this.peakConcurrency) this.peakConcurrency = this.activeCount
-      return true
+    while (!this.disposed && this.activeCount >= this.maxConcurrency) {
+      await new Promise<void>((resolve) => {
+        this.waiters.push(resolve)
+      })
     }
-    await new Promise<void>((resolve) => {
-      this.waiters.push(resolve)
-    })
     if (this.disposed) return false
     this.activeCount += 1
     if (this.activeCount > this.peakConcurrency) this.peakConcurrency = this.activeCount

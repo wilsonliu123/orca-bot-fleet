@@ -167,4 +167,21 @@ describe('grouping: deterministic auto-classification, manual locks, and zero-lo
     assertStrictJson(deleted.nextStore)
     assertStrictJson(reconcileGroupsStore(deleted.nextStore, SAMPLE_BOTS))
   })
+
+  it('reconciles bots referencing missing persisted groups: unlocked bots reclassify deterministically, locked bots stay in 未分類', () => {
+    const base = createInitialGroupsStore(SAMPLE_BOTS)
+    const corrupted = {
+      ...base,
+      assignments: {
+        ...base.assignments,
+        'b-sipx': { groupId: 'grp-vanished-custom', locked: false },
+        'b-plugin': { groupId: 'grp-vanished-custom', locked: true }
+      }
+    }
+    const reconciled = reconcileGroupsStore(corrupted, SAMPLE_BOTS)
+    assert.equal(reconciled.assignments['b-sipx'].groupId, 'grp-sipx')
+    assert.equal(reconciled.assignments['b-sipx'].locked, false)
+    assert.equal(reconciled.assignments['b-plugin'].groupId, UNCATEGORIZED_GROUP_ID)
+    assert.equal(reconciled.assignments['b-plugin'].locked, true)
+  })
 })

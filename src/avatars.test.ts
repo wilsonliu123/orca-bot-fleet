@@ -48,7 +48,7 @@ describe('avatars: safe local avatar reading, jail checks, magic bytes, and fall
     )
     fs.writeFileSync(path.join(fakeDir, 'avatar.png'), 'not actually a png file at all!!')
 
-    // 4. Oversized (> 1 MiB) PNG
+    // 4. Oversized (> 1 MiB) valid PNG (explicitly writes valid PNG header so rejection is strictly size-based)
     const bigDir = path.join(tmpRoot, 'big-bot')
     fs.mkdirSync(bigDir, { recursive: true })
     fs.writeFileSync(
@@ -56,7 +56,8 @@ describe('avatars: safe local avatar reading, jail checks, magic bytes, and fall
       JSON.stringify({ id: 'bot-big', name: 'Big Bot', agent: 'antigravity' })
     )
     const oversized = Buffer.alloc(MAX_AVATAR_BYTES + 128)
-    VALID_PNG.copy ? undefined : oversized.set(VALID_PNG, 0)
+    oversized.set(VALID_PNG, 0)
+    assert.equal(detectImageMime(oversized), 'image/png')
     fs.writeFileSync(path.join(bigDir, 'avatar.png'), oversized)
 
     // 5. Mascot bot
