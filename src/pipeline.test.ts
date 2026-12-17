@@ -722,7 +722,22 @@ describe('pipeline: Fast Path <250ms, CLI concurrency <=3, stale guard, 0-CLI wh
     await engine2.start()
     assert.equal(engine2.buildSnapshot().ownerAvatarDataUrl, validPngDataUrl)
 
-    // 4. Resetting to null clears storage cleanly
+    // 4. Persistence failure must NOT mutate in-memory ownerAvatarDataUrl
+    const origSet = fake.orca.storage.set
+    fake.orca.storage.set = async () => {
+      throw new Error('disk full')
+    }
+    const anotherValidPng =
+      'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=='
+    const failRes = (await fake.request('fleet.setOwnerAvatar', {
+      dataUrl: anotherValidPng
+    })) as { ok: boolean; ownerAvatarDataUrl: string | null }
+    assert.equal(failRes.ok, false)
+    assert.equal(failRes.ownerAvatarDataUrl, validPngDataUrl)
+    assert.equal(engine2.buildSnapshot().ownerAvatarDataUrl, validPngDataUrl)
+    fake.orca.storage.set = origSet
+
+    // 5. Resetting to null clears storage cleanly
     const resetRes = (await fake.request('fleet.setOwnerAvatar', {
       dataUrl: null
     })) as { ok: boolean; ownerAvatarDataUrl: string | null }

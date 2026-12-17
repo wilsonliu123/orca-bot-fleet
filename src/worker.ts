@@ -1466,14 +1466,19 @@ export class FleetEngine {
     this.disposables.push(
       this.orca.panels.handle('fleet.setOwnerAvatar', async (input) => {
         if (input?.dataUrl === null) {
-          this.ownerAvatarDataUrl = null
           try {
             await this.orca.storage.delete(OWNER_AVATAR_STORAGE_KEY)
           } catch (err) {
             this.orca.log(
               `orca-bot-fleet: failed to clear owner avatar: ${err instanceof Error ? err.message : String(err)}`
             )
+            return {
+              ok: false,
+              ownerAvatarDataUrl: this.ownerAvatarDataUrl,
+              error: err instanceof Error ? err.message : String(err)
+            }
           }
+          this.ownerAvatarDataUrl = null
           this.markGroupsDirty()
           return { ok: true, ownerAvatarDataUrl: null }
         }
@@ -1485,7 +1490,6 @@ export class FleetEngine {
             error: 'Invalid or oversized owner avatar (max 64 KiB PNG/JPEG/WebP)'
           }
         }
-        this.ownerAvatarDataUrl = validated
         try {
           await this.orca.storage.set(OWNER_AVATAR_STORAGE_KEY, validated)
         } catch (err) {
@@ -1494,10 +1498,11 @@ export class FleetEngine {
           )
           return {
             ok: false,
-            ownerAvatarDataUrl: null,
+            ownerAvatarDataUrl: this.ownerAvatarDataUrl,
             error: err instanceof Error ? err.message : String(err)
           }
         }
+        this.ownerAvatarDataUrl = validated
         this.markGroupsDirty()
         return { ok: true, ownerAvatarDataUrl: validated }
       })
