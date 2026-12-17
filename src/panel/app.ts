@@ -322,6 +322,7 @@ class BotFleetApp {
   private readonly squadStage: SquadStageController
   private snapshot: FleetSnapshot | null = null
   private theme: FleetTheme = 'follow'
+  private lastRenderedLocale: LocaleCode | null = null
   private themeMenuOpen = false
   private themeFocusIndex = 0
   private latestSquadGraph: SquadGraph = buildSquadGraph([])
@@ -689,13 +690,26 @@ class BotFleetApp {
     this.heartbeatTimer = setInterval(() => {
       const visible = document.visibilityState !== 'hidden'
       void orca.plugin.request('fleet.ping', { visible }).catch(() => {})
+      if (visible && this.snapshot && this.lastRenderedLocale !== this.getCurrentLocale()) {
+        this.scheduleRender(true)
+      }
     }, HEARTBEAT_MS)
+
+    const syncLocaleIfChanged = () => {
+      if (this.snapshot && this.lastRenderedLocale !== this.getCurrentLocale()) {
+        this.render()
+      }
+    }
+
+    window.addEventListener('focus', syncLocaleIfChanged)
+    window.addEventListener('languagechange', syncLocaleIfChanged)
 
     document.addEventListener('visibilitychange', () => {
       const paused = syncVisibilityPauseClass(this.root, document.visibilityState)
       if (paused) {
         void orca.plugin.request('fleet.ping', { visible: false }).catch(() => {})
       } else {
+        syncLocaleIfChanged()
         void orca.plugin
           .request('fleet.connect', { visible: true })
           .then((snap) => {
@@ -1427,6 +1441,7 @@ class BotFleetApp {
 
   render(): void {
     const { locale, msg } = this.getMsg()
+    this.lastRenderedLocale = locale
     this.clearFadeTimers()
     this.spotlight.clear()
     this.root.classList.toggle('is-organize', this.organizeMode && this.viewMode === 'fleet')
