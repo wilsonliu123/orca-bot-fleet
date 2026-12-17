@@ -359,8 +359,18 @@ describe('card-detail: dynamic Stat Strip, Planned promotion, FLIP geometry, Esc
 
     const tf = computeFlipTransform({ x: 16, y: 180, w: 76, h: 110 }, r340)
     assert.ok(tf.dx < 0, 'origin on left yields negative dx')
-    assert.ok(tf.sx > 0.22 && tf.sx < 0.3, `expected proportional sx, got ${tf.sx}`)
-    assert.ok(tf.sy > 0.22 && tf.sy < 0.3, `expected proportional sy, got ${tf.sy}`)
+    assert.equal(tf.sx, tf.scale, 'FLIP transform must use strictly uniform scale (sx === scale)')
+    assert.equal(tf.sy, tf.scale, 'FLIP transform must use strictly uniform scale (sy === scale)')
+    assert.ok(tf.scale > 0.22 && tf.scale < 0.3, `expected proportional uniform scale, got ${tf.scale}`)
+
+    // Wide idle tile & circular squad core must ALSO keep sx === sy === scale (zero portrait stretch)
+    const tfWideTile = computeFlipTransform({ x: 10, y: 360, w: 96, h: 68 }, r340)
+    assert.equal(tfWideTile.sx, tfWideTile.sy)
+    assert.equal(tfWideTile.sx, tfWideTile.scale)
+
+    const tfCore = computeFlipTransform({ x: 136, y: 120, w: 68, h: 68 }, r340)
+    assert.equal(tfCore.sx, tfCore.sy)
+    assert.equal(tfCore.sx, tfCore.scale)
 
     const grp: FleetGroup = { id: 'grp-sipx', name: 'SIPX 專案線', order: 0, isCustom: false }
     assert.deepEqual(deriveAttributePills(makeBot(), grp, 'en'), ['SIPX Line', 'codex'])
@@ -550,8 +560,12 @@ describe('card-detail: dynamic Stat Strip, Planned promotion, FLIP geometry, Esc
       assert.equal(flipper.style.willChange, '')
 
       // Now close: bubbled child opacity transitionend at 220ms MUST NOT prematurely unmount!
+      const flight = host.querySelector('.bf-detail-flight')!
       ctrl.close()
       assert.equal(ctrl.getState().phase, 'closing')
+      const closeScaleMatch = flight.style.transform.match(/scale3d\(([^,]+),\s*([^,]+),\s*1\)/)
+      assert.ok(closeScaleMatch, `close transform must use uniform scale3d, got: ${flight.style.transform}`)
+      assert.equal(closeScaleMatch![1], closeScaleMatch![2], 'close transform must NEVER distort aspect ratio')
       flipper.dispatchEvent('transitionend', { target: childBody, propertyName: 'opacity' })
       assert.equal(ctrl.getState().phase, 'closing', 'Child opacity transitionend must not truncate close')
       assert.equal(ctrl.isOpen(), true)

@@ -13,7 +13,12 @@ import {
   getLocalizedGroupName
 } from './i18n.ts'
 import type { Rect } from './layout.ts'
-import type { SquadColorSlot, SquadGraph } from './squad-stage.ts'
+import {
+  type SquadColorSlot,
+  type SquadGraph,
+  SQUAD_CVD_SHAPES,
+  SQUAD_CVD_TAGS
+} from './squad-stage.ts'
 import {
   createBellSvg,
   createCheckSvg,
@@ -70,6 +75,7 @@ export interface DetailSectionPlan {
 export interface FlipTransform {
   dx: number
   dy: number
+  scale: number
   sx: number
   sy: number
 }
@@ -108,9 +114,13 @@ export function computeDetailCardRect(viewportW: number, viewportH: number): Rec
   }
 }
 
+/**
+ * Computes strictly UNIFORM scale FLIP invert transform (sx === sy === scale) so 3D flip
+ * takeoff and return NEVER stretch or distort the Bot portrait across mismatched aspect ratios.
+ */
 export function computeFlipTransform(originRect: Rect | null, targetRect: Rect): FlipTransform {
   if (!originRect || originRect.w <= 0 || originRect.h <= 0 || targetRect.w <= 0 || targetRect.h <= 0) {
-    return { dx: 0, dy: 24, sx: 0.72, sy: 0.72 }
+    return { dx: 0, dy: 24, scale: 0.72, sx: 0.72, sy: 0.72 }
   }
   const originCx = originRect.x + originRect.w / 2
   const originCy = originRect.y + originRect.h / 2
@@ -118,9 +128,9 @@ export function computeFlipTransform(originRect: Rect | null, targetRect: Rect):
   const targetCy = targetRect.y + targetRect.h / 2
   const dx = Math.round((originCx - targetCx) * 10) / 10
   const dy = Math.round((originCy - targetCy) * 10) / 10
-  const sx = Math.max(0.22, Math.min(1, Math.round((originRect.w / targetRect.w) * 1000) / 1000))
-  const sy = Math.max(0.22, Math.min(1, Math.round((originRect.h / targetRect.h) * 1000) / 1000))
-  return { dx, dy, sx, sy }
+  const rawScale = Math.min(originRect.w / targetRect.w, originRect.h / targetRect.h)
+  const scale = Math.max(0.22, Math.min(1, Math.round(rawScale * 1000) / 1000))
+  return { dx, dy, scale, sx: scale, sy: scale }
 }
 
 /**
@@ -385,6 +395,7 @@ export interface CardDetailCallbacks {
   onOpenSquadView: (leadBotId: string) => void
   findOriginCardElement: (botId: string) => HTMLElement | null
   prefersReducedMotion: () => boolean
+  isCvdTheme?: () => boolean
 }
 
 export class CardDetailController {
@@ -409,6 +420,7 @@ export class CardDetailController {
   private skeletonShownAt = 0
   private fetchSeq = 0
   private closeTimer: ReturnType<typeof setTimeout> | null = null
+  private closeHandoverTimer: ReturnType<typeof setTimeout> | null = null
   private openRevealTimer: ReturnType<typeof setTimeout> | null = null
   private openSafetyTimer: ReturnType<typeof setTimeout> | null = null
   private openRafId: number | null = null
@@ -532,15 +544,24 @@ export class CardDetailController {
     const tf = computeFlipTransform(this.originRect, targetRect)
 
     // Dynamically attach will-change ONLY for flight duration, cleared on finish
-    flight.style.willChange = 'transform'
+    flight.style.willChange = 'transform, opacity'
     flipper.style.willChange = 'transform'
     overlay.classList.remove('is-open', 'is-content-ready')
     overlay.classList.add('is-closing')
 
     requestAnimationFrame(() => {
-      flight.style.transform = `translate3d(${tf.dx}px, ${tf.dy}px, 0) scale(${tf.sx}, ${tf.sy})`
+      if (this.overlayEl !== overlay || this.state.phase !== 'closing') return
+      // Strictly uniform scale3d(scale, scale, 1) prevents any aspect-ratio portrait stretching
+      flight.style.transform = `translate3d(${tf.dx}px, ${tf.dy}px, 0) scale3d(${tf.scale}, ${tf.scale}, 1)`
       flipper.style.transform = 'rotateY(0deg)'
     })
+
+    // Smoothly release Ghost Slot right past 90deg midpoint so the real card fades in seamlessly underneath
+    this.closeHandoverTimer = setTimeout(() => {
+      this.closeHandoverTimer = null
+      if (this.overlayEl !== overlay || this.state.phase !== 'closing') return
+      this.ghostEl?.classList.remove('is-ghost-slot')
+    }, 155)
 
     let done = false
     const complete = () => {
@@ -652,6 +673,10 @@ export class CardDetailController {
     if (this.closeTimer) {
       clearTimeout(this.closeTimer)
       this.closeTimer = null
+    }
+    if (this.closeHandoverTimer) {
+      clearTimeout(this.closeHandoverTimer)
+      this.closeHandoverTimer = null
     }
     if (this.openRevealTimer) {
       clearTimeout(this.openRevealTimer)
@@ -790,12 +815,12 @@ export class CardDetailController {
     const targetRect = computeDetailCardRect(width, height)
     const tf = computeFlipTransform(this.originRect, targetRect)
 
-    // Start inverted at origin card's exact center & scale, attach will-change ONLY for flight
+    // Start inverted at origin card's exact center & UNIFORM scale, attach will-change ONLY for flight
     flight.style.transition = 'none'
     flipper.style.transition = 'none'
     flight.style.willChange = 'transform'
     flipper.style.willChange = 'transform'
-    flight.style.transform = `translate3d(${tf.dx}px, ${tf.dy}px, 0) scale(${tf.sx}, ${tf.sy})`
+    flight.style.transform = `translate3d(${tf.dx}px, ${tf.dy}px, 0) scale3d(${tf.scale}, ${tf.scale}, 1)`
     flipper.style.transform = 'rotateY(0deg)'
 
     // Force single layout read so browser commits inverted start frame
@@ -807,7 +832,7 @@ export class CardDetailController {
       flight.style.transition = ''
       flipper.style.transition = ''
       overlay.classList.add('is-open')
-      flight.style.transform = 'translate3d(0px, 0px, 0px) scale(1, 1)'
+      flight.style.transform = 'translate3d(0px, 0px, 0px) scale3d(1, 1, 1)'
       flipper.style.transform = 'rotateY(180deg)'
 
       // Reveal back-face inner content at 200ms (just past 90deg crossover)
@@ -1322,12 +1347,22 @@ export class CardDetailController {
     if (inbound.length > 0) {
       sec.appendChild(el('h3', 'bf-detail-section-title', msg.detailSectionCollabHelper))
       const list = el('div', 'bf-detail-list')
+      const isCvd = this.cb.isCvdTheme?.() ?? false
       for (const edge of inbound.slice(0, 6)) {
         const leadBot = this.cb.getBotById(edge.peerBotId)
         const slot: SquadColorSlot = squadGraph.leadColorSlotById.get(edge.peerBotId) ?? 0
         const row = el('button', `bf-detail-lead-row bf-squad-bar-slot--${slot}`)
         row.type = 'button'
 
+        if (isCvd) {
+          row.appendChild(
+            el(
+              'span',
+              `bf-squad-cvd-glyph bf-squad-fg--${slot}`,
+              `${SQUAD_CVD_SHAPES[slot]} ${SQUAD_CVD_TAGS[slot]}`
+            )
+          )
+        }
         if (leadBot) {
           const av = el('span', 'bf-detail-mini-avatar')
           av.dataset.avatarBot = leadBot.id

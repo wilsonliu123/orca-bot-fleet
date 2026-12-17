@@ -1,11 +1,16 @@
 import type {} from 'orca/frame'
 import {
   type AvatarPayload,
+  FLEET_THEMES,
   type FleetBotNode,
   type FleetGroupsStoreV1,
   type FleetPatch,
   type FleetSnapshot,
+  type FleetTheme,
+  JUST_FINISHED_FADE_WINDOW_MS,
+  JUST_FINISHED_TTL_MS,
   isSafeExternalUrl,
+  validateFleetTheme,
   validateOwnerAvatarDataUrl
 } from '../protocol.ts'
 import {
@@ -36,11 +41,13 @@ import {
   createHourglassSvg,
   createPlannedSvg,
   createQuickChatSvg,
+  createThemeIconSvg,
   svgEl
 } from './svg-icons.ts'
 import { CardDetailController } from './card-detail.ts'
 import {
   type OverviewCollabIndicator,
+  SQUAD_CVD_SHAPES,
   type SquadGraph,
   OverviewSpotlightController,
   SquadStageController,
@@ -122,6 +129,21 @@ export function syncVisibilityPauseClass(
   const paused = visibilityState === 'hidden'
   container.classList.toggle('fleet-paused', paused)
   return paused
+}
+
+/**
+ * Pure helper computing ms remaining before a `just_finished` card enters its smooth fade-out window.
+ * Returns null if `justFinishedAt` is null; 0 if already inside the fade window or past TTL.
+ */
+export function computeJustFinishedFadeDelayMs(
+  justFinishedAt: number | null,
+  nowMs: number,
+  ttlMs = JUST_FINISHED_TTL_MS,
+  fadeWindowMs = JUST_FINISHED_FADE_WINDOW_MS
+): number | null {
+  if (typeof justFinishedAt !== 'number' || !Number.isFinite(justFinishedAt)) return null
+  const fadeStartAt = justFinishedAt + Math.max(0, ttlMs - fadeWindowMs)
+  return Math.max(0, fadeStartAt - nowMs)
 }
 
 function prefersReducedMotion(): boolean {
@@ -232,10 +254,14 @@ class BotFleetApp {
   private readonly spotlight = new OverviewSpotlightController()
   private readonly squadStage: SquadStageController
   private snapshot: FleetSnapshot | null = null
+  private theme: FleetTheme = 'follow'
+  private themeMenuOpen = false
+  private themeFocusIndex = 0
   private latestSquadGraph: SquadGraph = buildSquadGraph([])
   private viewMode: 'fleet' | 'squad' = 'fleet'
   private lens: LensMode = 'overview'
   private selectedGroupId: string | null = null
+  private fadeTimers: Array<ReturnType<typeof setTimeout>> = []
   private activePage = 0
   private idlePage = 0
   private filterNeedsYouOnly = false
@@ -303,7 +329,8 @@ class BotFleetApp {
         }
         return node
       },
-      prefersReducedMotion
+      prefersReducedMotion,
+      isCvdTheme: () => this.theme === 'cvd'
     })
 
     this.squadStage = new SquadStageController({
@@ -311,7 +338,8 @@ class BotFleetApp {
       onOpenBotDetail: (bot, originEl) => this.openBotDetail(bot, originEl),
       onFocusPeerCollab: (helperBotId, targetChatId, topicShort) =>
         void this.focusPeerCollab(helperBotId, targetChatId, topicShort),
-      prefersReducedMotion
+      prefersReducedMotion,
+      isCvdTheme: () => this.theme === 'cvd'
     })
 
     this.fileInput = document.createElement('input')
@@ -432,8 +460,94 @@ class BotFleetApp {
     }, SKELETON_DELAY_MS)
   }
 
+  private applyThemeToDocument(theme: FleetTheme): void {
+    this.theme = validateFleetTheme(theme)
+    if (typeof document !== 'undefined' && document.documentElement) {
+      document.documentElement.dataset.bfTheme = this.theme
+    }
+  }
+
+  private getThemeDisplayName(theme: FleetTheme, msg: UiMessages): string {
+    switch (theme) {
+      case 'glass':
+        return msg.themeGlass
+      case 'terminal':
+        return msg.themeTerminal
+      case 'cvd':
+        return msg.themeCvdFull
+      case 'follow':
+      default:
+        return msg.themeFollow
+    }
+  }
+
+  private async selectTheme(nextTheme: FleetTheme): Promise<void> {
+    const validated = validateFleetTheme(nextTheme)
+    const prevTheme = this.theme
+    this.themeMenuOpen = false
+    this.applyThemeToDocument(validated)
+    this.render()
+    this.restoreThemeTriggerFocus()
+    try {
+      const res = await orca.plugin.request('fleet.setTheme', { theme: validated })
+      if (res.ok) {
+        this.applyThemeToDocument(res.theme)
+        if (this.snapshot) {
+          this.snapshot = { ...this.snapshot, theme: res.theme }
+        }
+      } else {
+        this.applyThemeToDocument(prevTheme)
+        this.render()
+      }
+    } catch {
+      this.applyThemeToDocument(prevTheme)
+      this.render()
+    }
+  }
+
+  private restoreThemeTriggerFocus(): void {
+    requestAnimationFrame(() => {
+      const btn = this.contentHost.querySelector<HTMLElement>('[data-theme-toggle="1"]')
+      btn?.focus()
+    })
+  }
+
+  private clearFadeTimers(): void {
+    for (const timer of this.fadeTimers) clearTimeout(timer)
+    this.fadeTimers = []
+  }
+
+  private scheduleJustFinishedFadeOuts(bots: readonly FleetBotNode[]): void {
+    this.clearFadeTimers()
+    const nowMs = Date.now()
+    for (const bot of bots) {
+      if (bot.state !== 'just_finished' || bot.justFinishedAt === null) continue
+      const delayMs = computeJustFinishedFadeDelayMs(bot.justFinishedAt, nowMs)
+      if (delayMs === null) continue
+      const botId = bot.id
+      const timer = setTimeout(() => {
+        // Do not startle the user if they are currently reading this Bot's 3D detail back card
+        if (this.cardDetail.isOpen() && this.cardDetail.getOpenBotId() === botId) {
+          return
+        }
+        const cardEl = this.contentHost.querySelector<HTMLElement>(
+          `[data-bot-id="${CSS.escape(botId)}"]`
+        )
+        cardEl?.classList.add('bf-card--fading-out')
+        const leafEls = this.contentHost.querySelectorAll<HTMLElement>(
+          `[data-leaf-bot-id="${CSS.escape(botId)}"][data-leaf-state="done"]`
+        )
+        for (const leafEl of Array.from(leafEls)) {
+          leafEl.classList.add('bf-card--fading-out')
+        }
+      }, delayMs)
+      this.fadeTimers.push(timer)
+    }
+  }
+
   private finishLoading(snap: FleetSnapshot): void {
     this.snapshot = snap
+    this.applyThemeToDocument(snap.theme)
     if (snap.expandedGroupId && snap.groups.some((g) => g.id === snap.expandedGroupId)) {
       this.selectedGroupId = snap.expandedGroupId
       this.lens = 'group'
@@ -512,6 +626,7 @@ class BotFleetApp {
 
     const onUnload = () => {
       if (this.heartbeatTimer) clearInterval(this.heartbeatTimer)
+      this.clearFadeTimers()
       void orca.plugin.request('fleet.disconnect', undefined).catch(() => {})
     }
     window.addEventListener('pagehide', onUnload)
@@ -544,7 +659,12 @@ class BotFleetApp {
       ownerAvatarDataUrl:
         patch.ownerAvatarDataUrl !== undefined
           ? patch.ownerAvatarDataUrl
-          : this.snapshot.ownerAvatarDataUrl
+          : this.snapshot.ownerAvatarDataUrl,
+      theme: patch.theme !== undefined ? validateFleetTheme(patch.theme) : this.snapshot.theme
+    }
+
+    if (patch.theme !== undefined) {
+      this.applyThemeToDocument(patch.theme)
     }
 
     if (patch.expandedGroupId !== undefined) {
@@ -615,6 +735,12 @@ class BotFleetApp {
         return
       }
       if (e.key === 'Escape') {
+        if (this.themeMenuOpen) {
+          this.themeMenuOpen = false
+          this.render()
+          this.restoreThemeTriggerFocus()
+          return
+        }
         if (this.popover) {
           this.popover = null
           this.render()
@@ -654,6 +780,15 @@ class BotFleetApp {
           target.closest('.bf-group-card'))
       ) {
         this.isPointerDown = true
+      }
+      if (
+        this.themeMenuOpen &&
+        target &&
+        !target.closest('.bf-theme-menu') &&
+        !target.closest('[data-theme-toggle="1"]')
+      ) {
+        this.themeMenuOpen = false
+        this.render()
       }
       if (
         this.popover &&
@@ -1209,6 +1344,7 @@ class BotFleetApp {
 
   render(): void {
     const { locale, msg } = this.getMsg()
+    this.clearFadeTimers()
     this.spotlight.clear()
     this.root.classList.toggle('is-organize', this.organizeMode && this.viewMode === 'fleet')
     this.root.classList.toggle('is-wide', this.width >= 420)
@@ -1256,12 +1392,18 @@ class BotFleetApp {
       if (this.searchOpen) {
         frag.appendChild(this.buildSearchOverlay(snap, locale, msg))
       }
+      if (this.themeMenuOpen) {
+        frag.appendChild(this.buildThemeMenu(msg))
+      }
       if (this.undoState) {
         frag.appendChild(this.buildUndoToast(this.undoState, msg))
       }
       this.contentHost.replaceChildren(frag)
       this.cardDetail.syncGhostSlot()
-      if (this.searchOpen) {
+      if (this.themeMenuOpen) {
+        const items = this.contentHost.querySelectorAll<HTMLElement>('.bf-theme-item')
+        items[this.themeFocusIndex]?.focus()
+      } else if (this.searchOpen) {
         const input = this.contentHost.querySelector<HTMLInputElement>('.bf-search-input')
         input?.focus()
       }
@@ -1305,6 +1447,10 @@ class BotFleetApp {
       frag.appendChild(this.buildSearchOverlay(snap, locale, msg))
     }
 
+    if (this.themeMenuOpen) {
+      frag.appendChild(this.buildThemeMenu(msg))
+    }
+
     if (this.popover) {
       const popEl = this.buildPopover(snap, locale, msg)
       if (popEl) frag.appendChild(popEl)
@@ -1316,8 +1462,12 @@ class BotFleetApp {
 
     this.contentHost.replaceChildren(frag)
     this.cardDetail.syncGhostSlot()
+    this.scheduleJustFinishedFadeOuts(snap.bots)
 
-    if (this.searchOpen) {
+    if (this.themeMenuOpen) {
+      const items = this.contentHost.querySelectorAll<HTMLElement>('.bf-theme-item')
+      items[this.themeFocusIndex]?.focus()
+    } else if (this.searchOpen) {
       const input = this.contentHost.querySelector<HTMLInputElement>('.bf-search-input')
       input?.focus()
     } else if (this.popover?.inlineInputOpen) {
@@ -1384,17 +1534,18 @@ class BotFleetApp {
       })
 
       const activeEdges = this.latestSquadGraph.activeCollabEdgeCount
-      const squadLabel =
-        activeEdges > 0 ? msg.modeSquadCollabCount(activeEdges) : msg.modeSquadCollab
       const squadTab = el(
         'button',
-        `bf-mode-tab${this.viewMode === 'squad' ? ' is-active' : ''}`,
-        squadLabel
+        `bf-mode-tab${this.viewMode === 'squad' ? ' is-active' : ''}`
       )
       squadTab.type = 'button'
       squadTab.setAttribute('role', 'tab')
       squadTab.setAttribute('aria-selected', String(this.viewMode === 'squad'))
       squadTab.dataset.viewMode = 'squad'
+      squadTab.appendChild(el('span', 'bf-mode-tab-label', msg.modeSquadCollab))
+      if (activeEdges > 0) {
+        squadTab.appendChild(el('span', 'bf-seg-count', String(activeEdges)))
+      }
       squadTab.addEventListener('click', () => {
         if (this.viewMode === 'squad') return
         this.openSquadView()
@@ -1431,7 +1582,12 @@ class BotFleetApp {
       right.appendChild(recomputeBtn)
     }
 
-    if (!isGroupLens) {
+    // Icon-only Theme Switcher (28x28px, no caret) — hidden during organizeMode to free 86px
+    if (!this.organizeMode) {
+      right.appendChild(this.buildThemeSwitcher(msg))
+    }
+
+    if (!isGroupLens && !this.organizeMode) {
       const searchBtn = el('button', 'bf-btn bf-btn-icon')
       searchBtn.type = 'button'
       searchBtn.title = msg.searchLabel
@@ -1476,6 +1632,7 @@ class BotFleetApp {
       if (this.organizeMode) orgBtn.classList.add('is-active')
       orgBtn.addEventListener('click', () => {
         this.organizeMode = !this.organizeMode
+        this.themeMenuOpen = false
         this.popover = null
         this.render()
       })
@@ -1505,6 +1662,124 @@ class BotFleetApp {
     bar.appendChild(left)
     bar.appendChild(right)
     return bar
+  }
+
+  private buildThemeSwitcher(msg: UiMessages): HTMLElement {
+    const trigger = el('button', `bf-btn bf-btn-icon bf-theme-btn${this.themeMenuOpen ? ' is-active' : ''}`)
+    trigger.type = 'button'
+    trigger.dataset.themeToggle = '1'
+    trigger.setAttribute('aria-haspopup', 'menu')
+    trigger.setAttribute('aria-expanded', String(this.themeMenuOpen))
+    trigger.setAttribute('aria-label', msg.themeButtonAriaLabel)
+    trigger.title = msg.themeButtonTooltip(this.getThemeDisplayName(this.theme, msg))
+    trigger.appendChild(createThemeIconSvg(this.theme, 'bf-theme-icon'))
+    trigger.addEventListener('click', (e) => {
+      e.stopPropagation()
+      this.themeMenuOpen = !this.themeMenuOpen
+      if (this.themeMenuOpen) {
+        this.popover = null
+        this.searchOpen = false
+        this.themeFocusIndex = Math.max(0, FLEET_THEMES.indexOf(this.theme))
+      }
+      this.render()
+    })
+    trigger.addEventListener('keydown', (e) => {
+      if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+        e.preventDefault()
+        this.themeMenuOpen = true
+        this.popover = null
+        this.searchOpen = false
+        this.themeFocusIndex = Math.max(0, FLEET_THEMES.indexOf(this.theme))
+        this.render()
+      }
+    })
+    return trigger
+  }
+
+  private buildThemeMenu(msg: UiMessages): HTMLElement {
+    const menu = el('div', 'bf-theme-menu')
+    menu.setAttribute('role', 'menu')
+    menu.setAttribute('aria-label', msg.themeMenuAriaLabel)
+
+    FLEET_THEMES.forEach((themeKey, idx) => {
+      const checked = this.theme === themeKey
+      const item = el('button', `bf-theme-item${checked ? ' is-checked' : ''}`)
+      item.type = 'button'
+      item.setAttribute('role', 'menuitemradio')
+      item.setAttribute('aria-checked', String(checked))
+      item.dataset.themeOption = themeKey
+
+      // 28x20 mini swatch preview (1 status bar + 3 semantic dots; CVD uses ● ◆ ▲ geometric glyphs)
+      const swatch = el('span', `bf-theme-swatch bf-theme-swatch--${themeKey}`)
+      swatch.setAttribute('aria-hidden', 'true')
+      swatch.appendChild(el('span', 'bf-theme-swatch-bar'))
+      const dots = el('span', 'bf-theme-swatch-dots')
+      if (themeKey === 'cvd') {
+        dots.appendChild(el('span', 'bf-theme-swatch-glyph bf-theme-swatch-g1', '●'))
+        dots.appendChild(el('span', 'bf-theme-swatch-glyph bf-theme-swatch-g2', '◆'))
+        dots.appendChild(el('span', 'bf-theme-swatch-glyph bf-theme-swatch-g3', '▲'))
+      } else {
+        dots.appendChild(el('span', 'bf-theme-swatch-dot bf-theme-swatch-d1'))
+        dots.appendChild(el('span', 'bf-theme-swatch-dot bf-theme-swatch-d2'))
+        dots.appendChild(el('span', 'bf-theme-swatch-dot bf-theme-swatch-d3'))
+      }
+      swatch.appendChild(dots)
+      item.appendChild(swatch)
+
+      const labelWrap = el('span', 'bf-theme-label-wrap')
+      const baseName =
+        themeKey === 'follow'
+          ? msg.themeFollow
+          : themeKey === 'glass'
+            ? msg.themeGlass
+            : themeKey === 'terminal'
+              ? msg.themeTerminal
+              : msg.themeCvd
+      labelWrap.appendChild(el('span', 'bf-theme-label', baseName))
+      if (themeKey === 'cvd') {
+        labelWrap.appendChild(el('span', 'bf-theme-aaa-badge', 'AAA'))
+      }
+      item.appendChild(labelWrap)
+
+      item.appendChild(el('span', 'bf-theme-check', checked ? '✓' : ''))
+
+      item.addEventListener('click', (e) => {
+        e.stopPropagation()
+        void this.selectTheme(themeKey)
+      })
+      item.addEventListener('keydown', (e) => {
+        if (e.key === 'ArrowDown') {
+          e.preventDefault()
+          this.themeFocusIndex = (idx + 1) % FLEET_THEMES.length
+          const nodes = menu.querySelectorAll<HTMLElement>('.bf-theme-item')
+          nodes[this.themeFocusIndex]?.focus()
+        } else if (e.key === 'ArrowUp') {
+          e.preventDefault()
+          this.themeFocusIndex = (idx - 1 + FLEET_THEMES.length) % FLEET_THEMES.length
+          const nodes = menu.querySelectorAll<HTMLElement>('.bf-theme-item')
+          nodes[this.themeFocusIndex]?.focus()
+        } else if (e.key === 'Home') {
+          e.preventDefault()
+          this.themeFocusIndex = 0
+          menu.querySelectorAll<HTMLElement>('.bf-theme-item')[0]?.focus()
+        } else if (e.key === 'End') {
+          e.preventDefault()
+          this.themeFocusIndex = FLEET_THEMES.length - 1
+          menu.querySelectorAll<HTMLElement>('.bf-theme-item')[this.themeFocusIndex]?.focus()
+        } else if (e.key === 'Enter' || e.key === ' ') {
+          e.preventDefault()
+          void this.selectTheme(themeKey)
+        } else if (e.key === 'Escape') {
+          e.preventDefault()
+          e.stopPropagation()
+          this.themeMenuOpen = false
+          this.render()
+          this.restoreThemeTriggerFocus()
+        }
+      })
+      menu.appendChild(item)
+    })
+    return menu
   }
 
   private buildOrganizeDock(snap: FleetSnapshot, locale: LocaleCode, msg: UiMessages): HTMLElement {
@@ -1939,8 +2214,15 @@ class BotFleetApp {
 
     if (indicator.supportedLeads.length > 0) {
       const dotRow = el('span', 'bf-collab-dot-row')
+      const isCvd = this.theme === 'cvd'
       for (const lead of indicator.supportedLeads.slice(0, 4)) {
-        dotRow.appendChild(el('span', `bf-collab-dot bf-squad-dot--${lead.colorSlot}`))
+        if (isCvd) {
+          dotRow.appendChild(
+            el('span', `bf-collab-cvd-glyph bf-squad-fg--${lead.colorSlot}`, SQUAD_CVD_SHAPES[lead.colorSlot])
+          )
+        } else {
+          dotRow.appendChild(el('span', `bf-collab-dot bf-squad-dot--${lead.colorSlot}`))
+        }
       }
       badge.appendChild(dotRow)
     }
@@ -2045,15 +2327,18 @@ class BotFleetApp {
     nameplate.appendChild(nameEl)
 
     const badges = el('div', 'bf-bot-badges')
+    const isCvd = this.theme === 'cvd'
     if (bot.state === 'running_needs_you') {
       // Composite complementarity: top-right carries coral bell only; nameplate shows [blue dot] Running N
       const badge = el('span', 'bf-badge bf-badge--blue bf-badge--composite')
       badge.appendChild(el('span', 'bf-dot bf-dot--blue'))
       badge.appendChild(
         document.createTextNode(
-          bot.runningWorkerCount > 0
-            ? msg.badgeRunningCount(bot.runningWorkerCount)
-            : msg.badgeRunning
+          isCvd
+            ? msg.cvdBadgeRunning
+            : bot.runningWorkerCount > 0
+              ? msg.badgeRunningCount(bot.runningWorkerCount)
+              : msg.badgeRunning
         )
       )
       badges.appendChild(badge)
@@ -2062,28 +2347,42 @@ class BotFleetApp {
         el(
           'span',
           'bf-badge bf-badge--blue',
-          bot.runningWorkerCount > 0
-            ? msg.badgeRunningCount(bot.runningWorkerCount)
-            : msg.badgeRunning
+          isCvd
+            ? msg.cvdBadgeRunning
+            : bot.runningWorkerCount > 0
+              ? msg.badgeRunningCount(bot.runningWorkerCount)
+              : msg.badgeRunning
         )
       )
     } else if (bot.state === 'needs_you') {
-      badges.appendChild(el('span', 'bf-badge bf-badge--amber', msg.badgeNeedsYou))
+      badges.appendChild(
+        el('span', 'bf-badge bf-badge--amber', isCvd ? msg.cvdBadgeNeedsYou : msg.badgeNeedsYou)
+      )
     } else if (bot.state === 'waiting') {
-      const waitText = bot.waitingLabel
-        ? msg.badgeWaitingTarget(bot.waitingLabel)
-        : msg.badgeWaiting
+      const waitText = isCvd
+        ? msg.cvdBadgeWaiting
+        : bot.waitingLabel
+          ? msg.badgeWaitingTarget(bot.waitingLabel)
+          : msg.badgeWaiting
       const waitBadge = el('span', 'bf-badge bf-badge--waiting', waitText)
-      waitBadge.title = waitText
+      waitBadge.title = bot.waitingLabel ? msg.badgeWaitingTarget(bot.waitingLabel) : waitText
       badges.appendChild(waitBadge)
     } else if (bot.state === 'just_finished') {
-      badges.appendChild(el('span', 'bf-badge bf-badge--emerald', msg.badgeJustFinished))
+      badges.appendChild(
+        el('span', 'bf-badge bf-badge--emerald', isCvd ? msg.cvdBadgeDone : msg.badgeJustFinished)
+      )
     } else if (bot.state === 'planned') {
       badges.appendChild(
-        el('span', 'bf-badge bf-badge--planned', msg.badgePlannedCount(Math.max(1, bot.plannedCount)))
+        el(
+          'span',
+          'bf-badge bf-badge--planned',
+          isCvd ? msg.cvdBadgePlanned : msg.badgePlannedCount(Math.max(1, bot.plannedCount))
+        )
       )
     } else if (bot.state === 'error') {
-      badges.appendChild(el('span', 'bf-badge bf-badge--error', msg.badgeError))
+      badges.appendChild(
+        el('span', 'bf-badge bf-badge--error', isCvd ? msg.cvdBadgeError : msg.badgeError)
+      )
     }
     nameplate.appendChild(badges)
     chrome.appendChild(nameplate)
@@ -2229,6 +2528,8 @@ class BotFleetApp {
               : 'waiting'
 
     const card = el('div', `bf-leaf bf-leaf--${leaf.kind} bf-leaf--state-${visualState}`)
+    card.dataset.leafBotId = leaf.botId
+    card.dataset.leafState = visualState
     card.tabIndex = 0
     card.setAttribute('role', 'button')
     card.style.left = `${leaf.rect.x}px`

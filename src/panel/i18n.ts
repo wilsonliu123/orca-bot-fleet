@@ -151,6 +151,21 @@ export interface UiMessages {
   squadEmptySubtitle: string
   squadStatusPending: string
   squadStatusRecent: string
+  // v0.2b-2: 4-Theme System & Color-Safe AAA explicit capsules
+  themeButtonAriaLabel: string
+  themeButtonTooltip: (themeName: string) => string
+  themeMenuAriaLabel: string
+  themeFollow: string
+  themeGlass: string
+  themeTerminal: string
+  themeCvd: string
+  themeCvdFull: string
+  cvdBadgeNeedsYou: string
+  cvdBadgeRunning: string
+  cvdBadgeWaiting: string
+  cvdBadgeDone: string
+  cvdBadgePlanned: string
+  cvdBadgeError: string
 }
 
 export const MESSAGES: Record<LocaleCode, UiMessages> = {
@@ -248,8 +263,8 @@ export const MESSAGES: Record<LocaleCode, UiMessages> = {
     defaultGroupBridge: 'Bridges',
     defaultGroupUncategorized: 'Other',
     modeFleetOverview: 'Fleet',
-    modeSquadCollab: 'Squads',
-    modeSquadCollabCount: (n) => `Squads (${n})`,
+    modeSquadCollab: 'Squad',
+    modeSquadCollabCount: (n) => `Squad ${n}`,
     modeSwitchAriaLabel: 'Switch view mode',
     quickChatTooltip: 'Open Home Chat',
     quickChatAriaLabel: (name) => `Open ${name} Home Chat`,
@@ -299,7 +314,21 @@ export const MESSAGES: Record<LocaleCode, UiMessages> = {
     squadEmptyTitle: 'No active bot squads',
     squadEmptySubtitle: 'Cross-bot handoffs and helper collaborations will orbit here automatically.',
     squadStatusPending: 'Active',
-    squadStatusRecent: 'Recent'
+    squadStatusRecent: 'Recent',
+    themeButtonAriaLabel: 'Theme',
+    themeButtonTooltip: (name) => `Theme: ${name}`,
+    themeMenuAriaLabel: 'Select theme',
+    themeFollow: 'Follow Orca',
+    themeGlass: 'Liquid Glass',
+    themeTerminal: 'Terminal',
+    themeCvd: 'Color-Safe',
+    themeCvdFull: 'Color-Safe AAA',
+    cvdBadgeNeedsYou: 'ACTION',
+    cvdBadgeRunning: 'RUN',
+    cvdBadgeWaiting: 'WAIT',
+    cvdBadgeDone: 'DONE',
+    cvdBadgePlanned: 'PLAN',
+    cvdBadgeError: 'ERR'
   },
   'zh-TW': {
     appAriaLabel: 'Orca Bot Fleet 拓樸圖',
@@ -394,9 +423,9 @@ export const MESSAGES: Record<LocaleCode, UiMessages> = {
     defaultGroupStaff: '跨專案幕僚',
     defaultGroupBridge: '群組橋接',
     defaultGroupUncategorized: '未分類',
-    modeFleetOverview: '艦隊總覽',
-    modeSquadCollab: '戰隊協作',
-    modeSquadCollabCount: (n) => `戰隊協作 (${n})`,
+    modeFleetOverview: '艦隊',
+    modeSquadCollab: '戰隊',
+    modeSquadCollabCount: (n) => `戰隊 ${n}`,
     modeSwitchAriaLabel: '切換檢視模式',
     quickChatTooltip: '直進 Home Chat',
     quickChatAriaLabel: (name) => `直進 ${name} 的 Home Chat`,
@@ -444,7 +473,21 @@ export const MESSAGES: Record<LocaleCode, UiMessages> = {
     squadEmptyTitle: '目前沒有活躍戰隊協作',
     squadEmptySubtitle: '當主 Bot 與輔助 Bot 展開跨對話協作時，太陽系戰隊軌道會自動浮現於此。',
     squadStatusPending: '協作中',
-    squadStatusRecent: '近期'
+    squadStatusRecent: '近期',
+    themeButtonAriaLabel: '切換主題',
+    themeButtonTooltip: (name) => `主題：${name}`,
+    themeMenuAriaLabel: '選擇主題',
+    themeFollow: '跟隨 Orca',
+    themeGlass: '液態玻璃',
+    themeTerminal: '終端機',
+    themeCvd: '色弱友善',
+    themeCvdFull: '色弱友善 AAA',
+    cvdBadgeNeedsYou: '待處理',
+    cvdBadgeRunning: '執行中',
+    cvdBadgeWaiting: '等待中',
+    cvdBadgeDone: '已完成',
+    cvdBadgePlanned: '排程',
+    cvdBadgeError: '錯誤'
   },
   'zh-CN': {
     appAriaLabel: 'Orca Bot Fleet 拓扑图',
@@ -539,9 +582,9 @@ export const MESSAGES: Record<LocaleCode, UiMessages> = {
     defaultGroupStaff: '跨项目幕僚',
     defaultGroupBridge: '群组桥接',
     defaultGroupUncategorized: '未分类',
-    modeFleetOverview: '舰队总览',
-    modeSquadCollab: '战队协作',
-    modeSquadCollabCount: (n) => `战队协作 (${n})`,
+    modeFleetOverview: '舰队',
+    modeSquadCollab: '战队',
+    modeSquadCollabCount: (n) => `战队 ${n}`,
     modeSwitchAriaLabel: '切换视图模式',
     quickChatTooltip: '直进 Home Chat',
     quickChatAriaLabel: (name) => `直进 ${name} 的 Home Chat`,
@@ -589,7 +632,21 @@ export const MESSAGES: Record<LocaleCode, UiMessages> = {
     squadEmptyTitle: '目前没有活跃战队协作',
     squadEmptySubtitle: '当主 Bot 与辅助 Bot 展开跨对话协作时，太阳系战队轨道会自动浮现于此。',
     squadStatusPending: '协作中',
-    squadStatusRecent: '近期'
+    squadStatusRecent: '近期',
+    themeButtonAriaLabel: '切换主题',
+    themeButtonTooltip: (name) => `主题：${name}`,
+    themeMenuAriaLabel: '选择主题',
+    themeFollow: '跟随 Orca',
+    themeGlass: '液态玻璃',
+    themeTerminal: '终端',
+    themeCvd: '色弱友善',
+    themeCvdFull: '色弱友善 AAA',
+    cvdBadgeNeedsYou: '待处理',
+    cvdBadgeRunning: '执行中',
+    cvdBadgeWaiting: '等待中',
+    cvdBadgeDone: '已完成',
+    cvdBadgePlanned: '排程',
+    cvdBadgeError: '错误'
   }
 }
 

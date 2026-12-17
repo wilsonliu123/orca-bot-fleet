@@ -5,8 +5,15 @@ import path from 'node:path'
 import { after, before, describe, it } from 'node:test'
 import type { OrcaWorkerApi, PluginEventName, PluginEvents } from 'orca/worker'
 import { BoundedCliRunner, OPEN_ITEM_STATUSES_ARG } from './orca-cli.ts'
-import { syncVisibilityPauseClass } from './panel/app.ts'
-import type { FleetBotDetail, FleetSnapshot } from './protocol.ts'
+import { computeJustFinishedFadeDelayMs, syncVisibilityPauseClass } from './panel/app.ts'
+import {
+  type FleetBotDetail,
+  type FleetSnapshot,
+  JUST_FINISHED_FADE_WINDOW_MS,
+  JUST_FINISHED_TTL_MS,
+  THEME_STORAGE_KEY,
+  validateFleetTheme
+} from './protocol.ts'
 import { FleetEngine } from './worker.ts'
 
 function createFakeOrca(options?: {
@@ -1775,6 +1782,240 @@ describe('pipeline: Fast Path <250ms, CLI concurrency <=3, stale guard, 0-CLI wh
     })
     assert.equal(parsed.needsYouItems.length, 0)
     assert.equal(parsed.allItems.length, 0)
+    engine.dispose()
+  })
+
+  it('validates 4-theme whitelist, persists fleet.theme.v1 in storage:own, reloads across restarts, and enforces theme CSS guardrails', async () => {
+    assert.equal(validateFleetTheme('follow'), 'follow')
+    assert.equal(validateFleetTheme('glass'), 'glass')
+    assert.equal(validateFleetTheme('terminal'), 'terminal')
+    assert.equal(validateFleetTheme('cvd'), 'cvd')
+    assert.equal(validateFleetTheme('neon'), 'follow')
+    assert.equal(validateFleetTheme(''), 'follow')
+    assert.equal(validateFleetTheme(null), 'follow')
+    assert.equal(validateFleetTheme(42), 'follow')
+
+    const fake = createFakeOrca()
+    const engine = new FleetEngine(fake.orca, {
+      botsRoot: tmpBots,
+      appSupportDir: path.join(tmpBots, 'non-existent-wal'),
+      enableWatchers: false,
+      patchDebounceMs: 10,
+      cliExecFn: async () => ({ stdout: '{"ok":true,"result":{"worktrees":[],"workers":[],"messages":[],"items":[]}}', stderr: '' })
+    })
+    try {
+      await engine.start()
+      await fake.request('fleet.connect', { visible: true })
+
+      assert.equal(engine.buildSnapshot().theme, 'follow')
+
+      // Valid switch persists to storage:own & broadcasts theme in fleet.patch
+      const rGlass = (await fake.request('fleet.setTheme', { theme: 'glass' })) as { ok: boolean; theme: string }
+      assert.equal(rGlass.ok, true)
+      assert.equal(rGlass.theme, 'glass')
+      assert.equal(await fake.orca.storage.get(THEME_STORAGE_KEY), 'glass')
+      assert.equal(engine.buildSnapshot().theme, 'glass')
+
+      // Invalid theme falls back safely to 'follow'
+      const rInvalid = (await fake.request('fleet.setTheme', { theme: 'unknown-theme' })) as { ok: boolean; theme: string }
+      assert.equal(rInvalid.ok, true)
+      assert.equal(rInvalid.theme, 'follow')
+      assert.equal(await fake.orca.storage.get(THEME_STORAGE_KEY), 'follow')
+
+      // Persist 'cvd' then reload fresh engine sharing the same storage
+      await fake.request('fleet.setTheme', { theme: 'cvd' })
+    } finally {
+      engine.dispose()
+    }
+
+    const reloaded = new FleetEngine(fake.orca, {
+      botsRoot: tmpBots,
+      appSupportDir: path.join(tmpBots, 'non-existent-wal'),
+      enableWatchers: false,
+      cliExecFn: async () => ({ stdout: '{"ok":true,"result":{"worktrees":[],"workers":[],"messages":[],"items":[]}}', stderr: '' })
+    })
+    try {
+      await reloaded.start()
+      assert.equal(reloaded.buildSnapshot().theme, 'cvd', 'Theme must reload from storage:own across restart')
+    } finally {
+      reloaded.dispose()
+    }
+
+    // Static CSS guardrails for 4-theme system
+    const srcDir = path.dirname(new URL(import.meta.url).pathname)
+    const css = fs.readFileSync(path.join(srcDir, 'panel/styles.css'), 'utf8')
+    assert.ok(
+      css.includes('html.light:not([data-bf-theme="glass"]):not([data-bf-theme="terminal"]):not([data-bf-theme="cvd"])'),
+      'Follow Light must strictly exclude glass/terminal/cvd themes'
+    )
+    assert.ok(
+      css.includes('@media (prefers-reduced-transparency: reduce)'),
+      'Liquid Glass must include prefers-reduced-transparency degradation'
+    )
+    // Verify ZERO backdrop-filter: blur(...) inside card selectors
+    const cssBlocks = css.split('}')
+    for (const block of cssBlocks) {
+      const [selector = '', body = ''] = block.split('{')
+      const touchesCard =
+        /\.(bf-bot-card|bf-group-card|bf-idle-tile|bf-leaf|bf-bot-more|bf-lock-btn|bf-quick-chat-btn)\b/.test(
+          selector
+        )
+      if (touchesCard) {
+        assert.equal(
+          /backdrop-filter\s*:\s*blur\(/i.test(body),
+          false,
+          `Card selector "${selector.trim()}" must NEVER apply backdrop-filter: blur(...)`
+        )
+      }
+    }
+  })
+
+  it('auto-expires just_finished after 30s TTL via single authoritative timer, cleans retained done workers, and clears stale justFinishedAt while waiting', async () => {
+    // Pure fade-out window delay calculation
+    assert.equal(computeJustFinishedFadeDelayMs(null, 10_000), null)
+    assert.equal(
+      computeJustFinishedFadeDelayMs(10_000, 10_000, JUST_FINISHED_TTL_MS, JUST_FINISHED_FADE_WINDOW_MS),
+      JUST_FINISHED_TTL_MS - JUST_FINISHED_FADE_WINDOW_MS
+    )
+    assert.equal(
+      computeJustFinishedFadeDelayMs(10_000, 39_000, JUST_FINISHED_TTL_MS, JUST_FINISHED_FADE_WINDOW_MS),
+      0
+    )
+
+    const botOPath = fs.realpathSync(path.join(tmpBots, 'o'))
+    const wkPath = path.join(tmpBots, 'wt-done-ttl')
+    const fake = createFakeOrca({
+      workspaces: [
+        {
+          id: 'ws-bot-o',
+          kind: 'folder',
+          name: 'orca pluginer',
+          path: botOPath,
+          branch: null,
+          hostId: null,
+          status: { state: 'inactive', unread: false, terminalCount: 0, lastActivityAt: 1_000 }
+        }
+      ]
+    })
+
+    let nowMs = 10_000
+    const engine = new FleetEngine(fake.orca, {
+      botsRoot: tmpBots,
+      appSupportDir: path.join(tmpBots, 'non-existent-wal'),
+      enableWatchers: false,
+      patchDebounceMs: 10,
+      justFinishedTtlMs: 80,
+      now: () => nowMs,
+      cliExecFn: async () => ({
+        stdout: '{"ok":true,"result":{"worktrees":[],"workers":[],"messages":[],"items":[]}}',
+        stderr: ''
+      })
+    })
+    await engine.start()
+    await fake.request('fleet.connect', { visible: true })
+
+    // Seed a working worker owned by orca pluginer
+    engine.applyWorktreePsSnapshot(
+      [
+        {
+          worktreeId: 'wt-1',
+          path: wkPath,
+          displayName: 'feat-fade',
+          repo: 'orca-bot-fleet',
+          branch: 'feat/fade',
+          botName: 'orca pluginer',
+          botHome: false,
+          status: 'working',
+          unread: false,
+          lastActivityAt: nowMs,
+          prLink: null,
+          agents: [
+            {
+              state: 'working',
+              outcome: 'in_progress',
+              agentType: 'codex',
+              taskTitle: 'Finish theme task',
+              displayName: null,
+              conversationName: null,
+              paneKey: null,
+              orcaSessionId: 'sess-w-1',
+              updatedAt: nowMs
+            }
+          ]
+        }
+      ],
+      [],
+      nowMs
+    )
+    assert.equal(engine.buildSnapshot().bots.find((b) => b.id === 'bot-o')?.state, 'running')
+
+    // Transition worker working -> done -> enters just_finished
+    nowMs = 10_050
+    fake.emit('agent.status.changed', {
+      workspaceId: 'wt-1',
+      path: wkPath,
+      state: 'done',
+      receivedAt: nowMs
+    })
+    let botO = engine.buildSnapshot().bots.find((b) => b.id === 'bot-o')!
+    assert.equal(botO.state, 'just_finished')
+    assert.equal(botO.justFinishedAt, 10_050)
+    assert.equal(botO.workers.length, 1, 'Done worker stays visible during just_finished window')
+
+    // Advance virtual clock past TTL and let single timer fire
+    nowMs = 10_150
+    await new Promise((r) => setTimeout(r, 130))
+
+    botO = engine.buildSnapshot().bots.find((b) => b.id === 'bot-o')!
+    assert.equal(botO.state, 'idle', 'Bot must auto-return to idle after TTL expires')
+    assert.equal(botO.justFinishedAt, null)
+    assert.equal(botO.workers.length, 0, 'Retained done worker must be cleaned up on TTL expiry')
+
+    // Edge case: Bot enters just_finished, then enters waiting BEFORE TTL expires -> TTL still clears stale justFinishedAt!
+    nowMs = 20_000
+    fake.emit('agent.status.changed', {
+      workspaceId: 'ws-bot-o',
+      path: botOPath,
+      state: 'working',
+      receivedAt: nowMs
+    })
+    nowMs = 20_010
+    fake.emit('agent.status.changed', {
+      workspaceId: 'ws-bot-o',
+      path: botOPath,
+      state: 'done',
+      receivedAt: nowMs
+    })
+    assert.equal(engine.buildSnapshot().bots.find((b) => b.id === 'bot-o')?.state, 'just_finished')
+
+    nowMs = 20_020
+    fake.emit('agent.status.changed', {
+      workspaceId: 'ws-bot-o',
+      path: botOPath,
+      state: 'waiting',
+      receivedAt: nowMs
+    })
+    assert.equal(engine.buildSnapshot().bots.find((b) => b.id === 'bot-o')?.state, 'waiting')
+
+    // Expire while still waiting
+    nowMs = 20_120
+    await new Promise((r) => setTimeout(r, 130))
+    assert.equal(
+      engine.buildSnapshot().bots.find((b) => b.id === 'bot-o')?.justFinishedAt,
+      null,
+      'Stale justFinishedAt must be cleared even while bot is waiting'
+    )
+
+    // When waiting later resolves to done (without having been running), it must NOT resurrect stale just_finished!
+    nowMs = 20_200
+    fake.emit('agent.status.changed', {
+      workspaceId: 'ws-bot-o',
+      path: botOPath,
+      state: 'done',
+      receivedAt: nowMs
+    })
+    assert.equal(engine.buildSnapshot().bots.find((b) => b.id === 'bot-o')?.state, 'idle')
+
     engine.dispose()
   })
 })

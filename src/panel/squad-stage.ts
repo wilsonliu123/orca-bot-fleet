@@ -25,6 +25,15 @@ export const SQUAD_PALETTE_LIGHT: readonly [string, string, string, string] = [
   '#B45309'  // Gold/Amber
 ]
 
+export const SQUAD_CVD_SHAPES: readonly ['●', '◆', '▲', '■'] = ['●', '◆', '▲', '■']
+export const SQUAD_CVD_TAGS: readonly ['[1]', '[2]', '[3]', '[4]'] = ['[1]', '[2]', '[3]', '[4]']
+export const SQUAD_CVD_DASH: readonly ['none', '8 4', '3 3', '8 3 2 3'] = [
+  'none',
+  '8 4',
+  '3 3',
+  '8 3 2 3'
+]
+
 export const MAX_VISIBLE_SATELLITES = 6
 export const MAX_SQUAD_ANIMATED_FLOWS = 12
 export const SPOTLIGHT_HOVER_DELAY_MS = 160
@@ -769,6 +778,7 @@ export interface SquadStageCallbacks {
   onFocusPeerCollab: (helperBotId: string, targetChatId?: string | null, topicShort?: string | null) => void
   onSelectedLeadChanged?: (leadBotId: string | null) => void
   prefersReducedMotion: () => boolean
+  isCvdTheme?: () => boolean
 }
 
 export class OverviewSpotlightController {
@@ -1054,6 +1064,7 @@ export class SquadStageController {
     switcher.setAttribute('role', 'tablist')
     switcher.setAttribute('aria-label', msg.squadSwitcherAriaLabel)
 
+    const isCvd = this.callbacks.isCvdTheme?.() ?? false
     for (const squad of graph.squads) {
       const isSelected = squad.leadBot.id === activeSquad.leadBot.id
       const pill = el(
@@ -1065,7 +1076,17 @@ export class SquadStageController {
       pill.setAttribute('aria-selected', String(isSelected))
       pill.dataset.squadLeadId = squad.leadBot.id
 
-      pill.appendChild(el('span', `bf-squad-pill-dot bf-squad-dot--${squad.colorSlot}`))
+      if (isCvd) {
+        pill.appendChild(
+          el(
+            'span',
+            `bf-squad-cvd-glyph bf-squad-fg--${squad.colorSlot}`,
+            `${SQUAD_CVD_SHAPES[squad.colorSlot]} ${SQUAD_CVD_TAGS[squad.colorSlot]}`
+          )
+        )
+      } else {
+        pill.appendChild(el('span', `bf-squad-pill-dot bf-squad-dot--${squad.colorSlot}`))
+      }
       pill.appendChild(el('span', 'bf-squad-pill-name', squad.leadBot.name))
       pill.appendChild(el('span', 'bf-squad-pill-count', String(squad.satellites.length)))
       pill.addEventListener('click', () => {
@@ -1145,6 +1166,9 @@ export class SquadStageController {
           'class',
           `bf-squad-beam bf-squad-beam--out bf-squad-stroke--${beam.colorSlot}${beam.animated ? ' is-animated' : ''}`
         )
+        if (isCvd && SQUAD_CVD_DASH[beam.colorSlot] !== 'none') {
+          flow.setAttribute('stroke-dasharray', SQUAD_CVD_DASH[beam.colorSlot])
+        }
         flow.setAttribute('x1', String(beam.x1))
         flow.setAttribute('y1', String(beam.y1))
         flow.setAttribute('x2', String(beam.x2))
@@ -1358,7 +1382,13 @@ export class SquadStageController {
         multiBtn.appendChild(el('span', 'bf-squad-pivot-plus', `+${sat.otherLeadRefs.length}`))
         const dotRow = el('span', 'bf-squad-pivot-dots')
         for (const ref of sat.otherLeadRefs.slice(0, 3)) {
-          dotRow.appendChild(el('span', `bf-squad-mini-dot bf-squad-dot--${ref.colorSlot}`))
+          if (isCvd) {
+            dotRow.appendChild(
+              el('span', `bf-squad-cvd-mini bf-squad-fg--${ref.colorSlot}`, SQUAD_CVD_SHAPES[ref.colorSlot])
+            )
+          } else {
+            dotRow.appendChild(el('span', `bf-squad-mini-dot bf-squad-dot--${ref.colorSlot}`))
+          }
         }
         multiBtn.appendChild(dotRow)
         multiBtn.addEventListener('click', (e) => {
@@ -1553,7 +1583,17 @@ export class SquadStageController {
         const btn = el('button', 'bf-menu-item')
         btn.type = 'button'
         const leftWrap = el('span', 'bf-squad-pivot-row')
-        leftWrap.appendChild(el('span', `bf-squad-pill-dot bf-squad-dot--${ref.colorSlot}`))
+        if (this.callbacks.isCvdTheme?.()) {
+          leftWrap.appendChild(
+            el(
+              'span',
+              `bf-squad-cvd-glyph bf-squad-fg--${ref.colorSlot}`,
+              `${SQUAD_CVD_SHAPES[ref.colorSlot]} ${SQUAD_CVD_TAGS[ref.colorSlot]}`
+            )
+          )
+        } else {
+          leftWrap.appendChild(el('span', `bf-squad-pill-dot bf-squad-dot--${ref.colorSlot}`))
+        }
         leftWrap.appendChild(el('span', '', ref.leadBotName))
         btn.appendChild(leftWrap)
         btn.appendChild(el('span', 'bf-hub-sub', '✦'))

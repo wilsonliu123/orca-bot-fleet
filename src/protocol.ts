@@ -10,6 +10,10 @@ export type BotState =
   | 'error'
   | 'idle'
 
+export type FleetTheme = 'follow' | 'glass' | 'terminal' | 'cvd'
+
+export const FLEET_THEMES: readonly FleetTheme[] = ['follow', 'glass', 'terminal', 'cvd']
+
 export type WorkerRunState = 'working' | 'waiting' | 'blocked' | 'done' | 'failed'
 
 export type BotItemStatus = 'needs_you' | 'waiting' | 'planned' | 'in_progress'
@@ -181,6 +185,7 @@ export interface FleetSnapshot {
   autoBannerVisible: boolean
   expandedGroupId: string | null
   ownerAvatarDataUrl: string | null
+  theme: FleetTheme
   degraded: {
     cliUnavailable: boolean
     walWatcherActive: boolean
@@ -197,6 +202,7 @@ export interface FleetPatch {
   autoBannerVisible?: boolean
   expandedGroupId?: string | null
   ownerAvatarDataUrl?: string | null
+  theme?: FleetTheme
 }
 
 export interface AvatarPayload {
@@ -223,7 +229,17 @@ export interface GroupActionResult {
 
 export const GROUPS_STORAGE_KEY = 'fleet.groups.v1'
 export const OWNER_AVATAR_STORAGE_KEY = 'fleet.ownerAvatar.v1'
+export const THEME_STORAGE_KEY = 'fleet.theme.v1'
 export const MAX_OWNER_AVATAR_BYTES = 65_536 // 64 KiB
+export const JUST_FINISHED_TTL_MS = 30_000
+export const JUST_FINISHED_FADE_WINDOW_MS = 1_200
+
+export function validateFleetTheme(raw: unknown): FleetTheme {
+  if (raw === 'follow' || raw === 'glass' || raw === 'terminal' || raw === 'cvd') {
+    return raw
+  }
+  return 'follow'
+}
 
 const OWNER_AVATAR_DATA_URL_RE = /^data:image\/(png|jpeg|webp);base64,([A-Za-z0-9+/]+={0,2})$/
 
@@ -407,6 +423,10 @@ declare module 'orca' {
     'fleet.setOwnerAvatar': {
       input: { dataUrl: string | null }
       output: { ok: boolean; ownerAvatarDataUrl: string | null; error?: string }
+    }
+    'fleet.setTheme': {
+      input: { theme: FleetTheme }
+      output: { ok: boolean; theme: FleetTheme; error?: string }
     }
   }
 

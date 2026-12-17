@@ -133,10 +133,34 @@ describe('i18n: tri-locale completeness, Orca host locale detection, custom grou
     assert.equal(getMessages('zh-CN').badgeError, '异常')
   })
 
-  it('covers v0.2b segmented mode switcher, 3D detail card stats, and squad stage labels across all 3 locales', () => {
-    assert.equal(getMessages('en').modeSquadCollabCount(3), 'Squads (3)')
-    assert.equal(getMessages('zh-TW').modeSquadCollabCount(3), '戰隊協作 (3)')
-    assert.equal(getMessages('zh-CN').modeSquadCollabCount(3), '战队协作 (3)')
+  it('covers v0.2b segmented mode switcher, 4-theme dropdown, CVD AAA capsules, and 3D detail labels across all 3 locales', () => {
+    assert.equal(getMessages('en').modeFleetOverview, 'Fleet')
+    assert.equal(getMessages('en').modeSquadCollab, 'Squad')
+    assert.equal(getMessages('en').modeSquadCollabCount(3), 'Squad 3')
+
+    assert.equal(getMessages('zh-TW').modeFleetOverview, '艦隊')
+    assert.equal(getMessages('zh-TW').modeSquadCollab, '戰隊')
+    assert.equal(getMessages('zh-TW').modeSquadCollabCount(3), '戰隊 3')
+
+    assert.equal(getMessages('zh-CN').modeFleetOverview, '舰队')
+    assert.equal(getMessages('zh-CN').modeSquadCollab, '战队')
+    assert.equal(getMessages('zh-CN').modeSquadCollabCount(3), '战队 3')
+
+    // 4-theme labels across en / zh-TW / zh-CN
+    assert.equal(getMessages('en').themeGlass, 'Liquid Glass')
+    assert.equal(getMessages('zh-TW').themeGlass, '液態玻璃')
+    assert.equal(getMessages('zh-CN').themeGlass, '液态玻璃')
+    assert.equal(getMessages('en').themeCvdFull, 'Color-Safe AAA')
+    assert.equal(getMessages('zh-TW').themeCvdFull, '色弱友善 AAA')
+    assert.equal(getMessages('zh-CN').themeCvdFull, '色弱友善 AAA')
+
+    // CVD explicit text capsules
+    assert.equal(getMessages('en').cvdBadgeNeedsYou, 'ACTION')
+    assert.equal(getMessages('zh-TW').cvdBadgeNeedsYou, '待處理')
+    assert.equal(getMessages('zh-CN').cvdBadgeNeedsYou, '待处理')
+    assert.equal(getMessages('en').cvdBadgeError, 'ERR')
+    assert.equal(getMessages('zh-TW').cvdBadgeError, '錯誤')
+    assert.equal(getMessages('zh-CN').cvdBadgeError, '错误')
 
     assert.equal(getMessages('en').detailEmptyStandby, 'Standing by')
     assert.equal(getMessages('zh-TW').detailEmptyStandby, '目前待命')

@@ -46,15 +46,19 @@ import {
   type FleetNeedsYouItem,
   type FleetPatch,
   type FleetSnapshot,
+  type FleetTheme,
   type FleetWaitingDetailItem,
   type FleetWorkerNode,
   type FocusResult,
   GROUPS_STORAGE_KEY,
   type GroupActionResult,
+  JUST_FINISHED_TTL_MS,
   OWNER_AVATAR_STORAGE_KEY,
+  THEME_STORAGE_KEY,
   type WorkerRunState,
   computeSummary,
   normalizeFsPath,
+  validateFleetTheme,
   validateOwnerAvatarDataUrl
 } from './protocol.ts'
 
@@ -122,6 +126,7 @@ export interface FleetEngineOptions {
   patchDebounceMs?: number
   reconcileIntervalMs?: number
   panelTtlMs?: number
+  justFinishedTtlMs?: number
   now?: () => number
   enableWatchers?: boolean
 }
@@ -224,6 +229,7 @@ export class FleetEngine {
   private readonly patchDebounceMs: number
   private readonly reconcileIntervalMs: number
   private readonly panelTtlMs: number
+  private readonly justFinishedTtlMs: number
   private readonly enableWatchers: boolean
 
   readonly cliRunner: BoundedCliRunner
@@ -248,11 +254,13 @@ export class FleetEngine {
 
   private groupsStore: FleetGroupsStoreV1 = reconcileGroupsStore(null, [])
   private ownerAvatarDataUrl: string | null = null
+  private theme: FleetTheme = 'follow'
   private seq = 0
   private readonly dirtyBotIds = new Set<string>()
   private readonly removedBotIds = new Set<string>()
   private groupsDirty = false
   private patchTimer: ReturnType<typeof setTimeout> | null = null
+  private justFinishedTimer: ReturnType<typeof setTimeout> | null = null
   private reconcileTimer: ReturnType<typeof setInterval> | null = null
   private walDebounceTimer: ReturnType<typeof setTimeout> | null = null
   private pendingOrchWal = false
@@ -276,6 +284,7 @@ export class FleetEngine {
     this.patchDebounceMs = options?.patchDebounceMs ?? 100
     this.reconcileIntervalMs = options?.reconcileIntervalMs ?? 25_000
     this.panelTtlMs = options?.panelTtlMs ?? 35_000
+    this.justFinishedTtlMs = options?.justFinishedTtlMs ?? JUST_FINISHED_TTL_MS
     this.enableWatchers = options?.enableWatchers ?? true
 
     this.cliRunner = new BoundedCliRunner({
@@ -300,10 +309,12 @@ export class FleetEngine {
   dispose(): void {
     this.disposed = true
     if (this.patchTimer) clearTimeout(this.patchTimer)
+    if (this.justFinishedTimer) clearTimeout(this.justFinishedTimer)
     if (this.reconcileTimer) clearInterval(this.reconcileTimer)
     if (this.walDebounceTimer) clearTimeout(this.walDebounceTimer)
     if (this.botsDirDebounceTimer) clearTimeout(this.botsDirDebounceTimer)
     this.patchTimer = null
+    this.justFinishedTimer = null
     this.reconcileTimer = null
     this.walDebounceTimer = null
     this.botsDirDebounceTimer = null
@@ -464,6 +475,12 @@ export class FleetEngine {
       this.ownerAvatarDataUrl = validateOwnerAvatarDataUrl(rawAvatar)
     } catch {
       this.ownerAvatarDataUrl = null
+    }
+    try {
+      const rawTheme = await this.orca.storage.get(THEME_STORAGE_KEY)
+      this.theme = validateFleetTheme(rawTheme)
+    } catch {
+      this.theme = 'follow'
     }
     this.groupsDirty = true
   }
@@ -665,10 +682,14 @@ export class FleetEngine {
         const wasRunning =
           prevDerived.state === 'running' || prevDerived.state === 'running_needs_you'
         if (nextState === 'working') {
-          bot.justFinishedAt = null
+          if (bot.justFinishedAt !== null) {
+            bot.justFinishedAt = null
+            this.scheduleJustFinishedExpiry()
+          }
         } else if (wasRunning && nextState === 'done') {
           bot.justFinishedAt = eventTs
           bot.unread = true
+          this.scheduleJustFinishedExpiry()
         }
 
         this.markBotDirty(bot.meta.id)
@@ -710,9 +731,13 @@ export class FleetEngine {
               if (!remainingRunning && owner.agentState !== 'working') {
                 owner.justFinishedAt = eventTs
                 owner.unread = true
+                this.scheduleJustFinishedExpiry()
               }
             } else if (nextState === 'working') {
-              owner.justFinishedAt = null
+              if (owner.justFinishedAt !== null) {
+                owner.justFinishedAt = null
+                this.scheduleJustFinishedExpiry()
+              }
             }
             this.markBotDirty(ownerId)
             if (this.hasActivePanels() && prevWorkerState === 'working' && nextState !== 'working') {
@@ -1241,11 +1266,61 @@ export class FleetEngine {
       autoBannerVisible: !this.groupsStore.autoBannerDismissed && bots.length > 0,
       expandedGroupId: this.groupsStore.expandedGroupId,
       ownerAvatarDataUrl: this.ownerAvatarDataUrl,
+      theme: this.theme,
       degraded: {
         cliUnavailable: this.cliUnavailable,
         walWatcherActive: this.walWatcherActive
       }
     }
+  }
+
+  /**
+   * Authoritative single-timer expiry scheduler for `just_finished` bots (zero polling!).
+   * Schedules exactly 1 timeout for the earliest expiring bot; clears stale `justFinishedAt`
+   * even if the bot entered `waiting` or `needs_you` so it never resurrects later.
+   */
+  private scheduleJustFinishedExpiry(): void {
+    if (this.justFinishedTimer) {
+      clearTimeout(this.justFinishedTimer)
+      this.justFinishedTimer = null
+    }
+    if (this.disposed) return
+
+    let earliestExpiry = Infinity
+    for (const bot of this.botsById.values()) {
+      if (bot.justFinishedAt === null) continue
+      const expiryAt = bot.justFinishedAt + this.justFinishedTtlMs
+      if (expiryAt < earliestExpiry) earliestExpiry = expiryAt
+    }
+    if (!Number.isFinite(earliestExpiry)) return
+
+    const delayMs = Math.max(0, earliestExpiry - this.now())
+    this.justFinishedTimer = setTimeout(() => {
+      this.justFinishedTimer = null
+      this.expireJustFinishedBots()
+    }, delayMs)
+  }
+
+  private expireJustFinishedBots(): void {
+    if (this.disposed) return
+    const nowTs = this.now()
+    for (const bot of this.botsById.values()) {
+      if (bot.justFinishedAt === null) continue
+      if (nowTs - bot.justFinishedAt < this.justFinishedTtlMs) continue
+
+      bot.justFinishedAt = null
+      bot.unread = false
+      const botNameLower = bot.meta.name.toLowerCase()
+      for (const [wkPath, wk] of [...this.workersByPath.entries()]) {
+        if (wk.state === 'done' && wk.botName?.toLowerCase() === botNameLower) {
+          this.workersByPath.delete(wkPath)
+          if (wk.workspaceListId) this.workerPathByWorkspaceListId.delete(wk.workspaceListId)
+          if (wk.worktreeId) this.workerPathByWorktreeId.delete(wk.worktreeId)
+        }
+      }
+      this.markBotDirty(bot.meta.id)
+    }
+    this.scheduleJustFinishedExpiry()
   }
 
   private markBotDirty(botId: string): void {
@@ -1314,7 +1389,8 @@ export class FleetEngine {
             }),
             autoBannerVisible: !this.groupsStore.autoBannerDismissed && allBots.length > 0,
             expandedGroupId: this.groupsStore.expandedGroupId,
-            ownerAvatarDataUrl: this.ownerAvatarDataUrl
+            ownerAvatarDataUrl: this.ownerAvatarDataUrl,
+            theme: this.theme
           }
         : {})
     }
@@ -1447,6 +1523,7 @@ export class FleetEngine {
           if (bot && bot.justFinishedAt !== null) {
             bot.justFinishedAt = null
             bot.unread = false
+            this.scheduleJustFinishedExpiry()
             this.markBotDirty(botId)
           }
         }
@@ -1462,6 +1539,7 @@ export class FleetEngine {
     if (bot.justFinishedAt !== null || bot.unread) {
       bot.justFinishedAt = null
       bot.unread = false
+      this.scheduleJustFinishedExpiry()
       this.markBotDirty(botId)
     }
 
@@ -1895,6 +1973,27 @@ export class FleetEngine {
         this.ownerAvatarDataUrl = validated
         this.markGroupsDirty()
         return { ok: true, ownerAvatarDataUrl: validated }
+      })
+    )
+
+    this.disposables.push(
+      this.orca.panels.handle('fleet.setTheme', async (input) => {
+        const validated = validateFleetTheme(input?.theme)
+        try {
+          await this.orca.storage.set(THEME_STORAGE_KEY, validated)
+        } catch (err) {
+          this.orca.log(
+            `orca-bot-fleet: failed to persist theme: ${err instanceof Error ? err.message : String(err)}`
+          )
+          return {
+            ok: false,
+            theme: this.theme,
+            error: err instanceof Error ? err.message : String(err)
+          }
+        }
+        this.theme = validated
+        this.markGroupsDirty()
+        return { ok: true, theme: validated }
       })
     )
   }
