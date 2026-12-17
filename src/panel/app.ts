@@ -1,11 +1,18 @@
 import type {} from 'orca/frame'
 import {
   type AvatarPayload,
+  FLEET_THEMES,
   type FleetBotNode,
   type FleetGroupsStoreV1,
+  type FleetNeedsYouItem,
   type FleetPatch,
   type FleetSnapshot,
+  type FleetTheme,
+  type FleetWorkerNode,
+  JUST_FINISHED_FADE_WINDOW_MS,
+  JUST_FINISHED_TTL_MS,
   isSafeExternalUrl,
+  validateFleetTheme,
   validateOwnerAvatarDataUrl
 } from '../protocol.ts'
 import {
@@ -35,8 +42,19 @@ import {
   createGearSvg,
   createHourglassSvg,
   createPlannedSvg,
+  createQuickChatSvg,
+  createThemeIconSvg,
   svgEl
 } from './svg-icons.ts'
+import { CardDetailController } from './card-detail.ts'
+import {
+  type OverviewCollabIndicator,
+  SQUAD_CVD_SHAPES,
+  type SquadGraph,
+  OverviewSpotlightController,
+  SquadStageController,
+  buildSquadGraph
+} from './squad-stage.ts'
 
 const SKELETON_DELAY_MS = 180
 const SKELETON_MIN_HOLD_MS = 300
@@ -113,6 +131,86 @@ export function syncVisibilityPauseClass(
   const paused = visibilityState === 'hidden'
   container.classList.toggle('fleet-paused', paused)
   return paused
+}
+
+/**
+ * Pure helper computing ms remaining before a `just_finished` card enters its smooth fade-out window.
+ * Returns null if `justFinishedAt` is null; 0 if already inside the fade window or past TTL.
+ */
+export function computeJustFinishedFadeDelayMs(
+  justFinishedAt: number | null,
+  nowMs: number,
+  ttlMs = JUST_FINISHED_TTL_MS,
+  fadeWindowMs = JUST_FINISHED_FADE_WINDOW_MS
+): number | null {
+  if (typeof justFinishedAt !== 'number' || !Number.isFinite(justFinishedAt)) return null
+  const fadeStartAt = justFinishedAt + Math.max(0, ttlMs - fadeWindowMs)
+  return Math.max(0, fadeStartAt - nowMs)
+}
+
+export interface StackPopoverPosition {
+  left: number
+  top: number
+  width: number
+  maxHeight: number
+}
+
+export function computeStackPopoverPosition(
+  anchorX: number,
+  anchorY: number,
+  viewportW: number,
+  viewportH: number,
+  itemCount: number
+): StackPopoverPosition {
+  const safeW = Math.max(200, Math.floor(viewportW))
+  const safeH = Math.max(200, Math.floor(viewportH))
+  const width = Math.min(280, Math.max(184, safeW - 16))
+  const baseMaxHeight = Math.min(300, Math.max(120, safeH - 52))
+  const estHeight = Math.min(baseMaxHeight, 34 + Math.max(1, itemCount) * 64)
+  const left = Math.max(8, Math.min(safeW - width - 8, Math.round(anchorX)))
+  const top = Math.max(40, Math.min(safeH - estHeight - 12, Math.round(anchorY)))
+  const maxHeight = Math.max(120, Math.min(baseMaxHeight, safeH - top - 12))
+  return { left, top, width, maxHeight }
+}
+
+export function formatStackWorkerSublabel(
+  worker: Pick<FleetWorkerNode, 'name' | 'branch' | 'taskTitle'>
+): string | null {
+  const mainTitle = (worker.taskTitle || worker.name || '').trim()
+  const mainLower = mainTitle.toLowerCase()
+
+  const cleanName = worker.name?.trim() || ''
+  if (cleanName && cleanName.toLowerCase() !== mainLower) {
+    return cleanName
+  }
+
+  const rawBranch = worker.branch?.trim() || ''
+  if (rawBranch) {
+    const stripped = rawBranch
+      .replace(/^refs\/(?:heads|remotes\/origin|tags)\//, '')
+      .trim()
+    const segments = stripped.split('/').filter(Boolean)
+    const tail = (segments.length > 1 ? segments[segments.length - 1] : stripped).trim()
+    if (tail && tail.toLowerCase() !== mainLower) {
+      return tail
+    }
+  }
+  return null
+}
+
+export function formatStackNeedsYouSublabel(
+  item: Pick<FleetNeedsYouItem, 'title' | 'question' | 'prLink'>
+): string | null {
+  const mainLower = item.title.trim().toLowerCase()
+  const cleanQuestion = item.question?.replace(/\s+/g, ' ').trim() || ''
+  if (cleanQuestion && cleanQuestion.toLowerCase() !== mainLower) {
+    return cleanQuestion
+  }
+  const prLabel = item.prLink?.label?.trim() || ''
+  if (prLabel && prLabel.toLowerCase() !== mainLower) {
+    return prLabel
+  }
+  return null
 }
 
 function prefersReducedMotion(): boolean {
@@ -216,10 +314,23 @@ async function cropAndCompressOwnerAvatar(file: File): Promise<string | null> {
 
 class BotFleetApp {
   private readonly root: HTMLElement
+  private readonly contentHost: HTMLElement
+  private readonly detailHost: HTMLElement
   private readonly fileInput: HTMLInputElement
+  private readonly cardDetail: CardDetailController
+  private readonly spotlight = new OverviewSpotlightController()
+  private readonly squadStage: SquadStageController
   private snapshot: FleetSnapshot | null = null
+  private theme: FleetTheme = 'follow'
+  private lastRenderedLocale: LocaleCode | null = null
+  private themeMenuOpen = false
+  private themeFocusIndex = 0
+  private latestSquadGraph: SquadGraph = buildSquadGraph([])
+  private viewMode: 'fleet' | 'squad' = 'fleet'
   private lens: LensMode = 'overview'
   private selectedGroupId: string | null = null
+  private fadeTimers: Array<ReturnType<typeof setTimeout>> = []
+  private fadeRafIds: number[] = []
   private activePage = 0
   private idlePage = 0
   private filterNeedsYouOnly = false
@@ -258,6 +369,48 @@ class BotFleetApp {
 
   constructor(root: HTMLElement) {
     this.root = root
+    this.contentHost = el('div', 'bf-content-host')
+    this.detailHost = el('div', 'bf-detail-host')
+    this.root.replaceChildren(this.contentHost, this.detailHost)
+
+    this.cardDetail = new CardDetailController(this.detailHost, {
+      getViewportSize: () => ({ width: this.width, height: this.height }),
+      getShellRect: () => this.root.getBoundingClientRect(),
+      getLocaleAndMsg: () => this.getMsg(),
+      getBotById: (botId) => this.snapshot?.bots.find((b) => b.id === botId),
+      getGroupById: (groupId) => this.snapshot?.groups.find((g) => g.id === groupId),
+      getSquadGraph: () => this.latestSquadGraph,
+      fetchBotDetail: (botId) => orca.plugin.request('fleet.botDetail', { botId }),
+      populateAvatarSlot: (slot, bot) => this.populateAvatarSlot(slot, bot),
+      onFocusBot: (bot) => void this.focusBot(bot),
+      onFocusWorker: (botId, workerId) => void this.focusWorker(botId, workerId),
+      onFocusNeedsYou: (botId, itemUid, chatId) => void this.focusNeedsYou(botId, itemUid, chatId),
+      onFocusPeerCollab: (helperBotId, targetChatId, topicShort) =>
+        void this.focusPeerCollab(helperBotId, targetChatId, topicShort),
+      onOpenSquadView: (leadBotId) => this.openSquadView(leadBotId),
+      findOriginCardElement: (botId) => {
+        const node = this.contentHost.querySelector<HTMLElement>(
+          `[data-bot-id="${CSS.escape(botId)}"]`
+        )
+        if (!node) return null
+        if (node.classList.contains('bf-squad-core-wrap')) {
+          return node.querySelector<HTMLElement>('.bf-squad-core-btn') ?? node
+        }
+        return node
+      },
+      prefersReducedMotion,
+      isCvdTheme: () => this.theme === 'cvd'
+    })
+
+    this.squadStage = new SquadStageController({
+      populateAvatarSlot: (slot, bot) => this.populateAvatarSlot(slot, bot),
+      onOpenBotDetail: (bot, originEl) => this.openBotDetail(bot, originEl),
+      onFocusPeerCollab: (helperBotId, targetChatId, topicShort) =>
+        void this.focusPeerCollab(helperBotId, targetChatId, topicShort),
+      prefersReducedMotion,
+      isCvdTheme: () => this.theme === 'cvd'
+    })
+
     this.fileInput = document.createElement('input')
     this.fileInput.type = 'file'
     this.fileInput.accept = 'image/png,image/jpeg,image/webp'
@@ -317,6 +470,7 @@ class BotFleetApp {
         if (nextW >= 200 && nextH >= 200 && (nextW !== this.width || nextH !== this.height)) {
           this.width = nextW
           this.height = nextH
+          this.cardDetail.onViewportResized()
           this.scheduleRender()
         }
       }
@@ -375,8 +529,108 @@ class BotFleetApp {
     }, SKELETON_DELAY_MS)
   }
 
+  private applyThemeToDocument(theme: FleetTheme): void {
+    this.theme = validateFleetTheme(theme)
+    if (typeof document !== 'undefined' && document.documentElement) {
+      document.documentElement.dataset.bfTheme = this.theme
+    }
+  }
+
+  private getThemeDisplayName(theme: FleetTheme, msg: UiMessages): string {
+    switch (theme) {
+      case 'glass':
+        return msg.themeGlass
+      case 'terminal':
+        return msg.themeTerminal
+      case 'cvd':
+        return msg.themeCvdFull
+      case 'follow':
+      default:
+        return msg.themeFollow
+    }
+  }
+
+  private async selectTheme(nextTheme: FleetTheme): Promise<void> {
+    const validated = validateFleetTheme(nextTheme)
+    const prevTheme = this.theme
+    this.themeMenuOpen = false
+    this.applyThemeToDocument(validated)
+    this.render()
+    this.restoreThemeTriggerFocus()
+    try {
+      const res = await orca.plugin.request('fleet.setTheme', { theme: validated })
+      if (res.ok) {
+        this.applyThemeToDocument(res.theme)
+        if (this.snapshot) {
+          this.snapshot = { ...this.snapshot, theme: res.theme }
+        }
+      } else {
+        this.applyThemeToDocument(prevTheme)
+        this.render()
+      }
+    } catch {
+      this.applyThemeToDocument(prevTheme)
+      this.render()
+    }
+  }
+
+  private restoreThemeTriggerFocus(): void {
+    requestAnimationFrame(() => {
+      const btn = this.contentHost.querySelector<HTMLElement>('[data-theme-toggle="1"]')
+      btn?.focus()
+    })
+  }
+
+  private clearFadeTimers(): void {
+    for (const timer of this.fadeTimers) clearTimeout(timer)
+    this.fadeTimers = []
+    if (typeof cancelAnimationFrame === 'function') {
+      for (const id of this.fadeRafIds) cancelAnimationFrame(id)
+    }
+    this.fadeRafIds = []
+  }
+
+  private scheduleJustFinishedFadeOuts(bots: readonly FleetBotNode[]): void {
+    this.clearFadeTimers()
+    const nowMs = Date.now()
+    for (const bot of bots) {
+      if (bot.state !== 'just_finished' || bot.justFinishedAt === null) continue
+      const delayMs = computeJustFinishedFadeDelayMs(bot.justFinishedAt, nowMs)
+      if (delayMs === null) continue
+      const botId = bot.id
+      const applyFade = () => {
+        // Do not startle the user if they are currently reading this Bot's 3D detail back card
+        if (this.cardDetail.isOpen() && this.cardDetail.getOpenBotId() === botId) {
+          return
+        }
+        const cardEl = this.contentHost.querySelector<HTMLElement>(
+          `[data-bot-id="${CSS.escape(botId)}"]`
+        )
+        cardEl?.classList.add('bf-card--fading-out')
+        const leafEls = this.contentHost.querySelectorAll<HTMLElement>(
+          `[data-leaf-bot-id="${CSS.escape(botId)}"][data-leaf-state="done"]`
+        )
+        for (const leafEl of Array.from(leafEls)) {
+          leafEl.classList.add('bf-card--fading-out')
+        }
+      }
+      if (delayMs === 0) {
+        // Double rAF guarantees Chromium paints initial opacity:1 before smoothly fading to 0 after live re-render
+        const raf1 = requestAnimationFrame(() => {
+          const raf2 = requestAnimationFrame(applyFade)
+          this.fadeRafIds.push(raf2)
+        })
+        this.fadeRafIds.push(raf1)
+      } else {
+        const timer = setTimeout(applyFade, delayMs)
+        this.fadeTimers.push(timer)
+      }
+    }
+  }
+
   private finishLoading(snap: FleetSnapshot): void {
     this.snapshot = snap
+    this.applyThemeToDocument(snap.theme)
     if (snap.expandedGroupId && snap.groups.some((g) => g.id === snap.expandedGroupId)) {
       this.selectedGroupId = snap.expandedGroupId
       this.lens = 'group'
@@ -436,17 +690,31 @@ class BotFleetApp {
     this.heartbeatTimer = setInterval(() => {
       const visible = document.visibilityState !== 'hidden'
       void orca.plugin.request('fleet.ping', { visible }).catch(() => {})
+      if (visible && this.snapshot && this.lastRenderedLocale !== this.getCurrentLocale()) {
+        this.scheduleRender(true)
+      }
     }, HEARTBEAT_MS)
+
+    const syncLocaleIfChanged = () => {
+      if (this.snapshot && this.lastRenderedLocale !== this.getCurrentLocale()) {
+        this.render()
+      }
+    }
+
+    window.addEventListener('focus', syncLocaleIfChanged)
+    window.addEventListener('languagechange', syncLocaleIfChanged)
 
     document.addEventListener('visibilitychange', () => {
       const paused = syncVisibilityPauseClass(this.root, document.visibilityState)
       if (paused) {
         void orca.plugin.request('fleet.ping', { visible: false }).catch(() => {})
       } else {
+        syncLocaleIfChanged()
         void orca.plugin
           .request('fleet.connect', { visible: true })
           .then((snap) => {
             this.snapshot = snap
+            this.applyThemeToDocument(snap.theme)
             this.render()
           })
           .catch(() => {})
@@ -455,6 +723,7 @@ class BotFleetApp {
 
     const onUnload = () => {
       if (this.heartbeatTimer) clearInterval(this.heartbeatTimer)
+      this.clearFadeTimers()
       void orca.plugin.request('fleet.disconnect', undefined).catch(() => {})
     }
     window.addEventListener('pagehide', onUnload)
@@ -487,7 +756,12 @@ class BotFleetApp {
       ownerAvatarDataUrl:
         patch.ownerAvatarDataUrl !== undefined
           ? patch.ownerAvatarDataUrl
-          : this.snapshot.ownerAvatarDataUrl
+          : this.snapshot.ownerAvatarDataUrl,
+      theme: patch.theme !== undefined ? validateFleetTheme(patch.theme) : this.snapshot.theme
+    }
+
+    if (patch.theme !== undefined) {
+      this.applyThemeToDocument(patch.theme)
     }
 
     if (patch.expandedGroupId !== undefined) {
@@ -511,6 +785,19 @@ class BotFleetApp {
       this.lens = 'overview'
       this.selectedGroupId = null
     }
+
+    const openDetailBotId = this.cardDetail.getOpenBotId()
+    if (openDetailBotId) {
+      if (patch.removedBotIds.includes(openDetailBotId)) {
+        this.cardDetail.onBotPatched(null)
+      } else {
+        const updatedOpenBot = patch.updatedBots.find((b) => b.id === openDetailBotId)
+        if (updatedOpenBot) {
+          this.cardDetail.onBotPatched(updatedOpenBot)
+        }
+      }
+    }
+
     this.scheduleRender(true)
   }
 
@@ -541,11 +828,24 @@ class BotFleetApp {
     })
 
     document.addEventListener('keydown', (e) => {
+      if (this.cardDetail.handleKeyDown(e)) {
+        return
+      }
       if (e.key === 'Escape') {
+        if (this.themeMenuOpen) {
+          this.themeMenuOpen = false
+          this.render()
+          this.restoreThemeTriggerFocus()
+          return
+        }
         if (this.popover) {
           this.popover = null
           this.render()
           this.restoreOverlayFocus()
+          return
+        }
+        if (this.squadStage.closeSubPopover()) {
+          this.render()
           return
         }
         if (this.searchOpen) {
@@ -553,6 +853,11 @@ class BotFleetApp {
           this.searchQuery = ''
           this.render()
           this.restoreOverlayFocus()
+          return
+        }
+        if (this.viewMode === 'squad') {
+          this.viewMode = 'fleet'
+          this.render()
           return
         }
         if (this.lens === 'group') {
@@ -572,6 +877,15 @@ class BotFleetApp {
           target.closest('.bf-group-card'))
       ) {
         this.isPointerDown = true
+      }
+      if (
+        this.themeMenuOpen &&
+        target &&
+        !target.closest('.bf-theme-menu') &&
+        !target.closest('[data-theme-toggle="1"]')
+      ) {
+        this.themeMenuOpen = false
+        this.render()
       }
       if (
         this.popover &&
@@ -770,11 +1084,25 @@ class BotFleetApp {
     }
   }
 
-  private buildPortraitFrame(bot: FleetBotNode): HTMLElement {
-    const frame = el('div', 'bf-portrait-frame')
-    const slot = el('div', 'bf-portrait-slot')
-    slot.setAttribute('data-avatar-bot', bot.id)
+  private openSquadView(leadBotId?: string | null): void {
+    this.spotlight.clear()
+    this.popover = null
+    this.searchOpen = false
+    this.organizeMode = false
+    this.viewMode = 'squad'
+    if (leadBotId) {
+      this.squadStage.selectLeadBot(leadBotId, false)
+    }
+    this.render()
+  }
 
+  private openBotDetail(bot: FleetBotNode, originEl: HTMLElement | null): void {
+    this.spotlight.clear()
+    this.popover = null
+    this.cardDetail.open(bot, originEl)
+  }
+
+  private populateAvatarSlot(slot: HTMLElement, bot: FleetBotNode): void {
     const cached = this.avatarCache.get(bot.id)
     if (!bot.avatarKey) {
       if (cached) this.avatarCache.delete(bot.id)
@@ -787,6 +1115,13 @@ class BotFleetApp {
       slot.textContent = computeInitials(bot.name)
       this.requestAvatarLazy(bot)
     }
+  }
+
+  private buildPortraitFrame(bot: FleetBotNode): HTMLElement {
+    const frame = el('div', 'bf-portrait-frame')
+    const slot = el('div', 'bf-portrait-slot')
+    slot.setAttribute('data-avatar-bot', bot.id)
+    this.populateAvatarSlot(slot, bot)
     frame.appendChild(slot)
     return frame
   }
@@ -967,6 +1302,27 @@ class BotFleetApp {
     }
   }
 
+  private async focusPeerCollab(
+    helperBotId: string,
+    targetChatId?: string | null,
+    topicShort?: string | null
+  ): Promise<void> {
+    try {
+      const res = await orca.plugin.request('fleet.focusPeerCollab', {
+        helperBotId,
+        targetChatId,
+        topicShort
+      })
+      if (!res.ok) {
+        const { msg } = this.getMsg()
+        this.showUndoToast(msg.toastFocusFailed)
+      }
+    } catch {
+      const { msg } = this.getMsg()
+      this.showUndoToast(msg.toastFocusFailed)
+    }
+  }
+
   private openExternalPr(url: string): void {
     if (!isSafeExternalUrl(url)) return
     void orca.shell?.openExternal(url).catch(() => {})
@@ -1085,7 +1441,10 @@ class BotFleetApp {
 
   render(): void {
     const { locale, msg } = this.getMsg()
-    this.root.classList.toggle('is-organize', this.organizeMode)
+    this.lastRenderedLocale = locale
+    this.clearFadeTimers()
+    this.spotlight.clear()
+    this.root.classList.toggle('is-organize', this.organizeMode && this.viewMode === 'fleet')
     this.root.classList.toggle('is-wide', this.width >= 420)
     this.root.setAttribute('aria-label', msg.appAriaLabel)
 
@@ -1108,11 +1467,47 @@ class BotFleetApp {
         void this.connectAndLoad()
       })
       errBox.appendChild(retryBtn)
-      this.root.replaceChildren(errBox)
+      this.contentHost.replaceChildren(errBox)
       return
     }
 
     const snap = this.snapshot
+    this.latestSquadGraph = buildSquadGraph(snap.bots)
+
+    if (this.viewMode === 'squad') {
+      const frag = document.createDocumentFragment()
+      frag.appendChild(this.buildTopbar(snap, null, locale, msg))
+      const stageH = Math.max(260, this.height - 36)
+      frag.appendChild(
+        this.squadStage.buildStageElement({
+          graph: this.latestSquadGraph,
+          width: this.width,
+          height: stageH,
+          msg,
+          onRequestRerender: () => this.render()
+        })
+      )
+      if (this.searchOpen) {
+        frag.appendChild(this.buildSearchOverlay(snap, locale, msg))
+      }
+      if (this.themeMenuOpen) {
+        frag.appendChild(this.buildThemeMenu(msg))
+      }
+      if (this.undoState) {
+        frag.appendChild(this.buildUndoToast(this.undoState, msg))
+      }
+      this.contentHost.replaceChildren(frag)
+      this.cardDetail.syncGhostSlot()
+      if (this.themeMenuOpen) {
+        const items = this.contentHost.querySelectorAll<HTMLElement>('.bf-theme-item')
+        items[this.themeFocusIndex]?.focus()
+      } else if (this.searchOpen) {
+        const input = this.contentHost.querySelector<HTMLInputElement>('.bf-search-input')
+        input?.focus()
+      }
+      return
+    }
+
     const showBanner = snap.autoBannerVisible && !this.organizeMode && this.lens === 'overview'
     const layout = computeTopologyLayout({
       width: this.width,
@@ -1150,6 +1545,10 @@ class BotFleetApp {
       frag.appendChild(this.buildSearchOverlay(snap, locale, msg))
     }
 
+    if (this.themeMenuOpen) {
+      frag.appendChild(this.buildThemeMenu(msg))
+    }
+
     if (this.popover) {
       const popEl = this.buildPopover(snap, locale, msg)
       if (popEl) frag.appendChild(popEl)
@@ -1159,13 +1558,18 @@ class BotFleetApp {
       frag.appendChild(this.buildUndoToast(this.undoState, msg))
     }
 
-    this.root.replaceChildren(frag)
+    this.contentHost.replaceChildren(frag)
+    this.cardDetail.syncGhostSlot()
+    this.scheduleJustFinishedFadeOuts(snap.bots)
 
-    if (this.searchOpen) {
-      const input = this.root.querySelector<HTMLInputElement>('.bf-search-input')
+    if (this.themeMenuOpen) {
+      const items = this.contentHost.querySelectorAll<HTMLElement>('.bf-theme-item')
+      items[this.themeFocusIndex]?.focus()
+    } else if (this.searchOpen) {
+      const input = this.contentHost.querySelector<HTMLInputElement>('.bf-search-input')
       input?.focus()
     } else if (this.popover?.inlineInputOpen) {
-      const input = this.root.querySelector<HTMLInputElement>('.bf-inline-input')
+      const input = this.contentHost.querySelector<HTMLInputElement>('.bf-inline-input')
       input?.focus()
     }
   }
@@ -1177,12 +1581,12 @@ class BotFleetApp {
     const row = el('div', 'bf-skel-row')
     for (let i = 0; i < 4; i += 1) row.appendChild(el('div', 'bf-skel-card'))
     skel.appendChild(row)
-    this.root.replaceChildren(skel)
+    this.contentHost.replaceChildren(skel)
   }
 
   private buildTopbar(
     snap: FleetSnapshot,
-    layout: LayoutResult,
+    layout: LayoutResult | null,
     locale: LocaleCode,
     msg: UiMessages
   ): HTMLElement {
@@ -1190,7 +1594,9 @@ class BotFleetApp {
     const left = el('div', 'bf-topbar-left')
     const right = el('div', 'bf-topbar-right')
 
-    if (layout.lens === 'group' && this.selectedGroupId) {
+    const isGroupLens = this.viewMode === 'fleet' && layout?.lens === 'group' && Boolean(this.selectedGroupId)
+
+    if (isGroupLens && this.selectedGroupId) {
       const grp = snap.groups.find((g) => g.id === this.selectedGroupId)
       const grpLabel = grp ? getLocalizedGroupName(grp, locale) : ''
       const count = snap.bots.filter((b) => b.groupId === this.selectedGroupId).length
@@ -1204,25 +1610,77 @@ class BotFleetApp {
       backBtn.addEventListener('click', () => this.exitGroupLens())
       left.appendChild(backBtn)
     } else {
-      left.appendChild(el('span', 'bf-title', msg.overviewTitle))
-      const pill = el('span', 'bf-summary-pill')
-      pill.setAttribute(
-        'aria-label',
-        msg.summaryAriaLabel(snap.summary.needsYouBots, snap.summary.runningBots)
+      // Explicit Topbar Segmented Control: [ 艦隊總覽 | 戰隊協作 (N) ]
+      const seg = el('div', 'bf-mode-seg')
+      seg.setAttribute('role', 'tablist')
+      seg.setAttribute('aria-label', msg.modeSwitchAriaLabel)
+
+      const fleetTab = el(
+        'button',
+        `bf-mode-tab${this.viewMode === 'fleet' ? ' is-active' : ''}`,
+        msg.modeFleetOverview
       )
-      const nySpan = el('span', 'bf-summary-ny')
-      nySpan.appendChild(el('span', 'bf-dot bf-dot--amber'))
-      nySpan.appendChild(document.createTextNode(String(snap.summary.needsYouBots)))
-      const runSpan = el('span', 'bf-summary-run')
-      runSpan.appendChild(el('span', 'bf-dot bf-dot--blue'))
-      runSpan.appendChild(document.createTextNode(String(snap.summary.runningBots)))
-      pill.appendChild(nySpan)
-      pill.appendChild(el('span', 'bf-summary-sep', '·'))
-      pill.appendChild(runSpan)
-      left.appendChild(pill)
+      fleetTab.type = 'button'
+      fleetTab.setAttribute('role', 'tab')
+      fleetTab.setAttribute('aria-selected', String(this.viewMode === 'fleet'))
+      fleetTab.dataset.viewMode = 'fleet'
+      fleetTab.addEventListener('click', () => {
+        if (this.viewMode === 'fleet') return
+        this.viewMode = 'fleet'
+        this.popover = null
+        this.render()
+      })
+
+      const activeEdges = this.latestSquadGraph.activeCollabEdgeCount
+      const squadTab = el(
+        'button',
+        `bf-mode-tab${this.viewMode === 'squad' ? ' is-active' : ''}`
+      )
+      squadTab.type = 'button'
+      squadTab.setAttribute('role', 'tab')
+      squadTab.setAttribute('aria-selected', String(this.viewMode === 'squad'))
+      squadTab.dataset.viewMode = 'squad'
+      squadTab.appendChild(el('span', 'bf-mode-tab-label', msg.modeSquadCollab))
+      if (activeEdges > 0) {
+        squadTab.appendChild(el('span', 'bf-seg-count', String(activeEdges)))
+      }
+      squadTab.addEventListener('click', () => {
+        if (this.viewMode === 'squad') return
+        this.openSquadView()
+      })
+
+      seg.appendChild(fleetTab)
+      seg.appendChild(squadTab)
+      left.appendChild(seg)
+
+      if (this.viewMode === 'fleet' && !this.organizeMode) {
+        const pill = el('span', 'bf-summary-pill')
+        pill.setAttribute(
+          'aria-label',
+          msg.summaryAriaLabel(snap.summary.needsYouBots, snap.summary.runningBots)
+        )
+        const nySpan = el('span', 'bf-summary-ny')
+        if (this.theme === 'cvd') {
+          nySpan.appendChild(el('span', 'bf-summary-cvd-glyph bf-summary-cvd-glyph--amber', '▲'))
+        } else {
+          nySpan.appendChild(el('span', 'bf-dot bf-dot--amber'))
+        }
+        nySpan.appendChild(document.createTextNode(String(snap.summary.needsYouBots)))
+        const runSpan = el('span', 'bf-summary-run')
+        if (this.theme === 'cvd') {
+          runSpan.appendChild(el('span', 'bf-summary-cvd-glyph bf-summary-cvd-glyph--blue', '●'))
+        } else {
+          runSpan.appendChild(el('span', 'bf-dot bf-dot--blue'))
+        }
+        runSpan.appendChild(document.createTextNode(String(snap.summary.runningBots)))
+        pill.appendChild(nySpan)
+        pill.appendChild(el('span', 'bf-summary-sep', '·'))
+        pill.appendChild(runSpan)
+        left.appendChild(pill)
+      }
     }
 
-    if (this.organizeMode) {
+    if (this.viewMode === 'fleet' && this.organizeMode) {
       const recomputeBtn = el('button', 'bf-btn', msg.recomputeUnlocked)
       recomputeBtn.type = 'button'
       recomputeBtn.title = msg.recomputeUnlockedTooltip
@@ -1230,7 +1688,12 @@ class BotFleetApp {
       right.appendChild(recomputeBtn)
     }
 
-    if (layout.lens === 'overview') {
+    // Icon-only Theme Switcher (28x28px, no caret) — hidden during organizeMode to free 86px
+    if (!this.organizeMode) {
+      right.appendChild(this.buildThemeSwitcher(msg))
+    }
+
+    if (!isGroupLens && !this.organizeMode) {
       const searchBtn = el('button', 'bf-btn bf-btn-icon')
       searchBtn.type = 'button'
       searchBtn.title = msg.searchLabel
@@ -1269,17 +1732,20 @@ class BotFleetApp {
       right.appendChild(searchBtn)
     }
 
-    const orgBtn = el('button', 'bf-btn', this.organizeMode ? msg.done : msg.organize)
-    orgBtn.type = 'button'
-    if (this.organizeMode) orgBtn.classList.add('is-active')
-    orgBtn.addEventListener('click', () => {
-      this.organizeMode = !this.organizeMode
-      this.popover = null
-      this.render()
-    })
-    right.appendChild(orgBtn)
+    if (this.viewMode === 'fleet') {
+      const orgBtn = el('button', 'bf-btn', this.organizeMode ? msg.done : msg.organize)
+      orgBtn.type = 'button'
+      if (this.organizeMode) orgBtn.classList.add('is-active')
+      orgBtn.addEventListener('click', () => {
+        this.organizeMode = !this.organizeMode
+        this.themeMenuOpen = false
+        this.popover = null
+        this.render()
+      })
+      right.appendChild(orgBtn)
+    }
 
-    if (layout.lens === 'group' && this.selectedGroupId) {
+    if (isGroupLens && this.selectedGroupId) {
       const grpMore = el('button', 'bf-btn bf-btn-icon', '⋯')
       grpMore.type = 'button'
       grpMore.title = msg.groupActionsLabel
@@ -1302,6 +1768,124 @@ class BotFleetApp {
     bar.appendChild(left)
     bar.appendChild(right)
     return bar
+  }
+
+  private buildThemeSwitcher(msg: UiMessages): HTMLElement {
+    const trigger = el('button', `bf-btn bf-btn-icon bf-theme-btn${this.themeMenuOpen ? ' is-active' : ''}`)
+    trigger.type = 'button'
+    trigger.dataset.themeToggle = '1'
+    trigger.setAttribute('aria-haspopup', 'menu')
+    trigger.setAttribute('aria-expanded', String(this.themeMenuOpen))
+    trigger.setAttribute('aria-label', msg.themeButtonAriaLabel)
+    trigger.title = msg.themeButtonTooltip(this.getThemeDisplayName(this.theme, msg))
+    trigger.appendChild(createThemeIconSvg(this.theme, 'bf-theme-icon'))
+    trigger.addEventListener('click', (e) => {
+      e.stopPropagation()
+      this.themeMenuOpen = !this.themeMenuOpen
+      if (this.themeMenuOpen) {
+        this.popover = null
+        this.searchOpen = false
+        this.themeFocusIndex = Math.max(0, FLEET_THEMES.indexOf(this.theme))
+      }
+      this.render()
+    })
+    trigger.addEventListener('keydown', (e) => {
+      if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+        e.preventDefault()
+        this.themeMenuOpen = true
+        this.popover = null
+        this.searchOpen = false
+        this.themeFocusIndex = Math.max(0, FLEET_THEMES.indexOf(this.theme))
+        this.render()
+      }
+    })
+    return trigger
+  }
+
+  private buildThemeMenu(msg: UiMessages): HTMLElement {
+    const menu = el('div', 'bf-theme-menu')
+    menu.setAttribute('role', 'menu')
+    menu.setAttribute('aria-label', msg.themeMenuAriaLabel)
+
+    FLEET_THEMES.forEach((themeKey, idx) => {
+      const checked = this.theme === themeKey
+      const item = el('button', `bf-theme-item${checked ? ' is-checked' : ''}`)
+      item.type = 'button'
+      item.setAttribute('role', 'menuitemradio')
+      item.setAttribute('aria-checked', String(checked))
+      item.dataset.themeOption = themeKey
+
+      // 28x20 mini swatch preview (1 status bar + 3 semantic dots; CVD uses ● ◆ ▲ geometric glyphs)
+      const swatch = el('span', `bf-theme-swatch bf-theme-swatch--${themeKey}`)
+      swatch.setAttribute('aria-hidden', 'true')
+      swatch.appendChild(el('span', 'bf-theme-swatch-bar'))
+      const dots = el('span', 'bf-theme-swatch-dots')
+      if (themeKey === 'cvd') {
+        dots.appendChild(el('span', 'bf-theme-swatch-glyph bf-theme-swatch-g1', '●'))
+        dots.appendChild(el('span', 'bf-theme-swatch-glyph bf-theme-swatch-g2', '◆'))
+        dots.appendChild(el('span', 'bf-theme-swatch-glyph bf-theme-swatch-g3', '▲'))
+      } else {
+        dots.appendChild(el('span', 'bf-theme-swatch-dot bf-theme-swatch-d1'))
+        dots.appendChild(el('span', 'bf-theme-swatch-dot bf-theme-swatch-d2'))
+        dots.appendChild(el('span', 'bf-theme-swatch-dot bf-theme-swatch-d3'))
+      }
+      swatch.appendChild(dots)
+      item.appendChild(swatch)
+
+      const labelWrap = el('span', 'bf-theme-label-wrap')
+      const baseName =
+        themeKey === 'follow'
+          ? msg.themeFollow
+          : themeKey === 'glass'
+            ? msg.themeGlass
+            : themeKey === 'terminal'
+              ? msg.themeTerminal
+              : msg.themeCvd
+      labelWrap.appendChild(el('span', 'bf-theme-label', baseName))
+      if (themeKey === 'cvd') {
+        labelWrap.appendChild(el('span', 'bf-theme-aaa-badge', 'AAA'))
+      }
+      item.appendChild(labelWrap)
+
+      item.appendChild(el('span', 'bf-theme-check', checked ? '✓' : ''))
+
+      item.addEventListener('click', (e) => {
+        e.stopPropagation()
+        void this.selectTheme(themeKey)
+      })
+      item.addEventListener('keydown', (e) => {
+        if (e.key === 'ArrowDown') {
+          e.preventDefault()
+          this.themeFocusIndex = (idx + 1) % FLEET_THEMES.length
+          const nodes = menu.querySelectorAll<HTMLElement>('.bf-theme-item')
+          nodes[this.themeFocusIndex]?.focus()
+        } else if (e.key === 'ArrowUp') {
+          e.preventDefault()
+          this.themeFocusIndex = (idx - 1 + FLEET_THEMES.length) % FLEET_THEMES.length
+          const nodes = menu.querySelectorAll<HTMLElement>('.bf-theme-item')
+          nodes[this.themeFocusIndex]?.focus()
+        } else if (e.key === 'Home') {
+          e.preventDefault()
+          this.themeFocusIndex = 0
+          menu.querySelectorAll<HTMLElement>('.bf-theme-item')[0]?.focus()
+        } else if (e.key === 'End') {
+          e.preventDefault()
+          this.themeFocusIndex = FLEET_THEMES.length - 1
+          menu.querySelectorAll<HTMLElement>('.bf-theme-item')[this.themeFocusIndex]?.focus()
+        } else if (e.key === 'Enter' || e.key === ' ') {
+          e.preventDefault()
+          void this.selectTheme(themeKey)
+        } else if (e.key === 'Escape') {
+          e.preventDefault()
+          e.stopPropagation()
+          this.themeMenuOpen = false
+          this.render()
+          this.restoreThemeTriggerFocus()
+        }
+      })
+      menu.appendChild(item)
+    })
+    return menu
   }
 
   private buildOrganizeDock(snap: FleetSnapshot, locale: LocaleCode, msg: UiMessages): HTMLElement {
@@ -1448,7 +2032,7 @@ class BotFleetApp {
     for (const item of layout.activeBots) {
       const seal = getCardSealState(item.bot)
       const currentBellIdx = seal?.kind === 'bell' ? bellIdx++ : 0
-      nodesLayer.appendChild(this.buildBotCard(item, layout.fontSizePx, currentBellIdx, msg))
+      nodesLayer.appendChild(this.buildBotCard(item, layout.fontSizePx, currentBellIdx, stage, snap, msg))
     }
 
     // Inline active row pager (+N ›)
@@ -1552,19 +2136,22 @@ class BotFleetApp {
     msg: UiMessages
   ): void {
     const first = layout.groupNodes[0]
-    const strip = el('div', 'bf-group-strip')
-    strip.style.top = `${first.rect.y - 2}px`
-    strip.style.height = `${first.rect.h + 4}px`
+    const stripBuffer = 4
+    const strip = el('div', `bf-group-strip${layout.groupsScrollable ? ' is-scrollable' : ''}`)
+    strip.style.top = `${first.rect.y - stripBuffer}px`
+    strip.style.height = `${first.rect.h + stripBuffer * 2}px`
 
     const inner = el('div')
     inner.style.position = 'relative'
-    inner.style.height = `${first.rect.h + 4}px`
+    inner.style.height = `${first.rect.h + stripBuffer * 2}px`
     inner.style.width = `${Math.max(layout.canvasWidth, layout.groupStripContentWidth + 20)}px`
 
     const expandedBots = layout.activeBots.map((b) => b.bot)
     for (const gn of layout.groupNodes) {
       const ringGroupBell = shouldGroupBellRing(gn.group.id, gn.needsYouCount, expandedBots)
-      inner.appendChild(this.buildGroupCard(gn, first.rect.y - 2, ringGroupBell, locale, msg))
+      inner.appendChild(
+        this.buildGroupCard(gn, first.rect.y - stripBuffer, ringGroupBell, locale, msg)
+      )
     }
 
     if (layout.newGroupCardRect) {
@@ -1572,7 +2159,7 @@ class BotFleetApp {
       const addCard = el('button', 'bf-group-card bf-group-card--new', msg.newGroupShort)
       addCard.type = 'button'
       addCard.style.left = `${r.x}px`
-      addCard.style.top = '2px'
+      addCard.style.top = `${stripBuffer}px`
       addCard.style.width = `${r.w}px`
       addCard.style.height = `${r.h}px`
       addCard.addEventListener('click', (e) => {
@@ -1594,26 +2181,40 @@ class BotFleetApp {
     container.appendChild(strip)
   }
 
-  private buildGroupCard(
+  private buildGroupMicroRail(memberStates: readonly FleetBotNode['state'][]): HTMLElement {
+    const rail = el('span', 'bf-group-micro-rail')
+    rail.setAttribute('aria-hidden', 'true')
+    const overflow = memberStates.length > 6
+    const shown = overflow ? memberStates.slice(0, 5) : memberStates
+    for (const st of shown) {
+      const glyph =
+        st === 'needs_you' || st === 'running_needs_you'
+          ? '▲'
+          : st === 'running'
+            ? '●'
+            : st === 'waiting'
+              ? '◆'
+              : st === 'just_finished'
+                ? '✓'
+                : st === 'planned'
+                  ? '□'
+                  : st === 'error'
+                    ? '✕'
+                    : '○'
+      const dot = el('span', `bf-micro-dot bf-micro-dot--${st}`, glyph)
+      rail.appendChild(dot)
+    }
+    if (overflow) {
+      rail.appendChild(el('span', 'bf-micro-more', '+'))
+    }
+    return rail
+  }
+
+  private buildGroupStatusContent(
     gn: GroupSummaryNode,
-    stripTopY: number,
     ringBell: boolean,
-    locale: LocaleCode,
     msg: UiMessages
   ): HTMLElement {
-    const displayName = getLocalizedGroupName(gn.group, locale)
-    const card = el('button', `bf-group-card bf-group-card--${gn.dominantState}`)
-    card.type = 'button'
-    card.style.left = `${gn.rect.x}px`
-    card.style.top = `${gn.rect.y - stripTopY}px`
-    card.style.width = `${gn.rect.w}px`
-    card.style.height = `${gn.rect.h}px`
-    card.title = msg.groupCardTooltip(displayName, gn.botCount)
-
-    card.appendChild(el('div', 'bf-group-name', displayName))
-    const meta = el('div', 'bf-group-meta')
-    meta.appendChild(el('span', '', String(gn.botCount)))
-
     const dots = el('span', 'bf-group-dots')
     if (gn.needsYouCount > 0) {
       const nyStat = el('span', 'bf-group-stat bf-group-stat--amber')
@@ -1624,13 +2225,16 @@ class BotFleetApp {
       dots.appendChild(nyStat)
     }
     if (gn.runningCount > 0) {
-      const compactRun = gn.needsYouCount > 0 && gn.rect.w < 96
+      const compactRun = gn.needsYouCount > 0 && gn.rect.w < 120
       const runStat = el('span', 'bf-group-stat bf-group-stat--blue')
       if (compactRun) {
         runStat.appendChild(el('span', 'bf-dot bf-dot--blue'))
         runStat.appendChild(document.createTextNode(String(gn.runningCount)))
       } else {
-        runStat.textContent = msg.badgeRunningCount(gn.runningCount)
+        if (!gn.compact) {
+          runStat.appendChild(el('span', 'bf-dot bf-dot--blue'))
+        }
+        runStat.appendChild(document.createTextNode(msg.badgeRunningCount(gn.runningCount)))
       }
       dots.appendChild(runStat)
     }
@@ -1649,11 +2253,119 @@ class BotFleetApp {
       planStat.appendChild(createPlannedSvg('bf-group-check-svg'))
       planStat.appendChild(document.createTextNode(String(gn.plannedCount)))
       dots.appendChild(planStat)
+    } else if (
+      gn.dominantState === 'error' &&
+      gn.needsYouCount === 0 &&
+      gn.runningCount === 0 &&
+      gn.waitingCount === 0 &&
+      gn.justFinishedCount === 0 &&
+      gn.plannedCount === 0
+    ) {
+      const errCount = gn.memberStates.filter((s) => s === 'error').length
+      const errStat = el('span', 'bf-group-stat bf-group-stat--error', `!${errCount}`)
+      dots.appendChild(errStat)
     }
-    meta.appendChild(dots)
+    return dots
+  }
+
+  private buildGroupCard(
+    gn: GroupSummaryNode,
+    stripTopY: number,
+    ringBell: boolean,
+    locale: LocaleCode,
+    msg: UiMessages
+  ): HTMLElement {
+    const displayName = getLocalizedGroupName(gn.group, locale)
+    const isActive =
+      gn.dominantState === 'needs_you' ||
+      gn.dominantState === 'running_needs_you' ||
+      gn.dominantState === 'running' ||
+      gn.dominantState === 'waiting' ||
+      gn.dominantState === 'just_finished' ||
+      gn.dominantState === 'error'
+    const card = el(
+      'div',
+      `bf-group-card bf-group-card--${gn.dominantState}${gn.compact ? ' is-compact' : ' is-wide'}${isActive ? ' is-active-bus' : ''}`
+    )
+    card.setAttribute('role', 'button')
+    card.tabIndex = 0
+    card.dataset.groupId = gn.group.id
+    card.style.left = `${gn.rect.x}px`
+    card.style.top = `${gn.rect.y - stripTopY}px`
+    card.style.width = `${gn.rect.w}px`
+    card.style.height = `${gn.rect.h}px`
+    card.title = msg.groupCardTooltip(displayName, gn.botCount)
+    card.setAttribute('aria-label', msg.groupCardTooltip(displayName, gn.botCount))
+
+    if (isActive) {
+      const rail = el('span', 'bf-group-rail')
+      rail.setAttribute('aria-hidden', 'true')
+      card.appendChild(rail)
+    }
+
+    const head = el('div', 'bf-group-head')
+    head.appendChild(el('div', 'bf-group-name', displayName))
+
+    if (!gn.compact) {
+      head.appendChild(el('span', 'bf-group-count', String(gn.botCount)))
+      if (this.organizeMode) {
+        const moreBtn = el('button', 'bf-group-more-btn', '⋯')
+        moreBtn.type = 'button'
+        moreBtn.title = msg.groupActionsLabel
+        moreBtn.setAttribute('aria-label', `${displayName} · ${msg.groupActionsLabel}`)
+        moreBtn.addEventListener('click', (e) => {
+          e.stopPropagation()
+          this.captureOverlayFocus()
+          this.popover = {
+            kind: 'group-menu',
+            anchorX: Math.min(this.width - 200, Math.max(8, gn.rect.x)),
+            anchorY: gn.rect.y + gn.rect.h + 42,
+            groupId: gn.group.id
+          }
+          this.render()
+        })
+        head.appendChild(moreBtn)
+      } else {
+        const chev = el('span', 'bf-group-chev', '›')
+        chev.setAttribute('aria-hidden', 'true')
+        head.appendChild(chev)
+      }
+    }
+    card.appendChild(head)
+
+    const meta = el('div', 'bf-group-meta')
+    const statusDots = this.buildGroupStatusContent(gn, ringBell, msg)
+
+    if (gn.compact) {
+      meta.appendChild(el('span', 'bf-group-count', String(gn.botCount)))
+      if (statusDots.childNodes.length > 0) {
+        meta.appendChild(statusDots)
+      } else {
+        const chev = el('span', 'bf-group-chev bf-group-chev--compact', '›')
+        chev.setAttribute('aria-hidden', 'true')
+        meta.appendChild(chev)
+      }
+    } else {
+      if (statusDots.childNodes.length > 0) {
+        statusDots.classList.add('bf-group-status-pill')
+        meta.appendChild(statusDots)
+      } else {
+        meta.appendChild(el('span', 'bf-group-meta-spacer'))
+      }
+      if (gn.memberStates.length > 0) {
+        meta.appendChild(this.buildGroupMicroRail(gn.memberStates))
+      }
+    }
     card.appendChild(meta)
 
     card.addEventListener('click', () => this.enterGroupLens(gn.group.id))
+    card.addEventListener('keydown', (e) => {
+      if (e.target !== card) return
+      if (e.key === 'Enter' || e.key === ' ') {
+        e.preventDefault()
+        this.enterGroupLens(gn.group.id)
+      }
+    })
 
     // Drop target in organize mode
     card.addEventListener('dragover', (e) => {
@@ -1673,10 +2385,115 @@ class BotFleetApp {
     return card
   }
 
+  private buildQuickChatButton(
+    bot: FleetBotNode,
+    cardEl: HTMLElement,
+    msg: UiMessages
+  ): HTMLElement {
+    const btn = el('button', 'bf-quick-chat-btn')
+    btn.type = 'button'
+    btn.dataset.quickChat = '1'
+    btn.title = msg.quickChatTooltip
+    btn.setAttribute('aria-label', msg.quickChatAriaLabel(bot.name))
+    btn.appendChild(createQuickChatSvg('bf-quick-chat-svg'))
+    btn.addEventListener('click', (e) => {
+      e.stopPropagation()
+      void this.focusBot(bot, cardEl)
+    })
+    btn.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter' || e.key === ' ') {
+        e.stopPropagation()
+      }
+    })
+    return btn
+  }
+
+  private buildOverviewCollabBadge(
+    indicator: OverviewCollabIndicator,
+    stageEl: HTMLElement,
+    snap: FleetSnapshot,
+    msg: UiMessages
+  ): HTMLElement {
+    const isLead = indicator.activeHelpers.length > 0
+    const badge = el(
+      'button',
+      `bf-collab-badge${isLead ? ' bf-collab-badge--lead' : ' bf-collab-badge--helper'}`
+    )
+    badge.type = 'button'
+    badge.dataset.collabBadge = indicator.botId
+    const tooltip = isLead
+      ? msg.collabBadgeLeadTooltip(indicator.activeHelpers.length + indicator.activeHelperOverflow)
+      : msg.collabBadgeHelperTooltip(indicator.supportedLeads.length)
+    badge.title = tooltip
+    badge.setAttribute('aria-label', tooltip)
+
+    if (isLead) {
+      const stack = el('span', 'bf-collab-av-stack')
+      for (const h of indicator.activeHelpers) {
+        const helperBot = snap.bots.find((b) => b.id === h.helperBotId)
+        const av = el('span', 'bf-collab-mini-av')
+        if (helperBot) {
+          av.dataset.avatarBot = helperBot.id
+          this.populateAvatarSlot(av, helperBot)
+        } else {
+          av.textContent = computeInitials(h.helperBotName)
+        }
+        stack.appendChild(av)
+      }
+      if (indicator.activeHelperOverflow > 0) {
+        stack.appendChild(el('span', 'bf-collab-av-more', `+${indicator.activeHelperOverflow}`))
+      }
+      badge.appendChild(stack)
+    }
+
+    if (indicator.supportedLeads.length > 0) {
+      const dotRow = el('span', 'bf-collab-dot-row')
+      const isCvd = this.theme === 'cvd'
+      for (const lead of indicator.supportedLeads.slice(0, 4)) {
+        if (isCvd) {
+          dotRow.appendChild(
+            el('span', `bf-collab-cvd-glyph bf-squad-fg--${lead.colorSlot}`, SQUAD_CVD_SHAPES[lead.colorSlot])
+          )
+        } else {
+          dotRow.appendChild(el('span', `bf-collab-dot bf-squad-dot--${lead.colorSlot}`))
+        }
+      }
+      badge.appendChild(dotRow)
+    }
+
+    const triggerSpotlight = () => {
+      if (this.organizeMode || this.draggingBotId !== null) return
+      this.spotlight.scheduleSpotlight({
+        stageEl,
+        sourceBotId: indicator.botId,
+        sourceBadgeEl: badge,
+        indicator,
+        allBots: snap.bots,
+        onOpenSquad: (leadId) => this.openSquadView(leadId)
+      })
+    }
+    badge.addEventListener('pointerenter', triggerSpotlight)
+    badge.addEventListener('focus', triggerSpotlight)
+    badge.addEventListener('pointerleave', (e) => this.spotlight.scheduleClear(e.relatedTarget))
+    badge.addEventListener('blur', (e) => this.spotlight.scheduleClear(e.relatedTarget))
+    badge.addEventListener('click', (e) => {
+      e.stopPropagation()
+      this.spotlight.clear()
+      if (indicator.primarySquadLeadId) {
+        this.openSquadView(indicator.primarySquadLeadId)
+      } else {
+        this.openSquadView()
+      }
+    })
+    return badge
+  }
+
   private buildBotCard(
     item: BotLayoutNode,
     fontSizePx: number,
     bellIndex: number,
+    stageEl: HTMLElement,
+    snap: FleetSnapshot,
     msg: UiMessages
   ): HTMLElement {
     const { bot, rect, compact } = item
@@ -1685,6 +2502,7 @@ class BotFleetApp {
       'div',
       `bf-bot-card bf-bot-card--${bot.state}${compact ? ' is-compact' : ''}`
     )
+    card.dataset.botId = bot.id
     card.tabIndex = 0
     card.setAttribute('role', 'button')
     card.setAttribute('aria-label', msg.botCardAriaLabel(bot.name))
@@ -1731,8 +2549,10 @@ class BotFleetApp {
       chrome.appendChild(this.buildInsetPlannedSeal(sealState.count, msg))
     }
 
-    // Upper near-full-bleed hero portrait
-    chrome.appendChild(this.buildPortraitFrame(bot))
+    // Upper near-full-bleed hero portrait + bottom-right quick-chat corner badge (physically isolated)
+    const portraitFrame = this.buildPortraitFrame(bot)
+    portraitFrame.appendChild(this.buildQuickChatButton(bot, card, msg))
+    chrome.appendChild(portraitFrame)
 
     // Lower nameplate (z-index 2, always sharp above gloss; zero redundant ?N pill!)
     const nameplate = el('div', 'bf-nameplate')
@@ -1741,15 +2561,20 @@ class BotFleetApp {
     nameplate.appendChild(nameEl)
 
     const badges = el('div', 'bf-bot-badges')
+    const isCvd = this.theme === 'cvd'
     if (bot.state === 'running_needs_you') {
       // Composite complementarity: top-right carries coral bell only; nameplate shows [blue dot] Running N
       const badge = el('span', 'bf-badge bf-badge--blue bf-badge--composite')
       badge.appendChild(el('span', 'bf-dot bf-dot--blue'))
       badge.appendChild(
         document.createTextNode(
-          bot.runningWorkerCount > 0
-            ? msg.badgeRunningCount(bot.runningWorkerCount)
-            : msg.badgeRunning
+          isCvd
+            ? bot.runningWorkerCount > 0
+              ? `${msg.cvdBadgeRunning} ${bot.runningWorkerCount}`
+              : msg.cvdBadgeRunning
+            : bot.runningWorkerCount > 0
+              ? msg.badgeRunningCount(bot.runningWorkerCount)
+              : msg.badgeRunning
         )
       )
       badges.appendChild(badge)
@@ -1758,28 +2583,49 @@ class BotFleetApp {
         el(
           'span',
           'bf-badge bf-badge--blue',
-          bot.runningWorkerCount > 0
-            ? msg.badgeRunningCount(bot.runningWorkerCount)
-            : msg.badgeRunning
+          isCvd
+            ? bot.runningWorkerCount > 0
+              ? `${msg.cvdBadgeRunning} ${bot.runningWorkerCount}`
+              : msg.cvdBadgeRunning
+            : bot.runningWorkerCount > 0
+              ? msg.badgeRunningCount(bot.runningWorkerCount)
+              : msg.badgeRunning
         )
       )
     } else if (bot.state === 'needs_you') {
-      badges.appendChild(el('span', 'bf-badge bf-badge--amber', msg.badgeNeedsYou))
+      badges.appendChild(
+        el('span', 'bf-badge bf-badge--amber', isCvd ? msg.cvdBadgeNeedsYou : msg.badgeNeedsYou)
+      )
     } else if (bot.state === 'waiting') {
-      const waitText = bot.waitingLabel
+      const fullWaitLabel = bot.waitingLabel
         ? msg.badgeWaitingTarget(bot.waitingLabel)
         : msg.badgeWaiting
+      // Avoid ugly "Wait o..." truncation on narrow 340px 4-col cards; full peer stays in tooltip & back card
+      const waitText = isCvd
+        ? msg.cvdBadgeWaiting
+        : rect.w < 96
+          ? msg.badgeWaiting
+          : fullWaitLabel
       const waitBadge = el('span', 'bf-badge bf-badge--waiting', waitText)
-      waitBadge.title = waitText
+      waitBadge.title = fullWaitLabel
       badges.appendChild(waitBadge)
     } else if (bot.state === 'just_finished') {
-      badges.appendChild(el('span', 'bf-badge bf-badge--emerald', msg.badgeJustFinished))
-    } else if (bot.state === 'planned') {
       badges.appendChild(
-        el('span', 'bf-badge bf-badge--planned', msg.badgePlannedCount(Math.max(1, bot.plannedCount)))
+        el('span', 'bf-badge bf-badge--emerald', isCvd ? msg.cvdBadgeDone : msg.badgeJustFinished)
+      )
+    } else if (bot.state === 'planned') {
+      const plannedCount = Math.max(1, bot.plannedCount)
+      badges.appendChild(
+        el(
+          'span',
+          'bf-badge bf-badge--planned',
+          isCvd ? `${msg.cvdBadgePlanned} ${plannedCount}` : msg.badgePlannedCount(plannedCount)
+        )
       )
     } else if (bot.state === 'error') {
-      badges.appendChild(el('span', 'bf-badge bf-badge--error', msg.badgeError))
+      badges.appendChild(
+        el('span', 'bf-badge bf-badge--error', isCvd ? msg.cvdBadgeError : msg.badgeError)
+      )
     }
     nameplate.appendChild(badges)
     chrome.appendChild(nameplate)
@@ -1789,14 +2635,35 @@ class BotFleetApp {
     const sealEl = this.buildRaisedSeal(sealState, bellIndex, bot.waitingLabel, msg)
     if (sealEl) card3d.appendChild(sealEl)
 
+    // Layer 0 bottom-left collab micro-badge (active helpers stacked avatars / multi-lead color dots)
+    const collabIndicator = this.latestSquadGraph.overviewIndicatorsByBotId.get(bot.id)
+    if (collabIndicator) {
+      card.classList.add('has-collab-badge')
+      card3d.appendChild(this.buildOverviewCollabBadge(collabIndicator, stageEl, snap, msg))
+    }
+
     card.appendChild(card3d)
     this.attachCardTilt(card, card3d, 8.5)
 
-    card.addEventListener('click', () => void this.focusBot(bot, card))
+    // 4-Layer Zero-Delay Interaction Routing:
+    // - Cmd/Ctrl + Click -> 1-click Home Chat
+    // - Single click (non-organize) -> 0ms FLIP 3D detail back card
+    card.addEventListener('click', (e) => {
+      if (e.metaKey || e.ctrlKey) {
+        void this.focusBot(bot, card)
+        return
+      }
+      if (this.organizeMode) return
+      this.openBotDetail(bot, card)
+    })
     card.addEventListener('keydown', (e) => {
       if (e.key === 'Enter' || e.key === ' ') {
         e.preventDefault()
-        void this.focusBot(bot, card)
+        if (e.metaKey || e.ctrlKey) {
+          void this.focusBot(bot, card)
+        } else if (!this.organizeMode) {
+          this.openBotDetail(bot, card)
+        }
       }
     })
     card.addEventListener('contextmenu', (e) => {
@@ -1825,6 +2692,7 @@ class BotFleetApp {
   private buildIdleTile(item: BotLayoutNode, msg: UiMessages): HTMLElement {
     const { bot, rect } = item
     const tile = el('div', 'bf-idle-tile')
+    tile.dataset.botId = bot.id
     tile.tabIndex = 0
     tile.setAttribute('role', 'button')
     tile.setAttribute('aria-label', msg.idleTileAriaLabel(bot.name))
@@ -1838,7 +2706,9 @@ class BotFleetApp {
     const chrome = el('div', 'bf-card-chrome')
     chrome.appendChild(el('div', 'bf-card-glare'))
     chrome.appendChild(el('div', 'bf-card-holo'))
-    chrome.appendChild(this.buildPortraitFrame(bot))
+    const portraitFrame = this.buildPortraitFrame(bot)
+    portraitFrame.appendChild(this.buildQuickChatButton(bot, tile, msg))
+    chrome.appendChild(portraitFrame)
 
     const nameplate = el('div', 'bf-nameplate')
     nameplate.appendChild(el('div', 'bf-bot-name', bot.name))
@@ -1848,11 +2718,22 @@ class BotFleetApp {
 
     this.attachCardTilt(tile, card3d, 6)
 
-    tile.addEventListener('click', () => void this.focusBot(bot, tile))
+    tile.addEventListener('click', (e) => {
+      if (e.metaKey || e.ctrlKey) {
+        void this.focusBot(bot, tile)
+        return
+      }
+      if (this.organizeMode) return
+      this.openBotDetail(bot, tile)
+    })
     tile.addEventListener('keydown', (e) => {
       if (e.key === 'Enter' || e.key === ' ') {
         e.preventDefault()
-        void this.focusBot(bot, tile)
+        if (e.metaKey || e.ctrlKey) {
+          void this.focusBot(bot, tile)
+        } else if (!this.organizeMode) {
+          this.openBotDetail(bot, tile)
+        }
       }
     })
     tile.addEventListener('contextmenu', (e) => {
@@ -1890,6 +2771,8 @@ class BotFleetApp {
               : 'waiting'
 
     const card = el('div', `bf-leaf bf-leaf--${leaf.kind} bf-leaf--state-${visualState}`)
+    card.dataset.leafBotId = leaf.botId
+    card.dataset.leafState = visualState
     card.tabIndex = 0
     card.setAttribute('role', 'button')
     card.style.left = `${leaf.rect.x}px`
@@ -2211,14 +3094,33 @@ class BotFleetApp {
     if (pop.kind === 'leaf-stack' && pop.botId) {
       const bot = snap.bots.find((b) => b.id === pop.botId)
       if (!bot) return null
+      const visibleWorkers = getVisibleWorkersForBot(bot)
+      const totalItems = bot.needsYouItems.length + visibleWorkers.length
+      const pos = computeStackPopoverPosition(
+        pop.anchorX,
+        pop.anchorY,
+        this.width,
+        this.height,
+        totalItems
+      )
+      box.classList.add('bf-popover--stack')
+      box.style.left = `${pos.left}px`
+      box.style.top = `${pos.top}px`
+      box.style.maxHeight = `${pos.maxHeight}px`
+
       box.appendChild(el('div', 'bf-popover-title', msg.leafStackHeader(bot.name)))
 
-      // +N expanded stack rows (36-40px): strictly NO bottom scan bar, only left 3px state bar + embedded icon
+      // +N expanded stack rows (2-line title + optional 1-line sublabel): NO bottom scan bar, left 3px state bar + top-aligned icon
       for (const ny of bot.needsYouItems) {
         const btn = el('button', 'bf-menu-item bf-stack-row bf-stack-row--blocked')
         btn.type = 'button'
+        const sub = formatStackNeedsYouSublabel(ny)
+        btn.title = sub ? `${ny.title} — ${sub}` : ny.title
         btn.appendChild(createBellSvg('bf-stack-icon bf-stack-icon--blocked', false))
-        btn.appendChild(el('span', 'bf-stack-label', ny.title))
+        const body = el('span', 'bf-stack-body')
+        body.appendChild(el('span', 'bf-stack-title', ny.title))
+        if (sub) body.appendChild(el('span', 'bf-stack-sub', sub))
+        btn.appendChild(body)
         btn.addEventListener('click', () => {
           this.popover = null
           this.render()
@@ -2227,7 +3129,7 @@ class BotFleetApp {
         box.appendChild(btn)
       }
 
-      for (const wk of getVisibleWorkersForBot(bot)) {
+      for (const wk of visibleWorkers) {
         const wkVisual =
           wk.state === 'working'
             ? 'working'
@@ -2240,6 +3142,9 @@ class BotFleetApp {
                   : 'waiting'
         const btn = el('button', `bf-menu-item bf-stack-row bf-stack-row--${wkVisual}`)
         btn.type = 'button'
+        const title = wk.taskTitle || wk.name
+        const sub = formatStackWorkerSublabel(wk)
+        btn.title = sub ? `${title} — ${sub}` : title
         if (wkVisual === 'working') {
           btn.appendChild(createGearSvg('bf-stack-icon bf-stack-icon--working'))
         } else if (wkVisual === 'blocked') {
@@ -2251,7 +3156,10 @@ class BotFleetApp {
         } else {
           btn.appendChild(createHourglassSvg('bf-stack-icon bf-stack-icon--waiting', false))
         }
-        btn.appendChild(el('span', 'bf-stack-label', wk.taskTitle || wk.name))
+        const body = el('span', 'bf-stack-body')
+        body.appendChild(el('span', 'bf-stack-title', title))
+        if (sub) body.appendChild(el('span', 'bf-stack-sub', sub))
+        btn.appendChild(body)
         btn.addEventListener('click', () => {
           this.popover = null
           this.render()

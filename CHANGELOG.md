@@ -4,6 +4,27 @@ All notable changes to `orca-bot-fleet` are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.2.0] - 2026-12-17
+
+### Added
+
+- **Precision Bus Node Tier 2 Group Cards**: Redesigned Overview group cards with width-capped centered layout (`max 156px` on wide viewports, `124px` cap when `>= 5` groups scroll, compact `< 120px` mode for narrow sidebars), concentric top/bottom optical bus lugs, active top `2px` status micro-rail, count chips, inline organize-mode group action menu (`⋯`), and a pure-CSS member state micro-rail (with grayscale-safe geometric glyphs in Color-Safe AAA mode).
+- **4-Theme Visual System**: Added topbar theme switcher (`Follow Orca`, `Liquid Glass`, `Terminal`, and `Color-Safe AAA`) persisted in `storage:own` (`fleet.theme.v1`) with strict theme isolation, zero card `backdrop-filter` blur, `prefers-reduced-transparency` degradation preserving state border colors, and WCAG AAA non-color triple encoding (border style, silhouette seal, explicit short capsule, and geometric micro-rail).
+- **3D Flip Bot Detail Card**: Click any Bot card (active or standby) to flip smoothly into a centered aspect-preserved detail card showing dynamic Stat Strip (`Working` / `Waiting` or `Planned` / `Needs you`), active tasks, waiting peers, pending decisions, collaborator links, and one-click jumps to Squad View or Home Chat (`Cmd/Ctrl+Click` still jumps directly to Home Chat).
+- **Solar System Squad Stage & Layer 0 Collaboration Spotlight**: Added topbar `Fleet | Squad` mode switcher visualizing many-to-many Lead ↔ Helper cross-bot collaborations in orbital geometry with Split-Ring shared helper arcs, Orbital Pivot FLIP transitions, hover spotlight beams, and direct collab-thread jumps.
+- **Full 11 Built-In Orca UI Languages**: Expanded zero-dependency ESM localization (`src/panel/locales/*.ts`) from 3 to all 11 built-in Orca UI languages (`en`, `zh-CN`, `zh-TW`, `ja`, `ko`, `es`, `fr`, `pt`, `ru`, `tr`, `de`) with `plugin:<id>/<lang>` prefix stripping, regional/script subtag normalization, `system` pass-through, safe `en` fallback for unknown third-party language packs, live `window.orca.locale` syncing, and `340px` narrow-pane overflow verification across all 11 locales.
+- **Fiber-Optic Connectors & 5-State Seal Family**: Upgraded edges to dual-track fiber-optic paths with 8-state directional motion grammar (capped at `<= 12` animated comets, 0 SMIL, 0 SVG blur filters) and unified 5-state mutual-exclusion seals (`Needs you` bell, `Running` gear, `Waiting` hourglass, `Just finished` emerald check, `Planned` inset blueprint, plus static crimson `Error` alert).
+- **30-Second Auto Fade-Out for `Just finished` Bots**: Automatically fades out and clears transient `Just finished` Bot highlights after a single authoritative 30-second TTL timer (pausing smoothly while inspecting that Bot's 3D detail card).
+- **2-Line Task Stack Popover**: Upgraded the `+N` task & item stack popover to render crisp 2-line wrapped titles with deduplicated branch/question sublabels and viewport-clamped `maxHeight` to prevent bottom clipping.
+- **Expanded Automated Test Suite**: 83 unit, layout, collaboration, 3D card-detail, i18n, and pipeline guardrail tests (`orca plugin test .`).
+
+### Fixed
+
+- Preserved 3D flip back-card aspect ratio and FLIP invert geometry across narrow and wide panes while ignoring bubbled child `transitionend` events.
+- Scoped `Liquid Glass` aurora backdrop strictly to `html[data-bf-theme="glass"] .bf-shell` so non-glass themes never leak background effects.
+- Clamped stack popover `maxHeight` against its final vertical anchor position to prevent bottom edge clipping on short panes.
+- Guarded `normalizeLocale` primary-language lookups with a `Map` and `Object.hasOwn` to eliminate prototype-key collisions.
+
 ## [0.1.0] - 2026-12-17
 
 ### Added

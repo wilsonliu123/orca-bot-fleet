@@ -1,3 +1,4 @@
+import type { FleetTheme } from '../protocol.ts'
 import type { EdgeLayout, EdgeTone } from './layout.ts'
 
 export function svgEl<K extends keyof SVGElementTagNameMap>(tag: K): SVGElementTagNameMap[K] {
@@ -153,15 +154,142 @@ export function createErrorSvg(className: string): SVGSVGElement {
   svg.setAttribute('aria-hidden', 'true')
 
   const stem = svgEl('path')
+  stem.setAttribute('class', 'bf-error-bang')
   stem.setAttribute('d', 'M12 6.5v6.5')
   const dot = svgEl('circle')
+  dot.setAttribute('class', 'bf-error-bang')
   dot.setAttribute('cx', '12')
   dot.setAttribute('cy', '17.2')
   dot.setAttribute('r', '1.15')
   dot.setAttribute('fill', 'currentColor')
   dot.setAttribute('stroke', 'none')
+  const cross = svgEl('path')
+  cross.setAttribute('class', 'bf-error-cross')
+  cross.setAttribute('d', 'M8 8l8 8M16 8l-8 8')
   svg.appendChild(stem)
   svg.appendChild(dot)
+  svg.appendChild(cross)
+  return svg
+}
+
+/**
+ * 14x14 semantic theme switcher icon (zero caret):
+ * - follow: sun / half-moon split contrast circle
+ * - glass: faceted diamond refraction prism
+ * - terminal: >_ prompt frame
+ * - cvd: high-contrast eye + pupil badge
+ */
+export function createThemeIconSvg(theme: FleetTheme, className: string): SVGSVGElement {
+  const svg = svgEl('svg')
+  svg.setAttribute('class', className)
+  svg.setAttribute('width', '14')
+  svg.setAttribute('height', '14')
+  svg.setAttribute('viewBox', '0 0 24 24')
+  svg.setAttribute('fill', 'none')
+  svg.setAttribute('stroke', 'currentColor')
+  svg.setAttribute('stroke-width', '2')
+  svg.setAttribute('stroke-linecap', 'round')
+  svg.setAttribute('stroke-linejoin', 'round')
+  svg.setAttribute('aria-hidden', 'true')
+
+  if (theme === 'glass') {
+    const outer = svgEl('path')
+    outer.setAttribute('d', 'M12 2.5L21 12l-9 9.5L3 12 12 2.5Z')
+    const facet = svgEl('path')
+    facet.setAttribute('d', 'M12 2.5L15.5 12 12 21.5M3 12h18')
+    facet.setAttribute('stroke-width', '1.5')
+    svg.appendChild(outer)
+    svg.appendChild(facet)
+    return svg
+  }
+
+  if (theme === 'terminal') {
+    const box = svgEl('rect')
+    box.setAttribute('x', '3')
+    box.setAttribute('y', '4')
+    box.setAttribute('width', '18')
+    box.setAttribute('height', '16')
+    box.setAttribute('rx', '2.5')
+    const prompt = svgEl('path')
+    prompt.setAttribute('d', 'M7.5 9.5l3 2.5-3 2.5M12.5 15h4')
+    svg.appendChild(box)
+    svg.appendChild(prompt)
+    return svg
+  }
+
+  if (theme === 'cvd') {
+    const eye = svgEl('path')
+    eye.setAttribute('d', 'M2.5 12s3.5-6.5 9.5-6.5 9.5 6.5 9.5 6.5-3.5 6.5-9.5 6.5S2.5 12 2.5 12Z')
+    const pupil = svgEl('circle')
+    pupil.setAttribute('cx', '12')
+    pupil.setAttribute('cy', '12')
+    pupil.setAttribute('r', '3')
+    pupil.setAttribute('fill', 'currentColor')
+    svg.appendChild(eye)
+    svg.appendChild(pupil)
+    return svg
+  }
+
+  // follow: split sun / half-moon contrast disc
+  const ring = svgEl('circle')
+  ring.setAttribute('cx', '12')
+  ring.setAttribute('cy', '12')
+  ring.setAttribute('r', '8.5')
+  const half = svgEl('path')
+  half.setAttribute('d', 'M12 3.5a8.5 8.5 0 0 1 0 17V3.5Z')
+  half.setAttribute('fill', 'currentColor')
+  half.setAttribute('stroke', 'none')
+  svg.appendChild(ring)
+  svg.appendChild(half)
+  return svg
+}
+
+/**
+ * Quick-chat corner badge icon: crisp speech bubble + north-east arrow (13x13px).
+ */
+export function createQuickChatSvg(className: string): SVGSVGElement {
+  const svg = svgEl('svg')
+  svg.setAttribute('class', className)
+  svg.setAttribute('viewBox', '0 0 24 24')
+  svg.setAttribute('fill', 'none')
+  svg.setAttribute('stroke', 'currentColor')
+  svg.setAttribute('stroke-width', '2.1')
+  svg.setAttribute('stroke-linecap', 'round')
+  svg.setAttribute('stroke-linejoin', 'round')
+  svg.setAttribute('aria-hidden', 'true')
+
+  const bubble = svgEl('path')
+  bubble.setAttribute(
+    'd',
+    'M19 12.5a6.5 6.5 0 0 1-6.5 6.5H7.2L4 21v-4.2A6.5 6.5 0 0 1 11.5 5'
+  )
+  const arrow = svgEl('path')
+  arrow.setAttribute('d', 'M14.5 4.5H20V10M20 4.5l-6.2 6.2')
+  svg.appendChild(bubble)
+  svg.appendChild(arrow)
+  return svg
+}
+
+/**
+ * Flip-back icon (↺) for the 3D detail card header.
+ */
+export function createFlipBackSvg(className: string): SVGSVGElement {
+  const svg = svgEl('svg')
+  svg.setAttribute('class', className)
+  svg.setAttribute('viewBox', '0 0 24 24')
+  svg.setAttribute('fill', 'none')
+  svg.setAttribute('stroke', 'currentColor')
+  svg.setAttribute('stroke-width', '2.2')
+  svg.setAttribute('stroke-linecap', 'round')
+  svg.setAttribute('stroke-linejoin', 'round')
+  svg.setAttribute('aria-hidden', 'true')
+
+  const head = svgEl('path')
+  head.setAttribute('d', 'M9 14L4 9l5-5')
+  const arc = svgEl('path')
+  arc.setAttribute('d', 'M4 9h10.5a5.5 5.5 0 1 1 0 11H11')
+  svg.appendChild(head)
+  svg.appendChild(arc)
   return svg
 }
 
@@ -263,6 +391,12 @@ export function createFiberEdgesSvg(
     corePath.setAttribute('d', edge.d)
     corePath.setAttribute('stroke', `url(#bf-grad-${edge.tone})`)
     svg.appendChild(corePath)
+
+    // Layer 2b: Specular 0.6px prism hairline (revealed exclusively under Liquid Glass theme via CSS)
+    const prismPath = svgEl('path')
+    prismPath.setAttribute('class', `bf-fiber-prism bf-fiber-prism--${edge.tone}`)
+    prismPath.setAttribute('d', edge.d)
+    svg.appendChild(prismPath)
 
     // Layer 3: Capped round-cap comet tail (<=12 animated edges total)
     if (isActiveFlow && edge.animated) {

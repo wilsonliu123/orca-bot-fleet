@@ -25,6 +25,7 @@ export interface Rect {
 export interface GroupSummaryNode {
   group: FleetGroup
   rect: Rect
+  compact: boolean
   botCount: number
   needsYouCount: number
   runningCount: number
@@ -32,6 +33,7 @@ export interface GroupSummaryNode {
   justFinishedCount: number
   plannedCount: number
   dominantState: BotState
+  memberStates: BotState[]
 }
 
 export interface BotLayoutNode {
@@ -530,15 +532,23 @@ function computeOverviewLayout(ctx: InternalLayoutCtx): LayoutResult {
 
   const gap1 = Math.max(20, Math.min(34, Math.round(canvasHeight * 0.058)))
   const groupY = hubRect.y + hubRect.h + gap1
-  const groupH = Math.min(56, Math.max(46, Math.round(canvasHeight * 0.11)))
+  const desiredGroupH = usableW >= 640 ? 54 : usableW >= 420 ? 52 : 48
+  const groupH =
+    canvasHeight < 420
+      ? Math.min(desiredGroupH, Math.max(46, Math.round(canvasHeight * 0.11)))
+      : desiredGroupH
 
-  const gapX = usableW >= 420 ? 10 : 6
+  const gapX = usableW >= 640 ? 12 : usableW >= 420 ? 10 : 6
   const extraNewCard = ctx.organizeMode ? 1 : 0
   const totalBusCards = groupStats.length + extraNewCard
   const minGroupW = 72
+  const maxGroupW = 156
   const equalW = Math.floor((usableW - gapX * Math.max(0, totalBusCards - 1)) / Math.max(1, totalBusCards))
   const groupsScrollable = totalBusCards >= 5 || equalW < minGroupW
-  const cardW = groupsScrollable ? Math.max(minGroupW, Math.min(104, Math.floor(usableW / 4.2))) : equalW
+  const cardW = groupsScrollable
+    ? Math.max(minGroupW, Math.min(124, Math.floor(usableW / 4.2)))
+    : Math.min(maxGroupW, equalW)
+  const groupCompact = cardW < 120
   const groupStripContentWidth =
     totalBusCards * cardW + Math.max(0, totalBusCards - 1) * gapX
 
@@ -554,13 +564,17 @@ function computeOverviewLayout(ctx: InternalLayoutCtx): LayoutResult {
       w: cardW,
       h: groupH
     },
+    compact: groupCompact,
     botCount: st.members.length,
     needsYouCount: st.needsYouCount,
     runningCount: st.runningCount,
     waitingCount: st.waitingCount,
     justFinishedCount: st.justFinishedCount,
     plannedCount: st.plannedCount,
-    dominantState: st.dominantState
+    dominantState: st.dominantState,
+    memberStates: [...st.members]
+      .sort((a, b) => getBotStatePriority(a.state) - getBotStatePriority(b.state))
+      .map((b) => b.state)
   }))
 
   const newGroupCardRect: Rect | null = ctx.organizeMode
