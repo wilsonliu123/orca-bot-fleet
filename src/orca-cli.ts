@@ -463,6 +463,26 @@ function parseWaitInfo(raw: unknown): FleetItemWaitInfo | null {
   return { text, at }
 }
 
+const MAX_ITEM_QUESTION_CHARS = 200
+
+function parseItemQuestion(raw: unknown): string | null {
+  let rawText: string | null = null
+  if (typeof raw === 'string') {
+    rawText = raw
+  } else if (raw && typeof raw === 'object') {
+    const rec = raw as Record<string, unknown>
+    if (typeof rec.text === 'string') {
+      rawText = rec.text
+    }
+  }
+  if (!rawText) return null
+  const clean = rawText.replace(/\s+/g, ' ').trim()
+  if (!clean) return null
+  const chars = Array.from(clean)
+  if (chars.length <= MAX_ITEM_QUESTION_CHARS) return clean
+  return `${chars.slice(0, MAX_ITEM_QUESTION_CHARS - 1).join('').trimEnd()}…`
+}
+
 export function parseBotOpenItemsPayload(payload: unknown): ParsedBotOpenItems {
   const root = payload as { ok?: boolean; result?: { items?: unknown[] } } | null
   const needsYouItems: FleetNeedsYouItem[] = []
@@ -488,8 +508,7 @@ export function parseBotOpenItemsPayload(payload: unknown): ParsedBotOpenItems {
     const number = typeof item.number === 'number' ? item.number : null
     const title =
       typeof item.title === 'string' && item.title.trim() ? item.title.trim() : 'Untitled item'
-    const question =
-      typeof item.question === 'string' && item.question.trim() ? item.question.trim() : null
+    const question = parseItemQuestion(item.question)
     const chatId = typeof chat?.id === 'string' && chat.id.trim() ? chat.id.trim() : null
     const chatKind = typeof chat?.kind === 'string' && chat.kind.trim() ? chat.kind.trim() : null
     const wait = parseWaitInfo(item.wait)

@@ -713,6 +713,13 @@ class BotFleetApp {
         void orca.plugin
           .request('fleet.connect', { visible: true })
           .then((snap) => {
+            if (
+              this.snapshot &&
+              snap.seq < this.snapshot.seq &&
+              snap.generatedAt <= this.snapshot.generatedAt
+            ) {
+              return
+            }
             this.snapshot = snap
             this.applyThemeToDocument(snap.theme)
             this.render()

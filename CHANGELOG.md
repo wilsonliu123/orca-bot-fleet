@@ -4,6 +4,14 @@ All notable changes to `orca-bot-fleet` are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.2.2] - 2026-12-18
+
+### Fixed
+
+- Retained open-item dirty generations and checked SQLite/WAL file fingerprints on panel reconnect/reconcile so `Needs you` (and `Waiting`/`Planned`) updates arriving while the sidebar is hidden appear promptly when reopened instead of waiting on low-frequency idle rotation.
+- Expanded open-panel WAL doorbell refreshes with prioritized, cooldown-guarded idle sweeps and synced open items on manual force-refresh and `visibilitychange` reconnects (preserving zero background CLI polling when hidden and `maxConcurrency <= 3`).
+- Parsed object-shaped `{ eventId, text }` item questions (with safe truncation) so `Needs you` prompts render cleanly on leaf cards and detail views.
+
 ## [0.2.1] - 2026-12-17
 
 ### Changed
