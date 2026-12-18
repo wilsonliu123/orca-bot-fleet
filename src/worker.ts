@@ -95,6 +95,8 @@ interface InternalBotRecord {
   lastFastEventTs: number
   lastNeedsYouCliStartedAt: number
   lastNeedsYouSyncAt: number
+  itemsDirtySeq: number
+  syncedItemsSeq: number
 }
 
 interface InternalWorkerRecord {
@@ -127,6 +129,7 @@ export interface FleetEngineOptions {
   reconcileIntervalMs?: number
   panelTtlMs?: number
   justFinishedTtlMs?: number
+  idleWalSweepCooldownMs?: number
   now?: () => number
   enableWatchers?: boolean
 }
@@ -230,6 +233,7 @@ export class FleetEngine {
   private readonly reconcileIntervalMs: number
   private readonly panelTtlMs: number
   private readonly justFinishedTtlMs: number
+  private readonly idleWalSweepCooldownMs: number
   private readonly enableWatchers: boolean
 
   readonly cliRunner: BoundedCliRunner
@@ -263,8 +267,14 @@ export class FleetEngine {
   private justFinishedTimer: ReturnType<typeof setTimeout> | null = null
   private reconcileTimer: ReturnType<typeof setInterval> | null = null
   private walDebounceTimer: ReturnType<typeof setTimeout> | null = null
+  private idleWalSweepTimer: ReturnType<typeof setTimeout> | null = null
   private pendingOrchWal = false
   private pendingBotItemsWal = false
+  private orchDirtyWhileHidden = false
+  private itemsDirtySeq = 0
+  private globalBotItemsSeq = 0
+  private lastBotItemsWalFingerprint: string | null = null
+  private lastIdleWalSweepAt = 0
   private botsDirDebounceTimer: ReturnType<typeof setTimeout> | null = null
 
   private botsWatcher: fs.FSWatcher | null = null
@@ -285,6 +295,7 @@ export class FleetEngine {
     this.reconcileIntervalMs = options?.reconcileIntervalMs ?? 25_000
     this.panelTtlMs = options?.panelTtlMs ?? 35_000
     this.justFinishedTtlMs = options?.justFinishedTtlMs ?? JUST_FINISHED_TTL_MS
+    this.idleWalSweepCooldownMs = options?.idleWalSweepCooldownMs ?? 5_000
     this.enableWatchers = options?.enableWatchers ?? true
 
     this.cliRunner = new BoundedCliRunner({
@@ -296,6 +307,7 @@ export class FleetEngine {
   }
 
   async start(): Promise<void> {
+    this.lastBotItemsWalFingerprint = this.readBotItemsWalFingerprint()
     await this.loadLocalBotsAndGroups()
     await this.syncHostWorkspaces()
     this.registerEventListeners()
@@ -312,11 +324,13 @@ export class FleetEngine {
     if (this.justFinishedTimer) clearTimeout(this.justFinishedTimer)
     if (this.reconcileTimer) clearInterval(this.reconcileTimer)
     if (this.walDebounceTimer) clearTimeout(this.walDebounceTimer)
+    if (this.idleWalSweepTimer) clearTimeout(this.idleWalSweepTimer)
     if (this.botsDirDebounceTimer) clearTimeout(this.botsDirDebounceTimer)
     this.patchTimer = null
     this.justFinishedTimer = null
     this.reconcileTimer = null
     this.walDebounceTimer = null
+    this.idleWalSweepTimer = null
     this.botsDirDebounceTimer = null
 
     try {
@@ -352,9 +366,15 @@ export class FleetEngine {
       }
     }
     const active = this.activePanels.size > 0
-    if (!active && this.reconcileTimer) {
-      clearInterval(this.reconcileTimer)
-      this.reconcileTimer = null
+    if (!active) {
+      if (this.reconcileTimer) {
+        clearInterval(this.reconcileTimer)
+        this.reconcileTimer = null
+      }
+      if (this.idleWalSweepTimer) {
+        clearTimeout(this.idleWalSweepTimer)
+        this.idleWalSweepTimer = null
+      }
     }
     return active
   }
@@ -364,18 +384,19 @@ export class FleetEngine {
     return this.activePanels.size
   }
 
-  private markPanelActive(panelId: string, visible = true): void {
-    if (!panelId || panelId === 'orca-cli') return
+  private markPanelActive(panelId: string, visible = true): boolean {
+    if (!panelId || panelId === 'orca-cli') return false
     if (!visible) {
       this.activePanels.delete(panelId)
       this.hasActivePanels()
-      return
+      return false
     }
     const wasEmpty = !this.hasActivePanels()
     this.activePanels.set(panelId, this.now())
     if (wasEmpty && !this.disposed) {
       this.startReconcileTimer()
     }
+    return wasEmpty
   }
 
   private markPanelDisconnected(panelId: string): void {
@@ -392,22 +413,164 @@ export class FleetEngine {
     }, this.reconcileIntervalMs)
   }
 
+  private markBotItemsDirty(bot: InternalBotRecord): void {
+    bot.itemsDirtySeq = ++this.itemsDirtySeq
+  }
+
+  private markAllBotItemsStale(): void {
+    this.globalBotItemsSeq = ++this.itemsDirtySeq
+  }
+
+  private isBotItemsDirectlyDirty(bot: InternalBotRecord): boolean {
+    return bot.syncedItemsSeq < 0 || bot.itemsDirtySeq > bot.syncedItemsSeq
+  }
+
+  private isBotItemsWalStale(bot: InternalBotRecord): boolean {
+    return this.globalBotItemsSeq > bot.syncedItemsSeq
+  }
+
+  private readBotItemsWalFingerprint(): string | null {
+    try {
+      const dbPath = path.join(this.appSupportDir, 'bot-items.sqlite')
+      const walPath = path.join(this.appSupportDir, 'bot-items.sqlite-wal')
+      let dbSig = 'none'
+      let walSig = 'none'
+      try {
+        const st = fs.statSync(dbPath)
+        dbSig = `${st.mtimeMs}:${st.size}`
+      } catch {
+        // missing
+      }
+      try {
+        const st = fs.statSync(walPath)
+        walSig = `${st.mtimeMs}:${st.size}`
+      } catch {
+        // missing
+      }
+      if (dbSig === 'none' && walSig === 'none') return null
+      return `${dbSig}|${walSig}`
+    } catch {
+      return null
+    }
+  }
+
+  private probeBotItemsWalFingerprint(): boolean {
+    const current = this.readBotItemsWalFingerprint()
+    if (current === null) return false
+    if (this.lastBotItemsWalFingerprint !== null && current !== this.lastBotItemsWalFingerprint) {
+      this.lastBotItemsWalFingerprint = current
+      this.markAllBotItemsStale()
+      return true
+    }
+    if (this.lastBotItemsWalFingerprint === null) {
+      this.lastBotItemsWalFingerprint = current
+    }
+    return false
+  }
+
+  private scheduleStaleOpenItemsRefresh(options?: {
+    includeRecentlyInteracted?: boolean
+    includeIdleWalStale?: boolean
+    respectIdleCooldown?: boolean
+  }): void {
+    if (!this.hasActivePanels() || this.disposed) return
+    const nowTs = this.now()
+    const includeRecent = Boolean(options?.includeRecentlyInteracted)
+    const includeIdleWalStale = options?.includeIdleWalStale ?? true
+    const respectIdleCooldown = options?.respectIdleCooldown ?? false
+
+    const priorityBots: InternalBotRecord[] = []
+    const staleIdleBots: InternalBotRecord[] = []
+    for (const bot of this.botsById.values()) {
+      const derived = deriveBotState(
+        bot,
+        this.getWorkersForBot(bot.meta.name),
+        this.collabByBotId.get(bot.meta.id)
+      )
+      const recentlyInteracted =
+        includeRecent && bot.lastActivityAt > 0 && nowTs - bot.lastActivityAt < 180_000
+      if (
+        derived.state !== 'idle' ||
+        bot.unread ||
+        this.isBotItemsDirectlyDirty(bot) ||
+        recentlyInteracted
+      ) {
+        priorityBots.push(bot)
+      } else if (includeIdleWalStale && this.isBotItemsWalStale(bot)) {
+        staleIdleBots.push(bot)
+      }
+    }
+
+    priorityBots.sort((a, b) => b.lastActivityAt - a.lastActivityAt)
+    for (const bot of priorityBots) {
+      this.scheduleBotNeedsYouRefresh(bot.meta.id)
+    }
+
+    if (staleIdleBots.length === 0) return
+
+    const triggerIdleSweep = () => {
+      if (!this.hasActivePanels() || this.disposed) return
+      this.lastIdleWalSweepAt = this.now()
+      const stillStale = [...this.botsById.values()]
+        .filter((b) => this.isBotItemsWalStale(b) || this.isBotItemsDirectlyDirty(b))
+        .sort((a, b) => b.lastActivityAt - a.lastActivityAt)
+      for (const bot of stillStale) {
+        this.scheduleBotNeedsYouRefresh(bot.meta.id)
+      }
+    }
+
+    if (respectIdleCooldown && this.lastIdleWalSweepAt > 0) {
+      const elapsed = nowTs - this.lastIdleWalSweepAt
+      if (elapsed >= 0 && elapsed < this.idleWalSweepCooldownMs) {
+        if (!this.idleWalSweepTimer) {
+          const remaining = Math.max(10, this.idleWalSweepCooldownMs - elapsed)
+          this.idleWalSweepTimer = setTimeout(() => {
+            this.idleWalSweepTimer = null
+            triggerIdleSweep()
+          }, remaining)
+        }
+        return
+      }
+    }
+
+    if (this.idleWalSweepTimer) {
+      clearTimeout(this.idleWalSweepTimer)
+      this.idleWalSweepTimer = null
+    }
+    this.lastIdleWalSweepAt = nowTs
+    staleIdleBots.sort((a, b) => b.lastActivityAt - a.lastActivityAt)
+    for (const bot of staleIdleBots) {
+      this.scheduleBotNeedsYouRefresh(bot.meta.id)
+    }
+  }
+
   private async runBackgroundReconcile(): Promise<void> {
     if (!this.hasActivePanels() || this.disposed) return
     await this.syncHostWorkspaces()
     this.scheduleWorktreePsRefresh()
-    // Refresh open items for active/unread bots immediately; rotate stale idle bots gently
+    this.probeBotItemsWalFingerprint()
+    // Refresh open items for active/unread/dirty/WAL-stale bots immediately; rotate other stale idle bots gently
     const staleIdleBotIds: string[] = []
+    const walStaleIdleBots: InternalBotRecord[] = []
     for (const bot of this.botsById.values()) {
       const workers = this.getWorkersForBot(bot.meta.name)
       const derived = deriveBotState(bot, workers, this.collabByBotId.get(bot.meta.id))
-      if (derived.state !== 'idle' || bot.unread) {
+      if (derived.state !== 'idle' || bot.unread || this.isBotItemsDirectlyDirty(bot)) {
         this.scheduleBotNeedsYouRefresh(bot.meta.id)
+      } else if (this.isBotItemsWalStale(bot)) {
+        walStaleIdleBots.push(bot)
       } else if (this.now() - bot.lastNeedsYouSyncAt > 60_000) {
         staleIdleBotIds.push(bot.meta.id)
       }
     }
-    this.scheduleIdleRotationRefresh(staleIdleBotIds, 4)
+    if (walStaleIdleBots.length > 0) {
+      walStaleIdleBots.sort((a, b) => b.lastActivityAt - a.lastActivityAt)
+      for (const bot of walStaleIdleBots) {
+        this.scheduleBotNeedsYouRefresh(bot.meta.id)
+      }
+    } else {
+      this.scheduleIdleRotationRefresh(staleIdleBotIds, 4)
+    }
   }
 
   private scheduleIdleRotationRefresh(idleBotIds: readonly string[], maxCount: number): void {
@@ -445,7 +608,9 @@ export class FleetEngine {
           inProgressItems: [],
           lastFastEventTs: 0,
           lastNeedsYouCliStartedAt: 0,
-          lastNeedsYouSyncAt: 0
+          lastNeedsYouSyncAt: 0,
+          itemsDirtySeq: 0,
+          syncedItemsSeq: -1
         })
       }
       this.dirtyBotIds.add(meta.id)
@@ -562,6 +727,9 @@ export class FleetEngine {
               changed = true
             }
             if (row.status.lastActivityAt && row.status.lastActivityAt > bot.lastActivityAt) {
+              if (bot.syncedItemsSeq >= 0) {
+                this.markBotItemsDirty(bot)
+              }
               bot.lastActivityAt = row.status.lastActivityAt
               changed = true
             }
@@ -695,12 +863,13 @@ export class FleetEngine {
 
         this.markBotDirty(bot.meta.id)
 
-        // Layer 1 dirty signal: when Bot transitions working -> done/waiting/blocked, query ONLY this Bot's needs-you items
-        if (
-          this.hasActivePanels() &&
-          (nextState === 'done' || nextState === 'waiting' || nextState === 'blocked')
-        ) {
-          this.scheduleBotNeedsYouRefresh(bot.meta.id)
+        // Layer 1 dirty signal: when Bot transitions to done/waiting/blocked, always mark dirty
+        // (even while panel is hidden) so reconnect refreshes it immediately with 0 CLI calls while hidden.
+        if (nextState === 'done' || nextState === 'waiting' || nextState === 'blocked') {
+          this.markBotItemsDirty(bot)
+          if (this.hasActivePanels()) {
+            this.scheduleBotNeedsYouRefresh(bot.meta.id)
+          }
         }
         return
       }
@@ -742,8 +911,11 @@ export class FleetEngine {
               }
             }
             this.markBotDirty(ownerId)
-            if (this.hasActivePanels() && prevWorkerState === 'working' && nextState !== 'working') {
-              this.scheduleBotNeedsYouRefresh(ownerId)
+            if (prevWorkerState === 'working' && nextState !== 'working') {
+              this.markBotItemsDirty(owner)
+              if (this.hasActivePanels()) {
+                this.scheduleBotNeedsYouRefresh(ownerId)
+              }
             }
           }
         }
@@ -827,10 +999,11 @@ export class FleetEngine {
       const currentBot = this.botsById.get(botId)
       if (!currentBot) return
       const cliStartedAt = this.now()
+      const fetchSeq = this.itemsDirtySeq
       try {
         const parsed = await fetchBotOpenItemsLocal(this.cliRunner, currentBot.meta.name)
         this.cliUnavailable = false
-        this.applyOpenItems(botId, parsed, cliStartedAt)
+        this.applyOpenItems(botId, parsed, cliStartedAt, fetchSeq)
       } catch {
         // Keep previous open items on transient timeout/error
       }
@@ -872,6 +1045,7 @@ export class FleetEngine {
         }
         // Stale guard: NEVER overwrite status if a faster Layer 0 event arrived after cliStartedAt
         if (bot.lastFastEventTs <= cliStartedAt) {
+          const prevAgentState = bot.agentState
           const workingAgent = wt.agents.find((a) => a.state === 'working')
           const blockedAgent = wt.agents.find((a) => a.state === 'blocked')
           const waitingAgent = wt.agents.find((a) => a.state === 'waiting')
@@ -889,6 +1063,13 @@ export class FleetEngine {
           bot.activeChatSessionId = activeAgent?.orcaSessionId ?? null
           if (wt.status === 'working' || wt.status === 'permission' || wt.status === 'done' || wt.status === 'active' || wt.status === 'inactive') {
             bot.hostState = wt.status
+          }
+          if (
+            bot.syncedItemsSeq >= 0 &&
+            (wt.lastActivityAt > bot.lastActivityAt ||
+              (prevAgentState === 'working' && bot.agentState !== 'working'))
+          ) {
+            this.markBotItemsDirty(bot)
           }
           bot.lastActivityAt = Math.max(bot.lastActivityAt, wt.lastActivityAt)
           touchedBotIds.add(botId)
@@ -1046,7 +1227,12 @@ export class FleetEngine {
     return changed
   }
 
-  applyOpenItems(botId: string, parsed: ParsedBotOpenItems, cliStartedAt: number): void {
+  applyOpenItems(
+    botId: string,
+    parsed: ParsedBotOpenItems,
+    cliStartedAt: number,
+    fetchSeq?: number
+  ): void {
     const bot = this.botsById.get(botId)
     if (!bot) return
     // Guard strictly against out-of-order open-item CLI calls for the same bot
@@ -1058,16 +1244,23 @@ export class FleetEngine {
     bot.plannedItems = parsed.plannedItems
     bot.inProgressItems = parsed.inProgressItems
     bot.lastNeedsYouSyncAt = this.now()
+    bot.syncedItemsSeq = Math.max(bot.syncedItemsSeq, fetchSeq ?? this.itemsDirtySeq)
     this.markBotDirty(botId)
   }
 
-  applyNeedsYouItems(botId: string, items: FleetNeedsYouItem[], cliStartedAt: number): void {
+  applyNeedsYouItems(
+    botId: string,
+    items: FleetNeedsYouItem[],
+    cliStartedAt: number,
+    fetchSeq?: number
+  ): void {
     const bot = this.botsById.get(botId)
     if (!bot) return
     if (cliStartedAt < bot.lastNeedsYouCliStartedAt) return
     bot.lastNeedsYouCliStartedAt = cliStartedAt
     bot.needsYouItems = items
     bot.lastNeedsYouSyncAt = this.now()
+    bot.syncedItemsSeq = Math.max(bot.syncedItemsSeq, fetchSeq ?? this.itemsDirtySeq)
     this.markBotDirty(botId)
   }
 
@@ -1425,13 +1618,29 @@ export class FleetEngine {
   }
 
   handleWalDoorbellEvent(filename: string | null, debounceMs = 400): void {
-    if (!filename || !this.hasActivePanels()) return
-    if (filename === 'bot-items.sqlite-wal') {
+    if (!filename) return
+    const isBotItemsWal = filename === 'bot-items.sqlite-wal' || filename === 'bot-items.sqlite'
+    const isOrchWal = filename === 'orchestration.db-wal' || filename === 'orchestration.db'
+    if (!isBotItemsWal && !isOrchWal) return
+
+    // Always record dirty generations even when panel is hidden (0 CLI calls while hidden),
+    // so reconnecting catches every item/orchestration change immediately.
+    if (isBotItemsWal) {
+      this.markAllBotItemsStale()
+      const fp = this.readBotItemsWalFingerprint()
+      if (fp !== null) this.lastBotItemsWalFingerprint = fp
+    }
+    if (isOrchWal) {
+      this.orchDirtyWhileHidden = true
+    }
+
+    if (!this.hasActivePanels()) return
+
+    if (isBotItemsWal) {
       this.pendingBotItemsWal = true
-    } else if (filename === 'orchestration.db-wal') {
+    }
+    if (isOrchWal) {
       this.pendingOrchWal = true
-    } else {
-      return
     }
 
     if (this.walDebounceTimer) clearTimeout(this.walDebounceTimer)
@@ -1443,26 +1652,15 @@ export class FleetEngine {
       this.pendingBotItemsWal = false
       if (!this.hasActivePanels()) return
       if (triggerOrch) {
+        this.orchDirtyWhileHidden = false
         this.scheduleWorktreePsRefresh()
       }
       if (triggerBotItems) {
-        const nowTs = this.now()
-        const idleBotIds: string[] = []
-        for (const bot of this.botsById.values()) {
-          const derived = deriveBotState(
-            bot,
-            this.getWorkersForBot(bot.meta.name),
-            this.collabByBotId.get(bot.meta.id)
-          )
-          const recentlyInteracted = bot.lastActivityAt > 0 && nowTs - bot.lastActivityAt < 180_000
-          if (derived.state !== 'idle' || bot.unread || recentlyInteracted) {
-            this.scheduleBotNeedsYouRefresh(bot.meta.id)
-          } else {
-            idleBotIds.push(bot.meta.id)
-          }
-        }
-        // Low-frequency rotation for idle bots to catch newly added planned/waiting items
-        this.scheduleIdleRotationRefresh(idleBotIds, 2)
+        this.scheduleStaleOpenItemsRefresh({
+          includeRecentlyInteracted: true,
+          includeIdleWalStale: true,
+          respectIdleCooldown: true
+        })
       }
     }, debounceMs)
   }
@@ -1718,6 +1916,7 @@ export class FleetEngine {
         this.markPanelActive(ctx.panel.id, input?.visible !== false)
         await this.syncHostWorkspaces()
         if (this.hasActivePanels()) {
+          this.orchDirtyWhileHidden = false
           if (this.workersByPath.size === 0) {
             await this.refreshWorktreePsOnce()
             if (this.workersByPath.size > 0) {
@@ -1726,16 +1925,11 @@ export class FleetEngine {
           } else {
             this.scheduleWorktreePsRefresh()
           }
-          for (const bot of this.botsById.values()) {
-            const derived = deriveBotState(
-              bot,
-              this.getWorkersForBot(bot.meta.name),
-              this.collabByBotId.get(bot.meta.id)
-            )
-            if (derived.state !== 'idle' || bot.unread || bot.lastNeedsYouSyncAt === 0) {
-              this.scheduleBotNeedsYouRefresh(bot.meta.id)
-            }
-          }
+          this.probeBotItemsWalFingerprint()
+          this.scheduleStaleOpenItemsRefresh({
+            includeIdleWalStale: true,
+            respectIdleCooldown: false
+          })
         }
         return this.buildSnapshot()
       })
@@ -1750,7 +1944,18 @@ export class FleetEngine {
 
     this.disposables.push(
       this.orca.panels.handle('fleet.ping', (input, ctx) => {
-        this.markPanelActive(ctx.panel.id, input?.visible !== false)
+        const wokeFromEmpty = this.markPanelActive(ctx.panel.id, input?.visible !== false)
+        if (wokeFromEmpty && this.hasActivePanels()) {
+          if (this.orchDirtyWhileHidden) {
+            this.orchDirtyWhileHidden = false
+            this.scheduleWorktreePsRefresh()
+          }
+          this.probeBotItemsWalFingerprint()
+          this.scheduleStaleOpenItemsRefresh({
+            includeIdleWalStale: true,
+            respectIdleCooldown: false
+          })
+        }
         return { ok: true as const, activePanels: this.getActivePanelCount() }
       })
     )
@@ -1760,8 +1965,13 @@ export class FleetEngine {
         if (input?.forceRefresh) {
           await this.loadLocalBotsAndGroups()
           await this.syncHostWorkspaces()
+          this.markAllBotItemsStale()
           if (this.hasActivePanels()) {
             this.scheduleWorktreePsRefresh()
+            this.scheduleStaleOpenItemsRefresh({
+              includeIdleWalStale: true,
+              respectIdleCooldown: false
+            })
           }
         }
         return this.buildSnapshot()

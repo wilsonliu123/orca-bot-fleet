@@ -2170,4 +2170,308 @@ describe('pipeline: Fast Path <250ms, CLI concurrency <=3, stale guard, 0-CLI wh
     assert.ok(stackTitleMatch && stackTitleMatch[0].includes('-webkit-line-clamp: 2'), '.bf-stack-title must clamp to 2 lines')
     assert.ok(css.includes('html[data-bf-theme="cvd"] .bf-stack-sub'), 'CVD theme must explicitly bump .bf-stack-sub to >= 11.5px AAA')
   })
+
+  it('refreshes idle bot to needs_you immediately on fleet.connect after hidden-panel working->done->idle expiry (0 CLI while hidden)', async () => {
+    let fakeNow = 100_000
+    const botOPath = fs.realpathSync(path.join(tmpBots, 'o'))
+    const botSipxPath = fs.realpathSync(path.join(tmpBots, 'sipx-agent'))
+    let hasNeedsYou = false
+    let cliCallsWhileHidden = 0
+    let isHidden = false
+    const itemFetchOrder: string[] = []
+
+    const fake = createFakeOrca({
+      workspaces: [
+        {
+          id: 'folder:bot-o',
+          kind: 'folder',
+          name: 'orca pluginer',
+          path: botOPath,
+          branch: null,
+          hostId: null,
+          status: { state: 'inactive', unread: false, terminalCount: 0, lastActivityAt: 90_000 }
+        },
+        {
+          id: 'folder:bot-sipx',
+          kind: 'folder',
+          name: 'sipx agent',
+          path: botSipxPath,
+          branch: null,
+          hostId: null,
+          status: { state: 'inactive', unread: false, terminalCount: 0, lastActivityAt: 90_000 }
+        }
+      ]
+    })
+
+    const engine = new FleetEngine(fake.orca, {
+      botsRoot: tmpBots,
+      enableWatchers: false,
+      now: () => fakeNow,
+      patchDebounceMs: 10,
+      justFinishedTtlMs: 30,
+      reconcileIntervalMs: 60_000,
+      cliExecFn: async (args) => {
+        if (isHidden) cliCallsWhileHidden += 1
+        if (args[0] === 'bot' && args[1] === 'item' && args[2] === 'list') {
+          const botName = args[args.indexOf('--bot') + 1]
+          itemFetchOrder.push(botName)
+          if (botName === 'sipx agent' && hasNeedsYou) {
+            return {
+              ok: true,
+              result: {
+                items: [
+                  {
+                    uid: 'ny-668',
+                    number: 668,
+                    status: 'needs_you',
+                    title: 'Wave 12 下一步拍板',
+                    question: { eventId: 'e7926', text: '請選擇下一個 ADR 主題' },
+                    chat: { id: 'chat-668', kind: 'home' }
+                  }
+                ]
+              }
+            }
+          }
+          return { ok: true, result: { items: [] } }
+        }
+        return { ok: true, result: { worktrees: [], workers: [], messages: [] } }
+      }
+    })
+    await engine.start()
+    try {
+    // 1. Initial connect syncs all bots so lastNeedsYouSyncAt > 0
+    await fake.request('fleet.connect', { visible: true }, 'p-1')
+    await new Promise((r) => setTimeout(r, 40))
+    assert.equal(engine.buildSnapshot().bots.find((b) => b.id === 'bot-sipx')!.state, 'idle')
+
+    // 2. Panel becomes hidden (user switches to bot chat)
+    isHidden = true
+    await fake.request('fleet.ping', { visible: false }, 'p-1')
+    assert.equal(engine.hasActivePanels(), false)
+
+    // 3. While hidden: bot works, writes #668 needs_you, finishes, and 30s TTL expires -> idle & unread=false
+    hasNeedsYou = true
+    fakeNow += 5_000
+    fake.emit('agent.status.changed', {
+      workspaceId: 'folder:bot-sipx',
+      workspaceListId: 'folder:bot-sipx',
+      paneKey: 'pane-sipx',
+      state: 'working',
+      receivedAt: fakeNow
+    })
+    fakeNow += 1_000
+    engine.handleWalDoorbellEvent('bot-items.sqlite-wal', 10)
+    fakeNow += 1_000
+    fake.emit('agent.status.changed', {
+      workspaceId: 'folder:bot-sipx',
+      workspaceListId: 'folder:bot-sipx',
+      paneKey: 'pane-sipx',
+      state: 'done',
+      receivedAt: fakeNow
+    })
+
+    // Let just_finished TTL expire while hidden -> bot returns to idle with unread=false
+    fakeNow += 60_000
+    await new Promise((r) => setTimeout(r, 60))
+    assert.equal(cliCallsWhileHidden, 0, 'Must make strictly 0 CLI calls while panel is hidden')
+    const hiddenBot = engine.buildSnapshot().bots.find((b) => b.id === 'bot-sipx')!
+    assert.equal(hiddenBot.state, 'idle')
+    assert.equal(hiddenBot.unread, false)
+
+    // 4. User switches back to Bot Fleet -> fleet.connect MUST refresh sipx agent immediately!
+    isHidden = false
+    itemFetchOrder.length = 0
+    await fake.request('fleet.connect', { visible: true }, 'p-1')
+    await new Promise((r) => setTimeout(r, 60))
+
+    const sipxAfter = engine.buildSnapshot().bots.find((b) => b.id === 'bot-sipx')!
+    assert.equal(sipxAfter.state, 'needs_you', 'sipx agent must immediately surface as needs_you on reconnect')
+    assert.equal(sipxAfter.needsYouCount, 1)
+    assert.equal(sipxAfter.needsYouItems[0].number, 668)
+    assert.equal(sipxAfter.needsYouItems[0].question, '請選擇下一個 ADR 主題')
+    assert.equal(itemFetchOrder[0], 'sipx agent', 'Directly dirty bot must be prioritized first on reconnect')
+
+    // 5. Reconnecting again with NO new changes must NOT re-query untouched idle bots
+    itemFetchOrder.length = 0
+    await fake.request('fleet.ping', { visible: false }, 'p-1')
+    await fake.request('fleet.connect', { visible: true }, 'p-1')
+    await new Promise((r) => setTimeout(r, 50))
+    assert.equal(
+      itemFetchOrder.includes('orca pluginer'),
+      false,
+      'Untouched idle bot must not be re-queried when no WAL/activity change occurred'
+    )
+    } finally {
+      engine.dispose()
+    }
+  })
+
+  it('catches missed fs.watch via WAL stat fingerprint on reconnect and sweeps all stale idle bots on open-panel WAL doorbell', async () => {
+    const sixBotsDir = fs.mkdtempSync(path.join(os.tmpdir(), 'orca-fleet-6idle-'))
+    const appDir = fs.mkdtempSync(path.join(os.tmpdir(), 'orca-app-wal-'))
+    try {
+      const walPath = path.join(appDir, 'bot-items.sqlite-wal')
+      fs.writeFileSync(walPath, 'wal-v1')
+
+      for (let i = 1; i <= 6; i += 1) {
+        const dir = path.join(sixBotsDir, `idle-${i}`)
+        fs.mkdirSync(dir, { recursive: true })
+        fs.writeFileSync(
+          path.join(dir, 'bot.json'),
+          JSON.stringify({ id: `bot-idle-${i}`, name: `Idle Bot ${i}`, agent: 'antigravity' })
+        )
+        fs.writeFileSync(path.join(dir, 'SOUL.md'), `# Idle Bot ${i}`)
+      }
+
+      let fakeNow = 1_000_000
+      let bot6Status: 'none' | 'needs_you' = 'none'
+      let bot5Status: 'none' | 'waiting' = 'none'
+      const fetchedOnTrigger: string[] = []
+
+      const fake = createFakeOrca({ workspaces: [] })
+      const engine = new FleetEngine(fake.orca, {
+        botsRoot: sixBotsDir,
+        appSupportDir: appDir,
+        enableWatchers: false, // Simulates degraded/missed fs.watch!
+        now: () => fakeNow,
+        patchDebounceMs: 10,
+        reconcileIntervalMs: 60_000,
+        cliExecFn: async (args) => {
+          if (args[0] === 'bot' && args[1] === 'item' && args[2] === 'list') {
+            const name = args[args.indexOf('--bot') + 1]
+            fetchedOnTrigger.push(name)
+            if (name === 'Idle Bot 6' && bot6Status === 'needs_you') {
+              return {
+                ok: true,
+                result: {
+                  items: [
+                    {
+                      uid: 'ny-6',
+                      number: 6,
+                      status: 'needs_you',
+                      title: 'Need decision on idle bot 6',
+                      chat: { id: 'c-6', kind: 'home' }
+                    }
+                  ]
+                }
+              }
+            }
+            if (name === 'Idle Bot 5' && bot5Status === 'waiting') {
+              return {
+                ok: true,
+                result: {
+                  items: [
+                    {
+                      uid: 'wait-5',
+                      number: 5,
+                      status: 'waiting',
+                      title: 'Waiting for peer',
+                      wait: { text: 'Waiting for CI', at: fakeNow },
+                      chat: { id: 'c-5', kind: 'home' }
+                    }
+                  ]
+                }
+              }
+            }
+            return { ok: true, result: { items: [] } }
+          }
+          return { ok: true, result: { worktrees: [], workers: [], messages: [] } }
+        }
+      })
+      await engine.start()
+      try {
+      // Initial sync of all 6 bots -> all idle
+      await fake.request('fleet.connect', { visible: true }, 'p-6')
+      await new Promise((r) => setTimeout(r, 60))
+      assert.equal(engine.buildSnapshot().bots.find((b) => b.id === 'bot-idle-6')!.state, 'idle')
+
+      // Part A: Panel stays open (heartbeat fresh), bot 6 (the 6th idle bot, inactive >10m) gets needs_you + WAL doorbell fires
+      fakeNow += 600_000
+      await fake.request('fleet.ping', { visible: true }, 'p-6')
+      bot6Status = 'needs_you'
+      fetchedOnTrigger.length = 0
+      engine.handleWalDoorbellEvent('bot-items.sqlite-wal', 15)
+      await new Promise((r) => setTimeout(r, 90))
+
+      const bot6 = engine.buildSnapshot().bots.find((b) => b.id === 'bot-idle-6')!
+      assert.equal(bot6.state, 'needs_you', '6th idle bot must NOT be starved by 2-bot WAL rotation cap')
+      assert.equal(bot6.needsYouCount, 1)
+      assert.ok(engine.cliRunner.getStats().peakConcurrency <= 3, 'CLI concurrency must remain <= 3')
+
+      // Part B: Panel hidden, fs.watch misses event, but bot-items.sqlite-wal changes on disk -> stat fingerprint catches it on reconnect
+      await fake.request('fleet.ping', { visible: false }, 'p-6')
+      fakeNow += 10_000
+      bot5Status = 'waiting'
+      fs.writeFileSync(walPath, 'wal-v2-with-more-bytes')
+      await fake.request('fleet.connect', { visible: true }, 'p-6')
+      await new Promise((r) => setTimeout(r, 80))
+
+      const bot5 = engine.buildSnapshot().bots.find((b) => b.id === 'bot-idle-5')!
+      assert.equal(bot5.state, 'waiting', 'Stat fingerprint must catch WAL mutation missed while hidden')
+
+      // Part C: Panel wakes via fleet.ping after TTL expiry while a WAL checkpoint ('bot-items.sqlite') occurred
+      fakeNow += 60_000 // > panelTtlMs (35s) -> panel evicted
+      assert.equal(engine.hasActivePanels(), false)
+      bot5Status = 'none'
+      engine.handleWalDoorbellEvent('bot-items.sqlite', 15)
+      await fake.request('fleet.ping', { visible: true }, 'p-6')
+      await new Promise((r) => setTimeout(r, 80))
+      assert.equal(
+        engine.buildSnapshot().bots.find((b) => b.id === 'bot-idle-5')!.state,
+        'idle',
+        'fleet.ping wake-up must catch up stale WAL changes immediately'
+      )
+
+      // Part D: fleet.snapshot({ forceRefresh: true }) refreshes open items when panel is active
+      fetchedOnTrigger.length = 0
+      await fake.request('fleet.snapshot', { forceRefresh: true }, 'p-6')
+      await new Promise((r) => setTimeout(r, 60))
+      assert.ok(
+        fetchedOnTrigger.includes('Idle Bot 6'),
+        'fleet.snapshot({ forceRefresh: true }) must schedule open-item refresh'
+      )
+      } finally {
+        engine.dispose()
+      }
+    } finally {
+      fs.rmSync(sixBotsDir, { recursive: true, force: true })
+      fs.rmSync(appDir, { recursive: true, force: true })
+    }
+  })
+
+  it('parses Orca CLI object question ({ eventId, text }) cleanly and caps length for IPC budget', async () => {
+    const { parseBotOpenItemsPayload } = await import('./orca-cli.ts')
+    const longText = `請選擇下一步架構方向：\n\n${'詳細比較表格內容 '.repeat(40)}`
+    const parsed = parseBotOpenItemsPayload({
+      ok: true,
+      result: {
+        items: [
+          {
+            uid: 'ny-obj',
+            number: 668,
+            status: 'needs_you',
+            title: 'Wave 12 拍板',
+            question: { eventId: 'e7926', text: longText },
+            chat: { id: 'c-1', kind: 'home' }
+          },
+          {
+            uid: 'ny-str',
+            number: 669,
+            status: 'needs_you',
+            title: 'Legacy string question',
+            question: '  Approve now?  ',
+            chat: { id: 'c-2', kind: 'home' }
+          }
+        ]
+      }
+    })
+    assert.equal(parsed.needsYouItems.length, 2)
+    assert.ok(parsed.needsYouItems[0].question !== null, 'Object question.text must be extracted')
+    assert.ok(parsed.needsYouItems[0].question!.startsWith('請選擇下一步架構方向：'))
+    assert.ok(
+      Array.from(parsed.needsYouItems[0].question!).length <= 200,
+      'Extracted question must be bounded <= 200 chars to protect 48 KiB IPC snapshot budget'
+    )
+    assert.equal(parsed.needsYouItems[1].question, 'Approve now?')
+  })
 })
