@@ -3324,7 +3324,7 @@ class BotFleetApp {
 
       box.appendChild(el('div', 'bf-popover-title', msg.leafStackHeader(bot.name)))
 
-      // +N expanded stack rows (2-line title + optional 1-line sublabel): NO bottom scan bar, left 3px state bar + top-aligned icon
+      // +N expanded stack rows (2-line title + optional 1-line sublabel): NO bottom scan bar, top-aligned state icon only
       for (const ny of bot.needsYouItems) {
         const btn = el('button', 'bf-menu-item bf-stack-row bf-stack-row--blocked')
         btn.type = 'button'

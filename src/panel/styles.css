@@ -1167,7 +1167,7 @@ input {
 }
 
 .bf-group-card.is-wide:hover .bf-group-chev,
-.bf-group-card.is-wide:focus-visible .bf-group-chev {
+.bf-group-card.is-wide:focus-within .bf-group-chev {
   max-width: 10px;
   margin-left: 0;
 }
@@ -1177,7 +1177,7 @@ input {
 }
 
 .bf-group-card:hover .bf-group-chev,
-.bf-group-card:focus-visible .bf-group-chev {
+.bf-group-card:focus-within .bf-group-chev {
   opacity: 1;
   color: var(--bf-fg);
 }
