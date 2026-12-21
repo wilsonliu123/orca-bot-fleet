@@ -4,6 +4,13 @@ All notable changes to `orca-bot-fleet` are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.2.3] - 2026-12-21
+
+### Fixed
+
+- Prevented row compression and text overlap in the `Tasks & items` stack popover (`.bf-popover--stack`) when overflowing `max-height` by adding `flex-shrink: 0` to `.bf-stack-row`, `.bf-menu-item`, `.bf-popover-title`, and `.bf-inline-form`, keeping multi-line titles and sublabels cleanly separated across all themes.
+- Applied matching `flex-shrink: 0` protection to sibling scrollable column-flex lists and controls (Squad popover items, card-back detail sections/rows/cards, and search overlay input), backed by automated CSS guardrail regression tests.
+
 ## [0.2.2] - 2026-12-18
 
 ### Fixed

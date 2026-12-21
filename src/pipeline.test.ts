@@ -2474,4 +2474,63 @@ describe('pipeline: Fast Path <250ms, CLI concurrency <=3, stale guard, 0-CLI wh
     )
     assert.equal(parsed.needsYouItems[1].question, 'Approve now?')
   })
+
+  it('prevents vertical flex-shrink overlap in Tasks & items stack popover and sibling scrollable flex-column lists', () => {
+    const srcDir = path.dirname(new URL(import.meta.url).pathname)
+    const css = fs.readFileSync(path.join(srcDir, 'panel/styles.css'), 'utf8')
+
+    const getRuleBody = (selector: string): string => {
+      const escaped = selector.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+      const re = new RegExp(`(?:^|\\n)\\s*${escaped}\\s*\\{([^}]*)\\}`, 'm')
+      const m = css.match(re)
+      assert.ok(m, `Expected CSS rule for ${selector}`)
+      return m![1]
+    }
+    const disablesFlexShrink = (body: string): boolean =>
+      /\bflex-shrink\s*:\s*0\b/.test(body) || /\bflex\s*:\s*(?:none|0\s+0\b)/.test(body)
+
+    // Scrollable column-flex popovers & detail body must never compress rows below content height
+    // (explicit min-height overrides Flexbox's min-height: auto floor when flex-shrink !== 0).
+    assert.match(getRuleBody('.bf-popover'), /flex-direction\s*:\s*column/)
+    assert.match(getRuleBody('.bf-popover--stack'), /overflow-y\s*:\s*auto/)
+    assert.match(getRuleBody('.bf-squad-popover'), /overflow-y\s*:\s*auto/)
+    assert.match(getRuleBody('.bf-detail-body'), /flex-direction\s*:\s*column/)
+    assert.match(getRuleBody('.bf-detail-body'), /overflow-y\s*:\s*auto/)
+
+    const nonShrinkingSelectors = [
+      '.bf-popover-title',
+      '.bf-menu-item',
+      '.bf-stack-row',
+      '.bf-inline-form',
+      '.bf-search-input',
+      '.bf-detail-error-bar',
+      '.bf-detail-done-note',
+      '.bf-detail-section',
+      '.bf-detail-row',
+      '.bf-detail-wait-card',
+      '.bf-detail-ny-card',
+      '.bf-detail-lead-row'
+    ]
+    for (const sel of nonShrinkingSelectors) {
+      const body = getRuleBody(sel)
+      assert.equal(
+        disablesFlexShrink(body),
+        true,
+        `${sel} must disable vertical flex-shrink (flex-shrink: 0 or flex: 0 0 auto) to prevent row compression & text overlap inside scrollable flex-column containers`
+      )
+    }
+
+    const stackRowBody = getRuleBody('.bf-stack-row')
+    assert.match(stackRowBody, /\bheight\s*:\s*auto\b/, '.bf-stack-row must keep height: auto')
+    assert.equal(
+      /\bmax-height\s*:/.test(stackRowBody),
+      false,
+      '.bf-stack-row must not cap max-height and clip sublabels'
+    )
+    const stackBody = getRuleBody('.bf-stack-body')
+    assert.match(stackBody, /\bmin-width\s*:\s*0\b/)
+    const stackSub = getRuleBody('.bf-stack-sub')
+    assert.match(stackSub, /\bwhite-space\s*:\s*nowrap\b/)
+    assert.match(stackSub, /\btext-overflow\s*:\s*ellipsis\b/)
+  })
 })

@@ -2442,6 +2442,7 @@ input {
 .bf-search-input {
   width: 100%;
   height: 34px;
+  flex-shrink: 0;
   padding: 0 10px;
   border: none;
   border-bottom: 1px solid var(--bf-border);
@@ -2499,6 +2500,7 @@ input {
 }
 
 .bf-popover-title {
+  flex-shrink: 0;
   padding: 4px 8px;
   font-size: 11px;
   font-weight: 600;
@@ -2508,6 +2510,7 @@ input {
 .bf-menu-item {
   width: 100%;
   min-height: 28px;
+  flex-shrink: 0;
   padding: 4px 8px;
   border: none;
   border-radius: 6px;
@@ -2535,6 +2538,7 @@ input {
   position: relative;
   height: auto;
   min-height: 38px;
+  flex-shrink: 0;
   padding: 7px 8px 7px 10px;
   align-items: flex-start;
   justify-content: flex-start;
@@ -2650,6 +2654,7 @@ input {
   align-items: center;
   gap: 4px;
   padding: 4px;
+  flex-shrink: 0;
 }
 
 .bf-inline-input {
@@ -3429,6 +3434,7 @@ input {
   justify-content: space-between;
   gap: 8px;
   padding: 6px 8px;
+  flex-shrink: 0;
   border-radius: 8px;
   border: 1px solid var(--bf-error-border);
   background: var(--bf-error-bg);
@@ -3555,6 +3561,7 @@ input {
   justify-content: center;
   gap: 6px;
   padding: 12px 10px;
+  flex-shrink: 0;
   border-radius: 9px;
   border: 1px solid var(--bf-emerald-border);
   background: var(--bf-emerald-bg);
@@ -3567,6 +3574,7 @@ input {
   display: flex;
   flex-direction: column;
   gap: 6px;
+  flex-shrink: 0;
 }
 
 .bf-detail-section-title {
@@ -3586,6 +3594,7 @@ input {
 .bf-detail-row {
   width: 100%;
   min-height: 36px;
+  flex-shrink: 0;
   padding: 6px 8px;
   border-radius: 8px;
   border: 1px solid var(--bf-border);
@@ -3692,6 +3701,7 @@ input {
 .bf-detail-wait-card {
   width: 100%;
   min-height: 44px;
+  flex-shrink: 0;
   padding: 7px 8px;
   border-radius: 9px;
   border: 1px solid var(--bf-waiting-border);
@@ -3814,6 +3824,7 @@ input {
 /* Needs You warm summary card */
 .bf-detail-ny-card {
   padding: 8px 9px;
+  flex-shrink: 0;
   border-radius: 9px;
   border: 1px solid var(--bf-amber-border);
   background: var(--bf-amber-bg);
@@ -3911,6 +3922,7 @@ input {
 .bf-detail-lead-row {
   width: 100%;
   min-height: 38px;
+  flex-shrink: 0;
   padding: 6px 8px 6px 10px;
   border-radius: 8px;
   border: 1px solid var(--bf-border);
