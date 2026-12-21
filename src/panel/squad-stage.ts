@@ -1013,6 +1013,13 @@ type SquadSubPopover =
   | { kind: 'lead-pivot'; helperBotId: string; anchorX: number; anchorY: number }
   | { kind: 'overflow-helpers'; anchorX: number; anchorY: number }
 
+function escapeAttr(value: string): string {
+  if (typeof CSS !== 'undefined' && typeof CSS.escape === 'function') {
+    return CSS.escape(value)
+  }
+  return value.replace(/["\\]/g, '\\$&')
+}
+
 export class SquadStageController {
   private readonly callbacks: SquadStageCallbacks
   private selectedLeadBotId: string | null = null
@@ -1020,7 +1027,8 @@ export class SquadStageController {
   private viewLayoutMode: 'orbit' | 'list' = 'orbit'
   private subPopover: SquadSubPopover | null = null
   private subPopoverNeedsFocus = false
-  private lastSubPopoverTrigger: HTMLElement | null = null
+  private subPopoverReturnSelector: string | null = null
+  private pendingSubPopoverFocusSelector: string | null = null
   private pendingFocusLeadId: string | null = null
   private lastNodePositions = new Map<string, Point2D>()
   private pendingPivotFrom: Map<string, Point2D> | null = null
@@ -1040,6 +1048,8 @@ export class SquadStageController {
   setViewLayoutMode(mode: 'orbit' | 'list'): void {
     this.viewLayoutMode = mode
     this.subPopover = null
+    this.subPopoverNeedsFocus = false
+    this.subPopoverReturnSelector = null
   }
 
   selectLeadBot(leadBotId: string | null, capturePositions = false): void {
@@ -1051,6 +1061,8 @@ export class SquadStageController {
     this.selectedLeadBotId = leadBotId
     this.focusedHelperBotId = null
     this.subPopover = null
+    this.subPopoverNeedsFocus = false
+    this.subPopoverReturnSelector = null
     this.callbacks.onSelectedLeadChanged?.(leadBotId)
   }
 
@@ -1058,12 +1070,22 @@ export class SquadStageController {
     if (!this.subPopover) return false
     this.subPopover = null
     this.subPopoverNeedsFocus = false
-    if (restoreFocus && this.lastSubPopoverTrigger && this.lastSubPopoverTrigger.isConnected) {
-      const target = this.lastSubPopoverTrigger
-      this.lastSubPopoverTrigger = null
-      requestAnimationFrame(() => target.focus())
+    if (restoreFocus && this.subPopoverReturnSelector) {
+      this.pendingSubPopoverFocusSelector = this.subPopoverReturnSelector
     }
+    this.subPopoverReturnSelector = null
     return true
+  }
+
+  private flushPendingSubPopoverFocus(root: HTMLElement): void {
+    if (!this.pendingSubPopoverFocusSelector) return
+    const selector = this.pendingSubPopoverFocusSelector
+    this.pendingSubPopoverFocusSelector = null
+    requestAnimationFrame(() => {
+      if (typeof root.querySelector === 'function') {
+        root.querySelector<HTMLElement>(selector)?.focus()
+      }
+    })
   }
 
   hasSubPopover(): boolean {
@@ -1205,6 +1227,7 @@ export class SquadStageController {
 
     if (useCompactList) {
       wrapper.appendChild(this.buildCompactListStage(activeSquad, graph, width, height, msg, onRequestRerender))
+      this.flushPendingSubPopoverFocus(wrapper)
       return wrapper
     }
 
@@ -1367,11 +1390,12 @@ export class SquadStageController {
 
         const ovBtn = el('button', 'bf-squad-overflow-btn', `+${node.overflowCount ?? 1}`)
         ovBtn.type = 'button'
+        ovBtn.dataset.squadOverflow = '1'
         ovBtn.title = msg.squadOverflowTitle
         ovBtn.setAttribute('aria-label', msg.squadOverflowTitle)
         ovBtn.addEventListener('click', (e) => {
           e.stopPropagation()
-          this.lastSubPopoverTrigger = ovBtn
+          this.subPopoverReturnSelector = '[data-squad-overflow="1"]'
           this.subPopoverNeedsFocus = true
           this.subPopover = {
             kind: 'overflow-helpers',
@@ -1399,6 +1423,7 @@ export class SquadStageController {
 
       const satBtn = el('button', 'bf-squad-sat-btn')
       satBtn.type = 'button'
+      satBtn.dataset.squadSatId = helper.id
       satBtn.title = msg.squadSatelliteTooltip(helper.name)
       satBtn.setAttribute('aria-label', msg.squadSatelliteTooltip(helper.name))
 
@@ -1443,7 +1468,7 @@ export class SquadStageController {
       satBtn.addEventListener('click', (e) => {
         e.stopPropagation()
         if (sat.edges.length >= 2) {
-          this.lastSubPopoverTrigger = satBtn
+          this.subPopoverReturnSelector = `[data-squad-sat-id="${escapeAttr(helper.id)}"]`
           this.subPopoverNeedsFocus = true
           this.subPopover = {
             kind: 'topic-picker',
@@ -1491,6 +1516,7 @@ export class SquadStageController {
       } else if (sat.otherLeadRefs.length >= 2) {
         const multiBtn = el('button', 'bf-squad-pivot-badge bf-squad-pivot-badge--multi')
         multiBtn.type = 'button'
+        multiBtn.dataset.squadPivotHelperId = helper.id
         multiBtn.title = msg.squadMultiLeadTooltip(sat.otherLeadRefs.length)
         multiBtn.setAttribute('aria-label', msg.squadMultiLeadTooltip(sat.otherLeadRefs.length))
         multiBtn.appendChild(el('span', 'bf-squad-pivot-plus', `+${sat.otherLeadRefs.length}`))
@@ -1507,7 +1533,7 @@ export class SquadStageController {
         multiBtn.appendChild(dotRow)
         multiBtn.addEventListener('click', (e) => {
           e.stopPropagation()
-          this.lastSubPopoverTrigger = multiBtn
+          this.subPopoverReturnSelector = `[data-squad-pivot-helper-id="${escapeAttr(helper.id)}"]`
           this.subPopoverNeedsFocus = true
           this.subPopover = {
             kind: 'lead-pivot',
@@ -1547,6 +1573,7 @@ export class SquadStageController {
       this.applyOrbitalPivotTransition(orbitStage, prevPositions, nextPositions, pivotElements)
     }
 
+    this.flushPendingSubPopoverFocus(wrapper)
     return wrapper
   }
 
@@ -1658,9 +1685,10 @@ export class SquadStageController {
     const listStage = el('div', 'bf-squad-list-stage')
     listStage.style.height = `${Math.max(200, height - 38)}px`
 
-    // Lead Bot header card (click opens 3D detail back card)
+    // Lead Bot header card (click opens 3D detail back card; data-bot-id enables Ghost Slot sync & focus return)
     const leadBtn = el('button', `bf-squad-list-lead bf-squad-slot--${squad.colorSlot}`)
     leadBtn.type = 'button'
+    leadBtn.dataset.botId = squad.leadBot.id
     leadBtn.title = msg.squadCoreTooltip(squad.leadBot.name)
     const leadAv = el('span', 'bf-detail-mini-avatar')
     leadAv.dataset.avatarBot = squad.leadBot.id
@@ -1683,6 +1711,7 @@ export class SquadStageController {
       const rowWrap = el('div', `bf-squad-list-row${sat.hasPending ? ' is-pending' : ' is-recent'}`)
       const mainBtn = el('button', 'bf-squad-list-row-btn')
       mainBtn.type = 'button'
+      mainBtn.dataset.listHelperId = helper.id
       mainBtn.title = msg.squadSatelliteTooltip(helper.name)
 
       const av = el('span', 'bf-detail-mini-avatar')
@@ -1716,7 +1745,7 @@ export class SquadStageController {
       mainBtn.addEventListener('click', () => {
         if (hasActiveTextSelection()) return
         if (sat.edges.length >= 2) {
-          this.lastSubPopoverTrigger = mainBtn
+          this.subPopoverReturnSelector = `[data-list-helper-id="${escapeAttr(helper.id)}"]`
           this.subPopoverNeedsFocus = true
           this.subPopover = {
             kind: 'topic-picker',
@@ -1736,6 +1765,7 @@ export class SquadStageController {
         const firstRef = sat.otherLeadRefs[0]
         const pivotBtn = el('button', `bf-squad-list-pivot bf-squad-slot--${firstRef.colorSlot}`, '✦')
         pivotBtn.type = 'button'
+        pivotBtn.dataset.listPivotId = helper.id
         pivotBtn.title =
           sat.otherLeadRefs.length === 1
             ? msg.squadPivotTooltip(firstRef.leadBotName)
@@ -1747,7 +1777,7 @@ export class SquadStageController {
             this.selectLeadBot(firstRef.leadBotId, false)
             onRequestRerender()
           } else {
-            this.lastSubPopoverTrigger = pivotBtn
+            this.subPopoverReturnSelector = `[data-list-pivot-id="${escapeAttr(helper.id)}"]`
             this.subPopoverNeedsFocus = true
             this.subPopover = {
               kind: 'lead-pivot',

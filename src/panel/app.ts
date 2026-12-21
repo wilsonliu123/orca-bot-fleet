@@ -156,6 +156,26 @@ export function syncDocumentLang(
   rootEl.removeAttribute?.('data-bf-default-lang')
 }
 
+export function escapeCssAttrValue(value: string): string {
+  if (typeof CSS !== 'undefined' && typeof CSS.escape === 'function') {
+    return CSS.escape(value)
+  }
+  return value.replace(/["\\]/g, '\\$&')
+}
+
+export function resolveOverlayFocusTarget<T extends { isConnected: boolean; focus: () => void }>(
+  container: { querySelector: (selector: string) => T | null },
+  selector: string | null,
+  fallbackEl: T | null
+): T | null {
+  if (selector) {
+    const fresh = container.querySelector(selector)
+    if (fresh && fresh.isConnected) return fresh
+  }
+  if (fallbackEl && fallbackEl.isConnected) return fallbackEl
+  return null
+}
+
 /**
  * Pure helper computing ms remaining before a `just_finished` card enters its smooth fade-out window.
  * Returns null if `justFinishedAt` is null; 0 if already inside the fade window or past TTL.
@@ -368,6 +388,7 @@ class BotFleetApp {
   private popoverNeedsFocus = false
   private undoState: UndoState | null = null
   private lastFocusedBeforeOverlay: HTMLElement | null = null
+  private lastFocusSelectorBeforeOverlay: string | null = null
   private draggingBotId: string | null = null
   private isComposing = false
   private isPointerDown = false
@@ -882,14 +903,27 @@ class BotFleetApp {
   }
 
   private restoreOverlayFocus(): void {
-    const target = this.lastFocusedBeforeOverlay
+    const selector = this.lastFocusSelectorBeforeOverlay
+    const fallback = this.lastFocusedBeforeOverlay
+    this.lastFocusSelectorBeforeOverlay = null
     this.lastFocusedBeforeOverlay = null
-    if (target && target.isConnected) {
-      requestAnimationFrame(() => target.focus())
-    }
+    requestAnimationFrame(() => {
+      const target = resolveOverlayFocusTarget(
+        this.contentHost as unknown as { querySelector: (s: string) => HTMLElement | null },
+        selector,
+        fallback
+      )
+      target?.focus()
+    })
   }
 
-  private captureOverlayFocus(triggerEl?: HTMLElement | null): void {
+  private captureOverlayFocus(
+    triggerEl?: HTMLElement | null,
+    returnSelector?: string | null
+  ): void {
+    if (returnSelector) {
+      this.lastFocusSelectorBeforeOverlay = returnSelector
+    }
     if (triggerEl) {
       this.lastFocusedBeforeOverlay = triggerEl
     } else if (!this.lastFocusedBeforeOverlay && document.activeElement instanceof HTMLElement) {
@@ -1041,8 +1075,13 @@ class BotFleetApp {
     this.render()
   }
 
-  private openOwnerAvatarMenu(anchorX: number, anchorY: number, triggerEl?: HTMLElement | null): void {
-    this.captureOverlayFocus(triggerEl)
+  private openOwnerAvatarMenu(
+    anchorX: number,
+    anchorY: number,
+    triggerEl?: HTMLElement | null,
+    returnSelector = '.bf-you-avatar-btn'
+  ): void {
+    this.captureOverlayFocus(triggerEl, returnSelector)
     this.popoverNeedsFocus = true
     this.popover = {
       kind: 'owner-avatar-menu',
@@ -1832,7 +1871,7 @@ class BotFleetApp {
       searchBtn.appendChild(iconSvg)
       if (this.searchOpen) searchBtn.classList.add('is-active')
       searchBtn.addEventListener('click', () => {
-        if (!this.searchOpen) this.captureOverlayFocus(searchBtn)
+        if (!this.searchOpen) this.captureOverlayFocus(searchBtn, '[data-search-toggle="1"]')
         this.searchOpen = !this.searchOpen
         this.searchQuery = ''
         this.lastAnnouncedSearchCount = null
@@ -1864,7 +1903,7 @@ class BotFleetApp {
       grpMore.setAttribute('data-group-more', '1')
       grpMore.addEventListener('click', (e) => {
         e.stopPropagation()
-        this.captureOverlayFocus(grpMore)
+        this.captureOverlayFocus(grpMore, '[data-group-more="1"]')
         this.popoverNeedsFocus = true
         this.popover = {
           kind: 'group-menu',
@@ -2025,8 +2064,9 @@ class BotFleetApp {
 
     const addChip = el('button', 'bf-dock-chip', msg.newGroupShort)
     addChip.type = 'button'
+    addChip.dataset.dockNewGroup = '1'
     addChip.addEventListener('click', () => {
-      this.captureOverlayFocus(addChip)
+      this.captureOverlayFocus(addChip, '[data-dock-new-group="1"]')
       this.popoverNeedsFocus = true
       this.popover = {
         kind: 'new-group',
@@ -2286,7 +2326,7 @@ class BotFleetApp {
       addCard.style.height = `${r.h}px`
       addCard.addEventListener('click', (e) => {
         e.stopPropagation()
-        this.captureOverlayFocus(addCard)
+        this.captureOverlayFocus(addCard, '.bf-group-card--new')
         this.popoverNeedsFocus = true
         this.popover = {
           kind: 'new-group',
@@ -2451,7 +2491,10 @@ class BotFleetApp {
         moreBtn.setAttribute('aria-label', `${displayName} · ${msg.groupActionsLabel}`)
         moreBtn.addEventListener('click', (e) => {
           e.stopPropagation()
-          this.captureOverlayFocus(moreBtn)
+          this.captureOverlayFocus(
+            moreBtn,
+            `[data-group-id="${escapeCssAttrValue(gn.group.id)}"] .bf-group-more-btn`
+          )
           this.popoverNeedsFocus = true
           this.popover = {
             kind: 'group-menu',
@@ -2678,7 +2721,13 @@ class BotFleetApp {
     moreBtn.setAttribute('aria-label', msg.botMenuLabel(bot.name))
     moreBtn.addEventListener('click', (e) => {
       e.stopPropagation()
-      this.openBotContextMenu(bot.id, rect.x, rect.y + 36, moreBtn)
+      this.openBotContextMenu(
+        bot.id,
+        rect.x,
+        rect.y + 36,
+        moreBtn,
+        `[data-bot-id="${escapeCssAttrValue(bot.id)}"] .bf-bot-more`
+      )
     })
     chrome.appendChild(moreBtn)
 
@@ -2799,7 +2848,13 @@ class BotFleetApp {
 
     card.addEventListener('contextmenu', (e) => {
       e.preventDefault()
-      this.openBotContextMenu(bot.id, e.clientX, e.clientY, hitBtn)
+      this.openBotContextMenu(
+        bot.id,
+        e.clientX,
+        e.clientY,
+        hitBtn,
+        `[data-bot-id="${escapeCssAttrValue(bot.id)}"] .bf-bot-card-hit`
+      )
     })
 
     if (this.organizeMode) {
@@ -2874,7 +2929,13 @@ class BotFleetApp {
 
     tile.addEventListener('contextmenu', (e) => {
       e.preventDefault()
-      this.openBotContextMenu(bot.id, e.clientX, e.clientY, hitBtn)
+      this.openBotContextMenu(
+        bot.id,
+        e.clientX,
+        e.clientY,
+        hitBtn,
+        `[data-bot-id="${escapeCssAttrValue(bot.id)}"] .bf-idle-tile-hit`
+      )
     })
 
     if (this.organizeMode) {
@@ -3001,7 +3062,10 @@ class BotFleetApp {
         stackBtn.title = msg.leafStackTooltip
         stackBtn.addEventListener('click', (e) => {
           e.stopPropagation()
-          this.captureOverlayFocus(stackBtn)
+          this.captureOverlayFocus(
+            stackBtn,
+            `[data-leaf-bot-id="${escapeCssAttrValue(leaf.botId)}"] .bf-stack-btn`
+          )
           this.popoverNeedsFocus = true
           this.popover = {
             kind: 'leaf-stack',
@@ -3023,9 +3087,10 @@ class BotFleetApp {
     botId: string,
     rawX: number,
     rawY: number,
-    triggerEl?: HTMLElement | null
+    triggerEl?: HTMLElement | null,
+    returnSelector?: string | null
   ): void {
-    this.captureOverlayFocus(triggerEl)
+    this.captureOverlayFocus(triggerEl, returnSelector)
     this.popoverNeedsFocus = true
     this.popover = {
       kind: 'bot-menu',

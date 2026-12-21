@@ -468,6 +468,25 @@ describe('squad-stage: solar orbit geometry (k=1..8), Split-Ring arcs, Orbital P
       focus() {
         this.focused = true
       }
+      querySelector(selector: string): ShimNode | null {
+        const attrMatch = selector.match(/^\[([a-zA-Z0-9_-]+)="([^"]+)"\]$/)
+        if (attrMatch) {
+          const camelKey = attrMatch[1].replace(/^data-/, '').replace(/-([a-z])/g, (_, ch) => ch.toUpperCase())
+          return this.findAll((n) => n.dataset[camelKey] === attrMatch[2])[0] ?? null
+        }
+        const clsMatch = selector.match(/\.([a-zA-Z0-9_-]+)/)
+        if (clsMatch) {
+          return this.findAll((n) => n.className.split(/\s+/).includes(clsMatch[1]))[0] ?? null
+        }
+        return null
+      }
+      querySelectorAll(selector: string): ShimNode[] {
+        const clsMatch = selector.match(/\.([a-zA-Z0-9_-]+)/)
+        if (clsMatch) {
+          return this.findAll((n) => n.className.split(/\s+/).includes(clsMatch[1]))
+        }
+        return []
+      }
       findAll(pred: (n: ShimNode) => boolean): ShimNode[] {
         const out: ShimNode[] = []
         const walk = (n: ShimNode) => {
@@ -549,6 +568,57 @@ describe('squad-stage: solar orbit geometry (k=1..8), Split-Ring arcs, Orbital P
       // ArrowLeft cycles back
       switcher.fire('keydown', { key: 'ArrowLeft', preventDefault() {} })
       assert.equal(ctrl.getSelectedLeadBotId(), beforeLead, 'ArrowLeft must switch back to previous squad lead')
+
+      // Compact list Lead button carries data-bot-id so Ghost Slot sync & 3D detail focus return work
+      const listLeadBtn = listStage.findAll((n) => n.className.includes('bf-squad-list-lead'))[0]
+      assert.ok(listLeadBtn, 'Compact list stage must mount .bf-squad-list-lead')
+      assert.equal(listLeadBtn.dataset.botId, lead1.id, '.bf-squad-list-lead must expose dataset.botId')
+
+      // Sub-popover Escape focus return across replaceChildren() full rebuild:
+      // give lead1 -> h1 two threads so clicking opens topic-picker sub-popover
+      const leadMultiTopic = makeBot('lead-mt', 'Lead Multi', {
+        peerEdges: [
+          makeEdge('h-1', 'Helper One', 'outbound', 'pending', 'Topic 1', 'c-1'),
+          makeEdge('h-1', 'Helper One', 'outbound', 'pending', 'Topic 2', 'c-2')
+        ]
+      })
+      const mtGraph = buildSquadGraph([leadMultiTopic, h1])
+      ctrl.selectLeadBot('lead-mt', false)
+      const listBeforeOpen = ctrl.buildStageElement({
+        graph: mtGraph,
+        width: 320,
+        height: 440,
+        msg: getMessages('zh-TW'),
+        onRequestRerender: () => {}
+      }) as unknown as ShimNode
+      const oldTrigger = listBeforeOpen.findAll((n) => n.dataset.listHelperId === 'h-1')[0]
+      assert.ok(oldTrigger, 'Compact list row trigger must carry data-list-helper-id')
+
+      // Click opens sub-popover; simulated replaceChildren() mounts a fresh DOM tree
+      oldTrigger.fire('click')
+      const listWithPop = ctrl.buildStageElement({
+        graph: mtGraph,
+        width: 320,
+        height: 440,
+        msg: getMessages('zh-TW'),
+        onRequestRerender: () => {}
+      }) as unknown as ShimNode
+      const subPop = listWithPop.findAll((n) => n.className.includes('bf-squad-popover'))[0]
+      assert.ok(subPop, 'Topic picker sub-popover must render')
+
+      // Press Escape inside sub-popover -> rebuild stage -> focus MUST land on the brand-new button, NOT oldTrigger!
+      subPop.fire('keydown', { key: 'Escape', preventDefault() {}, stopPropagation() {} })
+      const listAfterEsc = ctrl.buildStageElement({
+        graph: mtGraph,
+        width: 320,
+        height: 440,
+        msg: getMessages('zh-TW'),
+        onRequestRerender: () => {}
+      }) as unknown as ShimNode
+      const freshTrigger = listAfterEsc.findAll((n) => n.dataset.listHelperId === 'h-1')[0]
+      assert.ok(freshTrigger && freshTrigger !== oldTrigger)
+      assert.equal(oldTrigger.focused, false, 'Detached old trigger must not receive focus')
+      assert.equal(freshTrigger.focused, true, 'Fresh rebuilt trigger must receive focus after Escape + replaceChildren()')
     } finally {
       ;(globalThis as Record<string, unknown>).document = prevDoc
       ;(globalThis as Record<string, unknown>).requestAnimationFrame = prevRaf

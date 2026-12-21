@@ -10,6 +10,7 @@ import {
   computeStackPopoverPosition,
   formatStackNeedsYouSublabel,
   formatStackWorkerSublabel,
+  resolveOverlayFocusTarget,
   syncDocumentLang,
   syncVisibilityPauseClass
 } from './panel/app.ts'
@@ -2662,5 +2663,22 @@ describe('pipeline: Fast Path <250ms, CLI concurrency <=3, stale guard, 0-CLI wh
     assert.ok(stackRowRule && !stackRowRule[0].includes('border-left'), '.bf-stack-row must not carry redundant border-left: 3px')
     const leadRowRule = css.match(/\.bf-detail-lead-row\s*\{[^}]*\}/)
     assert.ok(leadRowRule && !leadRowRule[0].includes('border-left'), '.bf-detail-lead-row must not carry redundant border-left: 3px')
+
+    // 7. Overlay Esc focus restoration survives replaceChildren() DOM replacement via semantic selector & compact list ghost slot CSS
+    const detachedOldBtn = { isConnected: false, focused: false, focus() { this.focused = true } }
+    const freshNewBtn = { isConnected: true, focused: false, focus() { this.focused = true } }
+    const resolved = resolveOverlayFocusTarget(
+      {
+        querySelector: (sel) => (sel === '[data-search-toggle="1"]' ? freshNewBtn : null)
+      },
+      '[data-search-toggle="1"]',
+      detachedOldBtn
+    )
+    assert.equal(resolved, freshNewBtn, 'Focus restoration must resolve fresh button after replaceChildren() detaches old node')
+    resolved?.focus()
+    assert.equal(freshNewBtn.focused, true)
+    assert.equal(detachedOldBtn.focused, false)
+
+    assert.ok(css.includes('.bf-squad-list-lead.is-ghost-slot'), 'Compact list lead button must be covered by .is-ghost-slot styling')
   })
 })

@@ -2939,12 +2939,14 @@ input {
 
 .bf-bot-card.is-ghost-slot,
 .bf-idle-tile.is-ghost-slot,
-.bf-squad-core-btn.is-ghost-slot {
+.bf-squad-core-btn.is-ghost-slot,
+.bf-squad-list-lead.is-ghost-slot {
   opacity: 0.22;
   pointer-events: none;
 }
 
-.bf-squad-core-btn.is-ghost-slot {
+.bf-squad-core-btn.is-ghost-slot,
+.bf-squad-list-lead.is-ghost-slot {
   border-style: dashed;
 }
 
