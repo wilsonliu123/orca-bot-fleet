@@ -283,6 +283,21 @@ describe('i18n: 11-locale completeness, Orca host locale normalization, custom g
       assert.ok(m.modeSquadCollabCount(3).includes('3'))
       assert.ok(m.themeCvdFull.includes('AAA'), `${locale}.themeCvdFull should keep AAA`)
       assert.equal(m.hubYou, 'YOU')
+      // Menu actions must never mix system emojis (monochrome SVGs are rendered instead)
+      for (const emoji of ['🔓', '✏️', '🗑']) {
+        assert.equal(m.botMenuUnlock.includes(emoji), false, `${locale}.botMenuUnlock must not contain ${emoji}`)
+        assert.equal(m.groupMenuRename.includes(emoji), false, `${locale}.groupMenuRename must not contain ${emoji}`)
+        assert.equal(m.groupMenuDelete.includes(emoji), false, `${locale}.groupMenuDelete must not contain ${emoji}`)
+      }
     }
+
+    // zh-TW terminology consistency: unified 待拍板 + full-width ellipsis …
+    const tw = getMessages('zh-TW')
+    assert.equal(tw.badgeNeedsYou, '待拍板')
+    assert.equal(tw.cvdBadgeNeedsYou, '待拍板')
+    assert.ok(tw.standbyNoNeedsYou.includes('待拍板'), 'zh-TW standbyNoNeedsYou must use 待拍板')
+    assert.equal(tw.standbyNoNeedsYou.includes('Needs you'), false)
+    assert.ok(tw.searchPlaceholder.endsWith('…'), 'zh-TW searchPlaceholder must use full-width ellipsis …')
+    assert.equal(tw.searchPlaceholder.includes('...'), false, 'zh-TW searchPlaceholder must not use ASCII ...')
   })
 })

@@ -10,6 +10,8 @@ import {
   computeStackPopoverPosition,
   formatStackNeedsYouSublabel,
   formatStackWorkerSublabel,
+  resolveOverlayFocusTarget,
+  syncDocumentLang,
   syncVisibilityPauseClass
 } from './panel/app.ts'
 import {
@@ -2532,5 +2534,151 @@ describe('pipeline: Fast Path <250ms, CLI concurrency <=3, stale guard, 0-CLI wh
     const stackSub = getRuleBody('.bf-stack-sub')
     assert.match(stackSub, /\bwhite-space\s*:\s*nowrap\b/)
     assert.match(stackSub, /\btext-overflow\s*:\s*ellipsis\b/)
+  })
+
+  it('enforces Top 5 UI/UX Scheme A guardrails: ARIA 1.2 non-nested cards, html lang sync, CJK fonts, WCAG AA/AAA colors, motion reduction & clean craft', () => {
+    const srcDir = path.dirname(new URL(import.meta.url).pathname)
+    const html = fs.readFileSync(path.join(srcDir, 'panel/index.html'), 'utf8')
+    const appSrc = fs.readFileSync(path.join(srcDir, 'panel/app.ts'), 'utf8')
+    const css = fs.readFileSync(path.join(srcDir, 'panel/styles.css'), 'utf8')
+
+    // 1. index.html: no role="application", semantic <main id="app">
+    assert.equal(html.includes('role="application"'), false, 'index.html must remove role="application"')
+    assert.match(html, /<main\s+id="app"/, 'index.html must use semantic <main id="app">')
+
+    // 2. syncDocumentLang updates documentElement.lang and clears default marker
+    let removedAttr: string | null = null
+    const fakeDoc = {
+      documentElement: {
+        lang: 'en',
+        removeAttribute(name: string) {
+          removedAttr = name
+        }
+      }
+    }
+    syncDocumentLang(fakeDoc, 'zh-TW')
+    assert.equal(fakeDoc.documentElement.lang, 'zh-TW')
+    assert.equal(removedAttr, 'data-bf-default-lang')
+    syncDocumentLang(fakeDoc, 'ja')
+    assert.equal(fakeDoc.documentElement.lang, 'ja')
+
+    // 3. De-nested interactive elements + keydown target guard + aria-live="polite" + zero menu emojis in app.ts
+    assert.equal(appSrc.includes("setAttribute('role', 'button')"), false, 'Card containers must not use role="button" wrapping nested buttons')
+    assert.ok(appSrc.includes("el('button', 'bf-card-hit bf-bot-card-hit')"), 'Bot cards must use sibling stretched <button>')
+    assert.ok(appSrc.includes("el('button', 'bf-card-hit bf-idle-tile-hit')"), 'Idle tiles must use sibling stretched <button>')
+    assert.ok(appSrc.includes("el('button', 'bf-card-hit bf-leaf-hit')"), 'Leaf chips must use sibling stretched <button>')
+    assert.ok(appSrc.includes("el('button', 'bf-card-hit bf-group-hit')"), 'Group cards must use sibling stretched <button>')
+    assert.ok(appSrc.includes('if (e.target !== hitBtn) return'), 'Card keydown handlers must guard e.target === hitBtn')
+    assert.ok(appSrc.includes("setAttribute('aria-live', 'polite')"), 'App must mount aria-live="polite" region')
+    assert.ok(appSrc.includes('hasActiveTextSelection()'), 'Click handlers must guard active text selection')
+    for (const emoji of ['🔓', '✏️', '🗑', '🔒']) {
+      assert.equal(appSrc.includes(emoji), false, `app.ts must not contain raw system emoji ${emoji}`)
+    }
+
+    // 4. CSS: PR chip overflow clamp, locale-scoped CJK fonts, multi-line line-break: strict & line-height: 1.5, text selection
+    const prChipMatch = css.match(/\.bf-pr-chip\s*\{[^}]*\}/)
+    assert.ok(prChipMatch, '.bf-pr-chip rule must exist')
+    assert.match(prChipMatch![0], /min-width\s*:\s*0/)
+    assert.match(prChipMatch![0], /max-width\s*:\s*100%/)
+    assert.match(prChipMatch![0], /overflow\s*:\s*hidden/)
+    assert.match(prChipMatch![0], /text-overflow\s*:\s*ellipsis/)
+
+    const rootMatch = css.match(/:root\s*\{[\s\S]*?\n\}/)
+    assert.ok(rootMatch, ':root block must exist')
+    assert.equal(rootMatch![0].includes('PingFang TC'), false, ':root --bf-font-sans must not hardcode PingFang TC')
+    for (const langSel of ['html:lang(zh-TW)', 'html:lang(zh-CN)', 'html:lang(ja)', 'html:lang(ko)']) {
+      assert.ok(css.includes(langSel), `Missing locale font rule ${langSel}`)
+    }
+    for (const sel of ['.bf-detail-role', '.bf-stack-title', '.bf-squad-empty-sub']) {
+      const m = css.match(new RegExp(`(?:^|\\n)${sel.replace('.', '\\.')}\\s*\\{[^}]*\\}`))
+      assert.ok(m, `Missing CSS rule ${sel}`)
+      assert.match(m![0], /line-break\s*:\s*strict/)
+      assert.match(m![0], /line-height\s*:\s*1\.5/)
+    }
+    for (const sel of ['.bf-detail-body', '.bf-detail-name', '.bf-detail-role', '.bf-stack-body']) {
+      const m = css.match(new RegExp(`(?:^|\\n)${sel.replace('.', '\\.')}\\s*\\{[^}]*\\}`))
+      assert.ok(m && /user-select\s*:\s*text/.test(m[0]), `${sel} must allow user-select: text`)
+    }
+
+    // 5. Scheme A Follow Light WCAG 2.2 AA (>= 4.5:1) + CVD AAA (>= 7.0:1) + retry button >= 24px + zero hardcoded #ffffff
+    const lum = (hex: string): number => {
+      const n = parseInt(hex.slice(1), 16)
+      const [r, g, b] = [(n >> 16) & 255, (n >> 8) & 255, n & 255].map((v) => {
+        const s = v / 255
+        return s <= 0.03928 ? s / 12.92 : Math.pow((s + 0.055) / 1.055, 2.4)
+      })
+      return 0.2126 * r + 0.7152 * g + 0.0722 * b
+    }
+    const contrast = (a: string, b: string): number => {
+      const la = lum(a)
+      const lb = lum(b)
+      return (Math.max(la, lb) + 0.05) / (Math.min(la, lb) + 0.05)
+    }
+    const lightBlock = css.match(/html\.light:not\([^\n]+\)\s*\{([\s\S]*?)\n\}/)
+    assert.ok(lightBlock, 'Follow Orca Light block must exist')
+    const getVar = (block: string, name: string): string => {
+      const m = block.match(new RegExp(`${name}\\s*:\\s*(#[0-9a-fA-F]{6})`))
+      assert.ok(m, `Missing ${name} hex token`)
+      return m![1].toLowerCase()
+    }
+    const schemeAPairs: Array<[string, string, string]> = [
+      ['--bf-blue-fg', '--bf-blue-bg', '#0369a1'],
+      ['--bf-amber-fg', '--bf-amber-bg', '#b45309'],
+      ['--bf-waiting-fg', '--bf-waiting-bg', '#7e22ce'],
+      ['--bf-emerald-fg', '--bf-emerald-bg', '#047857'],
+      ['--bf-planned-fg', '--bf-planned-bg', '#475569'],
+      ['--bf-error-fg', '--bf-error-bg', '#be123c']
+    ]
+    for (const [fgVar, bgVar, expectedFg] of schemeAPairs) {
+      const fg = getVar(lightBlock![1], fgVar)
+      const bg = getVar(lightBlock![1], bgVar)
+      assert.equal(fg, expectedFg, `Light ${fgVar} must align with Scheme A (${expectedFg})`)
+      assert.ok(contrast(fg, bg) >= 4.5, `Light ${fgVar} (${fg}) on ${bgVar} (${bg}) must meet WCAG AA >= 4.5:1`)
+      assert.ok(contrast(fg, '#ffffff') >= 4.5, `Light ${fgVar} (${fg}) on #ffffff must meet WCAG AA >= 4.5:1`)
+    }
+
+    const cvdBlock = css.match(/html\[data-bf-theme="cvd"\]\s*\{([\s\S]*?)\n\}/)
+    assert.ok(cvdBlock, 'CVD theme block must exist')
+    const cvdDanger = getVar(cvdBlock![1], '--bf-danger-fg')
+    assert.equal(cvdDanger, '#ff9a85')
+    assert.ok(contrast(cvdDanger, '#121720') >= 7.0, 'CVD --bf-danger-fg must pass WCAG AAA >= 7:1')
+    const cvdIdleDot = css.match(/html\[data-bf-theme="cvd"\]\s+\.bf-micro-dot--idle\s*\{[^}]*color\s*:\s*(#[0-9a-fA-F]{6})/)
+    assert.ok(cvdIdleDot && cvdIdleDot[1].toLowerCase() === '#9fb0c7')
+    assert.ok(contrast('#9fb0c7', '#0d1117') >= 7.0, 'CVD .bf-micro-dot--idle must pass WCAG AAA >= 7:1')
+
+    const retryBtnMatch = css.match(/\.bf-detail-retry-btn\s*\{[^}]*\}/)
+    assert.ok(retryBtnMatch && /min-height\s*:\s*24px/.test(retryBtnMatch[0]), '.bf-detail-retry-btn must meet WCAG 2.5.8 min-height: 24px')
+    assert.equal(/color\s*:\s*#ffffff\b/i.test(css), false, 'Hardcoded color: #ffffff must be replaced by --bf-on-accent token')
+
+    // 6. Motion noise reduction, 280ms 3D flip, quick-chat 0.55 opacity, and no redundant border-left: 3px bars
+    const quickChatMatch = css.match(/\.bf-quick-chat-btn\s*\{[^}]*\}/)
+    assert.ok(quickChatMatch && /opacity\s*:\s*0\.55\b/.test(quickChatMatch[0]), '.bf-quick-chat-btn default opacity must be 0.55')
+    const flipperMatch = css.match(/\.bf-detail-flipper\s*\{[^}]*\}/)
+    assert.ok(flipperMatch && flipperMatch[0].includes('280ms'), '3D card flip transition must be 280ms')
+    const sparkleMatch = css.match(/\.bf-seal-sparkle\s*\{[^}]*\}/)
+    assert.ok(sparkleMatch && !sparkleMatch[0].includes('infinite'), '.bf-seal-sparkle must not loop infinitely')
+    const leafScanMatch = css.match(/\.bf-leaf-scan\s*\{[^}]*\}/)
+    assert.ok(leafScanMatch && !leafScanMatch[0].includes('infinite'), '.bf-leaf-scan must not loop infinitely by default')
+    const stackRowRule = css.match(/\.bf-stack-row\s*\{[^}]*\}/)
+    assert.ok(stackRowRule && !stackRowRule[0].includes('border-left'), '.bf-stack-row must not carry redundant border-left: 3px')
+    const leadRowRule = css.match(/\.bf-detail-lead-row\s*\{[^}]*\}/)
+    assert.ok(leadRowRule && !leadRowRule[0].includes('border-left'), '.bf-detail-lead-row must not carry redundant border-left: 3px')
+
+    // 7. Overlay Esc focus restoration survives replaceChildren() DOM replacement via semantic selector & compact list ghost slot CSS
+    const detachedOldBtn = { isConnected: false, focused: false, focus() { this.focused = true } }
+    const freshNewBtn = { isConnected: true, focused: false, focus() { this.focused = true } }
+    const resolved = resolveOverlayFocusTarget(
+      {
+        querySelector: (sel) => (sel === '[data-search-toggle="1"]' ? freshNewBtn : null)
+      },
+      '[data-search-toggle="1"]',
+      detachedOldBtn
+    )
+    assert.equal(resolved, freshNewBtn, 'Focus restoration must resolve fresh button after replaceChildren() detaches old node')
+    resolved?.focus()
+    assert.equal(freshNewBtn.focused, true)
+    assert.equal(detachedOldBtn.focused, false)
+
+    assert.ok(css.includes('.bf-squad-list-lead.is-ghost-slot'), 'Compact list lead button must be covered by .is-ghost-slot styling')
   })
 })

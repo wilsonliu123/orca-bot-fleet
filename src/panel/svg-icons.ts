@@ -293,6 +293,114 @@ export function createFlipBackSvg(className: string): SVGSVGElement {
   return svg
 }
 
+/**
+ * Monochrome currentColor lock icon for group-locked Bot cards in Organize Mode.
+ */
+export function createLockSvg(className: string): SVGSVGElement {
+  const svg = svgEl('svg')
+  svg.setAttribute('class', className)
+  svg.setAttribute('width', '12')
+  svg.setAttribute('height', '12')
+  svg.setAttribute('viewBox', '0 0 24 24')
+  svg.setAttribute('fill', 'none')
+  svg.setAttribute('stroke', 'currentColor')
+  svg.setAttribute('stroke-width', '2.1')
+  svg.setAttribute('stroke-linecap', 'round')
+  svg.setAttribute('stroke-linejoin', 'round')
+  svg.setAttribute('aria-hidden', 'true')
+
+  const body = svgEl('rect')
+  body.setAttribute('x', '5')
+  body.setAttribute('y', '11')
+  body.setAttribute('width', '14')
+  body.setAttribute('height', '10')
+  body.setAttribute('rx', '2')
+  const shackle = svgEl('path')
+  shackle.setAttribute('d', 'M8 11V7a4 4 0 0 1 8 0v4')
+  svg.appendChild(body)
+  svg.appendChild(shackle)
+  return svg
+}
+
+/**
+ * Monochrome currentColor unlock icon for Bot menu actions.
+ */
+export function createUnlockSvg(className: string): SVGSVGElement {
+  const svg = svgEl('svg')
+  svg.setAttribute('class', className)
+  svg.setAttribute('width', '13')
+  svg.setAttribute('height', '13')
+  svg.setAttribute('viewBox', '0 0 24 24')
+  svg.setAttribute('fill', 'none')
+  svg.setAttribute('stroke', 'currentColor')
+  svg.setAttribute('stroke-width', '2')
+  svg.setAttribute('stroke-linecap', 'round')
+  svg.setAttribute('stroke-linejoin', 'round')
+  svg.setAttribute('aria-hidden', 'true')
+
+  const body = svgEl('rect')
+  body.setAttribute('x', '5')
+  body.setAttribute('y', '11')
+  body.setAttribute('width', '14')
+  body.setAttribute('height', '10')
+  body.setAttribute('rx', '2')
+  const shackle = svgEl('path')
+  shackle.setAttribute('d', 'M8 11V7a4 4 0 0 1 7.6-1.7')
+  svg.appendChild(body)
+  svg.appendChild(shackle)
+  return svg
+}
+
+/**
+ * Monochrome currentColor pencil icon for group rename action.
+ */
+export function createPencilSvg(className: string): SVGSVGElement {
+  const svg = svgEl('svg')
+  svg.setAttribute('class', className)
+  svg.setAttribute('width', '13')
+  svg.setAttribute('height', '13')
+  svg.setAttribute('viewBox', '0 0 24 24')
+  svg.setAttribute('fill', 'none')
+  svg.setAttribute('stroke', 'currentColor')
+  svg.setAttribute('stroke-width', '2')
+  svg.setAttribute('stroke-linecap', 'round')
+  svg.setAttribute('stroke-linejoin', 'round')
+  svg.setAttribute('aria-hidden', 'true')
+
+  const pen = svgEl('path')
+  pen.setAttribute('d', 'M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z')
+  svg.appendChild(pen)
+  return svg
+}
+
+/**
+ * Monochrome currentColor trash icon for group delete action.
+ */
+export function createTrashSvg(className: string): SVGSVGElement {
+  const svg = svgEl('svg')
+  svg.setAttribute('class', className)
+  svg.setAttribute('width', '13')
+  svg.setAttribute('height', '13')
+  svg.setAttribute('viewBox', '0 0 24 24')
+  svg.setAttribute('fill', 'none')
+  svg.setAttribute('stroke', 'currentColor')
+  svg.setAttribute('stroke-width', '2')
+  svg.setAttribute('stroke-linecap', 'round')
+  svg.setAttribute('stroke-linejoin', 'round')
+  svg.setAttribute('aria-hidden', 'true')
+
+  const lid = svgEl('path')
+  lid.setAttribute('d', 'M3 6h18M8 6V4h8v2')
+  const can = svgEl('path')
+  can.setAttribute('d', 'M6 6l1 14a1.5 1.5 0 0 0 1.5 1.5h7A1.5 1.5 0 0 0 17 20l1-14')
+  const lines = svgEl('path')
+  lines.setAttribute('d', 'M10 11v6M14 11v6')
+  svg.appendChild(lid)
+  svg.appendChild(can)
+  svg.appendChild(lines)
+  return svg
+}
+
 const PORT_TONE_RANK: Record<EdgeTone, number> = {
   amber: 0,
   blue: 1,

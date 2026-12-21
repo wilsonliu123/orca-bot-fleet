@@ -328,7 +328,9 @@ export function cubicVerticalPath(x1: number, y1: number, x2: number, y2: number
 export function getActiveRowCapacity(width: number): number {
   if (width >= 540) return 6
   if (width >= 430) return 5
-  return 4
+  if (width >= 380) return 4
+  if (width >= 300) return 3
+  return 2
 }
 
 export function getIdleGridColumns(width: number): number {
@@ -357,7 +359,7 @@ export function getVisibleWorkersForBot(bot: FleetBotNode): FleetBotNode['worker
   return []
 }
 
-function buildPrimaryLeafForBot(
+export function buildPrimaryLeafForBot(
   bot: FleetBotNode,
   botRect: Rect,
   leafY: number,
@@ -369,11 +371,13 @@ function buildPrimaryLeafForBot(
   const totalLeaves = visibleWorkers.length + needsItems.length
   if (totalLeaves === 0) return null
 
-  // If bot has needs_you items and is NOT running, prioritize showing needs_you leaf;
-  // if running (or running_needs_you), prioritize showing the running worker leaf (with +K overflow for needs-you/extra workers)
+  // Always surface pending Needs you items first (including running_needs_you) so decisions are never hidden in +N
   const preferNeedsYou =
-    (bot.state === 'needs_you' && needsItems.length > 0) ||
-    (visibleWorkers.length === 0 && needsItems.length > 0)
+    needsItems.length > 0 &&
+    (bot.needsYouCount > 0 ||
+      bot.state === 'needs_you' ||
+      bot.state === 'running_needs_you' ||
+      visibleWorkers.length === 0)
 
   if (preferNeedsYou) {
     const first = needsItems[0]

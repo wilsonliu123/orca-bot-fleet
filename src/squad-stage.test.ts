@@ -9,16 +9,20 @@ import {
   MAX_VISIBLE_SATELLITES,
   OverviewSpotlightController,
   SPOTLIGHT_CLEAR_GRACE_MS,
+  SQUAD_NARROW_LIST_BREAKPOINT_PX,
   SQUAD_PALETTE_DARK,
   SQUAD_PALETTE_LIGHT,
+  SquadStageController,
   buildSquadGraph,
   computeOrbitalPivotDeltas,
   computeSatelliteAngles,
+  computeSatelliteLabelMaxWidth,
   computeSplitRingArcs,
   computeSpotlightGeometry,
   computeSquadOrbitLayout,
   deriveSquadFlowKind
 } from './panel/squad-stage.ts'
+import { getMessages } from './panel/i18n.ts'
 
 function makeBot(id: string, name: string, overrides: Partial<FleetBotNode> = {}): FleetBotNode {
   return {
@@ -375,6 +379,249 @@ describe('squad-stage: solar orbit geometry (k=1..8), Split-Ring arcs, Orbital P
       assert.equal(ctrl.getActiveSourceBotId(), null)
     } finally {
       ;(globalThis as Record<string, unknown>).document = prevDoc
+    }
+  })
+
+  it('dynamically scales satellite label max-width to prevent collisions at 280-340px and supports narrow list mode & ArrowLeft/ArrowRight switcher', () => {
+    // Label max-width shrinks cleanly on tight orbits with 5-6 satellites and stays within bounds
+    const narrowMax6 = computeSatelliteLabelMaxWidth(76, 6, 280)
+    const wideMax6 = computeSatelliteLabelMaxWidth(112, 6, 480)
+    assert.ok(narrowMax6 >= 50 && narrowMax6 < wideMax6, `Expected narrow max-width (${narrowMax6}) < wide (${wideMax6})`)
+
+    for (const stageW of [280, 340]) {
+      for (const k of [5, 6]) {
+        const helpers = Array.from({ length: k }, (_, i) =>
+          makeBot(`hl-${i}`, `VeryLongHelperName-${i + 1}`, { state: 'running' })
+        )
+        const lead = makeBot('lead-narrow', 'Lead Narrow', {
+          state: 'running',
+          peerEdges: helpers.map((h) => makeEdge(h.id, h.name, 'outbound', 'pending', `Task ${h.id}`))
+        })
+        const graph = buildSquadGraph([lead, ...helpers])
+        const squad = graph.squadByLeadId.get('lead-narrow')!
+        const layout = computeSquadOrbitLayout(stageW, 280, squad)
+        assert.ok(layout.satelliteLabelMaxWidth <= 84, `Narrow ${stageW}px k=${k} label max-width must clamp <= 84px`)
+
+        // Verify satellite label rectangles never collide with each other
+        const labelRects = layout.nodes.map((n) => ({
+          x: n.cx - layout.satelliteLabelMaxWidth / 2,
+          y: n.cy + 30,
+          w: layout.satelliteLabelMaxWidth,
+          h: 16
+        }))
+        for (let i = 0; i < labelRects.length; i += 1) {
+          for (let j = i + 1; j < labelRects.length; j += 1) {
+            assert.equal(
+              rectsOverlap(labelRects[i], labelRects[j]),
+              false,
+              `Narrow ${stageW}px k=${k}: satellite label ${i} collided with ${j}`
+            )
+          }
+        }
+      }
+    }
+
+    // Exercise SquadStageController narrow list toggle + ArrowRight/ArrowLeft tab keyboard navigation
+    const prevDoc = (globalThis as Record<string, unknown>).document
+    const prevRaf = (globalThis as Record<string, unknown>).requestAnimationFrame
+
+    class ShimNode {
+      tag: string
+      className = ''
+      dataset: Record<string, string> = {}
+      style: Record<string, string> = {}
+      attrs = new Map<string, string>()
+      textContent = ''
+      type = ''
+      title = ''
+      tabIndex = -1
+      children: ShimNode[] = []
+      listeners = new Map<string, Array<(e: unknown) => void>>()
+      focused = false
+      constructor(tag: string) {
+        this.tag = tag.toUpperCase()
+      }
+      get isConnected() {
+        return true
+      }
+      setAttribute(k: string, v: string) {
+        this.attrs.set(k, v)
+      }
+      getAttribute(k: string) {
+        return this.attrs.get(k) ?? null
+      }
+      appendChild(c: ShimNode) {
+        this.children.push(c)
+        return c
+      }
+      replaceChildren(...nodes: ShimNode[]) {
+        this.children = [...nodes]
+      }
+      addEventListener(type: string, fn: (e: unknown) => void) {
+        const arr = this.listeners.get(type) ?? []
+        arr.push(fn)
+        this.listeners.set(type, arr)
+      }
+      fire(type: string, ev: unknown = { preventDefault() {}, stopPropagation() {} }) {
+        for (const fn of this.listeners.get(type) ?? []) fn(ev)
+      }
+      focus() {
+        this.focused = true
+      }
+      querySelector(selector: string): ShimNode | null {
+        const attrMatch = selector.match(/^\[([a-zA-Z0-9_-]+)="([^"]+)"\]$/)
+        if (attrMatch) {
+          const camelKey = attrMatch[1].replace(/^data-/, '').replace(/-([a-z])/g, (_, ch) => ch.toUpperCase())
+          return this.findAll((n) => n.dataset[camelKey] === attrMatch[2])[0] ?? null
+        }
+        const clsMatch = selector.match(/\.([a-zA-Z0-9_-]+)/)
+        if (clsMatch) {
+          return this.findAll((n) => n.className.split(/\s+/).includes(clsMatch[1]))[0] ?? null
+        }
+        return null
+      }
+      querySelectorAll(selector: string): ShimNode[] {
+        const clsMatch = selector.match(/\.([a-zA-Z0-9_-]+)/)
+        if (clsMatch) {
+          return this.findAll((n) => n.className.split(/\s+/).includes(clsMatch[1]))
+        }
+        return []
+      }
+      findAll(pred: (n: ShimNode) => boolean): ShimNode[] {
+        const out: ShimNode[] = []
+        const walk = (n: ShimNode) => {
+          if (pred(n)) out.push(n)
+          for (const c of n.children) walk(c)
+        }
+        walk(this)
+        return out
+      }
+    }
+
+    ;(globalThis as Record<string, unknown>).requestAnimationFrame = (cb: () => void) => {
+      cb()
+      return 1
+    }
+    ;(globalThis as Record<string, unknown>).document = {
+      createElement: (tag: string) => new ShimNode(tag),
+      createElementNS: (_ns: string, tag: string) => new ShimNode(tag)
+    }
+
+    try {
+      const h1 = makeBot('h-1', 'Helper One')
+      const lead1 = makeBot('lead-1', 'Lead One', {
+        peerEdges: [makeEdge('h-1', 'Helper One', 'outbound', 'pending', 'Topic A')]
+      })
+      const lead2 = makeBot('lead-2', 'Lead Two', {
+        peerEdges: [makeEdge('h-1', 'Helper One', 'outbound', 'pending', 'Topic B')]
+      })
+      const graph = buildSquadGraph([lead1, lead2, h1])
+      const ctrl = new SquadStageController({
+        populateAvatarSlot: () => {},
+        onOpenBotDetail: () => {},
+        onFocusPeerCollab: () => {},
+        prefersReducedMotion: () => true
+      })
+
+      let rerenders = 0
+      const narrowStage = ctrl.buildStageElement({
+        graph,
+        width: SQUAD_NARROW_LIST_BREAKPOINT_PX - 20,
+        height: 440,
+        msg: getMessages('zh-TW'),
+        onRequestRerender: () => {
+          rerenders += 1
+        }
+      }) as unknown as ShimNode
+
+      // Narrow width exposes view toggle button
+      const toggleBtn = narrowStage.findAll((n) => n.dataset.squadViewToggle === '1')[0]
+      assert.ok(toggleBtn, 'Narrow squad stage must render compact list toggle button')
+      assert.equal(ctrl.getViewLayoutMode(), 'orbit')
+
+      // Clicking toggle switches to list mode and renders .bf-squad-list-stage
+      toggleBtn.fire('click')
+      assert.equal(ctrl.getViewLayoutMode(), 'list')
+      assert.equal(rerenders, 1)
+
+      const listStage = ctrl.buildStageElement({
+        graph,
+        width: 320,
+        height: 440,
+        msg: getMessages('zh-TW'),
+        onRequestRerender: () => {
+          rerenders += 1
+        }
+      }) as unknown as ShimNode
+      assert.ok(
+        listStage.findAll((n) => n.className.includes('bf-squad-list-stage')).length === 1,
+        'List mode must render compact .bf-squad-list-stage'
+      )
+
+      // ArrowRight on .bf-squad-switcher advances selected lead bot
+      const switcher = listStage.findAll((n) => n.className === 'bf-squad-switcher')[0]
+      assert.ok(switcher)
+      const beforeLead = ctrl.getSelectedLeadBotId()
+      switcher.fire('keydown', { key: 'ArrowRight', preventDefault() {} })
+      assert.notEqual(ctrl.getSelectedLeadBotId(), beforeLead, 'ArrowRight must switch to next squad lead')
+
+      // ArrowLeft cycles back
+      switcher.fire('keydown', { key: 'ArrowLeft', preventDefault() {} })
+      assert.equal(ctrl.getSelectedLeadBotId(), beforeLead, 'ArrowLeft must switch back to previous squad lead')
+
+      // Compact list Lead button carries data-bot-id so Ghost Slot sync & 3D detail focus return work
+      const listLeadBtn = listStage.findAll((n) => n.className.includes('bf-squad-list-lead'))[0]
+      assert.ok(listLeadBtn, 'Compact list stage must mount .bf-squad-list-lead')
+      assert.equal(listLeadBtn.dataset.botId, lead1.id, '.bf-squad-list-lead must expose dataset.botId')
+
+      // Sub-popover Escape focus return across replaceChildren() full rebuild:
+      // give lead1 -> h1 two threads so clicking opens topic-picker sub-popover
+      const leadMultiTopic = makeBot('lead-mt', 'Lead Multi', {
+        peerEdges: [
+          makeEdge('h-1', 'Helper One', 'outbound', 'pending', 'Topic 1', 'c-1'),
+          makeEdge('h-1', 'Helper One', 'outbound', 'pending', 'Topic 2', 'c-2')
+        ]
+      })
+      const mtGraph = buildSquadGraph([leadMultiTopic, h1])
+      ctrl.selectLeadBot('lead-mt', false)
+      const listBeforeOpen = ctrl.buildStageElement({
+        graph: mtGraph,
+        width: 320,
+        height: 440,
+        msg: getMessages('zh-TW'),
+        onRequestRerender: () => {}
+      }) as unknown as ShimNode
+      const oldTrigger = listBeforeOpen.findAll((n) => n.dataset.listHelperId === 'h-1')[0]
+      assert.ok(oldTrigger, 'Compact list row trigger must carry data-list-helper-id')
+
+      // Click opens sub-popover; simulated replaceChildren() mounts a fresh DOM tree
+      oldTrigger.fire('click')
+      const listWithPop = ctrl.buildStageElement({
+        graph: mtGraph,
+        width: 320,
+        height: 440,
+        msg: getMessages('zh-TW'),
+        onRequestRerender: () => {}
+      }) as unknown as ShimNode
+      const subPop = listWithPop.findAll((n) => n.className.includes('bf-squad-popover'))[0]
+      assert.ok(subPop, 'Topic picker sub-popover must render')
+
+      // Press Escape inside sub-popover -> rebuild stage -> focus MUST land on the brand-new button, NOT oldTrigger!
+      subPop.fire('keydown', { key: 'Escape', preventDefault() {}, stopPropagation() {} })
+      const listAfterEsc = ctrl.buildStageElement({
+        graph: mtGraph,
+        width: 320,
+        height: 440,
+        msg: getMessages('zh-TW'),
+        onRequestRerender: () => {}
+      }) as unknown as ShimNode
+      const freshTrigger = listAfterEsc.findAll((n) => n.dataset.listHelperId === 'h-1')[0]
+      assert.ok(freshTrigger && freshTrigger !== oldTrigger)
+      assert.equal(oldTrigger.focused, false, 'Detached old trigger must not receive focus')
+      assert.equal(freshTrigger.focused, true, 'Fresh rebuilt trigger must receive focus after Escape + replaceChildren()')
+    } finally {
+      ;(globalThis as Record<string, unknown>).document = prevDoc
+      ;(globalThis as Record<string, unknown>).requestAnimationFrame = prevRaf
     }
   })
 })

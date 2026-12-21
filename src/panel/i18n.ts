@@ -185,6 +185,9 @@ export interface UiMessages {
   squadEmptySubtitle: string
   squadStatusPending: string
   squadStatusRecent: string
+  squadViewOrbit: string
+  squadViewList: string
+  squadViewToggleAriaLabel: string
   // v0.2b-2: 4-Theme System & Color-Safe AAA explicit capsules
   themeButtonAriaLabel: string
   themeButtonTooltip: (themeName: string) => string
@@ -200,6 +203,11 @@ export interface UiMessages {
   cvdBadgeDone: string
   cvdBadgePlanned: string
   cvdBadgeError: string
+  // aria-live polite announcements
+  liveFilterNeedsYouOn: (count: number) => string
+  liveFilterNeedsYouOff: (total: number) => string
+  liveSearchResultsCount: (count: number) => string
+  liveNewNeedsYou: (name: string, count: number) => string
 }
 
 export const MESSAGES: Record<LocaleCode, UiMessages> = {
