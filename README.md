@@ -26,27 +26,30 @@ A lightweight, zero-dependency **Orca** plugin that renders your local Bots as a
 
 ---
 
-## Highlights (`v0.2.0`)
+## Highlights (`v0.2.4`)
 
 - **Single-Screen Dual-Lens Topology & Precision Bus Node Group Cards**
-  - **Overview Active Lens**: `YOU` → centered Precision Bus Node group row (`max 156px` on wide viewports, `124px` cap when `>= 5` groups scroll, compact `< 120px` mode for `340px` sidebars) → active Bots (`Needs you > Running > Waiting > Just finished > Planned > Error`) → Worker / `Needs you` leaf chips.
-  - **Precision Bus Nodes**: Concentric top/bottom optical bus lugs docked to fiber-optic port rings, active `2px` top status micro-rail, count chips, inline organize-mode group menu (`⋯`), and a pure-CSS member state micro-rail (geometric glyphs `▲ ● ◆ ✓ □ ✕ ○` in Color-Safe AAA mode).
+  - **Overview Active Lens**: `YOU` → centered Precision Bus Node group row (`max 156px` on wide viewports, `124px` cap when `>= 5` groups scroll, compact `< 120px` mode for `340px` sidebars) → active Bots (`Needs you > Running > Waiting > Just finished > Planned > Error`; responsive `3` cards per row under `380px` and `2` under `300px` with inline paging) → `Needs you`-first / Worker leaf chips with ellipsis-clamped PR chips.
+  - **Precision Bus Nodes**: Concentric top/bottom optical bus lugs docked to fiber-optic port rings, active `2px` top status micro-rail, count chips, inline organize-mode group menu (`⋯`) with monochrome `currentColor` SVG icons, and a pure-CSS member state micro-rail (geometric glyphs `▲ ● ◆ ✓ □ ✕ ○` in Color-Safe AAA mode).
   - **Group Drill-Down & Organize Mode**: Click any group card to inspect its active Bots and standby matrix (`Esc` or breadcrumb to return). Drag-and-drop Bots across groups, lock/unlock manual assignments, create/rename/delete custom groups with undo toast and zero Bot loss, or recompute unlocked Bots from `SOUL.md`.
-- **3D Flippable Hero-Portrait Collectible Cards**
-  - Click any Bot card to smoothly 3D-flip into a centered detail card displaying a dynamic Stat Strip (`Working` / `Waiting` or `Planned` / `Needs you`), active tasks, waiting peers, pending decisions, collaborator links, and one-click actions (`Squad ✦` / `Open Home Chat ↗`). `Cmd/Ctrl+Click` or the quick-chat button jumps directly to Home Chat.
+- **3D Flippable Hero-Portrait Collectible Cards (`280ms`) & Copyable Details**
+  - Click any Bot card to smoothly 3D-flip (`280ms`) into a centered detail card with **`Needs you` pinned first** (`needs_you → working → waiting → collab → planned`), a dynamic Stat Strip (`Working` / `Waiting` or `Planned` / `Needs you`), active tasks, waiting peers, collaborator links, selectable/copyable text (guarded against accidental clicks via `window.getSelection()`), and one-click actions (`Squad ✦` / `Open Home Chat ↗`). `Cmd/Ctrl+Click` or the subtle `0.55`-opacity quick-chat corner button jumps directly to Home Chat.
   - Three-layer anti-clipping card architecture with rAF-throttled 3D tilt, native Orca mascot & safe local avatar loading (symlink, realpath jail, 1 MiB cap, magic-bytes, and SVG checks), plus full `prefers-reduced-motion` degradation.
-- **Solar System Squad Stage & Collaboration Spotlight**
-  - Switch between `Fleet` and `Squad` in the topbar to visualize many-to-many Lead ↔ Helper cross-bot collaborations orbiting each Lead Bot, complete with Split-Ring shared helper arcs, Orbital Pivot FLIP transitions, hover spotlight beams, and direct collab-thread jumps.
-- **4-Theme Visual System**
+- **Solar System Squad Stage, Narrow Compact List Mode & Collaboration Spotlight**
+  - Switch between `Fleet` and `Squad` in the topbar to visualize many-to-many Lead ↔ Helper cross-bot collaborations orbiting each Lead Bot, complete with Split-Ring shared helper arcs, dynamic `orbitRadius`-clamped satellite labels, a compact **Orbit / List** toggle for narrow sidebars (`≤ 360px`), Orbital Pivot FLIP transitions, hover spotlight beams, and direct collab-thread jumps.
+- **4-Theme Visual System (Scheme A AA & Color-Safe AAA)**
   - Switch themes instantly from the topbar (`Follow Orca`, `Liquid Glass`, `Terminal`, `Color-Safe AAA`), persisted privately in `storage:own` (`fleet.theme.v1`).
-  - Engineered for 60fps: 0 SMIL, 0 `feGaussianBlur`, 0 `drop-shadow`, zero `backdrop-filter` on cards, `prefers-reduced-transparency` degradation preserving state borders, and WCAG AAA non-color triple encoding in Color-Safe mode.
+  - Scheme A WCAG 2.2 AA (`≥ 4.5:1`) verified light palette, full WCAG AAA (`≥ 7.0:1`) non-color triple encoding in Color-Safe mode, reduced ambient motion (decorative loops settle after 1–2 entrance plays or trigger on hover/focus), 0 SMIL, 0 `feGaussianBlur`, 0 `drop-shadow`, zero `backdrop-filter` on cards, and `prefers-reduced-transparency` degradation preserving state borders.
+- **ARIA 1.2 Accessibility, Keyboard Navigation & Per-Locale CJK Typography**
+  - Semantic `<main>` shell (zero `role="application"`), non-nested sibling stretched `<button>` card triggers with `keydown` target guards, popover focus-in with `ArrowUp`/`ArrowDown`/`Escape` focus restoration across re-renders, `ArrowLeft`/`ArrowRight` tablist switching, and a persistent `aria-live="polite"` status announcer.
+  - Live `<html lang>` synchronization with per-locale CJK font stacks (`zh-TW`/`zh-HK`, `zh-CN`, `ja`, `ko`) for both sans-serif and Terminal monospace themes, plus `line-break: strict` and `line-height: 1.5` on multi-line copy.
 - **Fiber-Optic Connectors, 5-State Seals, 30s Auto Fade-Out & 2-Line Popover**
   - Dual-track fiber-optic connectors with 8-state directional motion grammar (capped at `<= 12` animated comets).
   - Mutual-exclusion 5-state seals (`Needs you` bell, `Running` gear, `Waiting` hourglass, `Just finished` emerald check, `Planned` inset blueprint, plus static crimson `Error` alert).
   - Transient `Just finished` Bots automatically fade out after a 30-second TTL timer.
   - Clicking `+N` on any Bot opens a viewport-clamped 2-line task & item stack popover with deduplicated branch/question sublabels.
 - **All 11 Built-In Orca UI Languages (Auto-Following)**
-  - Supports every built-in Orca UI language out of the box: `en`, `zh-CN`, `zh-TW`, `ja`, `ko`, `es`, `fr`, `pt`, `ru`, `tr`, and `de`.
+  - Supports every built-in Orca UI language out of the box: `en`, `zh-CN`, `zh-TW`, `ja`, `ko`, `es`, `fr`, `pt`, `ru`, `tr`, and `de` (with unified `zh-TW`「待拍板」terminology and full-width `…`, plus zero system emojis in menus).
   - Automatically follows Orca's live `window.orca.locale` (including `system`, regional/script subtags, and `plugin:<id>/<lang>` packs), safely falls back unknown third-party language packs to `en`, and preserves user-created or renamed custom group names verbatim.
 
 ---
@@ -141,7 +144,7 @@ src/
   grouping.ts             # Deterministic SOUL.md grouping, manual locks, zero-loss group CRUD
   avatars.ts              # Safe local avatar & native Orca mascot loader (jail/size/magic-bytes/SVG)
   protocol.ts             # Shared types, theme & avatar validation, strict JSON helpers
-  *.test.ts               # 87 unit & integration tests (avatars, card-detail, collab, grouping, i18n, layout, pipeline, squad-stage)
+  *.test.ts               # 91 unit & integration tests (avatars, card-detail, collab, grouping, i18n, layout, pipeline, squad-stage)
   panel/
     index.html            # Standalone panel entry
     app.ts                # Topology renderer, bus-node group cards, 3D tilt, theme switcher, popovers

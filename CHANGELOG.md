@@ -4,6 +4,19 @@ All notable changes to `orca-bot-fleet` are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.2.4] - 2026-12-21
+
+### Changed
+
+- **Top-Pinned `Needs you` Priority & Narrow-Sidebar Density**: Pinned `Needs you` to the first section of the 3D detail back card (`needs_you → working → waiting → collab → planned`) and prioritized `Needs you` leaf chips whenever `needsYouCount > 0` (including composite `running_needs_you` bots) so pending decisions are never hidden behind `+N`. Adjusted active row capacity to `3` cards below `380px` (`2` cards below `300px`) for crisp narrow-sidebar legibility, and clamped `.bf-pr-chip` with `min-width: 0; max-width: 100%; overflow: hidden; text-overflow: ellipsis`.
+- **Per-Locale CJK Typography & Copyable Details**: Synced `document.documentElement.lang` on startup and locale switches, replaced hardcoded Traditional Chinese font stacks with `:lang(zh-TW|zh-HK)`, `:lang(zh-CN)`, `:lang(ja)`, and `:lang(ko)` sans-serif and Terminal monospace CJK fallbacks, added `line-break: strict` and `line-height: 1.5` to multi-line text regions, and enabled `user-select: text` on detail/stack text with `window.getSelection()` click guards so copying branch names or task titles never triggers unintended card flips or closes.
+- **Scheme A WCAG 2.2 AA / CVD AAA Contrast & Reduced Ambient Motion**: Aligned Follow Orca Light text tokens to Scheme A (`≥ 4.5:1` WCAG AA across all 6 states), closed two Color-Safe AAA contrast gaps (`--bf-danger-fg: #ff9a85` at `8.74:1`, `.bf-micro-dot--idle: #9fb0c7` at `8.57:1`), raised `.bf-detail-retry-btn` to `min-height: 24px` (WCAG 2.5.8), replaced hardcoded `#ffffff` and CVD swatch colors with shared tokens, converged purely decorative infinite loops (orbital rings, sparkle breath, scan bar, hourglass arc, accent bars, bells) to 1–2 entrance plays or hover/focus triggers, tightened 3D card flip duration from `460ms` to `280ms`, and raised `.bf-quick-chat-btn` default opacity to `0.55`.
+- **Monochrome SVG Menus, Narrow Squad Mode & Traditional Chinese Copy**: Replaced mixed system emojis (`🔓`, `✏️`, `🗑`, `🔒`) across all 11 locales with `currentColor` monochrome SVGs, removed redundant `border-left: 3px` bars from `.bf-stack-row` and `.bf-detail-lead-row`, added dynamic `orbitRadius`-based satellite label clamping plus an Orbit/List toggle on narrow sidebars (`≤ 360px`), and unified `zh-TW` copy around「待拍板」and full-width ellipsis `…`.
+
+### Fixed
+
+- **ARIA 1.2 Accessibility & Keyboard Navigation**: Removed `role="application"` in favor of semantic `<main>`, refactored cards into sibling stretched `<button class="bf-card-hit">` triggers with zero nested interactive controls and `e.target === hitBtn` `keydown` guards, added popover focus-in with `ArrowUp`/`ArrowDown`/`Escape` selector-based focus restoration across `replaceChildren()` re-renders, added `ArrowLeft`/`ArrowRight` tablist switching on Squad/Mode bars, added `data-bot-id` / Ghost Slot support for the compact Squad Lead button, and mounted a persistent visually hidden `aria-live="polite"` status announcer.
+
 ## [0.2.3] - 2026-12-21
 
 ### Fixed
