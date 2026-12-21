@@ -141,7 +141,7 @@ src/
   grouping.ts             # Deterministic SOUL.md grouping, manual locks, zero-loss group CRUD
   avatars.ts              # Safe local avatar & native Orca mascot loader (jail/size/magic-bytes/SVG)
   protocol.ts             # Shared types, theme & avatar validation, strict JSON helpers
-  *.test.ts               # 86 unit & integration tests (avatars, card-detail, collab, grouping, i18n, layout, pipeline, squad-stage)
+  *.test.ts               # 87 unit & integration tests (avatars, card-detail, collab, grouping, i18n, layout, pipeline, squad-stage)
   panel/
     index.html            # Standalone panel entry
     app.ts                # Topology renderer, bus-node group cards, 3D tilt, theme switcher, popovers
