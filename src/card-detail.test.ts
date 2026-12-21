@@ -3,6 +3,7 @@ import { describe, it } from 'node:test'
 import type { FleetBotDetail, FleetBotNode, FleetGroup } from './protocol.ts'
 import {
   CardDetailController,
+  FLIP_OPEN_DURATION_MS,
   PLANNED_NORMAL_LIMIT,
   PLANNED_PROMOTED_LIMIT,
   WORKING_INITIAL_LIMIT,
@@ -14,6 +15,7 @@ import {
   deriveAttributePills,
   formatBranchLabel,
   formatRelativeTime,
+  hasActiveTextSelection,
   sanitizeDisplayTitle
 } from './panel/card-detail.ts'
 import { getMessages } from './panel/i18n.ts'
@@ -295,6 +297,142 @@ describe('card-detail: dynamic Stat Strip, Planned promotion, FLIP geometry, Esc
     assert.equal(mixedPlan.plannedInitialLimit, PLANNED_NORMAL_LIMIT)
     assert.equal(mixedPlan.workingInitialLimit, WORKING_INITIAL_LIMIT)
     assert.deepEqual(mixedPlan.sections, ['working', 'planned'])
+
+    // Needs you MUST always pin to first section ahead of working, waiting, collab, and planned
+    const fullPlan = computeDetailSectionPlan(
+      makeDetail({
+        state: 'running_needs_you',
+        inProgressItems: [
+          { uid: 'ip1', number: 1, title: 'Active coding', question: null, chatId: 'c1', prLink: null }
+        ],
+        waitingItems: [
+          {
+            uid: 'w1',
+            number: 2,
+            title: 'Waiting peer',
+            waitText: null,
+            waitAt: 1_700_000_000_000,
+            chatId: 'c2',
+            prLink: null,
+            targetPeerBotId: 'bot-ux',
+            targetPeerBotName: 'UI/UX',
+            targetPeerState: 'running'
+          }
+        ],
+        needsYouItems: [
+          { uid: 'ny1', number: 3, title: 'Approve Scheme A', question: 'Confirm?', chatId: 'c3', chatKind: 'home', prLink: null }
+        ],
+        peerEdges: [
+          { peerBotId: 'bot-ux', peerBotName: 'UI/UX', direction: 'outbound', kind: 'pending', targetChatId: 'c2', topicShort: 'UX' }
+        ],
+        plannedItems
+      }),
+      makeBot({ state: 'running_needs_you', needsYouCount: 1, inProgressCount: 1, plannedCount: 6 })
+    )
+    assert.deepEqual(fullPlan.sections, ['needs_you', 'working', 'waiting', 'collab', 'planned'])
+    assert.equal(FLIP_OPEN_DURATION_MS, 280, '3D flip open duration must be tightened to 280ms')
+  })
+
+  it('guards detail row and scrim clicks when user has an active text selection and restores focus to .bf-card-hit', async () => {
+    assert.equal(hasActiveTextSelection({ getSelection: () => ({ toString: () => 'feat/my-branch' }) }), true)
+    assert.equal(hasActiveTextSelection({ getSelection: () => ({ toString: () => '   ' }) }), false)
+    assert.equal(hasActiveTextSelection({ getSelection: () => null }), false)
+    assert.equal(hasActiveTextSelection(undefined), false)
+
+    const prevDoc = (globalThis as Record<string, unknown>).document
+    const prevWin = (globalThis as Record<string, unknown>).window
+    const prevRaf = (globalThis as Record<string, unknown>).requestAnimationFrame
+    const prevHtmlEl = (globalThis as Record<string, unknown>).HTMLElement
+
+    let selectedText = ''
+    ;(globalThis as Record<string, unknown>).HTMLElement = FakeElement
+    ;(globalThis as Record<string, unknown>).requestAnimationFrame = (cb: () => void) => {
+      cb()
+      return 1
+    }
+    ;(globalThis as Record<string, unknown>).window = {
+      getSelection: () => ({ toString: () => selectedText })
+    }
+    ;(globalThis as Record<string, unknown>).document = {
+      createElement: (tag: string) => new FakeElement(tag),
+      createElementNS: (_ns: string, tag: string) => new FakeElement(tag),
+      createDocumentFragment: () => new FakeElement('#FRAGMENT'),
+      createTextNode: (t: string) => {
+        const n = new FakeElement('#TEXT')
+        n.textContent = t
+        return n
+      },
+      get activeElement() {
+        return (globalThis as Record<string, unknown>).__fakeActiveElement ?? null
+      }
+    }
+
+    try {
+      const bot = makeBot({ state: 'running', runningWorkerCount: 1 })
+      const host = new FakeElement('div')
+      const originCard = new FakeElement('div')
+      originCard.className = 'bf-bot-card'
+      const hitBtn = new FakeElement('button')
+      hitBtn.className = 'bf-card-hit bf-bot-card-hit'
+      originCard.appendChild(hitBtn)
+
+      let workerFocusCalls = 0
+      const ctrl = new CardDetailController(host as unknown as HTMLElement, {
+        getViewportSize: () => ({ width: 340, height: 540 }),
+        getShellRect: () =>
+          ({ left: 0, top: 0, width: 340, height: 540, right: 340, bottom: 540 }) as DOMRect,
+        getLocaleAndMsg: () => ({ locale: 'zh-TW', msg: getMessages('zh-TW') }),
+        getBotById: (id) => (id === bot.id ? bot : undefined),
+        getGroupById: () => ({ id: 'grp-sipx', name: 'SIPX 專案線', order: 0, isCustom: false }),
+        getSquadGraph: () => buildSquadGraph([bot]),
+        fetchBotDetail: async () =>
+          makeDetail({
+            state: 'running',
+            inProgressItems: [
+              { uid: 'ip-1', number: 1, title: 'feat/selectable-branch', question: null, chatId: 'c1', prLink: null }
+            ]
+          }),
+        populateAvatarSlot: () => {},
+        onFocusBot: () => {},
+        onFocusWorker: () => {
+          workerFocusCalls += 1
+        },
+        onFocusNeedsYou: () => {
+          workerFocusCalls += 1
+        },
+        onFocusPeerCollab: () => {},
+        onOpenSquadView: () => {},
+        findOriginCardElement: () => originCard as unknown as HTMLElement,
+        prefersReducedMotion: () => true
+      })
+
+      ctrl.open(bot, originCard as unknown as HTMLElement)
+      await new Promise((r) => setTimeout(r, 15))
+
+      // Active text selection blocks both row click and scrim close
+      selectedText = 'feat/selectable-branch'
+      const row = host.querySelector('.bf-detail-row')
+      assert.ok(row)
+      row!.dispatchClick()
+      assert.equal(workerFocusCalls, 0, 'Row click must not fire while text is selected')
+
+      const scrim = host.querySelector('.bf-detail-scrim')
+      assert.ok(scrim)
+      scrim!.dispatchClick()
+      assert.equal(ctrl.isOpen(), true, 'Scrim click must not close modal while text is selected')
+
+      // Clearing selection restores click-to-close and focuses sibling .bf-card-hit button
+      selectedText = ''
+      scrim!.dispatchClick()
+      await new Promise((r) => setTimeout(r, 180))
+      assert.equal(ctrl.isOpen(), false)
+      assert.equal(hitBtn.focused, true, 'Close must restore focus to .bf-card-hit inside origin card')
+    } finally {
+      ;(globalThis as Record<string, unknown>).document = prevDoc
+      ;(globalThis as Record<string, unknown>).window = prevWin
+      ;(globalThis as Record<string, unknown>).requestAnimationFrame = prevRaf
+      ;(globalThis as Record<string, unknown>).HTMLElement = prevHtmlEl
+    }
   })
 
   it('distinguishes quiet Empty Standby from Just Finished and strips raw internal Item IDs', () => {

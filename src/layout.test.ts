@@ -7,6 +7,7 @@ import {
   type Rect,
   YOU_HUB_HEIGHT,
   applyEdgeAnimationCap,
+  buildPrimaryLeafForBot,
   computeTopologyLayout,
   getActiveAvatarSizePx,
   getActiveRowCapacity,
@@ -229,8 +230,14 @@ describe('layout: responsive single-screen geometry across 18/30/50 bots and 340
     }
   }
 
-  it('scales active row capacity, idle columns, 40px YOU hub, and hero-portrait dimensions smoothly', () => {
-    assert.equal(getActiveRowCapacity(340), 4)
+  it('scales active row capacity (2 at <300, 3 at <380, 4 at <430, 5 at <540, 6 at >=540), idle columns, 40px YOU hub, and hero-portrait dimensions smoothly', () => {
+    assert.equal(getActiveRowCapacity(280), 2)
+    assert.equal(getActiveRowCapacity(299), 2)
+    assert.equal(getActiveRowCapacity(300), 3)
+    assert.equal(getActiveRowCapacity(340), 3)
+    assert.equal(getActiveRowCapacity(379), 3)
+    assert.equal(getActiveRowCapacity(380), 4)
+    assert.equal(getActiveRowCapacity(429), 4)
     assert.equal(getActiveRowCapacity(440), 5)
     assert.equal(getActiveRowCapacity(560), 6)
 
@@ -243,6 +250,27 @@ describe('layout: responsive single-screen geometry across 18/30/50 bots and 340
     assert.equal(getActiveAvatarSizePx(480), 74)
     assert.equal(getIdleAvatarSizePx(340), 40)
     assert.equal(getIdleAvatarSizePx(480), 44)
+  })
+
+  it('surfaces Needs you leaf ahead of worker leaf whenever needsYouCount > 0 (including running_needs_you)', () => {
+    const bots = makeSyntheticBots(4)
+    const compositeBot = bots[0] // state === 'running_needs_you', has both worker and needsYouItems
+    assert.equal(compositeBot.state, 'running_needs_you')
+    assert.ok(compositeBot.workers.length > 0)
+    assert.ok(compositeBot.needsYouItems.length > 0)
+
+    const leaf = buildPrimaryLeafForBot(compositeBot, { x: 10, y: 100, w: 96, h: 112 }, 224, 48)
+    assert.ok(leaf)
+    assert.equal(leaf!.kind, 'needs_you', 'running_needs_you must prioritize Needs you leaf over worker leaf')
+    assert.equal(leaf!.itemUid, compositeBot.needsYouItems[0].uid)
+    assert.equal(leaf!.overflowCount, compositeBot.workers.length + compositeBot.needsYouItems.length - 1)
+
+    // Pure running bot (needsYouCount === 0) still shows its worker leaf
+    const runningBot = bots[2]
+    assert.equal(runningBot.state, 'running')
+    const runLeaf = buildPrimaryLeafForBot(runningBot, { x: 10, y: 100, w: 96, h: 112 }, 224, 48)
+    assert.ok(runLeaf)
+    assert.equal(runLeaf!.kind, 'worker')
   })
 
   it('enforces 5-state seal mutual exclusion and Tier 2 group bell quiet rule', () => {
@@ -411,7 +439,7 @@ describe('layout: responsive single-screen geometry across 18/30/50 bots and 340
     assert.equal(animated.every((e) => e.tone === 'amber'), true)
   })
 
-  it('keeps >= 8px gap in 340px 4-col active row, renders Done worker leaf for just_finished bot, and relaxes 2-card standby width', () => {
+  it('uses 3-col active row at 340px (2-col at 280px, 4-col at 380px), renders Done worker leaf for just_finished bot, and relaxes 2-card standby width', () => {
     const bots = makeSyntheticBots(8)
     // Ensure bot-4 (just_finished) has a done worker so Tier 4 Done leaf + emerald edge are reachable!
     const justFinished = bots.find((b) => b.state === 'just_finished')!
@@ -435,6 +463,21 @@ describe('layout: responsive single-screen geometry across 18/30/50 bots and 340
       }
     ]
 
+    const ov280 = computeTopologyLayout({
+      width: 280,
+      height: 540,
+      lens: 'overview',
+      selectedGroupId: null,
+      groups: TEST_GROUPS,
+      bots,
+      activePage: 0,
+      idlePage: 0,
+      filterNeedsYouOnly: false,
+      organizeMode: false,
+      showAutoBanner: false
+    })
+    assert.equal(ov280.activeBots.length, 2)
+
     const ov340 = computeTopologyLayout({
       width: 340,
       height: 540,
@@ -448,11 +491,29 @@ describe('layout: responsive single-screen geometry across 18/30/50 bots and 340
       organizeMode: false,
       showAutoBanner: false
     })
-    assert.equal(ov340.activeBots.length, 4)
+    assert.equal(ov340.activeBots.length, 3)
+    for (const b of ov340.activeBots) {
+      assert.ok(b.rect.w >= 88, `3-col 340px card should be >= 88px wide for legibility, got ${b.rect.w}px`)
+    }
     for (let i = 0; i < ov340.activeBots.length - 1; i += 1) {
       const gap = ov340.activeBots[i + 1].rect.x - (ov340.activeBots[i].rect.x + ov340.activeBots[i].rect.w)
       assert.ok(gap >= 7, `Expected >= 7px gap between 340px cards for seal clearance, got ${gap}px`)
     }
+
+    const ov380 = computeTopologyLayout({
+      width: 380,
+      height: 540,
+      lens: 'overview',
+      selectedGroupId: null,
+      groups: TEST_GROUPS,
+      bots,
+      activePage: 0,
+      idlePage: 0,
+      filterNeedsYouOnly: false,
+      organizeMode: false,
+      showAutoBanner: false
+    })
+    assert.equal(ov380.activeBots.length, 4)
 
     // Page 2 contains just_finished bot -> verify Done worker leaf & emerald edge render cleanly
     const ovPage2 = computeTopologyLayout({

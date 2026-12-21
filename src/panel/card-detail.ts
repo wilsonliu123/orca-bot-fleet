@@ -31,13 +31,25 @@ import {
 
 export const DETAIL_SKELETON_DELAY_MS = 180
 export const DETAIL_SKELETON_MIN_HOLD_MS = 220
-export const FLIP_OPEN_DURATION_MS = 460
-export const FLIP_CLOSE_DURATION_MS = 320
+export const FLIP_OPEN_DURATION_MS = 280
+export const FLIP_CLOSE_DURATION_MS = 240
 export const REDUCED_OPEN_DURATION_MS = 150
 export const REDUCED_CLOSE_DURATION_MS = 120
 export const WORKING_INITIAL_LIMIT = 3
 export const PLANNED_NORMAL_LIMIT = 2
 export const PLANNED_PROMOTED_LIMIT = 4
+
+export function hasActiveTextSelection(
+  win: { getSelection?: () => { toString(): string } | null } | undefined =
+    typeof window !== 'undefined' ? window : undefined
+): boolean {
+  try {
+    const text = win?.getSelection?.()?.toString() ?? ''
+    return text.trim().length > 0
+  } catch {
+    return false
+  }
+}
 
 export type DetailStatTone = 'blue' | 'waiting' | 'planned' | 'amber'
 
@@ -60,7 +72,7 @@ export interface DetailWorkingTask {
   state: 'working' | 'waiting' | 'blocked' | 'failed'
 }
 
-export type DetailSectionKey = 'working' | 'waiting' | 'needs_you' | 'collab' | 'planned'
+export type DetailSectionKey = 'needs_you' | 'working' | 'waiting' | 'collab' | 'planned'
 
 export interface DetailSectionPlan {
   workingTasks: DetailWorkingTask[]
@@ -317,9 +329,9 @@ export function computeDetailSectionPlan(
     sections.push('planned')
     if (hasCollab) sections.push('collab')
   } else {
+    if (hasNeedsYou) sections.push('needs_you')
     if (hasWorking) sections.push('working')
     if (hasWaiting) sections.push('waiting')
-    if (hasNeedsYou) sections.push('needs_you')
     if (hasCollab) sections.push('collab')
     if (hasPlanned) sections.push('planned')
   }
@@ -561,7 +573,7 @@ export class CardDetailController {
       this.closeHandoverTimer = null
       if (this.overlayEl !== overlay || this.state.phase !== 'closing') return
       this.ghostEl?.classList.remove('is-ghost-slot')
-    }, 155)
+    }, 120)
 
     let done = false
     const complete = () => {
@@ -715,7 +727,11 @@ export class CardDetailController {
     this.returnFocusEl = null
     this.forceUnmountImmediate()
     if (focusTarget && focusTarget.isConnected) {
-      requestAnimationFrame(() => focusTarget.focus())
+      const target =
+        typeof focusTarget.querySelector === 'function'
+          ? focusTarget.querySelector<HTMLElement>('.bf-card-hit') ?? focusTarget
+          : focusTarget
+      requestAnimationFrame(() => target.focus())
     }
   }
 
@@ -731,7 +747,10 @@ export class CardDetailController {
     )
 
     const scrim = el('div', 'bf-detail-scrim')
-    scrim.addEventListener('click', () => this.close())
+    scrim.addEventListener('click', () => {
+      if (hasActiveTextSelection()) return
+      this.close()
+    })
     overlay.appendChild(scrim)
 
     const stage = el('div', 'bf-detail-stage')
@@ -835,13 +854,13 @@ export class CardDetailController {
       flight.style.transform = 'translate3d(0px, 0px, 0px) scale3d(1, 1, 1)'
       flipper.style.transform = 'rotateY(180deg)'
 
-      // Reveal back-face inner content at 200ms (just past 90deg crossover)
+      // Reveal back-face inner content at 130ms (just past 90deg crossover of 280ms flip)
       this.openRevealTimer = setTimeout(() => {
         this.openRevealTimer = null
         if (this.overlayEl === overlay && this.state.phase !== 'closing' && this.state.phase !== 'closed') {
           overlay.classList.add('is-content-ready')
         }
-      }, 200)
+      }, 130)
 
       let cleared = false
       const onFlightDone = () => {
@@ -1136,6 +1155,7 @@ export class CardDetailController {
       row.appendChild(el('span', 'bf-detail-row-arrow', '↗'))
 
       row.addEventListener('click', () => {
+        if (hasActiveTextSelection()) return
         if (task.kind === 'worker' && task.workerId) {
           this.cb.onFocusWorker(bot.id, task.workerId)
         } else {
@@ -1259,6 +1279,7 @@ export class CardDetailController {
     card.appendChild(el('span', 'bf-detail-row-arrow', '↗'))
 
     card.addEventListener('click', () => {
+      if (hasActiveTextSelection()) return
       if (item.targetPeerBotId) {
         const edge = outboundPending.find((e) => e.peerBotId === item.targetPeerBotId)
         this.cb.onFocusPeerCollab(
@@ -1351,7 +1372,7 @@ export class CardDetailController {
       for (const edge of inbound.slice(0, 6)) {
         const leadBot = this.cb.getBotById(edge.peerBotId)
         const slot: SquadColorSlot = squadGraph.leadColorSlotById.get(edge.peerBotId) ?? 0
-        const row = el('button', `bf-detail-lead-row bf-squad-bar-slot--${slot}`)
+        const row = el('button', 'bf-detail-lead-row')
         row.type = 'button'
 
         if (isCvd) {
@@ -1362,6 +1383,8 @@ export class CardDetailController {
               `${SQUAD_CVD_SHAPES[slot]} ${SQUAD_CVD_TAGS[slot]}`
             )
           )
+        } else {
+          row.appendChild(el('span', `bf-squad-pill-dot bf-squad-dot--${slot}`))
         }
         if (leadBot) {
           const av = el('span', 'bf-detail-mini-avatar')
@@ -1377,6 +1400,7 @@ export class CardDetailController {
         row.appendChild(info)
         row.appendChild(el('span', 'bf-detail-row-arrow', '↗'))
         row.addEventListener('click', () => {
+          if (hasActiveTextSelection()) return
           this.cb.onFocusPeerCollab(bot.id, edge.targetChatId, edge.topicShort)
         })
         list.appendChild(row)
@@ -1410,6 +1434,7 @@ export class CardDetailController {
       textCol.appendChild(el('span', 'bf-detail-row-title', sanitizeDisplayTitle(item.title)))
       row.appendChild(textCol)
       row.addEventListener('click', () => {
+        if (hasActiveTextSelection()) return
         if (item.chatId) {
           this.cb.onFocusNeedsYou(bot.id, item.uid, item.chatId)
         } else {

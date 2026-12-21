@@ -41,12 +41,16 @@ import {
   createFiberEdgesSvg,
   createGearSvg,
   createHourglassSvg,
+  createLockSvg,
+  createPencilSvg,
   createPlannedSvg,
   createQuickChatSvg,
   createThemeIconSvg,
+  createTrashSvg,
+  createUnlockSvg,
   svgEl
 } from './svg-icons.ts'
-import { CardDetailController } from './card-detail.ts'
+import { CardDetailController, hasActiveTextSelection } from './card-detail.ts'
 import {
   type OverviewCollabIndicator,
   SQUAD_CVD_SHAPES,
@@ -131,6 +135,25 @@ export function syncVisibilityPauseClass(
   const paused = visibilityState === 'hidden'
   container.classList.toggle('fleet-paused', paused)
   return paused
+}
+
+export function syncDocumentLang(
+  doc:
+    | {
+        documentElement?: {
+          lang: string
+          removeAttribute?: (name: string) => void
+        } | null
+      }
+    | undefined,
+  locale: LocaleCode
+): void {
+  const rootEl = doc?.documentElement
+  if (!rootEl) return
+  if (rootEl.lang !== locale) {
+    rootEl.lang = locale
+  }
+  rootEl.removeAttribute?.('data-bf-default-lang')
 }
 
 /**
@@ -316,13 +339,17 @@ class BotFleetApp {
   private readonly root: HTMLElement
   private readonly contentHost: HTMLElement
   private readonly detailHost: HTMLElement
+  private readonly liveRegionEl: HTMLElement
   private readonly fileInput: HTMLInputElement
   private readonly cardDetail: CardDetailController
   private readonly spotlight = new OverviewSpotlightController()
   private readonly squadStage: SquadStageController
   private snapshot: FleetSnapshot | null = null
   private theme: FleetTheme = 'follow'
+  private locale: LocaleCode = 'en'
+  private lastSyncedDocLang: LocaleCode | null = null
   private lastRenderedLocale: LocaleCode | null = null
+  private lastAnnouncedSearchCount: number | null = null
   private themeMenuOpen = false
   private themeFocusIndex = 0
   private latestSquadGraph: SquadGraph = buildSquadGraph([])
@@ -338,6 +365,7 @@ class BotFleetApp {
   private searchOpen = false
   private searchQuery = ''
   private popover: PopoverState | null = null
+  private popoverNeedsFocus = false
   private undoState: UndoState | null = null
   private lastFocusedBeforeOverlay: HTMLElement | null = null
   private draggingBotId: string | null = null
@@ -371,7 +399,11 @@ class BotFleetApp {
     this.root = root
     this.contentHost = el('div', 'bf-content-host')
     this.detailHost = el('div', 'bf-detail-host')
-    this.root.replaceChildren(this.contentHost, this.detailHost)
+    this.liveRegionEl = el('div', 'bf-visually-hidden')
+    this.liveRegionEl.setAttribute('role', 'status')
+    this.liveRegionEl.setAttribute('aria-live', 'polite')
+    this.liveRegionEl.setAttribute('aria-atomic', 'true')
+    this.root.replaceChildren(this.contentHost, this.detailHost, this.liveRegionEl)
 
     this.cardDetail = new CardDetailController(this.detailHost, {
       getViewportSize: () => ({ width: this.width, height: this.height }),
@@ -427,7 +459,12 @@ class BotFleetApp {
 
   private getCurrentLocale(): LocaleCode {
     const orcaLocale = typeof orca !== 'undefined' ? orca.locale : null
-    const docLang = typeof document !== 'undefined' ? document.documentElement?.lang : null
+    const docEl = typeof document !== 'undefined' ? document.documentElement : null
+    const rawDocLang = docEl?.lang ?? null
+    const isDefaultOrSelfSynced =
+      Boolean(docEl?.hasAttribute?.('data-bf-default-lang')) ||
+      (this.lastSyncedDocLang !== null && rawDocLang === this.lastSyncedDocLang)
+    const docLang = isDefaultOrSelfSynced ? null : rawDocLang
     const navLang =
       typeof navigator !== 'undefined'
         ? navigator.language || navigator.languages?.[0] || null
@@ -439,12 +476,30 @@ class BotFleetApp {
     })
   }
 
+  private syncLocale(): LocaleCode {
+    this.locale = this.getCurrentLocale()
+    if (typeof document !== 'undefined') {
+      syncDocumentLang(document, this.locale)
+      this.lastSyncedDocLang = this.locale
+    }
+    return this.locale
+  }
+
   private getMsg(): { locale: LocaleCode; msg: UiMessages } {
-    const locale = this.getCurrentLocale()
+    const locale = this.syncLocale()
     return { locale, msg: getMessages(locale) }
   }
 
+  private announce(message: string): void {
+    if (!message) return
+    this.liveRegionEl.textContent = ''
+    queueMicrotask(() => {
+      this.liveRegionEl.textContent = message
+    })
+  }
+
   init(): void {
+    this.syncLocale()
     this.measureRoot()
     syncVisibilityPauseClass(this.root, document.visibilityState)
     this.setupResizeObserver()
@@ -741,10 +796,28 @@ class BotFleetApp {
     if (!this.snapshot) return
     if (patch.seq <= this.snapshot.seq) return
 
+    const prevNeedsYouByBot = new Map<string, number>()
+    for (const bot of this.snapshot.bots) {
+      prevNeedsYouByBot.set(bot.id, bot.needsYouCount)
+    }
+
     const byId = new Map<string, FleetBotNode>()
     for (const bot of this.snapshot.bots) byId.set(bot.id, bot)
     for (const id of patch.removedBotIds) byId.delete(id)
     for (const updated of patch.updatedBots) byId.set(updated.id, updated)
+
+    // Announce newly arrived Needs you items via aria-live="polite"
+    const newlyNeedsYou = patch.updatedBots.find((b) => {
+      const prevCount = prevNeedsYouByBot.get(b.id) ?? 0
+      return (
+        (b.state === 'needs_you' || b.state === 'running_needs_you') &&
+        b.needsYouCount > prevCount
+      )
+    })
+    if (newlyNeedsYou) {
+      const { msg } = this.getMsg()
+      this.announce(msg.liveNewNeedsYou(newlyNeedsYou.name, newlyNeedsYou.needsYouCount))
+    }
 
     const nextGroups = patch.groups ?? this.snapshot.groups
     this.snapshot = {
@@ -816,8 +889,10 @@ class BotFleetApp {
     }
   }
 
-  private captureOverlayFocus(): void {
-    if (!this.lastFocusedBeforeOverlay && document.activeElement instanceof HTMLElement) {
+  private captureOverlayFocus(triggerEl?: HTMLElement | null): void {
+    if (triggerEl) {
+      this.lastFocusedBeforeOverlay = triggerEl
+    } else if (!this.lastFocusedBeforeOverlay && document.activeElement instanceof HTMLElement) {
       this.lastFocusedBeforeOverlay = document.activeElement
     }
   }
@@ -847,11 +922,12 @@ class BotFleetApp {
         }
         if (this.popover) {
           this.popover = null
+          this.popoverNeedsFocus = false
           this.render()
           this.restoreOverlayFocus()
           return
         }
-        if (this.squadStage.closeSubPopover()) {
+        if (this.squadStage.closeSubPopover(true)) {
           this.render()
           return
         }
@@ -965,8 +1041,9 @@ class BotFleetApp {
     this.render()
   }
 
-  private openOwnerAvatarMenu(anchorX: number, anchorY: number): void {
-    this.captureOverlayFocus()
+  private openOwnerAvatarMenu(anchorX: number, anchorY: number, triggerEl?: HTMLElement | null): void {
+    this.captureOverlayFocus(triggerEl)
+    this.popoverNeedsFocus = true
     this.popover = {
       kind: 'owner-avatar-menu',
       anchorX: Math.min(this.width - 196, Math.max(8, anchorX)),
@@ -1576,8 +1653,16 @@ class BotFleetApp {
       const input = this.contentHost.querySelector<HTMLInputElement>('.bf-search-input')
       input?.focus()
     } else if (this.popover?.inlineInputOpen) {
+      this.popoverNeedsFocus = false
       const input = this.contentHost.querySelector<HTMLInputElement>('.bf-inline-input')
       input?.focus()
+    } else if (this.popover && this.popoverNeedsFocus) {
+      this.popoverNeedsFocus = false
+      const firstItem = this.contentHost.querySelector<HTMLElement>(
+        '.bf-popover .bf-menu-item:not([disabled])'
+      )
+      const popBox = this.contentHost.querySelector<HTMLElement>('.bf-popover')
+      ;(firstItem ?? popBox)?.focus()
     }
   }
 
@@ -1658,6 +1743,24 @@ class BotFleetApp {
 
       seg.appendChild(fleetTab)
       seg.appendChild(squadTab)
+      seg.addEventListener('keydown', (e) => {
+        if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
+          e.preventDefault()
+          if (this.viewMode === 'fleet') {
+            this.openSquadView()
+            requestAnimationFrame(() =>
+              this.contentHost.querySelector<HTMLElement>('[data-view-mode="squad"]')?.focus()
+            )
+          } else {
+            this.viewMode = 'fleet'
+            this.popover = null
+            this.render()
+            requestAnimationFrame(() =>
+              this.contentHost.querySelector<HTMLElement>('[data-view-mode="fleet"]')?.focus()
+            )
+          }
+        }
+      })
       left.appendChild(seg)
 
       if (this.viewMode === 'fleet' && !this.organizeMode) {
@@ -1729,9 +1832,10 @@ class BotFleetApp {
       searchBtn.appendChild(iconSvg)
       if (this.searchOpen) searchBtn.classList.add('is-active')
       searchBtn.addEventListener('click', () => {
-        if (!this.searchOpen) this.captureOverlayFocus()
+        if (!this.searchOpen) this.captureOverlayFocus(searchBtn)
         this.searchOpen = !this.searchOpen
         this.searchQuery = ''
+        this.lastAnnouncedSearchCount = null
         this.popover = null
         this.render()
         if (!this.searchOpen) this.restoreOverlayFocus()
@@ -1760,7 +1864,8 @@ class BotFleetApp {
       grpMore.setAttribute('data-group-more', '1')
       grpMore.addEventListener('click', (e) => {
         e.stopPropagation()
-        this.captureOverlayFocus()
+        this.captureOverlayFocus(grpMore)
+        this.popoverNeedsFocus = true
         this.popover = {
           kind: 'group-menu',
           anchorX: Math.max(8, this.width - 200),
@@ -1921,7 +2026,8 @@ class BotFleetApp {
     const addChip = el('button', 'bf-dock-chip', msg.newGroupShort)
     addChip.type = 'button'
     addChip.addEventListener('click', () => {
-      this.captureOverlayFocus()
+      this.captureOverlayFocus(addChip)
+      this.popoverNeedsFocus = true
       this.popover = {
         kind: 'new-group',
         anchorX: Math.max(8, this.width - 210),
@@ -1968,7 +2074,7 @@ class BotFleetApp {
     avatarBtn.addEventListener('click', (e) => {
       e.stopPropagation()
       if (snap.ownerAvatarDataUrl) {
-        this.openOwnerAvatarMenu(layout.hubRect.x, layout.hubRect.y + layout.hubRect.h + 42)
+        this.openOwnerAvatarMenu(layout.hubRect.x, layout.hubRect.y + layout.hubRect.h + 42, avatarBtn)
       } else {
         this.fileInput.click()
       }
@@ -1978,11 +2084,20 @@ class BotFleetApp {
     const bodyBtn = el('button', 'bf-you-body-btn')
     bodyBtn.type = 'button'
     bodyBtn.title = this.filterNeedsYouOnly ? msg.hubTooltipShowAll : msg.hubTooltipFilterNy
+    bodyBtn.setAttribute('aria-pressed', String(this.filterNeedsYouOnly))
     bodyBtn.appendChild(el('span', '', layout.hubLabel))
     bodyBtn.appendChild(el('span', 'bf-hub-sub', layout.hubSublabel))
     bodyBtn.addEventListener('click', () => {
       this.filterNeedsYouOnly = !this.filterNeedsYouOnly
       this.activePage = 0
+      if (this.filterNeedsYouOnly) {
+        const nyCount = snap.bots.filter(
+          (b) => b.state === 'needs_you' || b.state === 'running_needs_you'
+        ).length
+        this.announce(msg.liveFilterNeedsYouOn(nyCount))
+      } else {
+        this.announce(msg.liveFilterNeedsYouOff(snap.bots.length))
+      }
       this.render()
     })
 
@@ -2002,7 +2117,7 @@ class BotFleetApp {
     locale: LocaleCode,
     msg: UiMessages
   ): HTMLElement {
-    const stage = el('main', 'bf-stage')
+    const stage = el('section', 'bf-stage')
     if (this.inLensTransition) stage.classList.add('is-lens-transition')
     stage.style.height = `${layout.canvasHeight}px`
 
@@ -2171,7 +2286,8 @@ class BotFleetApp {
       addCard.style.height = `${r.h}px`
       addCard.addEventListener('click', (e) => {
         e.stopPropagation()
-        this.captureOverlayFocus()
+        this.captureOverlayFocus(addCard)
+        this.popoverNeedsFocus = true
         this.popover = {
           kind: 'new-group',
           anchorX: Math.min(this.width - 210, Math.max(8, r.x - 60)),
@@ -2294,15 +2410,28 @@ class BotFleetApp {
       'div',
       `bf-group-card bf-group-card--${gn.dominantState}${gn.compact ? ' is-compact' : ' is-wide'}${isActive ? ' is-active-bus' : ''}`
     )
-    card.setAttribute('role', 'button')
-    card.tabIndex = 0
     card.dataset.groupId = gn.group.id
     card.style.left = `${gn.rect.x}px`
     card.style.top = `${gn.rect.y - stripTopY}px`
     card.style.width = `${gn.rect.w}px`
     card.style.height = `${gn.rect.h}px`
-    card.title = msg.groupCardTooltip(displayName, gn.botCount)
-    card.setAttribute('aria-label', msg.groupCardTooltip(displayName, gn.botCount))
+
+    const hitBtn = el('button', 'bf-card-hit bf-group-hit')
+    hitBtn.type = 'button'
+    hitBtn.title = msg.groupCardTooltip(displayName, gn.botCount)
+    hitBtn.setAttribute('aria-label', msg.groupCardTooltip(displayName, gn.botCount))
+    hitBtn.addEventListener('click', () => {
+      if (hasActiveTextSelection()) return
+      this.enterGroupLens(gn.group.id)
+    })
+    hitBtn.addEventListener('keydown', (e) => {
+      if (e.target !== hitBtn) return
+      if (e.key === 'Enter' || e.key === ' ') {
+        e.preventDefault()
+        this.enterGroupLens(gn.group.id)
+      }
+    })
+    card.appendChild(hitBtn)
 
     if (isActive) {
       const rail = el('span', 'bf-group-rail')
@@ -2322,7 +2451,8 @@ class BotFleetApp {
         moreBtn.setAttribute('aria-label', `${displayName} · ${msg.groupActionsLabel}`)
         moreBtn.addEventListener('click', (e) => {
           e.stopPropagation()
-          this.captureOverlayFocus()
+          this.captureOverlayFocus(moreBtn)
+          this.popoverNeedsFocus = true
           this.popover = {
             kind: 'group-menu',
             anchorX: Math.min(this.width - 200, Math.max(8, gn.rect.x)),
@@ -2364,15 +2494,6 @@ class BotFleetApp {
       }
     }
     card.appendChild(meta)
-
-    card.addEventListener('click', () => this.enterGroupLens(gn.group.id))
-    card.addEventListener('keydown', (e) => {
-      if (e.target !== card) return
-      if (e.key === 'Enter' || e.key === ' ') {
-        e.preventDefault()
-        this.enterGroupLens(gn.group.id)
-      }
-    })
 
     // Drop target in organize mode
     card.addEventListener('dragover', (e) => {
@@ -2510,14 +2631,10 @@ class BotFleetApp {
       `bf-bot-card bf-bot-card--${bot.state}${compact ? ' is-compact' : ''}`
     )
     card.dataset.botId = bot.id
-    card.tabIndex = 0
-    card.setAttribute('role', 'button')
-    card.setAttribute('aria-label', msg.botCardAriaLabel(bot.name))
     card.style.left = `${rect.x}px`
     card.style.top = `${rect.y}px`
     card.style.width = `${rect.w}px`
     card.style.height = `${rect.h}px`
-    card.title = bot.specialty ? `${bot.name} — ${bot.specialty}` : bot.name
 
     // Layer 2: 3D tilt carrier
     const card3d = el('div', 'bf-card-3d')
@@ -2527,22 +2644,50 @@ class BotFleetApp {
     chrome.appendChild(el('div', 'bf-card-glare'))
     chrome.appendChild(el('div', 'bf-card-holo'))
 
-    // Top-left frosted menu button (isolated from top-right raised seal)
+    // Primary sibling stretched trigger button (ARIA 1.2 compliant: zero nested interactive controls)
+    const hitBtn = el('button', 'bf-card-hit bf-bot-card-hit')
+    hitBtn.type = 'button'
+    hitBtn.setAttribute('aria-label', msg.botCardAriaLabel(bot.name))
+    hitBtn.title = bot.specialty ? `${bot.name} — ${bot.specialty}` : bot.name
+    hitBtn.addEventListener('click', (e) => {
+      if (hasActiveTextSelection()) return
+      if (e.metaKey || e.ctrlKey) {
+        void this.focusBot(bot, card)
+        return
+      }
+      if (this.organizeMode) return
+      this.openBotDetail(bot, card)
+    })
+    hitBtn.addEventListener('keydown', (e) => {
+      if (e.target !== hitBtn) return
+      if (e.key === 'Enter' || e.key === ' ') {
+        e.preventDefault()
+        if (e.metaKey || e.ctrlKey) {
+          void this.focusBot(bot, card)
+        } else if (!this.organizeMode) {
+          this.openBotDetail(bot, card)
+        }
+      }
+    })
+    chrome.appendChild(hitBtn)
+
+    // Top-left frosted menu button (sibling above stretched trigger, isolated from top-right raised seal)
     const moreBtn = el('button', 'bf-bot-more', '⋯')
     moreBtn.type = 'button'
     moreBtn.title = msg.botMenuTooltip
     moreBtn.setAttribute('aria-label', msg.botMenuLabel(bot.name))
     moreBtn.addEventListener('click', (e) => {
       e.stopPropagation()
-      this.openBotContextMenu(bot.id, rect.x, rect.y + 36)
+      this.openBotContextMenu(bot.id, rect.x, rect.y + 36, moreBtn)
     })
     chrome.appendChild(moreBtn)
 
     if (this.organizeMode && bot.groupLocked) {
-      const lockBtn = el('button', 'bf-lock-btn', '🔒')
+      const lockBtn = el('button', 'bf-lock-btn')
       lockBtn.type = 'button'
       lockBtn.title = msg.unlockButtonTooltip
       lockBtn.setAttribute('aria-label', msg.unlockButtonAriaLabel(bot.name))
+      lockBtn.appendChild(createLockSvg('bf-lock-icon'))
       lockBtn.addEventListener('click', (e) => {
         e.stopPropagation()
         void this.unlockBot(bot.id)
@@ -2652,30 +2797,9 @@ class BotFleetApp {
     card.appendChild(card3d)
     this.attachCardTilt(card, card3d, 8.5)
 
-    // 4-Layer Zero-Delay Interaction Routing:
-    // - Cmd/Ctrl + Click -> 1-click Home Chat
-    // - Single click (non-organize) -> 0ms FLIP 3D detail back card
-    card.addEventListener('click', (e) => {
-      if (e.metaKey || e.ctrlKey) {
-        void this.focusBot(bot, card)
-        return
-      }
-      if (this.organizeMode) return
-      this.openBotDetail(bot, card)
-    })
-    card.addEventListener('keydown', (e) => {
-      if (e.key === 'Enter' || e.key === ' ') {
-        e.preventDefault()
-        if (e.metaKey || e.ctrlKey) {
-          void this.focusBot(bot, card)
-        } else if (!this.organizeMode) {
-          this.openBotDetail(bot, card)
-        }
-      }
-    })
     card.addEventListener('contextmenu', (e) => {
       e.preventDefault()
-      this.openBotContextMenu(bot.id, e.clientX, e.clientY)
+      this.openBotContextMenu(bot.id, e.clientX, e.clientY, hitBtn)
     })
 
     if (this.organizeMode) {
@@ -2700,19 +2824,42 @@ class BotFleetApp {
     const { bot, rect } = item
     const tile = el('div', 'bf-idle-tile')
     tile.dataset.botId = bot.id
-    tile.tabIndex = 0
-    tile.setAttribute('role', 'button')
-    tile.setAttribute('aria-label', msg.idleTileAriaLabel(bot.name))
     tile.style.left = `${rect.x}px`
     tile.style.top = `${rect.y}px`
     tile.style.width = `${rect.w}px`
     tile.style.height = `${rect.h}px`
-    tile.title = bot.specialty ? `${bot.name} — ${bot.specialty}` : bot.name
 
     const card3d = el('div', 'bf-card-3d')
     const chrome = el('div', 'bf-card-chrome')
     chrome.appendChild(el('div', 'bf-card-glare'))
     chrome.appendChild(el('div', 'bf-card-holo'))
+
+    const hitBtn = el('button', 'bf-card-hit bf-idle-tile-hit')
+    hitBtn.type = 'button'
+    hitBtn.setAttribute('aria-label', msg.idleTileAriaLabel(bot.name))
+    hitBtn.title = bot.specialty ? `${bot.name} — ${bot.specialty}` : bot.name
+    hitBtn.addEventListener('click', (e) => {
+      if (hasActiveTextSelection()) return
+      if (e.metaKey || e.ctrlKey) {
+        void this.focusBot(bot, tile)
+        return
+      }
+      if (this.organizeMode) return
+      this.openBotDetail(bot, tile)
+    })
+    hitBtn.addEventListener('keydown', (e) => {
+      if (e.target !== hitBtn) return
+      if (e.key === 'Enter' || e.key === ' ') {
+        e.preventDefault()
+        if (e.metaKey || e.ctrlKey) {
+          void this.focusBot(bot, tile)
+        } else if (!this.organizeMode) {
+          this.openBotDetail(bot, tile)
+        }
+      }
+    })
+    chrome.appendChild(hitBtn)
+
     const portraitFrame = this.buildPortraitFrame(bot)
     portraitFrame.appendChild(this.buildQuickChatButton(bot, tile, msg))
     chrome.appendChild(portraitFrame)
@@ -2725,27 +2872,9 @@ class BotFleetApp {
 
     this.attachCardTilt(tile, card3d, 6)
 
-    tile.addEventListener('click', (e) => {
-      if (e.metaKey || e.ctrlKey) {
-        void this.focusBot(bot, tile)
-        return
-      }
-      if (this.organizeMode) return
-      this.openBotDetail(bot, tile)
-    })
-    tile.addEventListener('keydown', (e) => {
-      if (e.key === 'Enter' || e.key === ' ') {
-        e.preventDefault()
-        if (e.metaKey || e.ctrlKey) {
-          void this.focusBot(bot, tile)
-        } else if (!this.organizeMode) {
-          this.openBotDetail(bot, tile)
-        }
-      }
-    })
     tile.addEventListener('contextmenu', (e) => {
       e.preventDefault()
-      this.openBotContextMenu(bot.id, e.clientX, e.clientY)
+      this.openBotContextMenu(bot.id, e.clientX, e.clientY, hitBtn)
     })
 
     if (this.organizeMode) {
@@ -2780,17 +2909,40 @@ class BotFleetApp {
     const card = el('div', `bf-leaf bf-leaf--${leaf.kind} bf-leaf--state-${visualState}`)
     card.dataset.leafBotId = leaf.botId
     card.dataset.leafState = visualState
-    card.tabIndex = 0
-    card.setAttribute('role', 'button')
     card.style.left = `${leaf.rect.x}px`
     card.style.top = `${leaf.rect.y}px`
     card.style.width = `${leaf.rect.w}px`
     card.style.height = `${leaf.rect.h}px`
     card.style.setProperty('--stagger-index', String(leafIndex))
-    card.title =
+
+    const leafTooltip =
       leaf.kind === 'worker'
         ? msg.leafWorkerTooltip(leaf.label)
         : msg.leafNeedsYouTooltip(leaf.label)
+
+    const activate = () => {
+      if (hasActiveTextSelection()) return
+      if (leaf.kind === 'worker' && leaf.workerId) {
+        void this.focusWorker(leaf.botId, leaf.workerId)
+      } else {
+        void this.focusNeedsYou(leaf.botId, leaf.itemUid, leaf.chatId)
+      }
+    }
+
+    // Sibling stretched trigger button (keeps .bf-pr-chip and .bf-stack-btn outside interactive container)
+    const hitBtn = el('button', 'bf-card-hit bf-leaf-hit')
+    hitBtn.type = 'button'
+    hitBtn.title = leafTooltip
+    hitBtn.setAttribute('aria-label', leafTooltip)
+    hitBtn.addEventListener('click', activate)
+    hitBtn.addEventListener('keydown', (e) => {
+      if (e.target !== hitBtn) return
+      if (e.key === 'Enter' || e.key === ' ') {
+        e.preventDefault()
+        activate()
+      }
+    })
+    card.appendChild(hitBtn)
 
     // Left 3px accent bar for blocked / waiting / failed states
     if (visualState === 'blocked' || visualState === 'waiting' || visualState === 'failed') {
@@ -2849,7 +3001,8 @@ class BotFleetApp {
         stackBtn.title = msg.leafStackTooltip
         stackBtn.addEventListener('click', (e) => {
           e.stopPropagation()
-          this.captureOverlayFocus()
+          this.captureOverlayFocus(stackBtn)
+          this.popoverNeedsFocus = true
           this.popover = {
             kind: 'leaf-stack',
             anchorX: leaf.rect.x,
@@ -2863,25 +3016,17 @@ class BotFleetApp {
       card.appendChild(footer)
     }
 
-    const activate = () => {
-      if (leaf.kind === 'worker' && leaf.workerId) {
-        void this.focusWorker(leaf.botId, leaf.workerId)
-      } else {
-        void this.focusNeedsYou(leaf.botId, leaf.itemUid, leaf.chatId)
-      }
-    }
-    card.addEventListener('click', activate)
-    card.addEventListener('keydown', (e) => {
-      if (e.key === 'Enter' || e.key === ' ') {
-        e.preventDefault()
-        activate()
-      }
-    })
     return card
   }
 
-  private openBotContextMenu(botId: string, rawX: number, rawY: number): void {
-    this.captureOverlayFocus()
+  private openBotContextMenu(
+    botId: string,
+    rawX: number,
+    rawY: number,
+    triggerEl?: HTMLElement | null
+  ): void {
+    this.captureOverlayFocus(triggerEl)
+    this.popoverNeedsFocus = true
     this.popover = {
       kind: 'bot-menu',
       anchorX: Math.min(this.width - 205, Math.max(8, rawX)),
@@ -2953,6 +3098,13 @@ class BotFleetApp {
       )
     })
 
+    if (this.searchQuery.trim().length === 0) {
+      this.lastAnnouncedSearchCount = null
+    } else if (this.lastAnnouncedSearchCount !== matches.length) {
+      this.lastAnnouncedSearchCount = matches.length
+      this.announce(msg.liveSearchResultsCount(matches.length))
+    }
+
     const frag = document.createDocumentFragment()
     if (matches.length === 0) {
       frag.appendChild(el('div', 'bf-popover-title', msg.searchEmpty))
@@ -2982,14 +3134,65 @@ class BotFleetApp {
   ): HTMLElement | null {
     const pop = this.popover
     if (!pop) return null
+    const isMenuKind =
+      pop.kind === 'bot-menu' || pop.kind === 'group-menu' || pop.kind === 'owner-avatar-menu'
     const box = el('div', 'bf-popover')
+    box.setAttribute('role', isMenuKind ? 'menu' : 'dialog')
+    box.tabIndex = -1
     box.style.left = `${Math.min(this.width - 200, Math.max(8, pop.anchorX))}px`
     box.style.top = `${Math.min(this.height - 200, Math.max(40, pop.anchorY))}px`
+
+    box.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape') {
+        e.preventDefault()
+        e.stopPropagation()
+        this.popover = null
+        this.popoverNeedsFocus = false
+        this.render()
+        this.restoreOverlayFocus()
+        return
+      }
+      if (e.target instanceof HTMLInputElement) return
+      const items = Array.from(
+        box.querySelectorAll<HTMLButtonElement>('.bf-menu-item:not([disabled])')
+      )
+      if (items.length === 0) return
+      const activeIdx = items.indexOf(document.activeElement as HTMLButtonElement)
+      if (e.key === 'ArrowDown') {
+        e.preventDefault()
+        items[(activeIdx + 1 + items.length) % items.length]?.focus()
+      } else if (e.key === 'ArrowUp') {
+        e.preventDefault()
+        items[(activeIdx - 1 + items.length) % items.length]?.focus()
+      } else if (e.key === 'Home') {
+        e.preventDefault()
+        items[0]?.focus()
+      } else if (e.key === 'End') {
+        e.preventDefault()
+        items[items.length - 1]?.focus()
+      }
+    })
+
+    const makeIconMenuBtn = (
+      label: string,
+      iconSvg: SVGSVGElement,
+      extraClass = ''
+    ): HTMLButtonElement => {
+      const btn = el('button', `bf-menu-item${extraClass ? ` ${extraClass}` : ''}`)
+      btn.type = 'button'
+      if (isMenuKind) btn.setAttribute('role', 'menuitem')
+      const lead = el('span', 'bf-menu-item-lead')
+      lead.appendChild(iconSvg)
+      lead.appendChild(el('span', '', label))
+      btn.appendChild(lead)
+      return btn
+    }
 
     if (pop.kind === 'owner-avatar-menu') {
       box.appendChild(el('div', 'bf-popover-title', msg.ownerAvatarMenuTitle))
       const changeBtn = el('button', 'bf-menu-item', msg.ownerAvatarChange)
       changeBtn.type = 'button'
+      changeBtn.setAttribute('role', 'menuitem')
       changeBtn.addEventListener('click', () => {
         this.popover = null
         this.render()
@@ -2999,6 +3202,7 @@ class BotFleetApp {
 
       const resetBtn = el('button', 'bf-menu-item bf-menu-item--danger', msg.ownerAvatarReset)
       resetBtn.type = 'button'
+      resetBtn.setAttribute('role', 'menuitem')
       resetBtn.disabled = !snap.ownerAvatarDataUrl
       resetBtn.addEventListener('click', () => void this.resetOwnerAvatar())
       box.appendChild(resetBtn)
@@ -3015,6 +3219,7 @@ class BotFleetApp {
         const label = getLocalizedGroupName(grp, locale)
         const item = el('button', 'bf-menu-item', grp.id === bot.groupId ? `✓ ${label}` : label)
         item.type = 'button'
+        item.setAttribute('role', 'menuitem')
         item.addEventListener('click', () => void this.moveBot(bot.id, grp.id))
         box.appendChild(item)
       }
@@ -3030,6 +3235,7 @@ class BotFleetApp {
       } else {
         const newBtn = el('button', 'bf-menu-item', msg.botMenuCreateAndMove)
         newBtn.type = 'button'
+        newBtn.setAttribute('role', 'menuitem')
         newBtn.addEventListener('click', (e) => {
           e.stopPropagation()
           pop.inlineInputOpen = true
@@ -3039,8 +3245,7 @@ class BotFleetApp {
       }
 
       if (bot.groupLocked) {
-        const unlockBtn = el('button', 'bf-menu-item', msg.botMenuUnlock)
-        unlockBtn.type = 'button'
+        const unlockBtn = makeIconMenuBtn(msg.botMenuUnlock, createUnlockSvg('bf-menu-icon'))
         unlockBtn.addEventListener('click', () => void this.unlockBot(bot.id))
         box.appendChild(unlockBtn)
       }
@@ -3068,8 +3273,7 @@ class BotFleetApp {
           )
         )
       } else {
-        const renameBtn = el('button', 'bf-menu-item', msg.groupMenuRename)
-        renameBtn.type = 'button'
+        const renameBtn = makeIconMenuBtn(msg.groupMenuRename, createPencilSvg('bf-menu-icon'))
         renameBtn.addEventListener('click', (e) => {
           e.stopPropagation()
           pop.inlineInputOpen = true
@@ -3079,8 +3283,11 @@ class BotFleetApp {
         box.appendChild(renameBtn)
       }
 
-      const delBtn = el('button', 'bf-menu-item bf-menu-item--danger', msg.groupMenuDelete)
-      delBtn.type = 'button'
+      const delBtn = makeIconMenuBtn(
+        msg.groupMenuDelete,
+        createTrashSvg('bf-menu-icon'),
+        'bf-menu-item--danger'
+      )
       delBtn.addEventListener('click', () => void this.deleteCurrentGroup(grp.id))
       box.appendChild(delBtn)
       return box
@@ -3129,6 +3336,7 @@ class BotFleetApp {
         if (sub) body.appendChild(el('span', 'bf-stack-sub', sub))
         btn.appendChild(body)
         btn.addEventListener('click', () => {
+          if (hasActiveTextSelection()) return
           this.popover = null
           this.render()
           void this.focusNeedsYou(bot.id, ny.uid, ny.chatId)
@@ -3168,6 +3376,7 @@ class BotFleetApp {
         if (sub) body.appendChild(el('span', 'bf-stack-sub', sub))
         btn.appendChild(body)
         btn.addEventListener('click', () => {
+          if (hasActiveTextSelection()) return
           this.popover = null
           this.render()
           void this.focusWorker(bot.id, wk.id)

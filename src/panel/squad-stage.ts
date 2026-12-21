@@ -5,6 +5,7 @@ import {
   getBotStatePriority
 } from '../protocol.ts'
 import { shortenPeerBotName } from '../collab.ts'
+import { hasActiveTextSelection } from './card-detail.ts'
 import type { UiMessages } from './i18n.ts'
 import type { Rect } from './layout.ts'
 import { svgEl } from './svg-icons.ts'
@@ -39,6 +40,7 @@ export const MAX_SQUAD_ANIMATED_FLOWS = 12
 export const SPOTLIGHT_HOVER_DELAY_MS = 160
 export const SPOTLIGHT_CLEAR_GRACE_MS = 180
 export const ORBITAL_PIVOT_DURATION_MS = 420
+export const SQUAD_NARROW_LIST_BREAKPOINT_PX = 360
 
 export type SquadFlowKind = 'lead_to_helper' | 'helper_to_lead' | 'needs_you' | 'static'
 
@@ -133,6 +135,7 @@ export interface SquadOrbitLayout {
   coreHitRect: Rect
   orbitRadius: number
   satelliteAvatarSize: number
+  satelliteLabelMaxWidth: number
   nodes: OrbitSatellitePlacement[]
   beams: OrbitBeamLayout[]
   animatedFlowCount: number
@@ -487,6 +490,25 @@ export function computeSatelliteAngles(slotCount: number): number[] {
 }
 
 /**
+ * Dynamically scales satellite name max-width from orbitRadius & slotCount so 5-6 satellites
+ * never collide horizontally or clip past narrow 280-340px sidebar edges.
+ */
+export function computeSatelliteLabelMaxWidth(
+  orbitRadius: number,
+  slotCount: number,
+  stageWidth: number
+): number {
+  const count = Math.max(1, Math.min(MAX_VISIBLE_SATELLITES, slotCount))
+  const chord = count >= 3 ? 2 * orbitRadius * Math.sin(Math.PI / count) : orbitRadius * 1.4
+  const horizontalMargin = Math.max(50, stageWidth - 2 * orbitRadius - 8)
+  const chordCap =
+    count >= 5
+      ? Math.min(chord - 12, orbitRadius * (stageWidth <= SQUAD_NARROW_LIST_BREAKPOINT_PX ? 0.78 : 0.88))
+      : chord - 8
+  return Math.round(Math.max(50, Math.min(96, chordCap, horizontalMargin)))
+}
+
+/**
  * Pure Solar System orbit layout guaranteeing 0 overlap for k=1..8+ satellites across 340px..560px.
  */
 export function computeSquadOrbitLayout(
@@ -601,6 +623,8 @@ export function computeSquadOrbitLayout(
     })
   }
 
+  const satelliteLabelMaxWidth = computeSatelliteLabelMaxWidth(orbitRadius, slotCount, safeW)
+
   return {
     stageWidth: safeW,
     stageHeight: safeH,
@@ -610,6 +634,7 @@ export function computeSquadOrbitLayout(
     coreHitRect,
     orbitRadius,
     satelliteAvatarSize,
+    satelliteLabelMaxWidth,
     nodes,
     beams,
     animatedFlowCount
@@ -992,7 +1017,11 @@ export class SquadStageController {
   private readonly callbacks: SquadStageCallbacks
   private selectedLeadBotId: string | null = null
   private focusedHelperBotId: string | null = null
+  private viewLayoutMode: 'orbit' | 'list' = 'orbit'
   private subPopover: SquadSubPopover | null = null
+  private subPopoverNeedsFocus = false
+  private lastSubPopoverTrigger: HTMLElement | null = null
+  private pendingFocusLeadId: string | null = null
   private lastNodePositions = new Map<string, Point2D>()
   private pendingPivotFrom: Map<string, Point2D> | null = null
 
@@ -1002,6 +1031,15 @@ export class SquadStageController {
 
   getSelectedLeadBotId(): string | null {
     return this.selectedLeadBotId
+  }
+
+  getViewLayoutMode(): 'orbit' | 'list' {
+    return this.viewLayoutMode
+  }
+
+  setViewLayoutMode(mode: 'orbit' | 'list'): void {
+    this.viewLayoutMode = mode
+    this.subPopover = null
   }
 
   selectLeadBot(leadBotId: string | null, capturePositions = false): void {
@@ -1016,9 +1054,15 @@ export class SquadStageController {
     this.callbacks.onSelectedLeadChanged?.(leadBotId)
   }
 
-  closeSubPopover(): boolean {
+  closeSubPopover(restoreFocus = false): boolean {
     if (!this.subPopover) return false
     this.subPopover = null
+    this.subPopoverNeedsFocus = false
+    if (restoreFocus && this.lastSubPopoverTrigger && this.lastSubPopoverTrigger.isConnected) {
+      const target = this.lastSubPopoverTrigger
+      this.lastSubPopoverTrigger = null
+      requestAnimationFrame(() => target.focus())
+    }
     return true
   }
 
@@ -1037,7 +1081,7 @@ export class SquadStageController {
     onRequestRerender: () => void
   }): HTMLElement {
     const { graph, width, height, msg, onRequestRerender } = options
-    const wrapper = el('main', 'bf-squad-view')
+    const wrapper = el('section', 'bf-squad-view')
     wrapper.style.height = `${height}px`
 
     if (graph.squads.length === 0) {
@@ -1059,13 +1103,19 @@ export class SquadStageController {
       graph.squads[0]
     this.selectedLeadBotId = activeSquad.leadBot.id
 
-    // 1. Top Lead-Bot Quick Switcher Pill Bar (horizontal scroll, no wrap)
+    const isNarrow = width <= SQUAD_NARROW_LIST_BREAKPOINT_PX
+    const useCompactList = isNarrow && this.viewLayoutMode === 'list'
+
+    // 1. Top Lead-Bot Quick Switcher Pill Bar (horizontal scroll, roving tabindex + ArrowLeft/ArrowRight)
+    const headerBar = el('div', 'bf-squad-header-bar')
     const switcher = el('div', 'bf-squad-switcher')
     switcher.setAttribute('role', 'tablist')
     switcher.setAttribute('aria-label', msg.squadSwitcherAriaLabel)
 
     const isCvd = this.callbacks.isCvdTheme?.() ?? false
-    for (const squad of graph.squads) {
+    const pillEls: HTMLButtonElement[] = []
+    for (let i = 0; i < graph.squads.length; i += 1) {
+      const squad = graph.squads[i]
       const isSelected = squad.leadBot.id === activeSquad.leadBot.id
       const pill = el(
         'button',
@@ -1074,6 +1124,7 @@ export class SquadStageController {
       pill.type = 'button'
       pill.setAttribute('role', 'tab')
       pill.setAttribute('aria-selected', String(isSelected))
+      pill.tabIndex = isSelected ? 0 : -1
       pill.dataset.squadLeadId = squad.leadBot.id
 
       if (isCvd) {
@@ -1095,8 +1146,67 @@ export class SquadStageController {
         onRequestRerender()
       })
       switcher.appendChild(pill)
+      pillEls.push(pill)
     }
-    wrapper.appendChild(switcher)
+
+    switcher.addEventListener('keydown', (e) => {
+      if (graph.squads.length <= 1) return
+      const curIdx = Math.max(
+        0,
+        graph.squads.findIndex((s) => s.leadBot.id === this.selectedLeadBotId)
+      )
+      let nextIdx = -1
+      if (e.key === 'ArrowRight') {
+        nextIdx = (curIdx + 1) % graph.squads.length
+      } else if (e.key === 'ArrowLeft') {
+        nextIdx = (curIdx - 1 + graph.squads.length) % graph.squads.length
+      } else if (e.key === 'Home') {
+        nextIdx = 0
+      } else if (e.key === 'End') {
+        nextIdx = graph.squads.length - 1
+      }
+      if (nextIdx >= 0 && nextIdx !== curIdx) {
+        e.preventDefault()
+        const targetLeadId = graph.squads[nextIdx].leadBot.id
+        this.pendingFocusLeadId = targetLeadId
+        this.selectLeadBot(targetLeadId, true)
+        onRequestRerender()
+      }
+    })
+
+    if (this.pendingFocusLeadId) {
+      const targetId = this.pendingFocusLeadId
+      this.pendingFocusLeadId = null
+      const match = pillEls.find((p) => p.dataset.squadLeadId === targetId)
+      if (match) {
+        requestAnimationFrame(() => match.focus())
+      }
+    }
+
+    headerBar.appendChild(switcher)
+
+    if (isNarrow) {
+      const toggleBtn = el(
+        'button',
+        `bf-squad-view-toggle${useCompactList ? ' is-list' : ''}`,
+        useCompactList ? msg.squadViewOrbit : msg.squadViewList
+      )
+      toggleBtn.type = 'button'
+      toggleBtn.dataset.squadViewToggle = '1'
+      toggleBtn.setAttribute('aria-label', msg.squadViewToggleAriaLabel)
+      toggleBtn.setAttribute('aria-pressed', String(useCompactList))
+      toggleBtn.addEventListener('click', () => {
+        this.setViewLayoutMode(useCompactList ? 'orbit' : 'list')
+        onRequestRerender()
+      })
+      headerBar.appendChild(toggleBtn)
+    }
+    wrapper.appendChild(headerBar)
+
+    if (useCompactList) {
+      wrapper.appendChild(this.buildCompactListStage(activeSquad, graph, width, height, msg, onRequestRerender))
+      return wrapper
+    }
 
     // 2. Solar Orbit Stage (strictly 1 squad mounted; 280-336px cohesive height prevents vertical clipping)
     const switcherH = 38
@@ -1261,6 +1371,8 @@ export class SquadStageController {
         ovBtn.setAttribute('aria-label', msg.squadOverflowTitle)
         ovBtn.addEventListener('click', (e) => {
           e.stopPropagation()
+          this.lastSubPopoverTrigger = ovBtn
+          this.subPopoverNeedsFocus = true
           this.subPopover = {
             kind: 'overflow-helpers',
             anchorX: node.cx,
@@ -1331,6 +1443,8 @@ export class SquadStageController {
       satBtn.addEventListener('click', (e) => {
         e.stopPropagation()
         if (sat.edges.length >= 2) {
+          this.lastSubPopoverTrigger = satBtn
+          this.subPopoverNeedsFocus = true
           this.subPopover = {
             kind: 'topic-picker',
             helperBotId: helper.id,
@@ -1393,6 +1507,8 @@ export class SquadStageController {
         multiBtn.appendChild(dotRow)
         multiBtn.addEventListener('click', (e) => {
           e.stopPropagation()
+          this.lastSubPopoverTrigger = multiBtn
+          this.subPopoverNeedsFocus = true
           this.subPopover = {
             kind: 'lead-pivot',
             helperBotId: helper.id,
@@ -1404,7 +1520,9 @@ export class SquadStageController {
         satWrap.appendChild(multiBtn)
       }
 
-      satWrap.appendChild(el('div', 'bf-squad-sat-name', helper.name))
+      const satNameEl = el('div', 'bf-squad-sat-name', helper.name)
+      satNameEl.style.maxWidth = `${layout.satelliteLabelMaxWidth}px`
+      satWrap.appendChild(satNameEl)
       orbitStage.appendChild(satWrap)
     }
 
@@ -1529,6 +1647,134 @@ export class SquadStageController {
     bar.dataset.leadId = squad.leadBot.id
   }
 
+  private buildCompactListStage(
+    squad: SquadModel,
+    graph: SquadGraph,
+    width: number,
+    height: number,
+    msg: UiMessages,
+    onRequestRerender: () => void
+  ): HTMLElement {
+    const listStage = el('div', 'bf-squad-list-stage')
+    listStage.style.height = `${Math.max(200, height - 38)}px`
+
+    // Lead Bot header card (click opens 3D detail back card)
+    const leadBtn = el('button', `bf-squad-list-lead bf-squad-slot--${squad.colorSlot}`)
+    leadBtn.type = 'button'
+    leadBtn.title = msg.squadCoreTooltip(squad.leadBot.name)
+    const leadAv = el('span', 'bf-detail-mini-avatar')
+    leadAv.dataset.avatarBot = squad.leadBot.id
+    this.callbacks.populateAvatarSlot(leadAv, squad.leadBot)
+    leadBtn.appendChild(leadAv)
+    const leadInfo = el('span', 'bf-squad-list-lead-info')
+    leadInfo.appendChild(el('span', 'bf-squad-list-lead-name', squad.leadBot.name))
+    leadInfo.appendChild(el('span', 'bf-squad-list-lead-meta', `${squad.satellites.length}`))
+    leadBtn.appendChild(leadInfo)
+    leadBtn.addEventListener('click', () => {
+      if (hasActiveTextSelection()) return
+      this.callbacks.onOpenBotDetail(squad.leadBot, leadBtn)
+    })
+    listStage.appendChild(leadBtn)
+
+    // Helper satellite rows (zero label overlap, shows all satellites cleanly)
+    const rows = el('div', 'bf-squad-list-rows')
+    for (const sat of squad.satellites) {
+      const helper = sat.helperBot
+      const rowWrap = el('div', `bf-squad-list-row${sat.hasPending ? ' is-pending' : ' is-recent'}`)
+      const mainBtn = el('button', 'bf-squad-list-row-btn')
+      mainBtn.type = 'button'
+      mainBtn.title = msg.squadSatelliteTooltip(helper.name)
+
+      const av = el('span', 'bf-detail-mini-avatar')
+      av.dataset.avatarBot = helper.id
+      this.callbacks.populateAvatarSlot(av, helper)
+      mainBtn.appendChild(av)
+
+      const textCol = el('span', 'bf-squad-list-text')
+      const topLine = el('span', 'bf-squad-list-top')
+      topLine.appendChild(el('span', 'bf-squad-list-name', helper.name))
+      const statusCls =
+        sat.flowKind === 'needs_you'
+          ? 'bf-badge--amber'
+          : sat.flowKind === 'helper_to_lead'
+            ? 'bf-badge--waiting'
+            : sat.hasPending
+              ? 'bf-badge--blue'
+              : 'bf-badge--planned'
+      topLine.appendChild(
+        el('span', `bf-squad-summary-pill ${statusCls}`, sat.hasPending ? msg.squadStatusPending : msg.squadStatusRecent)
+      )
+      textCol.appendChild(topLine)
+
+      const topicText =
+        sat.primaryTopic ||
+        (sat.hasPending ? msg.squadSummaryActiveCollab(helper.name) : msg.squadSummaryRecentCollab(helper.name))
+      textCol.appendChild(el('span', 'bf-squad-list-topic', topicText))
+      mainBtn.appendChild(textCol)
+      mainBtn.appendChild(el('span', 'bf-detail-row-arrow', '↗'))
+
+      mainBtn.addEventListener('click', () => {
+        if (hasActiveTextSelection()) return
+        if (sat.edges.length >= 2) {
+          this.lastSubPopoverTrigger = mainBtn
+          this.subPopoverNeedsFocus = true
+          this.subPopover = {
+            kind: 'topic-picker',
+            helperBotId: helper.id,
+            anchorX: Math.round(width / 2),
+            anchorY: 72
+          }
+          onRequestRerender()
+        } else {
+          const edge = sat.edges[0]
+          this.callbacks.onFocusPeerCollab(helper.id, edge?.targetChatId, edge?.topicShort)
+        }
+      })
+      rowWrap.appendChild(mainBtn)
+
+      if (sat.otherLeadRefs.length > 0) {
+        const firstRef = sat.otherLeadRefs[0]
+        const pivotBtn = el('button', `bf-squad-list-pivot bf-squad-slot--${firstRef.colorSlot}`, '✦')
+        pivotBtn.type = 'button'
+        pivotBtn.title =
+          sat.otherLeadRefs.length === 1
+            ? msg.squadPivotTooltip(firstRef.leadBotName)
+            : msg.squadMultiLeadTooltip(sat.otherLeadRefs.length)
+        pivotBtn.setAttribute('aria-label', pivotBtn.title)
+        pivotBtn.addEventListener('click', (e) => {
+          e.stopPropagation()
+          if (sat.otherLeadRefs.length === 1) {
+            this.selectLeadBot(firstRef.leadBotId, false)
+            onRequestRerender()
+          } else {
+            this.lastSubPopoverTrigger = pivotBtn
+            this.subPopoverNeedsFocus = true
+            this.subPopover = {
+              kind: 'lead-pivot',
+              helperBotId: helper.id,
+              anchorX: Math.round(width / 2),
+              anchorY: 72
+            }
+            onRequestRerender()
+          }
+        })
+        rowWrap.appendChild(pivotBtn)
+      }
+      rows.appendChild(rowWrap)
+    }
+    listStage.appendChild(rows)
+
+    if (this.subPopover) {
+      const pseudoLayout = computeSquadOrbitLayout(width, Math.max(220, height - 38), squad)
+      const pop = this.buildSubPopover(squad, pseudoLayout, msg, onRequestRerender)
+      if (pop) listStage.appendChild(pop)
+    }
+
+    // Keep graph referenced for future extensions without unused warning
+    void graph
+    return listStage
+  }
+
   private buildSubPopover(
     squad: SquadModel,
     layout: SquadOrbitLayout,
@@ -1539,12 +1785,53 @@ export class SquadStageController {
     if (!pop) return null
 
     const box = el('div', 'bf-popover bf-squad-popover')
+    box.setAttribute('role', 'menu')
+    box.tabIndex = -1
     const left = Math.max(8, Math.min(layout.stageWidth - 208, pop.anchorX - 96))
     const maxPopH = Math.max(96, layout.stageHeight - 16)
     const estPopH = Math.min(184, maxPopH)
     const top = Math.max(8, Math.min(layout.stageHeight - estPopH - 8, pop.anchorY + 18))
     box.style.left = `${Math.round(left)}px`
     box.style.top = `${Math.round(top)}px`
+
+    box.addEventListener('keydown', (e) => {
+      const items = Array.from(
+        box.querySelectorAll<HTMLButtonElement>('.bf-menu-item:not([disabled])')
+      )
+      if (e.key === 'Escape') {
+        e.preventDefault()
+        e.stopPropagation()
+        this.closeSubPopover(true)
+        onRequestRerender()
+        return
+      }
+      if (items.length === 0) return
+      const activeIdx = items.indexOf(document.activeElement as HTMLButtonElement)
+      if (e.key === 'ArrowDown') {
+        e.preventDefault()
+        items[(activeIdx + 1 + items.length) % items.length]?.focus()
+      } else if (e.key === 'ArrowUp') {
+        e.preventDefault()
+        items[(activeIdx - 1 + items.length) % items.length]?.focus()
+      } else if (e.key === 'Home') {
+        e.preventDefault()
+        items[0]?.focus()
+      } else if (e.key === 'End') {
+        e.preventDefault()
+        items[items.length - 1]?.focus()
+      }
+    })
+
+    const finalizeBox = () => {
+      if (this.subPopoverNeedsFocus) {
+        this.subPopoverNeedsFocus = false
+        requestAnimationFrame(() => {
+          const first = box.querySelector<HTMLElement>('.bf-menu-item:not([disabled])')
+          ;(first ?? box).focus()
+        })
+      }
+      return box
+    }
 
     if (pop.kind === 'topic-picker') {
       const sat = squad.satellites.find((s) => s.helperBot.id === pop.helperBotId)
@@ -1570,7 +1857,7 @@ export class SquadStageController {
         })
         box.appendChild(btn)
       }
-      return box
+      return finalizeBox()
     }
 
     if (pop.kind === 'lead-pivot') {
@@ -1604,7 +1891,7 @@ export class SquadStageController {
         })
         box.appendChild(btn)
       }
-      return box
+      return finalizeBox()
     }
 
     if (pop.kind === 'overflow-helpers') {
@@ -1627,7 +1914,7 @@ export class SquadStageController {
         })
         box.appendChild(btn)
       }
-      return box
+      return finalizeBox()
     }
 
     return null
