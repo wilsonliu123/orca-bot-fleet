@@ -4,6 +4,16 @@ All notable changes to `orca-bot-fleet` are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.3.0] - 2026-12-22
+
+### Added
+
+- **Away-Completion Review — Bottom Receipt Dock & Upward Claim Tray**: Added a Scheme A bottom settled receipt capsule dock with an upward-floating claim popover tray so users returning after leaving Orca can review finished Bot work at a glance without cluttering active topology cards.
+- **24h Unread / 2h Read Cool-Gray Retention & Same-Bot `+k` Collapsing**: Persisted recent completion receipts in `storage:own` (`fleet.recentCompletions.v1`) with a 24-hour unread TTL, 2-hour read cool-gray retention trace, same-Bot `+k` pill collapsing, and seamless all-standby canvas fusion when no Bots are active.
+- **Orca Native Unread Sync (Anti-Cross-Bot Noise)**: Synchronized receipt read/unread states with Orca native Bot chat read markers while strictly isolating per-Bot signals to prevent cross-bot unread noise.
+- **3D Detail Back Card, Group Drill-Down, 4-Theme & 11-Locale Support**: Integrated recent completion receipts into the 3D flipped Bot detail back card and Group Drill-Down view, with full token coverage across all 4 themes (`Follow Orca`, `Liquid Glass`, `Terminal`, `Color-Safe AAA`) and localized copy across all 11 built-in Orca UI languages.
+- **Expanded Automated Test Suite**: Expanded test coverage to 103 unit and integration tests across 9 suites (`src/completions.test.ts` covering receipt lifecycle, TTL, native unread sync, collapsing, and UI guardrails).
+
 ## [0.2.4] - 2026-12-21
 
 ### Changed
