@@ -201,9 +201,14 @@ export function createEmptyCollabRail(): OverviewCollabRailLayout {
   }
 }
 
-export function computeCollabArcAnchor(rect: Rect): { x: number; y: number } {
+export function computeCollabArcAnchor(
+  rect: Rect,
+  badgeKind: 'lead' | 'helper' = 'lead'
+): { x: number; y: number } {
+  const offsetX =
+    badgeKind === 'helper' ? 12 : Math.min(20, Math.round(rect.w * 0.22))
   return {
-    x: Math.round((rect.x + Math.min(20, Math.round(rect.w * 0.22))) * 10) / 10,
+    x: Math.round((rect.x + offsetX) * 10) / 10,
     y: Math.round((rect.y + rect.h + 4) * 10) / 10
   }
 }
@@ -868,10 +873,10 @@ function computeOverviewLayout(ctx: InternalLayoutCtx): LayoutResult {
       }>
     >()
 
-    if (!ctx.organizeMode) {
-      const squadGraph = ctx.squadGraph ?? buildSquadGraph(ctx.bots)
+    const squadGraphForRail = !ctx.organizeMode ? (ctx.squadGraph ?? buildSquadGraph(ctx.bots)) : null
+    if (squadGraphForRail) {
       let seqIdx = 0
-      for (const squad of squadGraph.squads) {
+      for (const squad of squadGraphForRail.squads) {
         for (const sat of squad.satellites) {
           if (!sat.hasPending) continue
           const leadBot = squad.leadBot
@@ -1189,14 +1194,21 @@ function computeOverviewLayout(ctx: InternalLayoutCtx): LayoutResult {
     const selectedCandidates = samePageCandidates.slice(0, effectiveLaneCount)
     const overflowCandidates = samePageCandidates.slice(effectiveLaneCount)
 
+    const getBadgeKindForBot = (botId: string): 'lead' | 'helper' => {
+      const ind = squadGraphForRail?.overviewIndicatorsByBotId.get(botId)
+      return ind && ind.activeHelpers.length > 0 ? 'lead' : 'helper'
+    }
+
     // Inner-short, outer-long lane assignment (shortest horizontal span -> Lane 0)
     const measuredSelected = selectedCandidates.map((cand) => {
       const leadNode = botNodeById.get(cand.leadBotId)!
       const helperNode = botNodeById.get(cand.helperBotId)!
-      const p1 = computeCollabArcAnchor(leadNode.rect)
-      const p2 = computeCollabArcAnchor(helperNode.rect)
+      const p1 = computeCollabArcAnchor(leadNode.rect, getBadgeKindForBot(cand.leadBotId))
+      const p2 = computeCollabArcAnchor(helperNode.rect, getBadgeKindForBot(cand.helperBotId))
       return {
         cand,
+        leadRect: leadNode.rect,
+        helperRect: helperNode.rect,
         x1: p1.x,
         y1: p1.y,
         x2: p2.x,
@@ -1210,6 +1222,43 @@ function computeOverviewLayout(ctx: InternalLayoutCtx): LayoutResult {
       if (a.minX !== b.minX) return a.minX - b.minX
       return a.cand.squadOrderIndex - b.cand.squadOrderIndex
     })
+
+    // Fan out multiple arcs sharing the same card anchor (±4px ordered by peer X) so vertical drops never collide
+    const fanAttachmentsByBot = new Map<
+      string,
+      Array<{ itemIdx: number; end: 'lead' | 'helper'; peerX: number }>
+    >()
+    measuredSelected.forEach((item, idx) => {
+      const leadList = fanAttachmentsByBot.get(item.cand.leadBotId) ?? []
+      leadList.push({ itemIdx: idx, end: 'lead', peerX: item.x2 })
+      fanAttachmentsByBot.set(item.cand.leadBotId, leadList)
+
+      const helperList = fanAttachmentsByBot.get(item.cand.helperBotId) ?? []
+      helperList.push({ itemIdx: idx, end: 'helper', peerX: item.x1 })
+      fanAttachmentsByBot.set(item.cand.helperBotId, helperList)
+    })
+    for (const [botId, attachments] of fanAttachmentsByBot) {
+      if (attachments.length <= 1) continue
+      const botRect = botNodeById.get(botId)?.rect
+      if (!botRect) continue
+      attachments.sort((a, b) => a.peerX - b.peerX || a.itemIdx - b.itemIdx)
+      const mid = (attachments.length - 1) / 2
+      const minXBound = botRect.x + 8
+      const maxXBound = botRect.x + Math.max(24, Math.floor(botRect.w / 2) - 10)
+      attachments.forEach((att, slotIdx) => {
+        const delta = Math.round((slotIdx - mid) * 4 * 10) / 10
+        const targetItem = measuredSelected[att.itemIdx]
+        if (att.end === 'lead') {
+          targetItem.x1 = Math.round(
+            Math.max(minXBound, Math.min(maxXBound, targetItem.x1 + delta)) * 10
+          ) / 10
+        } else {
+          targetItem.x2 = Math.round(
+            Math.max(minXBound, Math.min(maxXBound, targetItem.x2 + delta)) * 10
+          ) / 10
+        }
+      })
+    }
 
     const ambientArcs: OverviewCollabArc[] = measuredSelected.map((item, idx) => {
       const lane = Math.min(2, idx) as 0 | 1 | 2
@@ -1240,7 +1289,7 @@ function computeOverviewLayout(ctx: InternalLayoutCtx): LayoutResult {
         y1: item.y1,
         x2: item.x2,
         y2: item.y2,
-        span: Math.round(item.span * 10) / 10,
+        span: Math.round(Math.abs(item.x2 - item.x1) * 10) / 10,
         direction: item.x2 >= item.x1 ? 1 : -1,
         d: bez.d,
         midX: bez.midX,
@@ -1255,8 +1304,8 @@ function computeOverviewLayout(ctx: InternalLayoutCtx): LayoutResult {
     const overflowArcs: OverviewCollabArc[] = overflowCandidates.map((cand) => {
       const leadNode = botNodeById.get(cand.leadBotId)!
       const helperNode = botNodeById.get(cand.helperBotId)!
-      const p1 = computeCollabArcAnchor(leadNode.rect)
-      const p2 = computeCollabArcAnchor(helperNode.rect)
+      const p1 = computeCollabArcAnchor(leadNode.rect, getBadgeKindForBot(cand.leadBotId))
+      const p2 = computeCollabArcAnchor(helperNode.rect, getBadgeKindForBot(cand.helperBotId))
       const rawLaneY = tier3Bottom + (customSingleLaneOffset ?? COLLAB_ARC_LANE_OFFSETS[0])
       const clampedLaneY = hasAnyLeaves
         ? Math.min(rawLaneY, safeLeafY - 6)
@@ -1357,15 +1406,19 @@ function computeOverviewLayout(ctx: InternalLayoutCtx): LayoutResult {
       let chipX: number
       let chipY: number
       if (useCompactChip) {
-        // Right-align compact chip under right half of card: clears left .bf-collab-badge, left arc anchor, AND center vertical stem!
+        // Right-align compact chip under right half of card: clears left .bf-collab-badge & center vertical stem.
+        // When the card ALSO participates in a same-page ambient arc, dock symmetrically on the card bottom edge
+        // (tier3Bottom - 7px, matching bottom-left .bf-collab-badge) so tier3Bottom + 10..30px corridor stays 100% clear!
         chipX = Math.max(
           padX,
-          Math.min(canvasWidth - padX - chipW, botNode.rect.x + botNode.rect.w - chipW)
+          Math.min(canvasWidth - padX - chipW, botNode.rect.x + botNode.rect.w - chipW - 2)
         )
-        chipY = Math.max(tier3Bottom + 2, Math.min(tier3Bottom + 3, maxChipBottom - chipH))
+        chipY = botsWithAmbientArc.has(botNode.bot.id)
+          ? tier3Bottom - 7
+          : Math.max(tier3Bottom + 2, Math.min(tier3Bottom + 3, maxChipBottom - chipH))
       } else {
         // Wide card: sit cleanly below .bf-collab-badge bottom (+10px) so portrait/badge are 0px occluded
-        const anchor = computeCollabArcAnchor(botNode.rect)
+        const anchor = computeCollabArcAnchor(botNode.rect, getBadgeKindForBot(botNode.bot.id))
         const rawX = botsWithAmbientArc.has(botNode.bot.id)
           ? Math.max(botNode.rect.x + 2, Math.round(anchor.x + 8))
           : botNode.rect.x + 2

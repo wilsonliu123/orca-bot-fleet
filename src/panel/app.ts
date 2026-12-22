@@ -2416,7 +2416,7 @@ class BotFleetApp {
     if (layout.activePageCount > 1 && layout.activeBots.length > 0) {
       const lastBot = layout.activeBots[layout.activeBots.length - 1]
       const pager = el('div', 'bf-pager')
-      pager.style.left = `${Math.min(layout.canvasWidth - 32, lastBot.rect.x + lastBot.rect.w + 4)}px`
+      pager.style.left = `${Math.min(layout.canvasWidth - 34, lastBot.rect.x + lastBot.rect.w + 4)}px`
       pager.style.top = `${lastBot.rect.y + Math.max(0, Math.round((lastBot.rect.h - 60) / 2))}px`
 
       if (layout.activePage > 0) {
@@ -3046,6 +3046,7 @@ class BotFleetApp {
     )
     btn.type = 'button'
     btn.dataset.collabOffpage = chip.peerBotId
+    btn.dataset.collabOffpageOwner = chip.visibleBotId
     btn.style.left = `${chip.rect.x}px`
     btn.style.top = `${chip.rect.y}px`
     btn.style.maxWidth = `${chip.rect.w}px`
@@ -3103,24 +3104,30 @@ class BotFleetApp {
     stageEl: HTMLElement,
     snap: FleetSnapshot,
     collabRail: OverviewCollabRailLayout,
+    narrowBadge: boolean,
     msg: UiMessages
   ): HTMLElement {
     const isLead = indicator.activeHelpers.length > 0
     const badge = el(
       'button',
-      `bf-collab-badge${isLead ? ' bf-collab-badge--lead' : ' bf-collab-badge--helper'}`
+      `bf-collab-badge${isLead ? ' bf-collab-badge--lead' : ' bf-collab-badge--helper'}${narrowBadge ? ' is-narrow' : ''}`
     )
     badge.type = 'button'
     badge.dataset.collabBadge = indicator.botId
+    const totalActiveHelpers = indicator.activeHelpers.length + indicator.activeHelperOverflow
     const tooltip = isLead
-      ? msg.collabBadgeLeadTooltip(indicator.activeHelpers.length + indicator.activeHelperOverflow)
+      ? msg.collabBadgeLeadTooltip(totalActiveHelpers)
       : msg.collabBadgeHelperTooltip(indicator.supportedLeads.length)
     badge.title = tooltip
     badge.setAttribute('aria-label', tooltip)
 
     if (isLead) {
       const stack = el('span', 'bf-collab-av-stack')
-      for (const h of indicator.activeHelpers) {
+      // Narrow cards (<400px or botW<100px): cap avatars to <=2 (1 + "+N" when >=3) to keep >=6px clearance from center stem
+      const maxShownAvatars = narrowBadge ? (totalActiveHelpers > 2 ? 1 : 2) : 3
+      const shownHelpers = indicator.activeHelpers.slice(0, maxShownAvatars)
+      const hiddenOverflow = Math.max(0, totalActiveHelpers - shownHelpers.length)
+      for (const h of shownHelpers) {
         const helperBot = snap.bots.find((b) => b.id === h.helperBotId)
         const av = el('span', 'bf-collab-mini-av')
         if (helperBot) {
@@ -3131,8 +3138,8 @@ class BotFleetApp {
         }
         stack.appendChild(av)
       }
-      if (indicator.activeHelperOverflow > 0) {
-        stack.appendChild(el('span', 'bf-collab-av-more', `+${indicator.activeHelperOverflow}`))
+      if (hiddenOverflow > 0) {
+        stack.appendChild(el('span', 'bf-collab-av-more', `+${hiddenOverflow}`))
       }
       badge.appendChild(stack)
     }
@@ -3366,8 +3373,9 @@ class BotFleetApp {
     const collabIndicator = this.latestSquadGraph.overviewIndicatorsByBotId.get(bot.id)
     if (collabIndicator) {
       card.classList.add('has-collab-badge')
+      const narrowBadge = this.width < 400 || rect.w < 100
       card3d.appendChild(
-        this.buildOverviewCollabBadge(collabIndicator, stageEl, snap, collabRail, msg)
+        this.buildOverviewCollabBadge(collabIndicator, stageEl, snap, collabRail, narrowBadge, msg)
       )
     }
 

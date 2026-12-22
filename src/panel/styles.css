@@ -2334,6 +2334,7 @@ input {
   font-weight: 600;
   line-height: 1.25;
   line-break: strict;
+  text-wrap: balance;
   display: -webkit-box;
   -webkit-line-clamp: 2;
   -webkit-box-orient: vertical;
@@ -3023,6 +3024,11 @@ input {
   align-items: center;
 }
 
+.bf-collab-badge.is-narrow {
+  max-width: calc(50% - 10px);
+  overflow: hidden;
+}
+
 .bf-collab-mini-av {
   width: 14px;
   height: 14px;
@@ -3032,8 +3038,11 @@ input {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  font-size: 8px;
+  font-size: 7.5px;
   font-weight: 700;
+  line-height: 1;
+  white-space: nowrap;
+  letter-spacing: -0.04em;
   color: var(--bf-on-accent);
   background: var(--bf-card);
   flex: 0 0 auto;
@@ -7212,7 +7221,13 @@ html[data-bf-theme="cvd"] .bf-seg-dot--recent {
 }
 
 .bf-collab-arc-hit:focus-visible {
-  outline: none;
+  outline: 2px solid var(--bf-focus-ring);
+  outline-offset: 2px;
+}
+
+html[data-bf-theme="cvd"] .bf-collab-arc-hit:focus-visible {
+  outline: 2.5px solid #ffd60a;
+  outline-offset: 2px;
 }
 
 /* Tier 1 Card Hover: micro-brighten only the card's own arcs (never dim unrelated cards) */
@@ -7226,9 +7241,20 @@ html[data-bf-theme="cvd"] .bf-seg-dot--recent {
   opacity: 1;
 }
 
-/* Tier 2 Spotlight state: dim unrelated ambient arcs to 0.34, hide focused ambient copy under z-22 SVG */
+/* Tier 2 Spotlight state: dim unrelated ambient arcs, vertical backbone, overflow pill & offpage chips */
+.bf-stage.is-spotlight-active .bf-svg {
+  opacity: 0.3;
+  transition: opacity 150ms ease;
+}
+
 .bf-stage.is-spotlight-active .bf-collab-arc-group.is-spotlight-dimmed {
   opacity: 0.34;
+}
+
+.bf-stage.is-spotlight-active .bf-collab-overflow-pill,
+.bf-stage.is-spotlight-active .bf-collab-offpage-chip.is-spotlight-dimmed {
+  opacity: 0.32;
+  transition: opacity 150ms ease;
 }
 
 .bf-stage.is-spotlight-active .bf-collab-arc-group.is-spotlight-target {
@@ -7516,6 +7542,15 @@ html[data-bf-theme="terminal"] .bf-collab-overflow-pill {
   border-radius: 4px;
   font-family: var(--bf-font-mono);
   background: #131c23;
+}
+
+html[data-bf-theme="terminal"] .bf-collab-badge {
+  border-radius: 3px;
+}
+
+html[data-bf-theme="terminal"] .bf-collab-dot,
+html[data-bf-theme="terminal"] .bf-collab-mini-av {
+  border-radius: 1px;
 }
 
 /* CVD AAA: high-contrast #000 knockout, 0.95 ambient opacity, 1.75px / 2.6px stroke, geometric markers */

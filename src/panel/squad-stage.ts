@@ -1047,15 +1047,28 @@ export class OverviewSpotlightController {
         grp.classList.add('is-spotlight-dimmed')
       }
     }
+    for (const chip of Array.from(stageEl.querySelectorAll<HTMLElement>('[data-collab-offpage-owner]'))) {
+      const ownerId = chip.dataset.collabOffpageOwner
+      if (!ownerId || !litSet.has(ownerId)) {
+        chip.classList.add('is-spotlight-dimmed')
+      }
+    }
 
     const svg = this.createSpotlightArcsSvg([arc], stageW, stageH, theme)
     stageEl.appendChild(svg)
     this.overlaySvg = svg
 
+    const firstLeaf = stageEl.querySelector<HTMLElement>('.bf-leaf')
+    const leafTopY =
+      firstLeaf && stageRect.height > 0
+        ? Math.round(firstLeaf.getBoundingClientRect().top - stageRect.top)
+        : null
+
     const pill = this.createTopicSummaryPill({
       arc,
       stageW,
       stageH,
+      leafTopY,
       theme,
       msg,
       onOpenSquad,
@@ -1184,8 +1197,11 @@ export class OverviewSpotlightController {
       const flow = svgEl('path')
       flow.setAttribute('class', 'bf-spotlight-arc-flow is-animated')
       flow.setAttribute('d', pathD)
-      if (isCvd && SQUAD_CVD_DASH[arc.colorSlot] !== 'none') {
-        flow.setAttribute('stroke-dasharray', SQUAD_CVD_DASH[arc.colorSlot])
+      if (isCvd) {
+        flow.setAttribute(
+          'stroke-dasharray',
+          SQUAD_CVD_DASH[arc.colorSlot] === 'none' ? '10 3' : SQUAD_CVD_DASH[arc.colorSlot]
+        )
       }
       g.appendChild(flow)
 
@@ -1218,6 +1234,14 @@ export class OverviewSpotlightController {
           sq.setAttribute('width', '3.5')
           sq.setAttribute('height', '3.5')
           g.appendChild(sq)
+        } else if (isCvd) {
+          const sym = svgEl('text')
+          sym.setAttribute('class', 'bf-collab-arc-cvd-sym')
+          sym.setAttribute('x', String(ex))
+          sym.setAttribute('y', String(Math.round((ey + 3.4) * 10) / 10))
+          sym.setAttribute('text-anchor', 'middle')
+          sym.textContent = SQUAD_CVD_SHAPES[arc.colorSlot]
+          g.appendChild(sym)
         } else {
           const dot = svgEl('circle')
           dot.setAttribute('class', 'bf-spotlight-arc-endpoint')
@@ -1226,6 +1250,16 @@ export class OverviewSpotlightController {
           dot.setAttribute('r', '3')
           g.appendChild(dot)
         }
+      }
+
+      if (isCvd && arc.isHelperNeedsYou) {
+        const warn = svgEl('text')
+        warn.setAttribute('class', 'bf-collab-arc-cvd-warn')
+        warn.setAttribute('x', String(Math.round((arc.midX - arc.direction * 10) * 10) / 10))
+        warn.setAttribute('y', String(Math.round((arrowY + 3.4) * 10) / 10))
+        warn.setAttribute('text-anchor', 'middle')
+        warn.textContent = '▲'
+        g.appendChild(warn)
       }
 
       svg.appendChild(g)
@@ -1238,6 +1272,7 @@ export class OverviewSpotlightController {
     arc: OverviewCollabArc
     stageW: number
     stageH: number
+    leafTopY?: number | null
     theme: 'follow' | 'glass' | 'terminal' | 'cvd'
     msg: UiMessages
     onOpenSquad: (leadBotId: string) => void
@@ -1247,7 +1282,7 @@ export class OverviewSpotlightController {
       topicShort?: string | null
     ) => void
   }): HTMLElement {
-    const { arc, stageW, stageH, theme, msg, onOpenSquad, onFocusPeerCollab } = options
+    const { arc, stageW, stageH, leafTopY, theme, msg, onOpenSquad, onFocusPeerCollab } = options
     const isCvd = theme === 'cvd'
     const isTerminal = theme === 'terminal'
     const arrowY = isTerminal ? arc.orthogonalMidY : arc.midY
@@ -1302,17 +1337,18 @@ export class OverviewSpotlightController {
       pill.appendChild(jumpBtn)
     }
 
-    // Position centered near midpoint, clamped strictly inside stage bounds
+    // Position centered vertically around midpoint inside the corridor so it never encroaches into Tier 4 Leaf text
     const estW = Math.min(
       maxW,
       Math.max(108, labelText.length * 8 + (arc.singleTargetChatId ? 54 : 30))
     )
     const leftX = Math.max(12, Math.min(stageW - estW - 12, Math.round(arc.midX - estW / 2)))
-    const preferredTop = Math.round(arrowY + 6)
-    const topY =
-      preferredTop + 26 <= stageH - 6
-        ? preferredTop
-        : Math.max(8, Math.round(arrowY - 30))
+    const pillH = 24
+    let topY = Math.round(arrowY - 3)
+    if (leafTopY !== null && leafTopY !== undefined && leafTopY > 0) {
+      topY = Math.min(topY, Math.round(leafTopY - pillH - 2))
+    }
+    topY = Math.max(8, Math.min(stageH - pillH - 6, topY))
     pill.style.left = `${leftX}px`
     pill.style.top = `${topY}px`
 
@@ -1407,6 +1443,12 @@ export class OverviewSpotlightController {
         grp.classList.add('is-spotlight-dimmed')
       }
     }
+    for (const chip of Array.from(stageEl.querySelectorAll<HTMLElement>('[data-collab-offpage-owner]'))) {
+      const ownerId = chip.dataset.collabOffpageOwner
+      if (!ownerId || !litSet.has(ownerId)) {
+        chip.classList.add('is-spotlight-dimmed')
+      }
+    }
 
     if (connectedRailArcs.length > 0) {
       // Render connected same-page arcs on the under-card rail (including overflowed arcs!)
@@ -1420,10 +1462,16 @@ export class OverviewSpotlightController {
       this.overlaySvg = svg
 
       if (msg) {
+        const firstLeaf = stageEl.querySelector<HTMLElement>('.bf-leaf')
+        const leafTopY =
+          firstLeaf && stageRect.height > 0
+            ? Math.round(firstLeaf.getBoundingClientRect().top - stageRect.top)
+            : null
         const pill = this.createTopicSummaryPill({
           arc: connectedRailArcs[0],
           stageW: stageRect.width,
           stageH: stageRect.height,
+          leafTopY,
           theme,
           msg,
           onOpenSquad,

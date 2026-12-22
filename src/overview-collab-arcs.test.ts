@@ -591,11 +591,14 @@ describe('overview-collab-arcs: Fix A1/A2 data pipeline, Scheme A under-card arc
         assert.equal(arc.laneY, tier3Bottom + COLLAB_ARC_LANE_OFFSETS[i])
         assert.ok(leafY - arc.laneY >= 8, `Expected >= 8px air below lane ${i}`)
       }
-      // Verify exact anchor formula
+      // Verify exact anchor formula (lead badge vs helper dot badge)
       const b0Rect = lay.activeBots[0].rect
-      const expectedAnchor = computeCollabArcAnchor(b0Rect)
-      assert.equal(expectedAnchor.x, b0Rect.x + Math.min(20, Math.round(b0Rect.w * 0.22)))
-      assert.equal(expectedAnchor.y, b0Rect.y + b0Rect.h + 4)
+      const expectedLeadAnchor = computeCollabArcAnchor(b0Rect, 'lead')
+      assert.equal(expectedLeadAnchor.x, b0Rect.x + Math.min(20, Math.round(b0Rect.w * 0.22)))
+      assert.equal(expectedLeadAnchor.y, b0Rect.y + b0Rect.h + 4)
+      const expectedHelperAnchor = computeCollabArcAnchor(b0Rect, 'helper')
+      assert.equal(expectedHelperAnchor.x, b0Rect.x + 12)
+      assert.equal(expectedHelperAnchor.y, b0Rect.y + b0Rect.h + 4)
     }
 
     // 3. No Tier 4 Leaves: force laneY <= bottomDockRect.y - 10 (and <= canvasHeight - 12 without dock)
@@ -942,14 +945,23 @@ describe('overview-collab-arcs: Fix A1/A2 data pipeline, Scheme A under-card arc
       }
       walk(pred: (n: MiniEl) => boolean, acc: MiniEl[] = []): MiniEl[] {
         for (const c of this.children) {
+          if (c.removed) continue
           if (pred(c)) acc.push(c)
           c.walk(pred, acc)
         }
         return acc
       }
+      querySelector(sel: string): MiniEl | null {
+        if (sel === '.bf-leaf') return this.walk((n) => n.className.includes('bf-leaf'))[0] ?? null
+        return null
+      }
       querySelectorAll(sel: string): MiniEl[] {
         if (sel === '[data-bot-id]') return this.walk((n) => Boolean(n.dataset.botId))
         if (sel === '[data-collab-arc-id]') return this.walk((n) => Boolean(n.getAttribute('data-collab-arc-id')))
+        if (sel === '.bf-leaf') return this.walk((n) => n.className.includes('bf-leaf'))
+        if (sel === '[data-collab-offpage-owner]') {
+          return this.walk((n) => Boolean(n.dataset.collabOffpageOwner))
+        }
         if (sel.includes('.is-spotlight-')) {
           return this.walk(
             (n) =>
@@ -1090,6 +1102,23 @@ describe('overview-collab-arcs: Fix A1/A2 data pipeline, Scheme A under-card arc
       assert.deepEqual(jumped, { helper: 'h1', chat: 'chat-h1' })
       assert.equal(openedSquad, null)
       assert.equal(ctrl.isActive(), false)
+
+      // CVD Spotlight must preserve geometric endpoint symbols + amber warning ▲ + distinct slot-0 dash
+      ctrl.activateArcSpotlight({
+        stageEl: stage as unknown as HTMLElement,
+        arc,
+        theme: 'cvd',
+        msg,
+        onOpenSquad() {},
+        onFocusPeerCollab() {}
+      })
+      const cvdSpotSvg = stage.walk((n) => n.className === 'bf-spotlight-svg')[0]
+      assert.ok(cvdSpotSvg)
+      assert.equal(cvdSpotSvg.walk((n) => n.className === 'bf-collab-arc-cvd-sym').length, 2)
+      assert.equal(cvdSpotSvg.walk((n) => n.className === 'bf-collab-arc-cvd-warn').length, 1)
+      const cvdSpotFlow = cvdSpotSvg.walk((n) => n.className.includes('bf-spotlight-arc-flow'))[0]
+      assert.equal(cvdSpotFlow.getAttribute('stroke-dasharray'), '10 3')
+      ctrl.clear()
     } finally {
       ;(globalThis as Record<string, unknown>).document = prevDoc
     }
@@ -1107,8 +1136,11 @@ describe('overview-collab-arcs: Fix A1/A2 data pipeline, Scheme A under-card arc
     assert.match(css, /\.bf-spotlight-svg\s*\{[^}]*z-index:\s*22/)
     assert.match(css, /\.bf-spotlight-topic-pill\s*\{[^}]*z-index:\s*26/)
 
-    // Dimmed opacity = 0.34
+    // Dimmed opacity = 0.34 + .bf-svg & overflow pill dimmed during Spotlight + WCAG 2.4.7 focus ring
     assert.match(css, /\.bf-stage\.is-spotlight-active\s+\.bf-collab-arc-group\.is-spotlight-dimmed\s*\{[^}]*opacity:\s*0\.34/)
+    assert.match(css, /\.bf-stage\.is-spotlight-active\s+\.bf-svg\s*\{[^}]*opacity:\s*0\.3/)
+    assert.match(css, /\.bf-collab-arc-hit:focus-visible\s*\{[^}]*outline:\s*2px solid var\(--bf-focus-ring\)/)
+    assert.equal(/\.bf-collab-arc-hit:focus-visible\s*\{[^}]*outline:\s*none/.test(css), false)
 
     // Follow Light ambient opacity >= 0.85 (WCAG 1.4.11 >= 3.0:1)
     assert.match(
