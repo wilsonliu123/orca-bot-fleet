@@ -10,9 +10,15 @@ export type BotState =
   | 'error'
   | 'idle'
 
-export type FleetTheme = 'follow' | 'glass' | 'terminal' | 'cvd'
+export type FleetTheme = 'follow' | 'glass-light' | 'glass-dark' | 'terminal' | 'cvd'
 
-export const FLEET_THEMES: readonly FleetTheme[] = ['follow', 'glass', 'terminal', 'cvd']
+export const FLEET_THEMES: readonly FleetTheme[] = [
+  'follow',
+  'glass-light',
+  'glass-dark',
+  'terminal',
+  'cvd'
+]
 
 export type WorkerRunState = 'working' | 'waiting' | 'blocked' | 'done' | 'failed'
 
@@ -268,7 +274,14 @@ export const JUST_FINISHED_TTL_MS = 30_000
 export const JUST_FINISHED_FADE_WINDOW_MS = 1_200
 
 export function validateFleetTheme(raw: unknown): FleetTheme {
-  if (raw === 'follow' || raw === 'glass' || raw === 'terminal' || raw === 'cvd') {
+  if (raw === 'glass') return 'glass-dark'
+  if (
+    raw === 'follow' ||
+    raw === 'glass-light' ||
+    raw === 'glass-dark' ||
+    raw === 'terminal' ||
+    raw === 'cvd'
+  ) {
     return raw
   }
   return 'follow'

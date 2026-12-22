@@ -2,6 +2,7 @@ import {
   type BotState,
   type FleetBotNode,
   type FleetPeerEdge,
+  type FleetTheme,
   getBotStatePriority
 } from '../protocol.ts'
 import { shortenPeerBotName } from '../collab.ts'
@@ -831,7 +832,7 @@ export function createAmbientCollabArcsSvg(options: {
   collabRail: OverviewCollabRailLayout
   width: number
   height: number
-  theme: 'follow' | 'glass' | 'terminal' | 'cvd'
+  theme: FleetTheme
   msg: UiMessages
   onHoverArc: (arc: OverviewCollabArc, hitEl: SVGPathElement) => void
   onLeaveArc: (relatedTarget: EventTarget | null) => void
@@ -975,7 +976,7 @@ export interface ArcSpotlightOptions {
   stageEl: HTMLElement
   arc: OverviewCollabArc
   sourceEl?: Element | null
-  theme: 'follow' | 'glass' | 'terminal' | 'cvd'
+  theme: FleetTheme
   msg: UiMessages
   onOpenSquad: (leadBotId: string) => void
   onFocusPeerCollab: (helperBotId: string, targetChatId?: string | null, topicShort?: string | null) => void
@@ -988,7 +989,7 @@ export interface BadgeSpotlightOptions {
   indicator: OverviewCollabIndicator
   allBots: readonly FleetBotNode[]
   collabRail?: OverviewCollabRailLayout | null
-  theme?: 'follow' | 'glass' | 'terminal' | 'cvd'
+  theme?: FleetTheme
   msg?: UiMessages
   onOpenSquad: (leadBotId: string) => void
   onFocusPeerCollab?: (helperBotId: string, targetChatId?: string | null, topicShort?: string | null) => void
@@ -1162,7 +1163,7 @@ export class OverviewSpotlightController {
     arcs: readonly OverviewCollabArc[],
     stageW: number,
     stageH: number,
-    theme: 'follow' | 'glass' | 'terminal' | 'cvd'
+    theme: FleetTheme
   ): SVGSVGElement {
     const svg = svgEl('svg')
     svg.setAttribute('class', 'bf-spotlight-svg')
@@ -1273,7 +1274,7 @@ export class OverviewSpotlightController {
     stageW: number
     stageH: number
     leafTopY?: number | null
-    theme: 'follow' | 'glass' | 'terminal' | 'cvd'
+    theme: FleetTheme
     msg: UiMessages
     onOpenSquad: (leadBotId: string) => void
     onFocusPeerCollab?: (

@@ -1793,9 +1793,11 @@ describe('pipeline: Fast Path <250ms, CLI concurrency <=3, stale guard, 0-CLI wh
     engine.dispose()
   })
 
-  it('validates 4-theme whitelist, persists fleet.theme.v1 in storage:own, reloads across restarts, and enforces theme CSS guardrails', async () => {
+  it('validates 5-theme whitelist, migrates legacy glass -> glass-dark, persists fleet.theme.v1 in storage:own, reloads across restarts, and enforces theme CSS guardrails', async () => {
     assert.equal(validateFleetTheme('follow'), 'follow')
-    assert.equal(validateFleetTheme('glass'), 'glass')
+    assert.equal(validateFleetTheme('glass-light'), 'glass-light')
+    assert.equal(validateFleetTheme('glass-dark'), 'glass-dark')
+    assert.equal(validateFleetTheme('glass'), 'glass-dark')
     assert.equal(validateFleetTheme('terminal'), 'terminal')
     assert.equal(validateFleetTheme('cvd'), 'cvd')
     assert.equal(validateFleetTheme('neon'), 'follow')
@@ -1817,12 +1819,19 @@ describe('pipeline: Fast Path <250ms, CLI concurrency <=3, stale guard, 0-CLI wh
 
       assert.equal(engine.buildSnapshot().theme, 'follow')
 
-      // Valid switch persists to storage:own & broadcasts theme in fleet.patch
-      const rGlass = (await fake.request('fleet.setTheme', { theme: 'glass' })) as { ok: boolean; theme: string }
-      assert.equal(rGlass.ok, true)
-      assert.equal(rGlass.theme, 'glass')
-      assert.equal(await fake.orca.storage.get(THEME_STORAGE_KEY), 'glass')
-      assert.equal(engine.buildSnapshot().theme, 'glass')
+      // Legacy 'glass' seamlessly maps to 'glass-dark'
+      const rLegacyGlass = (await fake.request('fleet.setTheme', { theme: 'glass' })) as { ok: boolean; theme: string }
+      assert.equal(rLegacyGlass.ok, true)
+      assert.equal(rLegacyGlass.theme, 'glass-dark')
+      assert.equal(await fake.orca.storage.get(THEME_STORAGE_KEY), 'glass-dark')
+      assert.equal(engine.buildSnapshot().theme, 'glass-dark')
+
+      // Valid switch to 'glass-light' persists to storage:own
+      const rGlassLight = (await fake.request('fleet.setTheme', { theme: 'glass-light' })) as { ok: boolean; theme: string }
+      assert.equal(rGlassLight.ok, true)
+      assert.equal(rGlassLight.theme, 'glass-light')
+      assert.equal(await fake.orca.storage.get(THEME_STORAGE_KEY), 'glass-light')
+      assert.equal(engine.buildSnapshot().theme, 'glass-light')
 
       // Invalid theme falls back safely to 'follow'
       const rInvalid = (await fake.request('fleet.setTheme', { theme: 'unknown-theme' })) as { ok: boolean; theme: string }
@@ -1849,20 +1858,45 @@ describe('pipeline: Fast Path <250ms, CLI concurrency <=3, stale guard, 0-CLI wh
       reloaded.dispose()
     }
 
-    // Static CSS guardrails for 4-theme system
+    // Legacy 'glass' persisted in storage:own before upgrade reloads seamlessly as 'glass-dark'
+    await fake.orca.storage.set(THEME_STORAGE_KEY, 'glass')
+    const migrated = new FleetEngine(fake.orca, {
+      botsRoot: tmpBots,
+      appSupportDir: path.join(tmpBots, 'non-existent-wal'),
+      enableWatchers: false,
+      cliExecFn: async () => ({ stdout: '{"ok":true,"result":{"worktrees":[],"workers":[],"messages":[],"items":[]}}', stderr: '' })
+    })
+    try {
+      await migrated.start()
+      assert.equal(
+        migrated.buildSnapshot().theme,
+        'glass-dark',
+        'Legacy persisted "glass" in storage:own must silently migrate to "glass-dark"'
+      )
+    } finally {
+      migrated.dispose()
+    }
+
+    // Static CSS guardrails for 5-theme dual Apple Liquid Glass system
     const srcDir = path.dirname(new URL(import.meta.url).pathname)
     const css = fs.readFileSync(path.join(srcDir, 'panel/styles.css'), 'utf8')
     assert.ok(
-      css.includes('html.light:not([data-bf-theme="glass"]):not([data-bf-theme="terminal"]):not([data-bf-theme="cvd"])'),
-      'Follow Light must strictly exclude glass/terminal/cvd themes'
+      css.includes('html.light[data-bf-theme="follow"],\nhtml.light:not([data-bf-theme])'),
+      'Follow Light must use positive host-light selector so glass-light/glass-dark/terminal/cvd are never overridden'
+    )
+    assert.equal(
+      css.includes('html.light:not([data-bf-theme="glass"])'),
+      false,
+      'Legacy negative host-light selector chain must be completely replaced by positive selector'
     )
     assert.ok(
       css.includes('@media (prefers-reduced-transparency: reduce)'),
       'Liquid Glass must include prefers-reduced-transparency degradation'
     )
     assert.ok(
-      css.includes('html[data-bf-theme="glass"] .bf-shell {'),
-      'Liquid Glass aurora backdrop must stay strictly scoped to html[data-bf-theme="glass"] .bf-shell'
+      css.includes('html[data-bf-theme="glass-light"] .bf-shell {') &&
+        css.includes('html[data-bf-theme="glass-dark"] .bf-shell {'),
+      'Liquid Glass sculpted light-field backdrops must stay strictly scoped to glass-light and glass-dark .bf-shell'
     )
     // Verify ZERO backdrop-filter: blur(...) inside card selectors
     const cssBlocks = css.split('}')
@@ -1884,8 +1918,9 @@ describe('pipeline: Fast Path <250ms, CLI concurrency <=3, stale guard, 0-CLI wh
     const rtMatch = /@media\s*\(prefers-reduced-transparency:\s*reduce\)\s*\{([\s\S]*?)\n\}/.exec(css)
     assert.ok(rtMatch, 'Missing @media (prefers-reduced-transparency: reduce) block')
     assert.ok(
-      rtMatch[1].includes('html[data-bf-theme="glass"] .bf-group-card'),
-      'Reduced-transparency fallback must cover Liquid Glass .bf-group-card'
+      rtMatch[1].includes('html[data-bf-theme="glass-light"] .bf-group-card') &&
+        rtMatch[1].includes('html[data-bf-theme="glass-dark"] .bf-group-card'),
+      'Reduced-transparency fallback must cover both glass-light and glass-dark .bf-group-card'
     )
     assert.equal(
       /border-color\s*:/i.test(rtMatch[1]),

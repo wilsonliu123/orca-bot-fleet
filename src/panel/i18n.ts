@@ -188,12 +188,13 @@ export interface UiMessages {
   squadViewOrbit: string
   squadViewList: string
   squadViewToggleAriaLabel: string
-  // v0.2b-2: 4-Theme System & Color-Safe AAA explicit capsules
+  // v0.2b-2 / v0.4: 5-Theme System (dual Apple Liquid Glass) & Color-Safe AAA explicit capsules
   themeButtonAriaLabel: string
   themeButtonTooltip: (themeName: string) => string
   themeMenuAriaLabel: string
   themeFollow: string
-  themeGlass: string
+  themeGlassLight: string
+  themeGlassDark: string
   themeTerminal: string
   themeCvd: string
   themeCvdFull: string

@@ -1142,20 +1142,34 @@ describe('overview-collab-arcs: Fix A1/A2 data pipeline, Scheme A under-card arc
     assert.match(css, /\.bf-collab-arc-hit:focus-visible\s*\{[^}]*outline:\s*2px solid var\(--bf-focus-ring\)/)
     assert.equal(/\.bf-collab-arc-hit:focus-visible\s*\{[^}]*outline:\s*none/.test(css), false)
 
-    // Follow Light ambient opacity >= 0.85 (WCAG 1.4.11 >= 3.0:1)
+    // Follow Light ambient opacity >= 0.85 (WCAG 1.4.11 >= 3.0:1) via positive selector
     assert.match(
       css,
-      /html\.light:not\(\[data-bf-theme="glass"\]\):not\(\[data-bf-theme="terminal"\]\):not\(\[data-bf-theme="cvd"\]\)\s+\.bf-collab-arc-line\s*\{[^}]*opacity:\s*0\.85/
+      /html\.light\[data-bf-theme="follow"\]\s+\.bf-collab-arc-line,\s*html\.light:not\(\[data-bf-theme\]\)\s+\.bf-collab-arc-line\s*\{[^}]*opacity:\s*0\.85/
     )
 
-    // Liquid Glass: 0 new backdrop-filter, rgba(7, 11, 20, 0.78) knockout, rgba(16, 25, 44, 0.88) capsule
-    assert.match(css, /html\[data-bf-theme="glass"\]\s+\.bf-collab-arc-knockout\s*\{[^}]*rgba\(7,\s*11,\s*20,\s*0\.78\)/)
-    const glassPillBlock = css.match(
-      /html\[data-bf-theme="glass"\]\s+\.bf-spotlight-topic-pill,[\s\S]*?\}/
+    // Liquid Glass Light & Dark: 0 new backdrop-filter, canvas-matched knockout, high-contrast capsules
+    assert.match(
+      css,
+      /html\[data-bf-theme="glass-light"\]\s+\.bf-collab-arc-knockout\s*\{[^}]*rgba\(230,\s*238,\s*249,\s*0\.92\)[^}]*stroke-width:\s*5/
     )
-    assert.ok(glassPillBlock, 'Expected Liquid Glass topic pill override')
-    assert.match(glassPillBlock![0], /backdrop-filter:\s*none/)
-    assert.match(glassPillBlock![0], /rgba\(16,\s*25,\s*44,\s*0\.88\)/)
+    const glassLightPillBlock = css.match(
+      /html\[data-bf-theme="glass-light"\]\s+\.bf-spotlight-topic-pill,[\s\S]*?\}/
+    )
+    assert.ok(glassLightPillBlock, 'Expected Liquid Glass Light topic pill override')
+    assert.match(glassLightPillBlock![0], /backdrop-filter:\s*none/)
+    assert.match(glassLightPillBlock![0], /rgba\(252,\s*254,\s*255,\s*0\.86\)/)
+
+    assert.match(
+      css,
+      /html\[data-bf-theme="glass-dark"\]\s+\.bf-collab-arc-knockout\s*\{[^}]*rgba\(6,\s*12,\s*26,\s*0\.9\)/
+    )
+    const glassDarkPillBlock = css.match(
+      /html\[data-bf-theme="glass-dark"\]\s+\.bf-spotlight-topic-pill,[\s\S]*?\}/
+    )
+    assert.ok(glassDarkPillBlock, 'Expected Liquid Glass Dark topic pill override')
+    assert.match(glassDarkPillBlock![0], /backdrop-filter:\s*none/)
+    assert.match(glassDarkPillBlock![0], /rgba\(12,\s*20,\s*38,\s*0\.88\)/)
 
     // Terminal: stroke-linecap: butt & 4px radius
     assert.match(css, /html\[data-bf-theme="terminal"\]\s+\.bf-collab-arc-knockout,[\s\S]*?stroke-linecap:\s*butt/)

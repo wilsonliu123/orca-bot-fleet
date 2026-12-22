@@ -175,7 +175,8 @@ export function createErrorSvg(className: string): SVGSVGElement {
 /**
  * 14x14 semantic theme switcher icon (zero caret):
  * - follow: sun / half-moon split contrast circle
- * - glass: faceted diamond refraction prism
+ * - glass-light: bright faceted crystal prism with top-right specular glint
+ * - glass-dark: deep faceted sapphire prism with shaded right half
  * - terminal: >_ prompt frame
  * - cvd: high-contrast eye + pupil badge
  */
@@ -192,12 +193,36 @@ export function createThemeIconSvg(theme: FleetTheme, className: string): SVGSVG
   svg.setAttribute('stroke-linejoin', 'round')
   svg.setAttribute('aria-hidden', 'true')
 
-  if (theme === 'glass') {
+  if (theme === 'glass-light') {
     const outer = svgEl('path')
     outer.setAttribute('d', 'M12 2.5L21 12l-9 9.5L3 12 12 2.5Z')
     const facet = svgEl('path')
     facet.setAttribute('d', 'M12 2.5L15.5 12 12 21.5M3 12h18')
-    facet.setAttribute('stroke-width', '1.5')
+    facet.setAttribute('stroke-width', '1.4')
+    const glint = svgEl('circle')
+    glint.setAttribute('cx', '18.5')
+    glint.setAttribute('cy', '5.5')
+    glint.setAttribute('r', '1.6')
+    glint.setAttribute('fill', 'currentColor')
+    glint.setAttribute('stroke', 'none')
+    svg.appendChild(outer)
+    svg.appendChild(facet)
+    svg.appendChild(glint)
+    return svg
+  }
+
+  if (theme === 'glass-dark') {
+    const outer = svgEl('path')
+    outer.setAttribute('d', 'M12 2.5L21 12l-9 9.5L3 12 12 2.5Z')
+    const shade = svgEl('path')
+    shade.setAttribute('d', 'M12 2.5L21 12l-9 9.5L15.5 12 12 2.5Z')
+    shade.setAttribute('fill', 'currentColor')
+    shade.setAttribute('fill-opacity', '0.32')
+    shade.setAttribute('stroke', 'none')
+    const facet = svgEl('path')
+    facet.setAttribute('d', 'M12 2.5L15.5 12 12 21.5M3 12h18')
+    facet.setAttribute('stroke-width', '1.4')
+    svg.appendChild(shade)
     svg.appendChild(outer)
     svg.appendChild(facet)
     return svg
@@ -241,6 +266,71 @@ export function createThemeIconSvg(theme: FleetTheme, className: string): SVGSVG
   half.setAttribute('stroke', 'none')
   svg.appendChild(ring)
   svg.appendChild(half)
+  return svg
+}
+
+/**
+ * Chromium progressive-enhancement edge-only refraction filter (<filter id="lg-edge-refract">).
+ * Uses a neutral #808080 central pill mask inside the displacement map so the central text zone
+ * has 0px displacement while only the outer rim refracts (scale="6"), with no SVG blur primitives.
+ */
+const LG_EDGE_DISPLACEMENT_MAP_URI =
+  'data:image/svg+xml,' +
+  encodeURIComponent(
+    '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 48" preserveAspectRatio="none">' +
+      '<defs>' +
+      '<linearGradient id="rx" x1="0" y1="0" x2="1" y2="0">' +
+      '<stop offset="0%" stop-color="#c88080"/>' +
+      '<stop offset="12%" stop-color="#808080"/>' +
+      '<stop offset="88%" stop-color="#808080"/>' +
+      '<stop offset="100%" stop-color="#388080"/>' +
+      '</linearGradient>' +
+      '<linearGradient id="gy" x1="0" y1="0" x2="0" y2="1">' +
+      '<stop offset="0%" stop-color="#80c880"/>' +
+      '<stop offset="22%" stop-color="#808080"/>' +
+      '<stop offset="78%" stop-color="#808080"/>' +
+      '<stop offset="100%" stop-color="#803880"/>' +
+      '</linearGradient>' +
+      '</defs>' +
+      '<rect width="200" height="48" fill="url(#rx)"/>' +
+      '<rect width="200" height="48" fill="url(#gy)" opacity="0.5"/>' +
+      '<rect x="14" y="8" width="172" height="32" rx="16" fill="#808080"/>' +
+      '</svg>'
+  )
+
+export function createLiquidGlassDefsSvg(): SVGSVGElement {
+  const svg = svgEl('svg')
+  svg.setAttribute('class', 'bf-lg-defs')
+  svg.setAttribute('width', '0')
+  svg.setAttribute('height', '0')
+  svg.setAttribute('aria-hidden', 'true')
+  svg.setAttribute('focusable', 'false')
+
+  const defs = svgEl('defs')
+  const filter = svgEl('filter')
+  filter.setAttribute('id', 'lg-edge-refract')
+  filter.setAttribute('x', '0%')
+  filter.setAttribute('y', '0%')
+  filter.setAttribute('width', '100%')
+  filter.setAttribute('height', '100%')
+  filter.setAttribute('color-interpolation-filters', 'sRGB')
+
+  const feImg = svgEl('feImage')
+  feImg.setAttribute('href', LG_EDGE_DISPLACEMENT_MAP_URI)
+  feImg.setAttribute('preserveAspectRatio', 'none')
+  feImg.setAttribute('result', 'edgeMap')
+
+  const feDisp = svgEl('feDisplacementMap')
+  feDisp.setAttribute('in', 'SourceGraphic')
+  feDisp.setAttribute('in2', 'edgeMap')
+  feDisp.setAttribute('scale', '6')
+  feDisp.setAttribute('xChannelSelector', 'R')
+  feDisp.setAttribute('yChannelSelector', 'G')
+
+  filter.appendChild(feImg)
+  filter.appendChild(feDisp)
+  defs.appendChild(filter)
+  svg.appendChild(defs)
   return svg
 }
 
