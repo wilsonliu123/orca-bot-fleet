@@ -5646,8 +5646,8 @@ html[data-bf-theme="glass-dark"] {
   --bf-seal-planned-bg: #1e2c44;
   --bf-seal-planned-fg: #bfd0e8;
 
-  --bf-seal-error-bg: #4a1525;
-  --bf-seal-error-fg: #fda4af;
+  --bf-seal-error-bg: #9f1239;
+  --bf-seal-error-fg: #ffe4e8;
   --bf-seal-error-rim: #ff5c7a;
 
   --bf-fiber-blue-a: #7dd3fc;
@@ -5795,9 +5795,9 @@ html[data-bf-theme="glass-light"] .bf-detail-overlay.is-open.is-content-ready .b
 html[data-bf-theme="glass-light"] .bf-search-overlay,
 html[data-bf-theme="glass-light"] .bf-popover,
 html[data-bf-theme="glass-light"] .bf-theme-menu {
-  background: rgba(252, 254, 255, 0.74);
-  backdrop-filter: blur(18px) saturate(185%);
-  -webkit-backdrop-filter: blur(18px) saturate(185%);
+  background: rgba(252, 254, 255, 0.84);
+  backdrop-filter: blur(20px) saturate(150%);
+  -webkit-backdrop-filter: blur(20px) saturate(150%);
   box-shadow:
     inset 0 1.5px 1px rgba(255, 255, 255, 0.94),
     inset 0 -1px 2px rgba(255, 255, 255, 0.52),
@@ -6141,7 +6141,8 @@ html[data-bf-theme="glass-dark"] .bf-fiber-core {
 
 html[data-bf-theme="glass-light"] .bf-fiber-prism {
   display: block;
-  stroke: rgba(255, 255, 255, 0.9);
+  stroke: rgba(255, 255, 255, 0.42);
+  stroke-width: 0.45;
 }
 
 html[data-bf-theme="glass-dark"] .bf-fiber-prism {
@@ -6237,6 +6238,8 @@ html[data-bf-theme="glass-dark"] .bf-fiber-prism {
   }
   html[data-bf-theme="glass-light"] .bf-hub-refract,
   html[data-bf-theme="glass-dark"] .bf-hub-refract,
+  html[data-bf-theme="glass-light"] .bf-fiber-prism,
+  html[data-bf-theme="glass-dark"] .bf-fiber-prism,
   html[data-bf-theme="glass-light"] .bf-hub::before,
   html[data-bf-theme="glass-light"] .bf-bot-card .bf-card-chrome::before,
   html[data-bf-theme="glass-light"] .bf-idle-tile .bf-card-chrome::before,
@@ -7653,9 +7656,9 @@ html[data-bf-theme="glass-dark"] .bf-standby--receipts {
 }
 
 html[data-bf-theme="glass-light"] .bf-receipt-tray {
-  background: rgba(252, 254, 255, 0.74);
-  backdrop-filter: blur(18px) saturate(185%);
-  -webkit-backdrop-filter: blur(18px) saturate(185%);
+  background: rgba(252, 254, 255, 0.84);
+  backdrop-filter: blur(20px) saturate(150%);
+  -webkit-backdrop-filter: blur(20px) saturate(150%);
   box-shadow:
     inset 0 1.5px 1px rgba(255, 255, 255, 0.94),
     inset 0 -1px 2px rgba(255, 255, 255, 0.52),

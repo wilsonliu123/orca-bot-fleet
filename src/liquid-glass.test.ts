@@ -322,12 +322,16 @@ describe('v2 Apple Liquid Glass: 5-theme menu, legacy migration, optical CSS gua
       /html\.bf-chromium-refract\[data-bf-theme="glass-light"\]\s+\.bf-hub-refract,\s*html\.bf-chromium-refract\[data-bf-theme="glass-dark"\]\s+\.bf-hub-refract\s*\{[^}]*backdrop-filter:\s*url\(#lg-edge-refract\)/
     )
 
-    // 7. Reduced-transparency solid fallbacks (#eef2f7 / #ffffff & #090e1a / #141f35)
+    // 7. Reduced-transparency solid fallbacks (#eef2f7 / #ffffff & #090e1a / #141f35) + fiber prism hidden
     assert.ok(css.includes('background-color: #eef2f7 !important;'))
     assert.ok(css.includes('background-color: #090e1a !important;'))
     assert.ok(css.includes('background: #ffffff !important;'))
     assert.ok(css.includes('background: #141f35 !important;'))
     assert.ok(css.includes('rgba(15, 30, 58, 0.28)'))
     assert.ok(css.includes('rgba(196, 222, 255, 0.4)'))
+    assert.ok(css.includes('html[data-bf-theme="glass-light"] .bf-fiber-prism,'))
+    assert.ok(css.includes('rgba(252, 254, 255, 0.84)'))
+    assert.ok(css.includes('blur(20px) saturate(150%)'))
+    assert.ok(css.includes('--bf-seal-error-bg: #9f1239;'))
   })
 })
