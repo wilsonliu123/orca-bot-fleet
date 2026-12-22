@@ -187,5 +187,13 @@ export const ko: UiMessages = {
   receiptCollapseMoreTooltip: '이전 완료 접기',
   receiptNewBadge: 'NEW',
   detailSectionRecentCompleted: '최근 완료',
-  idleUnreadDotTooltip: '읽지 않은 완료 작업'
+  idleUnreadDotTooltip: '읽지 않은 완료 작업',
+  collabArcAriaLabel: (lead, helper, topic = '', count = 1) =>
+    `${lead} → ${helper}${topic ? `: ${topic}` : ''}${Number(count) > 1 ? ` (${count}건)` : ''} — 분대 보기 열기`,
+  collabArcOverflowLabel: (count) => `+${count} 협업`,
+  collabArcOverflowTooltip: (count) => `진행 중 협업 ${count}건 더 보기 — 분대 보기 열기`,
+  collabArcJumpChatAriaLabel: (helper) => `${helper}와의 협업 채팅으로 이동`,
+  collabArcOffpageOutboundTooltip: (peer) => `다른 페이지의 ${peer}와 협업 중 — 분대 보기 열기`,
+  collabArcOffpageInboundTooltip: (lead) => `다른 페이지의 ${lead} 지원 중 — 분대 보기 열기`,
+  squadTabRecentTooltip: (count) => `최근 협업 ${count}건 — 분대 보기 열기`
 }

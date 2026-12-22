@@ -7,7 +7,7 @@ import {
 import { shortenPeerBotName } from '../collab.ts'
 import { hasActiveTextSelection } from './card-detail.ts'
 import type { UiMessages } from './i18n.ts'
-import type { Rect } from './layout.ts'
+import type { OverviewCollabArc, OverviewCollabRailLayout, Rect } from './layout.ts'
 import { svgEl } from './svg-icons.ts'
 
 export type SquadColorSlot = 0 | 1 | 2 | 3
@@ -37,7 +37,7 @@ export const SQUAD_CVD_DASH: readonly ['none', '8 4', '3 3', '8 3 2 3'] = [
 
 export const MAX_VISIBLE_SATELLITES = 6
 export const MAX_SQUAD_ANIMATED_FLOWS = 12
-export const SPOTLIGHT_HOVER_DELAY_MS = 160
+export const SPOTLIGHT_HOVER_DELAY_MS = 90
 export const SPOTLIGHT_CLEAR_GRACE_MS = 180
 export const ORBITAL_PIVOT_DURATION_MS = 420
 export const SQUAD_NARROW_LIST_BREAKPOINT_PX = 360
@@ -91,6 +91,7 @@ export interface OverviewCollabIndicator {
 export interface SquadGraph {
   squads: SquadModel[]
   activeCollabEdgeCount: number
+  recentCollabEdgeCount: number
   leadColorSlotById: Map<string, SquadColorSlot>
   squadByLeadId: Map<string, SquadModel>
   primaryLeadByHelperId: Map<string, string>
@@ -269,6 +270,7 @@ export function buildSquadGraph(bots: readonly FleetBotNode[]): SquadGraph {
   const bucketsByLead = new Map<string, PairEdgeBucket[]>()
   const leadsByHelper = new Map<string, Set<string>>()
   let activeCollabEdgeCount = 0
+  let recentCollabEdgeCount = 0
 
   for (const bucket of pairBuckets.values()) {
     const leadArr = bucketsByLead.get(bucket.leadBotId) ?? []
@@ -284,6 +286,7 @@ export function buildSquadGraph(bots: readonly FleetBotNode[]): SquadGraph {
 
     for (const e of bucket.edges.values()) {
       if (e.kind === 'pending') activeCollabEdgeCount += 1
+      else if (e.kind === 'recent') recentCollabEdgeCount += 1
     }
   }
 
@@ -437,6 +440,7 @@ export function buildSquadGraph(bots: readonly FleetBotNode[]): SquadGraph {
   return {
     squads,
     activeCollabEdgeCount,
+    recentCollabEdgeCount,
     leadColorSlotById,
     squadByLeadId,
     primaryLeadByHelperId,
@@ -806,25 +810,268 @@ export interface SquadStageCallbacks {
   isCvdTheme?: () => boolean
 }
 
+export function buildCollabArrowPolygonPoints(
+  midX: number,
+  midY: number,
+  direction: 1 | -1,
+  width: number,
+  height: number
+): string {
+  const halfW = width / 2
+  const halfH = height / 2
+  const tipX = Math.round((midX + direction * halfW) * 10) / 10
+  const baseX = Math.round((midX - direction * halfW) * 10) / 10
+  const topY = Math.round((midY - halfH) * 10) / 10
+  const botY = Math.round((midY + halfH) * 10) / 10
+  const cy = Math.round(midY * 10) / 10
+  return `${tipX},${cy} ${baseX},${topY} ${baseX},${botY}`
+}
+
+export function createAmbientCollabArcsSvg(options: {
+  collabRail: OverviewCollabRailLayout
+  width: number
+  height: number
+  theme: 'follow' | 'glass' | 'terminal' | 'cvd'
+  msg: UiMessages
+  onHoverArc: (arc: OverviewCollabArc, hitEl: SVGPathElement) => void
+  onLeaveArc: (relatedTarget: EventTarget | null) => void
+  onActivateArc: (arc: OverviewCollabArc) => void
+}): SVGSVGElement {
+  const { collabRail, width, height, theme, msg, onHoverArc, onLeaveArc, onActivateArc } = options
+  const svg = svgEl('svg')
+  svg.setAttribute('class', 'bf-collab-ambient-svg')
+  svg.setAttribute('viewBox', `0 0 ${width} ${height}`)
+
+  const isTerminal = theme === 'terminal'
+  const isCvd = theme === 'cvd'
+
+  for (const arc of collabRail.arcs) {
+    const pathD = isTerminal ? arc.orthogonalD : arc.d
+    const arrowY = isTerminal ? arc.orthogonalMidY : arc.midY
+    const toneClass = arc.isHelperNeedsYou
+      ? 'bf-collab-arc--amber'
+      : `bf-collab-arc--slot-${arc.colorSlot}`
+
+    const g = svgEl('g')
+    g.setAttribute('class', `bf-collab-arc-group ${toneClass}`)
+    g.setAttribute('data-collab-arc-id', arc.id)
+    g.setAttribute('data-arc-lead', arc.leadBotId)
+    g.setAttribute('data-arc-helper', arc.helperBotId)
+
+    // Bridge knockout under-stroke cleanly breaks intermediate Bot->Leaf vertical stems
+    const knockout = svgEl('path')
+    knockout.setAttribute('class', 'bf-collab-arc-knockout')
+    knockout.setAttribute('d', pathD)
+    g.appendChild(knockout)
+
+    // Ambient static dashed arc (zero flow animation, zero glow)
+    const line = svgEl('path')
+    line.setAttribute('class', 'bf-collab-arc-line')
+    line.setAttribute('d', pathD)
+    if (isCvd) {
+      line.setAttribute('stroke-dasharray', SQUAD_CVD_DASH[arc.colorSlot])
+    }
+    g.appendChild(line)
+
+    // Midpoint solid directional arrowhead (6x5px; Lead -> Helper)
+    const arrow = svgEl('polygon')
+    arrow.setAttribute('class', 'bf-collab-arc-arrow')
+    arrow.setAttribute(
+      'points',
+      buildCollabArrowPolygonPoints(
+        arc.midX,
+        arrowY,
+        arc.direction,
+        isTerminal ? 7 : 6,
+        5
+      )
+    )
+    g.appendChild(arrow)
+
+    // Endpoints (Terminal 3x3 square, CVD geometric marker, Follow/Glass 2.5px circle)
+    const endpoints: Array<[number, number]> = [
+      [arc.x1, arc.y1],
+      [arc.x2, arc.y2]
+    ]
+    for (const [ex, ey] of endpoints) {
+      if (isTerminal) {
+        const sq = svgEl('rect')
+        sq.setAttribute('class', 'bf-collab-arc-endpoint')
+        sq.setAttribute('x', String(Math.round((ex - 1.5) * 10) / 10))
+        sq.setAttribute('y', String(Math.round((ey - 1.5) * 10) / 10))
+        sq.setAttribute('width', '3')
+        sq.setAttribute('height', '3')
+        g.appendChild(sq)
+      } else if (isCvd) {
+        const sym = svgEl('text')
+        sym.setAttribute('class', 'bf-collab-arc-cvd-sym')
+        sym.setAttribute('x', String(ex))
+        sym.setAttribute('y', String(Math.round((ey + 3.2) * 10) / 10))
+        sym.setAttribute('text-anchor', 'middle')
+        sym.textContent = SQUAD_CVD_SHAPES[arc.colorSlot]
+        g.appendChild(sym)
+      } else {
+        const dot = svgEl('circle')
+        dot.setAttribute('class', 'bf-collab-arc-endpoint')
+        dot.setAttribute('cx', String(ex))
+        dot.setAttribute('cy', String(ey))
+        dot.setAttribute('r', '2.5')
+        g.appendChild(dot)
+      }
+    }
+
+    if (isCvd && arc.isHelperNeedsYou) {
+      const warn = svgEl('text')
+      warn.setAttribute('class', 'bf-collab-arc-cvd-warn')
+      warn.setAttribute('x', String(Math.round((arc.midX - arc.direction * 9) * 10) / 10))
+      warn.setAttribute('y', String(Math.round((arrowY + 3.2) * 10) / 10))
+      warn.setAttribute('text-anchor', 'middle')
+      warn.textContent = '▲'
+      g.appendChild(warn)
+    }
+
+    // 14px transparent interactive hit path (role="button", tabindex="0", 0ms Spotlight trigger)
+    const hit = svgEl('path')
+    hit.setAttribute('class', 'bf-collab-arc-hit')
+    hit.setAttribute('d', pathD)
+    hit.setAttribute('role', 'button')
+    hit.setAttribute('tabindex', '0')
+    hit.setAttribute(
+      'aria-label',
+      msg.collabArcAriaLabel(
+        arc.leadBotName,
+        arc.helperBotName,
+        arc.primaryTopic,
+        arc.pendingCount
+      )
+    )
+    hit.addEventListener('pointerenter', () => onHoverArc(arc, hit))
+    hit.addEventListener('focus', () => onHoverArc(arc, hit))
+    hit.addEventListener('pointerleave', (e) =>
+      onLeaveArc((e as PointerEvent).relatedTarget)
+    )
+    hit.addEventListener('blur', (e) => onLeaveArc((e as FocusEvent).relatedTarget))
+    hit.addEventListener('click', (e) => {
+      e.stopPropagation()
+      onActivateArc(arc)
+    })
+    hit.addEventListener('keydown', (e) => {
+      const ke = e as KeyboardEvent
+      if (ke.key === 'Enter' || ke.key === ' ') {
+        ke.preventDefault()
+        ke.stopPropagation()
+        onActivateArc(arc)
+      }
+    })
+    g.appendChild(hit)
+
+    svg.appendChild(g)
+  }
+
+  return svg
+}
+
+export interface ArcSpotlightOptions {
+  stageEl: HTMLElement
+  arc: OverviewCollabArc
+  sourceEl?: Element | null
+  theme: 'follow' | 'glass' | 'terminal' | 'cvd'
+  msg: UiMessages
+  onOpenSquad: (leadBotId: string) => void
+  onFocusPeerCollab: (helperBotId: string, targetChatId?: string | null, topicShort?: string | null) => void
+}
+
+export interface BadgeSpotlightOptions {
+  stageEl: HTMLElement
+  sourceBotId: string
+  sourceBadgeEl?: HTMLElement | null
+  indicator: OverviewCollabIndicator
+  allBots: readonly FleetBotNode[]
+  collabRail?: OverviewCollabRailLayout | null
+  theme?: 'follow' | 'glass' | 'terminal' | 'cvd'
+  msg?: UiMessages
+  onOpenSquad: (leadBotId: string) => void
+  onFocusPeerCollab?: (helperBotId: string, targetChatId?: string | null, topicShort?: string | null) => void
+}
+
 export class OverviewSpotlightController {
   private hoverTimer: ReturnType<typeof setTimeout> | null = null
   private clearTimer: ReturnType<typeof setTimeout> | null = null
   private activeSourceBotId: string | null = null
-  private sourceBadgeEl: HTMLElement | null = null
+  private activeArcId: string | null = null
+  private sourceTriggerEl: Element | null = null
   private overlaySvg: SVGSVGElement | null = null
   private capsuleBox: HTMLElement | null = null
+  private topicPill: HTMLElement | null = null
   private stageEl: HTMLElement | null = null
 
-  scheduleSpotlight(options: {
-    stageEl: HTMLElement
-    sourceBotId: string
-    sourceBadgeEl?: HTMLElement | null
-    indicator: OverviewCollabIndicator
-    allBots: readonly FleetBotNode[]
-    onOpenSquad: (leadBotId: string) => void
-  }): void {
+  /**
+   * 0ms immediate Spotlight when hovering or focusing an under-card ambient collab arc.
+   */
+  activateArcSpotlight(options: ArcSpotlightOptions): void {
     this.cancelClearTimer()
-    if (this.activeSourceBotId === options.sourceBotId && this.stageEl === options.stageEl) {
+    this.cancelHoverTimer()
+    if (this.activeArcId === options.arc.id && this.stageEl === options.stageEl) {
+      return
+    }
+    this.clear()
+    const { stageEl, arc, sourceEl, theme, msg, onOpenSquad, onFocusPeerCollab } = options
+    if (!stageEl.isConnected) return
+    this.stageEl = stageEl
+    this.activeArcId = arc.id
+    this.activeSourceBotId = arc.leadBotId
+    this.sourceTriggerEl = sourceEl ?? null
+
+    const stageRect = stageEl.getBoundingClientRect()
+    const stageW = stageRect.width > 0 ? stageRect.width : 340
+    const stageH = stageRect.height > 0 ? stageRect.height : 480
+
+    const litSet = new Set<string>([arc.leadBotId, arc.helperBotId])
+    stageEl.classList.add('is-spotlight-active')
+    for (const node of Array.from(stageEl.querySelectorAll<HTMLElement>('[data-bot-id]'))) {
+      const id = node.dataset.botId
+      if (!id) continue
+      if (litSet.has(id)) {
+        node.classList.add('is-spotlight-lit')
+      } else {
+        node.classList.add('is-spotlight-dimmed')
+      }
+    }
+    for (const leaf of Array.from(stageEl.querySelectorAll<HTMLElement>('.bf-leaf'))) {
+      leaf.classList.add('is-spotlight-dimmed')
+    }
+    for (const grp of Array.from(stageEl.querySelectorAll<Element>('[data-collab-arc-id]'))) {
+      if ((grp as HTMLElement).dataset?.collabArcId === arc.id || grp.getAttribute('data-collab-arc-id') === arc.id) {
+        grp.classList.add('is-spotlight-target')
+      } else {
+        grp.classList.add('is-spotlight-dimmed')
+      }
+    }
+
+    const svg = this.createSpotlightArcsSvg([arc], stageW, stageH, theme)
+    stageEl.appendChild(svg)
+    this.overlaySvg = svg
+
+    const pill = this.createTopicSummaryPill({
+      arc,
+      stageW,
+      stageH,
+      theme,
+      msg,
+      onOpenSquad,
+      onFocusPeerCollab
+    })
+    stageEl.appendChild(pill)
+    this.topicPill = pill
+  }
+
+  scheduleSpotlight(options: BadgeSpotlightOptions): void {
+    this.cancelClearTimer()
+    if (
+      this.activeSourceBotId === options.sourceBotId &&
+      this.activeArcId === null &&
+      this.stageEl === options.stageEl
+    ) {
       return
     }
     this.cancelHoverTimer()
@@ -835,12 +1082,16 @@ export class OverviewSpotlightController {
   }
 
   /**
-   * Grace-period clear so pointer/keyboard moving from source badge to offscreen micro-capsule stays interactive.
+   * Grace-period clear so pointer/keyboard moving from source badge/arc to topic pill or offscreen capsule stays interactive.
    */
   scheduleClear(relatedTarget?: EventTarget | null, graceMs = SPOTLIGHT_CLEAR_GRACE_MS): void {
     this.cancelHoverTimer()
     if (relatedTarget && typeof Node !== 'undefined' && relatedTarget instanceof Node) {
-      if (this.capsuleBox?.contains(relatedTarget) || this.sourceBadgeEl?.contains(relatedTarget)) {
+      if (
+        this.capsuleBox?.contains(relatedTarget) ||
+        this.topicPill?.contains(relatedTarget) ||
+        this.sourceTriggerEl?.contains(relatedTarget)
+      ) {
         return
       }
     }
@@ -865,40 +1116,233 @@ export class OverviewSpotlightController {
     }
   }
 
+  isActive(): boolean {
+    return this.activeSourceBotId !== null || this.activeArcId !== null
+  }
+
   clear(): void {
     this.cancelHoverTimer()
     this.cancelClearTimer()
     if (this.stageEl) {
       this.stageEl.classList.remove('is-spotlight-active')
-      for (const card of Array.from(
-        this.stageEl.querySelectorAll<HTMLElement>('.is-spotlight-lit, .is-spotlight-dimmed')
+      for (const node of Array.from(
+        this.stageEl.querySelectorAll<Element>(
+          '.is-spotlight-lit, .is-spotlight-dimmed, .is-spotlight-target'
+        )
       )) {
-        card.classList.remove('is-spotlight-lit', 'is-spotlight-dimmed')
+        node.classList.remove('is-spotlight-lit', 'is-spotlight-dimmed', 'is-spotlight-target')
       }
     }
     this.overlaySvg?.remove()
     this.overlaySvg = null
     this.capsuleBox?.remove()
     this.capsuleBox = null
+    this.topicPill?.remove()
+    this.topicPill = null
     this.activeSourceBotId = null
-    this.sourceBadgeEl = null
+    this.activeArcId = null
+    this.sourceTriggerEl = null
     this.stageEl = null
   }
 
-  private activateSpotlight(options: {
-    stageEl: HTMLElement
-    sourceBotId: string
-    sourceBadgeEl?: HTMLElement | null
-    indicator: OverviewCollabIndicator
-    allBots: readonly FleetBotNode[]
+  private createSpotlightArcsSvg(
+    arcs: readonly OverviewCollabArc[],
+    stageW: number,
+    stageH: number,
+    theme: 'follow' | 'glass' | 'terminal' | 'cvd'
+  ): SVGSVGElement {
+    const svg = svgEl('svg')
+    svg.setAttribute('class', 'bf-spotlight-svg')
+    svg.setAttribute('viewBox', `0 0 ${Math.round(stageW)} ${Math.round(stageH)}`)
+    svg.setAttribute('aria-hidden', 'true')
+
+    const isTerminal = theme === 'terminal'
+    const isCvd = theme === 'cvd'
+
+    for (const arc of arcs) {
+      const pathD = isTerminal ? arc.orthogonalD : arc.d
+      const arrowY = isTerminal ? arc.orthogonalMidY : arc.midY
+      const toneClass = arc.isHelperNeedsYou
+        ? 'bf-collab-arc--amber'
+        : `bf-collab-arc--slot-${arc.colorSlot}`
+      const g = svgEl('g')
+      g.setAttribute('class', `bf-spotlight-arc-group ${toneClass}`)
+
+      // Bridge knockout under-stroke
+      const knockout = svgEl('path')
+      knockout.setAttribute('class', 'bf-collab-arc-knockout bf-collab-arc-knockout--spotlight')
+      knockout.setAttribute('d', pathD)
+      g.appendChild(knockout)
+
+      // Reduced-motion high-contrast casing stroke (revealed via CSS under prefers-reduced-motion: reduce)
+      const casing = svgEl('path')
+      casing.setAttribute('class', 'bf-spotlight-arc-casing')
+      casing.setAttribute('d', pathD)
+      g.appendChild(casing)
+
+      // Active flowing dashed stroke
+      const flow = svgEl('path')
+      flow.setAttribute('class', 'bf-spotlight-arc-flow is-animated')
+      flow.setAttribute('d', pathD)
+      if (isCvd && SQUAD_CVD_DASH[arc.colorSlot] !== 'none') {
+        flow.setAttribute('stroke-dasharray', SQUAD_CVD_DASH[arc.colorSlot])
+      }
+      g.appendChild(flow)
+
+      // Enlarged 7.5x6px midpoint directional arrowhead (Lead -> Helper)
+      const arrow = svgEl('polygon')
+      arrow.setAttribute('class', 'bf-spotlight-arc-arrow')
+      arrow.setAttribute(
+        'points',
+        buildCollabArrowPolygonPoints(
+          arc.midX,
+          arrowY,
+          arc.direction,
+          isTerminal ? 8.5 : 7.5,
+          6
+        )
+      )
+      g.appendChild(arrow)
+
+      // Endpoints (Terminal 3.5px square, CVD geometric marker, else 3px circle)
+      const endpoints: Array<[number, number]> = [
+        [arc.x1, arc.y1],
+        [arc.x2, arc.y2]
+      ]
+      for (const [ex, ey] of endpoints) {
+        if (isTerminal) {
+          const sq = svgEl('rect')
+          sq.setAttribute('class', 'bf-spotlight-arc-endpoint')
+          sq.setAttribute('x', String(Math.round((ex - 1.75) * 10) / 10))
+          sq.setAttribute('y', String(Math.round((ey - 1.75) * 10) / 10))
+          sq.setAttribute('width', '3.5')
+          sq.setAttribute('height', '3.5')
+          g.appendChild(sq)
+        } else {
+          const dot = svgEl('circle')
+          dot.setAttribute('class', 'bf-spotlight-arc-endpoint')
+          dot.setAttribute('cx', String(ex))
+          dot.setAttribute('cy', String(ey))
+          dot.setAttribute('r', '3')
+          g.appendChild(dot)
+        }
+      }
+
+      svg.appendChild(g)
+    }
+
+    return svg
+  }
+
+  private createTopicSummaryPill(options: {
+    arc: OverviewCollabArc
+    stageW: number
+    stageH: number
+    theme: 'follow' | 'glass' | 'terminal' | 'cvd'
+    msg: UiMessages
     onOpenSquad: (leadBotId: string) => void
-  }): void {
+    onFocusPeerCollab?: (
+      helperBotId: string,
+      targetChatId?: string | null,
+      topicShort?: string | null
+    ) => void
+  }): HTMLElement {
+    const { arc, stageW, stageH, theme, msg, onOpenSquad, onFocusPeerCollab } = options
+    const isCvd = theme === 'cvd'
+    const isTerminal = theme === 'terminal'
+    const arrowY = isTerminal ? arc.orthogonalMidY : arc.midY
+    const maxW = Math.max(120, Math.min(240, Math.round(stageW - 24)))
+
+    const pill = el(
+      'div',
+      `bf-spotlight-topic-pill ${arc.isHelperNeedsYou ? 'bf-collab-arc--amber' : `bf-collab-arc--slot-${arc.colorSlot}`}`
+    )
+    pill.setAttribute('role', 'group')
+    pill.style.maxWidth = `${maxW}px`
+
+    const mainBtn = el('button', 'bf-spotlight-topic-main')
+    mainBtn.type = 'button'
+    if (isCvd) {
+      const marker = arc.isHelperNeedsYou
+        ? `▲ ${SQUAD_CVD_SHAPES[arc.colorSlot]}`
+        : SQUAD_CVD_SHAPES[arc.colorSlot]
+      mainBtn.appendChild(el('span', 'bf-spotlight-topic-cvd', marker))
+    } else {
+      mainBtn.appendChild(el('span', 'bf-spotlight-topic-dot'))
+    }
+    const labelText = arc.primaryTopic || `${arc.leadBotName} → ${arc.helperBotName}`
+    mainBtn.appendChild(el('span', 'bf-spotlight-topic-text', labelText))
+    if (arc.pendingCount > 1) {
+      mainBtn.appendChild(el('span', 'bf-spotlight-topic-count', `×${arc.pendingCount}`))
+    }
+    mainBtn.title = msg.collabArcAriaLabel(
+      arc.leadBotName,
+      arc.helperBotName,
+      arc.primaryTopic,
+      arc.pendingCount
+    )
+    mainBtn.addEventListener('click', (e) => {
+      e.stopPropagation()
+      this.clear()
+      onOpenSquad(arc.leadBotId)
+    })
+    pill.appendChild(mainBtn)
+
+    if (arc.singleTargetChatId && onFocusPeerCollab) {
+      const jumpBtn = el('button', 'bf-spotlight-topic-jump', '↗')
+      jumpBtn.type = 'button'
+      jumpBtn.dataset.arcJumpChat = arc.singleTargetChatId
+      jumpBtn.title = msg.collabArcJumpChatAriaLabel(arc.helperBotName)
+      jumpBtn.setAttribute('aria-label', msg.collabArcJumpChatAriaLabel(arc.helperBotName))
+      jumpBtn.addEventListener('click', (e) => {
+        e.stopPropagation()
+        this.clear()
+        onFocusPeerCollab(arc.helperBotId, arc.singleTargetChatId, arc.primaryTopic)
+      })
+      pill.appendChild(jumpBtn)
+    }
+
+    // Position centered near midpoint, clamped strictly inside stage bounds
+    const estW = Math.min(
+      maxW,
+      Math.max(108, labelText.length * 8 + (arc.singleTargetChatId ? 54 : 30))
+    )
+    const leftX = Math.max(12, Math.min(stageW - estW - 12, Math.round(arc.midX - estW / 2)))
+    const preferredTop = Math.round(arrowY + 6)
+    const topY =
+      preferredTop + 26 <= stageH - 6
+        ? preferredTop
+        : Math.max(8, Math.round(arrowY - 30))
+    pill.style.left = `${leftX}px`
+    pill.style.top = `${topY}px`
+
+    pill.addEventListener('pointerenter', () => this.cancelClearTimer())
+    pill.addEventListener('focusin', () => this.cancelClearTimer())
+    pill.addEventListener('pointerleave', (e) => this.scheduleClear(e.relatedTarget))
+    pill.addEventListener('focusout', (e) => this.scheduleClear(e.relatedTarget))
+
+    return pill
+  }
+
+  private activateSpotlight(options: BadgeSpotlightOptions): void {
     this.clear()
-    const { stageEl, sourceBotId, sourceBadgeEl, indicator, allBots, onOpenSquad } = options
+    const {
+      stageEl,
+      sourceBotId,
+      sourceBadgeEl,
+      indicator,
+      allBots,
+      collabRail,
+      theme = 'follow',
+      msg,
+      onOpenSquad,
+      onFocusPeerCollab
+    } = options
     if (!stageEl.isConnected) return
     this.stageEl = stageEl
     this.activeSourceBotId = sourceBotId
-    this.sourceBadgeEl = sourceBadgeEl ?? null
+    this.activeArcId = null
+    this.sourceTriggerEl = sourceBadgeEl ?? null
 
     const stageRect = stageEl.getBoundingClientRect()
     if (stageRect.width <= 0 || stageRect.height <= 0) return
@@ -918,6 +1362,13 @@ export class OverviewSpotlightController {
       cardEls.set(id, node)
     }
 
+    // Collect all same-page pending arcs connected to sourceBotId (both ambient and overflowed)
+    const connectedRailArcs = collabRail
+      ? [...collabRail.arcs, ...collabRail.overflowArcs].filter(
+          (a) => a.leadBotId === sourceBotId || a.helperBotId === sourceBotId
+        )
+      : []
+
     const peerNames = new Map<string, string>()
     for (const b of allBots) peerNames.set(b.id, b.name)
 
@@ -930,6 +1381,12 @@ export class OverviewSpotlightController {
     })
 
     const litSet = new Set(geom.litBotIds)
+    for (const a of connectedRailArcs) {
+      litSet.add(a.leadBotId)
+      litSet.add(a.helperBotId)
+    }
+    const targetArcIds = new Set(connectedRailArcs.map((a) => a.id))
+
     stageEl.classList.add('is-spotlight-active')
     for (const [id, node] of cardEls) {
       if (litSet.has(id)) {
@@ -938,9 +1395,45 @@ export class OverviewSpotlightController {
         node.classList.add('is-spotlight-dimmed')
       }
     }
+    for (const leaf of Array.from(stageEl.querySelectorAll<HTMLElement>('.bf-leaf'))) {
+      leaf.classList.add('is-spotlight-dimmed')
+    }
+    for (const grp of Array.from(stageEl.querySelectorAll<Element>('[data-collab-arc-id]'))) {
+      const arcId =
+        (grp as HTMLElement).dataset?.collabArcId ?? grp.getAttribute('data-collab-arc-id') ?? ''
+      if (targetArcIds.has(arcId)) {
+        grp.classList.add('is-spotlight-target')
+      } else {
+        grp.classList.add('is-spotlight-dimmed')
+      }
+    }
 
-    // Draw in-viewport quadratic Bézier single-source beams (0 SMIL!)
-    if (geom.beams.length > 0) {
+    if (connectedRailArcs.length > 0) {
+      // Render connected same-page arcs on the under-card rail (including overflowed arcs!)
+      const svg = this.createSpotlightArcsSvg(
+        connectedRailArcs,
+        stageRect.width,
+        stageRect.height,
+        theme
+      )
+      stageEl.appendChild(svg)
+      this.overlaySvg = svg
+
+      if (msg) {
+        const pill = this.createTopicSummaryPill({
+          arc: connectedRailArcs[0],
+          stageW: stageRect.width,
+          stageH: stageRect.height,
+          theme,
+          msg,
+          onOpenSquad,
+          onFocusPeerCollab
+        })
+        stageEl.appendChild(pill)
+        this.topicPill = pill
+      }
+    } else if (geom.beams.length > 0) {
+      // Legacy fallback when collabRail is not provided (e.g. group drill-down or unit tests)
       const svg = svgEl('svg')
       svg.setAttribute('class', 'bf-spotlight-svg')
       svg.setAttribute('viewBox', `0 0 ${Math.round(stageRect.width)} ${Math.round(stageRect.height)}`)
@@ -1005,6 +1498,10 @@ export class OverviewSpotlightController {
 
   getActiveSourceBotId(): string | null {
     return this.activeSourceBotId
+  }
+
+  getActiveArcId(): string | null {
+    return this.activeArcId
   }
 }
 

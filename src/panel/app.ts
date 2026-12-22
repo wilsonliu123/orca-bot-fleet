@@ -35,6 +35,8 @@ import {
   type LayoutResult,
   type LeafLayoutNode,
   type LensMode,
+  type OverviewCollabRailLayout,
+  type OverviewOffpageCollabChip,
   computeTopologyLayout,
   getCardSealState,
   getVisibleWorkersForBot,
@@ -68,7 +70,8 @@ import {
   type SquadGraph,
   OverviewSpotlightController,
   SquadStageController,
-  buildSquadGraph
+  buildSquadGraph,
+  createAmbientCollabArcsSvg
 } from './squad-stage.ts'
 
 const SKELETON_DELAY_MS = 180
@@ -989,6 +992,10 @@ class BotFleetApp {
         return
       }
       if (e.key === 'Escape') {
+        if (this.spotlight.isActive()) {
+          this.spotlight.clear()
+          return
+        }
         if (this.themeMenuOpen) {
           this.themeMenuOpen = false
           this.render()
@@ -1804,6 +1811,7 @@ class BotFleetApp {
         this.lens === 'overview' && !this.organizeMode && !this.filterNeedsYouOnly
           ? settledCompletions.length
           : 0,
+      squadGraph: this.latestSquadGraph,
       locale
     })
     const hasBottomDock = Boolean(layout.bottomDockRect && settledCompletions.length > 0)
@@ -1929,6 +1937,7 @@ class BotFleetApp {
       })
 
       const activeEdges = this.latestSquadGraph.activeCollabEdgeCount
+      const recentEdges = this.latestSquadGraph.recentCollabEdgeCount
       const squadTab = el(
         'button',
         `bf-mode-tab${this.viewMode === 'squad' ? ' is-active' : ''}`
@@ -1940,6 +1949,13 @@ class BotFleetApp {
       squadTab.appendChild(el('span', 'bf-mode-tab-label', msg.modeSquadCollab))
       if (activeEdges > 0) {
         squadTab.appendChild(el('span', 'bf-seg-count', String(activeEdges)))
+      } else if (recentEdges > 0) {
+        const recentDot = el('span', 'bf-seg-dot--recent')
+        recentDot.setAttribute('aria-hidden', 'true')
+        squadTab.appendChild(recentDot)
+        const recentTip = msg.squadTabRecentTooltip(recentEdges)
+        squadTab.title = recentTip
+        squadTab.setAttribute('aria-label', recentTip)
       }
       squadTab.addEventListener('click', () => {
         if (this.viewMode === 'squad') return
@@ -2332,6 +2348,19 @@ class BotFleetApp {
     // Style 1 Fiber-Optic SVG edge layer (0 SMIL motion, <=12 capped comet tails)
     stage.appendChild(createFiberEdgesSvg(layout.edges, layout.canvasWidth, layout.canvasHeight))
 
+    // Scheme A: Persistent Under-Card Collab Arc Rail SVG layer (z-index: 4, static ambient dashed arcs)
+    if (layout.lens === 'overview' && layout.collabRail.arcs.length > 0) {
+      stage.appendChild(
+        this.buildAmbientCollabArcsSvg(
+          layout.collabRail,
+          layout.canvasWidth,
+          layout.canvasHeight,
+          stage,
+          msg
+        )
+      )
+    }
+
     // HTML card layer
     const nodesLayer = el('div', 'bf-nodes')
 
@@ -2362,7 +2391,25 @@ class BotFleetApp {
     for (const item of layout.activeBots) {
       const seal = getCardSealState(item.bot)
       const currentBellIdx = seal?.kind === 'bell' ? bellIdx++ : 0
-      nodesLayer.appendChild(this.buildBotCard(item, layout.fontSizePx, currentBellIdx, stage, snap, msg))
+      nodesLayer.appendChild(
+        this.buildBotCard(item, layout.fontSizePx, currentBellIdx, stage, snap, layout.collabRail, msg)
+      )
+    }
+
+    // Scheme A: Under-Card Collab Off-Page Dock Chips & Overflow "+N collab" capsule
+    if (layout.lens === 'overview') {
+      for (const chip of layout.collabRail.offpageChips) {
+        nodesLayer.appendChild(this.buildOffpageCollabChip(chip, msg))
+      }
+      if (layout.collabRail.overflowCount > 0 && layout.collabRail.overflowPillRect) {
+        nodesLayer.appendChild(
+          this.buildCollabOverflowPill(
+            layout.collabRail.overflowCount,
+            layout.collabRail.overflowPillRect,
+            msg
+          )
+        )
+      }
     }
 
     // Inline active row pager (+N ›)
@@ -2952,10 +2999,110 @@ class BotFleetApp {
     return btn
   }
 
+  private buildAmbientCollabArcsSvg(
+    collabRail: OverviewCollabRailLayout,
+    width: number,
+    height: number,
+    stageEl: HTMLElement,
+    msg: UiMessages
+  ): SVGSVGElement {
+    return createAmbientCollabArcsSvg({
+      collabRail,
+      width,
+      height,
+      theme: this.theme,
+      msg,
+      onHoverArc: (arc, hitEl) => {
+        if (this.organizeMode || this.draggingBotId !== null) return
+        this.spotlight.activateArcSpotlight({
+          stageEl,
+          arc,
+          sourceEl: hitEl,
+          theme: this.theme,
+          msg,
+          onOpenSquad: (leadId) => this.openSquadView(leadId),
+          onFocusPeerCollab: (helperId, chatId, topic) =>
+            void this.focusPeerCollab(helperId, chatId, topic)
+        })
+      },
+      onLeaveArc: (relatedTarget) => this.spotlight.scheduleClear(relatedTarget),
+      onActivateArc: (arc) => {
+        this.spotlight.clear()
+        this.openSquadView(arc.leadBotId)
+      }
+    })
+  }
+
+  private buildOffpageCollabChip(
+    chip: OverviewOffpageCollabChip,
+    msg: UiMessages
+  ): HTMLElement {
+    const toneClass = chip.isHelperNeedsYou
+      ? 'bf-collab-arc--amber'
+      : `bf-collab-arc--slot-${chip.colorSlot}`
+    const btn = el(
+      'button',
+      `bf-collab-offpage-chip ${toneClass}${chip.compact ? ' is-compact' : ''}`
+    )
+    btn.type = 'button'
+    btn.dataset.collabOffpage = chip.peerBotId
+    btn.style.left = `${chip.rect.x}px`
+    btn.style.top = `${chip.rect.y}px`
+    btn.style.maxWidth = `${chip.rect.w}px`
+    btn.style.height = `${chip.rect.h}px`
+
+    const tooltip =
+      chip.direction === 'outbound'
+        ? msg.collabArcOffpageOutboundTooltip(chip.peerBotName)
+        : msg.collabArcOffpageInboundTooltip(chip.peerBotName)
+    btn.title = tooltip
+    btn.setAttribute('aria-label', tooltip)
+
+    if (this.theme === 'cvd') {
+      const sym = chip.isHelperNeedsYou
+        ? `▲${SQUAD_CVD_SHAPES[chip.colorSlot]}`
+        : SQUAD_CVD_SHAPES[chip.colorSlot]
+      btn.appendChild(el('span', 'bf-collab-offpage-cvd', sym))
+    } else {
+      btn.appendChild(el('span', 'bf-collab-offpage-dot'))
+    }
+    btn.appendChild(el('span', 'bf-collab-offpage-label', chip.label))
+
+    btn.addEventListener('click', (e) => {
+      e.stopPropagation()
+      this.spotlight.clear()
+      this.openSquadView(chip.leadBotId)
+    })
+    return btn
+  }
+
+  private buildCollabOverflowPill(
+    overflowCount: number,
+    rect: { x: number; y: number; w: number; h: number },
+    msg: UiMessages
+  ): HTMLElement {
+    const btn = el('button', 'bf-collab-overflow-pill', msg.collabArcOverflowLabel(overflowCount))
+    btn.type = 'button'
+    btn.dataset.collabOverflow = '1'
+    btn.style.left = `${rect.x}px`
+    btn.style.top = `${rect.y}px`
+    btn.style.height = `${rect.h}px`
+    const tip = msg.collabArcOverflowTooltip(overflowCount)
+    btn.title = tip
+    btn.setAttribute('aria-label', tip)
+    btn.addEventListener('click', (e) => {
+      e.stopPropagation()
+      this.spotlight.clear()
+      this.openSquadView()
+    })
+    return btn
+  }
+
   private buildOverviewCollabBadge(
     indicator: OverviewCollabIndicator,
     stageEl: HTMLElement,
     snap: FleetSnapshot,
+    collabRail: OverviewCollabRailLayout,
     msg: UiMessages
   ): HTMLElement {
     const isLead = indicator.activeHelpers.length > 0
@@ -3013,7 +3160,12 @@ class BotFleetApp {
         sourceBadgeEl: badge,
         indicator,
         allBots: snap.bots,
-        onOpenSquad: (leadId) => this.openSquadView(leadId)
+        collabRail,
+        theme: this.theme,
+        msg,
+        onOpenSquad: (leadId) => this.openSquadView(leadId),
+        onFocusPeerCollab: (helperId, chatId, topic) =>
+          void this.focusPeerCollab(helperId, chatId, topic)
       })
     }
     badge.addEventListener('pointerenter', triggerSpotlight)
@@ -3038,6 +3190,7 @@ class BotFleetApp {
     bellIndex: number,
     stageEl: HTMLElement,
     snap: FleetSnapshot,
+    collabRail: OverviewCollabRailLayout,
     msg: UiMessages
   ): HTMLElement {
     const { bot, rect, compact } = item
@@ -3213,7 +3366,27 @@ class BotFleetApp {
     const collabIndicator = this.latestSquadGraph.overviewIndicatorsByBotId.get(bot.id)
     if (collabIndicator) {
       card.classList.add('has-collab-badge')
-      card3d.appendChild(this.buildOverviewCollabBadge(collabIndicator, stageEl, snap, msg))
+      card3d.appendChild(
+        this.buildOverviewCollabBadge(collabIndicator, stageEl, snap, collabRail, msg)
+      )
+    }
+
+    // Tier 1 Card Hover: micro-brighten only this card's own under-card collab arcs (NEVER dim other cards)
+    if (
+      collabRail.arcs.some((a) => a.leadBotId === bot.id || a.helperBotId === bot.id)
+    ) {
+      const escapedId = escapeCssAttrValue(bot.id)
+      const toggleCardArcHover = (active: boolean) => {
+        for (const arcGrp of Array.from(
+          stageEl.querySelectorAll<Element>(
+            `[data-arc-lead="${escapedId}"], [data-arc-helper="${escapedId}"]`
+          )
+        )) {
+          arcGrp.classList.toggle('is-card-hover', active)
+        }
+      }
+      card.addEventListener('pointerenter', () => toggleCardArcHover(true))
+      card.addEventListener('pointerleave', () => toggleCardArcHover(false))
     }
 
     card.appendChild(card3d)

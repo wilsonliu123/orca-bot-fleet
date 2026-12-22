@@ -6,6 +6,7 @@ export const MAX_DETAIL_PEER_EDGES = 16
 export const MAX_TOPIC_SHORT_LEN = 48
 
 const SESSION_PREFIX = 'orca_session_id:'
+const STRUCTWORKER_PREFIX = 'structworker_'
 
 export interface ParsedInboxMessage {
   id: string
@@ -48,6 +49,14 @@ export interface WorktreePsSessionInput {
   agents: readonly WorktreeAgentSessionInput[]
 }
 
+export interface OrchestrationWorkerLookupInput {
+  terminal: string | null
+  workspacePath: string
+  state?: string
+  outcome?: string | null
+  liveness?: string | null
+}
+
 export interface BotCollabSummary {
   outboundPendingCount: number
   inboundPendingCount: number
@@ -63,6 +72,14 @@ export function extractOrcaSessionUuid(address: string | null | undefined): stri
   if (!trimmed.startsWith(SESSION_PREFIX)) return null
   const uuid = trimmed.slice(SESSION_PREFIX.length).trim()
   return uuid.length > 0 ? uuid : null
+}
+
+export function extractStructWorkerId(address: string | null | undefined): string | null {
+  if (typeof address !== 'string') return null
+  const trimmed = address.trim()
+  if (!trimmed.startsWith(STRUCTWORKER_PREFIX)) return null
+  const suffix = trimmed.slice(STRUCTWORKER_PREFIX.length).trim()
+  return suffix.length > 0 ? trimmed : null
 }
 
 export function parseOrchestrationInboxPayload(payload: unknown): ParsedInboxMessage[] {
@@ -207,6 +224,90 @@ export function buildSessionLookupFromWorktreePs(
   return lookup
 }
 
+function deriveWorktreeState(wt: WorktreePsSessionInput): WorkerRunState {
+  if (wt.agents.some((a) => a.state === 'working')) return 'working'
+  if (wt.agents.some((a) => a.state === 'blocked')) return 'blocked'
+  if (wt.agents.some((a) => a.state === 'waiting')) return 'waiting'
+  if (wt.agents.some((a) => a.state === 'failed')) return 'failed'
+  return 'done'
+}
+
+function normalizeOrchWorkerRunState(
+  ow: OrchestrationWorkerLookupInput,
+  fallbackState: WorkerRunState
+): WorkerRunState {
+  if (ow.state === 'working' || (ow.liveness === 'live' && ow.outcome === 'in_progress')) {
+    return 'working'
+  }
+  if (ow.state === 'blocked') return 'blocked'
+  if (ow.state === 'waiting') return 'waiting'
+  if (ow.state === 'failed' || ow.outcome === 'failed' || ow.outcome === 'error') {
+    return 'failed'
+  }
+  return fallbackState
+}
+
+/**
+ * Reverse-maps `structworker_<uuid>` terminal addresses to their owning Bot using
+ * already-fetched `orchWorkers` and `worktree ps` tables (zero extra CLI calls).
+ */
+export function buildWorkerOwnerLookup(
+  orchWorkers: readonly OrchestrationWorkerLookupInput[],
+  worktrees: readonly WorktreePsSessionInput[],
+  botIdByPath: ReadonlyMap<string, string>,
+  botIdByNameLower: ReadonlyMap<string, string>,
+  botNameById: ReadonlyMap<string, string>
+): Map<string, SessionLookupEntry> {
+  const worktreeMetaByPath = new Map<
+    string,
+    { botId: string; state: WorkerRunState; updatedAt: number }
+  >()
+  for (const wt of worktrees) {
+    const botId =
+      botIdByPath.get(wt.path) ??
+      (wt.botName ? botIdByNameLower.get(wt.botName.toLowerCase()) : undefined)
+    if (!botId) continue
+    let maxAgentTs = wt.lastActivityAt
+    for (const a of wt.agents) {
+      if ((a.updatedAt ?? 0) > maxAgentTs) maxAgentTs = a.updatedAt ?? 0
+    }
+    worktreeMetaByPath.set(wt.path, {
+      botId,
+      state: deriveWorktreeState(wt),
+      updatedAt: maxAgentTs
+    })
+  }
+
+  const lookup = new Map<string, SessionLookupEntry>()
+  for (const ow of orchWorkers) {
+    const workerId = extractStructWorkerId(ow.terminal)
+    if (!workerId) continue
+    const wtMeta = worktreeMetaByPath.get(ow.workspacePath)
+    const botId = wtMeta?.botId ?? botIdByPath.get(ow.workspacePath)
+    if (!botId) continue
+    const botName = botNameById.get(botId) ?? botId
+    const state = normalizeOrchWorkerRunState(ow, wtMeta?.state ?? 'done')
+    const updatedAt = wtMeta?.updatedAt ?? 0
+
+    const next: SessionLookupEntry = {
+      botId,
+      botName,
+      sessionId: workerId,
+      state,
+      updatedAt
+    }
+    const existing = lookup.get(workerId)
+    if (
+      !existing ||
+      rankSessionState(next.state) > rankSessionState(existing.state) ||
+      next.updatedAt > existing.updatedAt
+    ) {
+      lookup.set(workerId, next)
+    }
+  }
+  return lookup
+}
+
 interface InternalEdgeEntry {
   edge: FleetPeerEdge
   order: number
@@ -215,10 +316,11 @@ interface InternalEdgeEntry {
 export function resolveCollabGraph(options: {
   messages: readonly ParsedInboxMessage[]
   sessionLookup: ReadonlyMap<string, SessionLookupEntry>
+  workerOwnerLookup?: ReadonlyMap<string, SessionLookupEntry>
   nowMs: number
   staleAskMs?: number
 }): Map<string, BotCollabSummary> {
-  const { messages, sessionLookup, nowMs } = options
+  const { messages, sessionLookup, workerOwnerLookup, nowMs } = options
   const staleAskMs = options.staleAskMs ?? DEFAULT_STALE_ASK_MS
 
   // Step 1: Collect all replied request IDs from status messages (NEVER rely on !msg.handled!)
@@ -250,18 +352,34 @@ export function resolveCollabGraph(options: {
     }
   }
 
+  const resolveEndpoint = (
+    address: string
+  ): { entry: SessionLookupEntry; chatId: string | null } | null => {
+    const sessionUuid = extractOrcaSessionUuid(address)
+    if (sessionUuid) {
+      const entry = sessionLookup.get(sessionUuid)
+      return entry ? { entry, chatId: sessionUuid } : null
+    }
+    const workerId = extractStructWorkerId(address)
+    if (workerId && workerOwnerLookup) {
+      const entry = workerOwnerLookup.get(workerId)
+      return entry ? { entry, chatId: null } : null
+    }
+    return null
+  }
+
   for (let i = 0; i < messages.length; i += 1) {
     const msg = messages[i]
-    // Step 2: Keep ONLY question/handoff with BOTH from and to starting with orca_session_id:
+    // Step 2: Keep ONLY question/handoff (never worker_done/status/escalation)
     if (msg.type !== 'question' && msg.type !== 'handoff') continue
-    const fromUuid = extractOrcaSessionUuid(msg.from)
-    const toUuid = extractOrcaSessionUuid(msg.to)
-    if (!fromUuid || !toUuid) continue
 
-    // Step 3: Reverse-lookup from/to UUIDs via hot-path worktree ps session map (0 bot chats CLI!)
-    const fromEntry = sessionLookup.get(fromUuid)
-    const toEntry = sessionLookup.get(toUuid)
-    if (!fromEntry || !toEntry) continue
+    // Step 3: Reverse-lookup from/to via hot-path sessionLookup or structworker owner map (0 extra CLI!)
+    const fromResolved = resolveEndpoint(msg.from)
+    const toResolved = resolveEndpoint(msg.to)
+    if (!fromResolved || !toResolved) continue
+    const fromEntry = fromResolved.entry
+    const toEntry = toResolved.entry
+    // Strict self-edge guard: never create fake self-collab when a worker messages its own owner Bot
     if (fromEntry.botId === toEntry.botId) continue
 
     // Step 4: Determine pending vs recent vs pruned stale ask
@@ -284,6 +402,7 @@ export function resolveCollabGraph(options: {
     }
 
     const topicShort = shortenTopic(msg.subject, MAX_TOPIC_SHORT_LEN)
+    const targetChatId = toResolved.chatId
 
     upsertEdge(
       fromEntry.botId,
@@ -292,7 +411,7 @@ export function resolveCollabGraph(options: {
         peerBotName: toEntry.botName,
         direction: 'outbound',
         kind,
-        targetChatId: toUuid,
+        targetChatId,
         topicShort
       },
       i
@@ -304,7 +423,7 @@ export function resolveCollabGraph(options: {
         peerBotName: fromEntry.botName,
         direction: 'inbound',
         kind,
-        targetChatId: toUuid,
+        targetChatId,
         topicShort
       },
       i

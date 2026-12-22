@@ -189,5 +189,14 @@ export const en: UiMessages = {
   receiptCollapseMoreTooltip: 'Collapse earlier completions',
   receiptNewBadge: 'NEW',
   detailSectionRecentCompleted: 'Recently completed',
-  idleUnreadDotTooltip: 'Unread completed work'
+  idleUnreadDotTooltip: 'Unread completed work',
+  collabArcAriaLabel: (lead, helper, topic = '', count = 1) =>
+    `${lead} → ${helper}${topic ? `: ${topic}` : ''}${Number(count) > 1 ? ` (${count} threads)` : ''} — open Squad View`,
+  collabArcOverflowLabel: (count) => `+${count} collab`,
+  collabArcOverflowTooltip: (count) => `${count} more active collaborations — open Squad View`,
+  collabArcJumpChatAriaLabel: (helper) => `Jump to collaboration chat with ${helper}`,
+  collabArcOffpageOutboundTooltip: (peer) => `Collaborating with ${peer} (off-page) — open Squad View`,
+  collabArcOffpageInboundTooltip: (lead) => `Supporting ${lead} (off-page) — open Squad View`,
+  squadTabRecentTooltip: (count) =>
+    `${count} recent collaboration${Number(count) === 1 ? '' : 's'} — open Squad View`
 }

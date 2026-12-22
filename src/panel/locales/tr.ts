@@ -187,5 +187,13 @@ export const tr: UiMessages = {
   receiptCollapseMoreTooltip: 'Öncekileri daralt',
   receiptNewBadge: 'NEW',
   detailSectionRecentCompleted: 'Son tamamlananlar',
-  idleUnreadDotTooltip: 'Okunmamış tamamlanan iş'
+  idleUnreadDotTooltip: 'Okunmamış tamamlanan iş',
+  collabArcAriaLabel: (lead, helper, topic = '', count = 1) =>
+    `${lead} → ${helper}${topic ? `: ${topic}` : ''}${Number(count) > 1 ? ` (${count})` : ''} — Ekip görünümünü aç`,
+  collabArcOverflowLabel: (count) => `+${count} işb.`,
+  collabArcOverflowTooltip: (count) => `${count} aktif işbirliği daha — Ekip görünümünü aç`,
+  collabArcJumpChatAriaLabel: (helper) => `${helper} ile işbirliği sohbetine git`,
+  collabArcOffpageOutboundTooltip: (peer) => `${peer} ile işbirliği (diğer sayfa) — Ekip görünümünü aç`,
+  collabArcOffpageInboundTooltip: (lead) => `${lead} destekleniyor (diğer sayfa) — Ekip görünümünü aç`,
+  squadTabRecentTooltip: (count) => `${count} yakın işbirliği — Ekip görünümünü aç`
 }

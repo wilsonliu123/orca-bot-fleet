@@ -189,5 +189,13 @@ export const fr: UiMessages = {
   receiptCollapseMoreTooltip: 'Replier les précédents',
   receiptNewBadge: 'NEW',
   detailSectionRecentCompleted: 'Terminés récemment',
-  idleUnreadDotTooltip: 'Travail terminé non lu'
+  idleUnreadDotTooltip: 'Travail terminé non lu',
+  collabArcAriaLabel: (lead, helper, topic = '', count = 1) =>
+    `${lead} → ${helper}${topic ? ` : ${topic}` : ''}${Number(count) > 1 ? ` (${count})` : ''} — ouvrir la vue Équipe`,
+  collabArcOverflowLabel: (count) => `+${count} collab`,
+  collabArcOverflowTooltip: (count) => `${count} autres collaborations actives — ouvrir la vue Équipe`,
+  collabArcJumpChatAriaLabel: (helper) => `Aller au chat de collaboration avec ${helper}`,
+  collabArcOffpageOutboundTooltip: (peer) => `En collaboration avec ${peer} (autre page) — ouvrir la vue Équipe`,
+  collabArcOffpageInboundTooltip: (lead) => `Soutient ${lead} (autre page) — ouvrir la vue Équipe`,
+  squadTabRecentTooltip: (count) => `${count} collaborations récentes — ouvrir la vue Équipe`
 }

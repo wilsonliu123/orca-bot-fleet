@@ -187,5 +187,13 @@ export const zhCN: UiMessages = {
   receiptCollapseMoreTooltip: '收起较早完成记录',
   receiptNewBadge: 'NEW',
   detailSectionRecentCompleted: '近期完成',
-  idleUnreadDotTooltip: '有未读完成工作'
+  idleUnreadDotTooltip: '有未读完成工作',
+  collabArcAriaLabel: (lead, helper, topic = '', count = 1) =>
+    `${lead} → ${helper}${topic ? `：${topic}` : ''}${Number(count) > 1 ? `（${count} 条）` : ''} — 打开战队视图`,
+  collabArcOverflowLabel: (count) => `+${count} 协作`,
+  collabArcOverflowTooltip: (count) => `还有 ${count} 条进行中协作 — 点击打开战队视图`,
+  collabArcJumpChatAriaLabel: (helper) => `直跳与 ${helper} 的跨 Bot 协作对话`,
+  collabArcOffpageOutboundTooltip: (peer) => `与跨页 Bot ${peer} 协作中 — 点击打开战队视图`,
+  collabArcOffpageInboundTooltip: (lead) => `正在支援跨页主 Bot ${lead} — 点击打开战队视图`,
+  squadTabRecentTooltip: (count) => `近期有 ${count} 条跨 Bot 协作记录 — 点击查看战队`
 }

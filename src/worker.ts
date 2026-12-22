@@ -8,6 +8,7 @@ import {
   type ParsedInboxMessage,
   type SessionLookupEntry,
   buildSessionLookupFromWorktreePs,
+  buildWorkerOwnerLookup,
   deriveWaitingLabel,
   extractMentionedBotFromWaitText,
   matchPeerCollabChatId,
@@ -38,6 +39,7 @@ import {
 import {
   BoundedCliRunner,
   type CliExecJsonFn,
+  DEFAULT_INBOX_LIMIT,
   type ParsedBotOpenItems,
   type ParsedOrchestrationWorker,
   type ParsedWorktreePsEntry,
@@ -270,6 +272,7 @@ export class FleetEngine {
 
   // Cross-bot collaboration state (purely resolved by src/collab.ts)
   private sessionLookup = new Map<string, SessionLookupEntry>()
+  private workerOwnerLookup = new Map<string, SessionLookupEntry>()
   private latestInboxMessages: ParsedInboxMessage[] = []
   private collabByBotId = new Map<string, BotCollabSummary>()
   private idleRotationCursor = 0
@@ -1280,7 +1283,9 @@ export class FleetEngine {
       const [worktrees, orchWorkers, inboxMessages] = await Promise.all([
         fetchWorktreePsLocal(this.cliRunner),
         fetchOrchestrationWorkersLocal(this.cliRunner).catch(() => [] as ParsedOrchestrationWorker[]),
-        fetchOrchestrationInboxLocal(this.cliRunner, 40).catch(() => this.latestInboxMessages)
+        fetchOrchestrationInboxLocal(this.cliRunner, DEFAULT_INBOX_LIMIT).catch(
+          () => this.latestInboxMessages
+        )
       ])
       this.cliUnavailable = false
       this.latestInboxMessages = inboxMessages
@@ -1586,6 +1591,13 @@ export class FleetEngine {
       this.botIdByNameLower,
       botNameById
     )
+    this.workerOwnerLookup = buildWorkerOwnerLookup(
+      orchWorkers,
+      worktrees,
+      this.botIdByPath,
+      this.botIdByNameLower,
+      botNameById
+    )
     const collabTouched = this.recomputeCollabGraph()
     for (const botId of collabTouched) {
       touchedBotIds.add(botId)
@@ -1609,6 +1621,7 @@ export class FleetEngine {
     const next = resolveCollabGraph({
       messages: this.latestInboxMessages,
       sessionLookup: this.sessionLookup,
+      workerOwnerLookup: this.workerOwnerLookup,
       nowMs: this.now()
     })
     this.collabByBotId = next

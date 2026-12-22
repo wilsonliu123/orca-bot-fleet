@@ -599,6 +599,7 @@ input {
   width: 100%;
   height: 100%;
   pointer-events: none;
+  z-index: 1;
   overflow: visible;
 }
 
@@ -1421,6 +1422,7 @@ input {
   perspective: 520px;
   overflow: visible;
   cursor: pointer;
+  z-index: 5;
   background: transparent;
   border: none;
   padding: 0;
@@ -2098,6 +2100,7 @@ input {
   display: flex;
   flex-direction: column;
   justify-content: center;
+  z-index: 5;
   gap: 3px;
   padding: 5px 7px;
   border-radius: 8px;
@@ -3080,8 +3083,9 @@ input {
 
 /* In-viewport single-source spotlight */
 .bf-stage.is-spotlight-active .bf-bot-card.is-spotlight-dimmed,
-.bf-stage.is-spotlight-active .bf-idle-tile.is-spotlight-dimmed {
-  opacity: 0.28;
+.bf-stage.is-spotlight-active .bf-idle-tile.is-spotlight-dimmed,
+.bf-stage.is-spotlight-active .bf-leaf.is-spotlight-dimmed {
+  opacity: 0.34;
   filter: saturate(0.35);
   transition: opacity 160ms ease;
 }
@@ -5006,6 +5010,7 @@ input {
   .bf-squad-ring,
   .bf-squad-beam.is-animated,
   .bf-spotlight-flow.is-animated,
+  .bf-spotlight-arc-flow.is-animated,
   .bf-detail-holo-sweep {
     animation: none !important;
   }
@@ -7097,5 +7102,482 @@ html[data-bf-theme="cvd"] .bf-receipt-tray :where(button):focus-visible {
 @media (prefers-reduced-motion: reduce) {
   .bf-receipt-dock.is-entering {
     animation: none !important;
+  }
+}
+
+/* ==========================================================================
+ * Scheme A: Overview Persistent Under-Card Collab Arc Rail & Topbar Recent Dot
+ * ========================================================================== */
+
+/* Topbar Squad Tab: 3-state indicator (recent-only static 5x5 muted dot, 0 motion) */
+.bf-seg-dot--recent {
+  display: inline-block;
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: var(--bf-muted);
+  opacity: 0.78;
+  flex: 0 0 auto;
+}
+
+html[data-bf-theme="cvd"] .bf-seg-dot--recent {
+  width: 6px;
+  height: 6px;
+  border-radius: 1px;
+  transform: rotate(45deg);
+  background: #ffffff;
+  border: 1px solid #000000;
+  opacity: 1;
+}
+
+/* Semantic color slot bindings for ambient & spotlight under-card arcs */
+.bf-collab-arc--slot-0 {
+  --bf-arc-color: var(--bf-squad-0);
+}
+
+.bf-collab-arc--slot-1 {
+  --bf-arc-color: var(--bf-squad-1);
+}
+
+.bf-collab-arc--slot-2 {
+  --bf-arc-color: var(--bf-squad-2);
+}
+
+.bf-collab-arc--slot-3 {
+  --bf-arc-color: var(--bf-squad-3);
+}
+
+.bf-collab-arc--amber {
+  --bf-arc-color: var(--bf-amber);
+}
+
+/* Ambient Under-Card Collab Arc Rail SVG Layer (z-index: 4, above .bf-svg, below cards/badges) */
+.bf-collab-ambient-svg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  z-index: 4;
+  overflow: visible;
+}
+
+.bf-collab-arc-group {
+  transition: opacity 150ms ease;
+}
+
+.bf-collab-arc-knockout {
+  fill: none;
+  stroke: var(--bf-bg);
+  stroke-width: 3.5;
+  stroke-linecap: round;
+  pointer-events: none;
+}
+
+.bf-collab-arc-knockout--spotlight {
+  stroke-width: 4.5;
+}
+
+.bf-collab-arc-line {
+  fill: none;
+  stroke: var(--bf-arc-color);
+  stroke-width: 1.5;
+  stroke-dasharray: 4 4;
+  stroke-linecap: round;
+  opacity: 0.74;
+  pointer-events: none;
+  transition: opacity 140ms ease, stroke-width 140ms ease;
+}
+
+.bf-collab-arc-arrow {
+  fill: var(--bf-arc-color);
+  opacity: 0.88;
+  pointer-events: none;
+  transition: opacity 140ms ease;
+}
+
+.bf-collab-arc-endpoint {
+  fill: var(--bf-arc-color);
+  opacity: 0.88;
+  pointer-events: none;
+}
+
+.bf-collab-arc-hit {
+  fill: none;
+  stroke: transparent;
+  stroke-width: 14;
+  stroke-linecap: round;
+  pointer-events: stroke;
+  cursor: pointer;
+}
+
+.bf-collab-arc-hit:focus-visible {
+  outline: none;
+}
+
+/* Tier 1 Card Hover: micro-brighten only the card's own arcs (never dim unrelated cards) */
+.bf-collab-arc-group.is-card-hover .bf-collab-arc-line {
+  opacity: 1;
+  stroke-width: 1.8;
+}
+
+.bf-collab-arc-group.is-card-hover .bf-collab-arc-arrow,
+.bf-collab-arc-group.is-card-hover .bf-collab-arc-endpoint {
+  opacity: 1;
+}
+
+/* Tier 2 Spotlight state: dim unrelated ambient arcs to 0.34, hide focused ambient copy under z-22 SVG */
+.bf-stage.is-spotlight-active .bf-collab-arc-group.is-spotlight-dimmed {
+  opacity: 0.34;
+}
+
+.bf-stage.is-spotlight-active .bf-collab-arc-group.is-spotlight-target {
+  opacity: 0;
+}
+
+/* Spotlight Focused Arc (z-index: 22 inside .bf-spotlight-svg) */
+.bf-spotlight-arc-casing {
+  display: none;
+  fill: none;
+  stroke: var(--bf-fg);
+  stroke-width: 4.2;
+  stroke-linecap: round;
+  opacity: 0.45;
+  pointer-events: none;
+}
+
+.bf-spotlight-arc-flow {
+  fill: none;
+  stroke: var(--bf-arc-color);
+  stroke-width: 2.2;
+  stroke-dasharray: 6 6;
+  stroke-linecap: round;
+  opacity: 1;
+  pointer-events: none;
+}
+
+.bf-spotlight-arc-flow.is-animated {
+  animation: bf-squad-dash-out 1.4s linear infinite;
+}
+
+.bf-spotlight-arc-arrow,
+.bf-spotlight-arc-endpoint {
+  fill: var(--bf-arc-color);
+  opacity: 1;
+  pointer-events: none;
+}
+
+/* Spotlight Single-Line Topic Summary Capsule (z-index: 26, WCAG 1.4.13 hoverable) */
+.bf-spotlight-topic-pill {
+  position: absolute;
+  z-index: 26;
+  display: inline-flex;
+  align-items: center;
+  height: 24px;
+  border-radius: 999px;
+  border: 1px solid var(--bf-border);
+  background: var(--bf-card-elev);
+  color: var(--bf-fg);
+  box-shadow: var(--bf-shadow);
+  pointer-events: auto;
+  overflow: hidden;
+}
+
+.bf-spotlight-topic-main {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  height: 100%;
+  padding: 0 8px;
+  border: none;
+  background: transparent;
+  color: inherit;
+  font-family: inherit;
+  font-size: 11px;
+  font-weight: 500;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.bf-spotlight-topic-main:hover {
+  background: var(--bf-hover);
+}
+
+.bf-spotlight-topic-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--bf-arc-color);
+  flex: 0 0 6px;
+}
+
+.bf-spotlight-topic-cvd {
+  font-size: 10px;
+  font-weight: 700;
+  color: var(--bf-arc-color);
+  flex: 0 0 auto;
+}
+
+.bf-spotlight-topic-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.bf-spotlight-topic-count {
+  flex: 0 0 auto;
+  font-size: 10px;
+  font-family: var(--bf-font-mono);
+  font-weight: 700;
+  color: var(--bf-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+/* >= 24x24px embedded direct-jump button (rendered ONLY when exactly 1 concrete targetChatId) */
+.bf-spotlight-topic-jump {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 24px;
+  min-height: 24px;
+  height: 24px;
+  padding: 0;
+  border: none;
+  border-left: 1px solid var(--bf-border-subtle);
+  background: transparent;
+  color: var(--bf-arc-color);
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+  flex: 0 0 24px;
+}
+
+.bf-spotlight-topic-jump:hover {
+  background: var(--bf-hover);
+}
+
+/* Off-Page Dock Chip (z-index: 6, >= 24x24px expanded hit target) */
+.bf-collab-offpage-chip {
+  position: absolute;
+  z-index: 6;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 16px;
+  padding: 0 6px;
+  border-radius: 999px;
+  border: 1px solid var(--bf-border);
+  background: var(--bf-card-elev);
+  color: var(--bf-fg);
+  font-family: inherit;
+  font-size: 10px;
+  font-weight: 600;
+  line-height: 1;
+  white-space: nowrap;
+  cursor: pointer;
+  overflow: visible;
+  transition: border-color 140ms ease, background-color 140ms ease;
+}
+
+.bf-collab-offpage-chip::after {
+  content: '';
+  position: absolute;
+  inset: -4px;
+}
+
+.bf-collab-offpage-chip:hover,
+.bf-collab-offpage-chip:focus-visible {
+  border-color: var(--bf-arc-color);
+  background: var(--bf-card);
+}
+
+.bf-collab-offpage-chip.is-compact {
+  padding: 0 4px;
+  gap: 3px;
+  font-family: var(--bf-font-mono);
+}
+
+.bf-collab-offpage-dot {
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: var(--bf-arc-color);
+  flex: 0 0 5px;
+}
+
+.bf-collab-offpage-cvd {
+  font-size: 9px;
+  font-weight: 700;
+  color: var(--bf-arc-color);
+  flex: 0 0 auto;
+}
+
+.bf-collab-offpage-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Overflow "+N collab" capsule (visual height 18px, >= 24x24px expanded hit target) */
+.bf-collab-overflow-pill {
+  position: absolute;
+  z-index: 6;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 18px;
+  padding: 0 7px;
+  border-radius: 999px;
+  border: 1px solid var(--bf-border);
+  background: var(--bf-card-elev);
+  color: var(--bf-muted);
+  font-family: var(--bf-font-mono);
+  font-size: 10px;
+  font-weight: 600;
+  line-height: 1;
+  white-space: nowrap;
+  cursor: pointer;
+  overflow: visible;
+  transition: border-color 140ms ease, color 140ms ease, background-color 140ms ease;
+}
+
+.bf-collab-overflow-pill::after {
+  content: '';
+  position: absolute;
+  inset: -4px;
+}
+
+.bf-collab-overflow-pill:hover,
+.bf-collab-overflow-pill:focus-visible {
+  border-color: var(--bf-blue-border);
+  color: var(--bf-fg);
+}
+
+/* Follow Light: >= 0.85 ambient opacity guarantees WCAG 1.4.11 >= 3.0:1 non-text contrast */
+html.light:not([data-bf-theme="glass"]):not([data-bf-theme="terminal"]):not([data-bf-theme="cvd"]) .bf-collab-arc-line {
+  opacity: 0.85;
+}
+
+html.light:not([data-bf-theme="glass"]):not([data-bf-theme="terminal"]):not([data-bf-theme="cvd"]) .bf-collab-arc-arrow,
+html.light:not([data-bf-theme="glass"]):not([data-bf-theme="terminal"]):not([data-bf-theme="cvd"]) .bf-collab-arc-endpoint {
+  opacity: 0.92;
+}
+
+/* Liquid Glass: ZERO new backdrop-filter; translucent dark sapphire topic capsule + aurora knockout */
+html[data-bf-theme="glass"] .bf-collab-arc-knockout {
+  stroke: rgba(7, 11, 20, 0.78);
+}
+
+html[data-bf-theme="glass"] .bf-spotlight-topic-pill,
+html[data-bf-theme="glass"] .bf-collab-offpage-chip,
+html[data-bf-theme="glass"] .bf-collab-overflow-pill {
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  background: rgba(16, 25, 44, 0.88);
+  border-color: rgba(196, 222, 255, 0.28);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.28),
+    var(--bf-shadow);
+}
+
+@media (prefers-reduced-transparency: reduce) {
+  html[data-bf-theme="glass"] .bf-collab-arc-knockout {
+    stroke: #070b14;
+  }
+  html[data-bf-theme="glass"] .bf-spotlight-topic-pill,
+  html[data-bf-theme="glass"] .bf-collab-offpage-chip,
+  html[data-bf-theme="glass"] .bf-collab-overflow-pill {
+    backdrop-filter: none !important;
+    -webkit-backdrop-filter: none !important;
+    background: #162138 !important;
+  }
+}
+
+/* Terminal: crisp butt caps, 4px square monospace capsules */
+html[data-bf-theme="terminal"] .bf-collab-arc-knockout,
+html[data-bf-theme="terminal"] .bf-collab-arc-line,
+html[data-bf-theme="terminal"] .bf-spotlight-arc-flow,
+html[data-bf-theme="terminal"] .bf-spotlight-arc-casing {
+  stroke-linecap: butt;
+  stroke-linejoin: miter;
+}
+
+html[data-bf-theme="terminal"] .bf-collab-arc-line {
+  opacity: 0.84;
+}
+
+html[data-bf-theme="terminal"] .bf-spotlight-topic-pill,
+html[data-bf-theme="terminal"] .bf-collab-offpage-chip,
+html[data-bf-theme="terminal"] .bf-collab-overflow-pill {
+  border-radius: 4px;
+  font-family: var(--bf-font-mono);
+  background: #131c23;
+}
+
+/* CVD AAA: high-contrast #000 knockout, 0.95 ambient opacity, 1.75px / 2.6px stroke, geometric markers */
+html[data-bf-theme="cvd"] .bf-collab-arc-knockout {
+  stroke: #000000;
+  stroke-width: 4;
+}
+
+html[data-bf-theme="cvd"] .bf-collab-arc-knockout--spotlight {
+  stroke-width: 5.2;
+}
+
+html[data-bf-theme="cvd"] .bf-collab-arc-line {
+  opacity: 0.95;
+  stroke-width: 1.75;
+}
+
+html[data-bf-theme="cvd"] .bf-collab-arc-group.is-card-hover .bf-collab-arc-line {
+  stroke-width: 2.2;
+}
+
+html[data-bf-theme="cvd"] .bf-spotlight-arc-flow {
+  stroke-width: 2.6;
+}
+
+.bf-collab-arc-cvd-sym,
+.bf-collab-arc-cvd-warn {
+  fill: var(--bf-arc-color);
+  stroke: #000000;
+  stroke-width: 1.6;
+  paint-order: stroke;
+  font-size: 9px;
+  font-weight: 800;
+  pointer-events: none;
+}
+
+html[data-bf-theme="cvd"] .bf-spotlight-topic-pill {
+  background: #121720;
+  color: var(--bf-on-accent);
+  border: 1.5px solid var(--bf-arc-color);
+}
+
+html[data-bf-theme="cvd"] .bf-spotlight-topic-count {
+  color: #e2e8f0;
+}
+
+html[data-bf-theme="cvd"] .bf-collab-offpage-chip,
+html[data-bf-theme="cvd"] .bf-collab-overflow-pill {
+  background: #121720;
+  color: var(--bf-on-accent);
+  border: 1.5px solid #8b9bb4;
+}
+
+/* Reduced motion: zero flow displacement, replace with 2.5px bold stroke + high-contrast outer casing */
+@media (prefers-reduced-motion: reduce) {
+  .bf-spotlight-arc-casing {
+    display: block;
+  }
+  .bf-spotlight-arc-flow,
+  .bf-spotlight-arc-flow.is-animated {
+    animation: none !important;
+    stroke-width: 2.5 !important;
+    stroke-dasharray: none !important;
   }
 }

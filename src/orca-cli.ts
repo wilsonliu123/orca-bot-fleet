@@ -615,16 +615,19 @@ export async function fetchOrchestrationWorkersLocal(
   return parseOrchestrationWorkersPayload(payload)
 }
 
+export const DEFAULT_INBOX_LIMIT = 150
+export const MAX_INBOX_LIMIT = 150
+
 export async function fetchOrchestrationInboxLocal(
   runner: BoundedCliRunner,
-  limit = 40
+  limit = DEFAULT_INBOX_LIMIT
 ): Promise<ParsedInboxMessage[]> {
   // NEVER pass --full! Keep global inbox lightweight under WAL doorbell & reconcile throttling.
   const payload = await runner.runJson([
     'orchestration',
     'inbox',
     '--limit',
-    String(Math.max(1, Math.min(40, limit))),
+    String(Math.max(1, Math.min(MAX_INBOX_LIMIT, limit))),
     '--json'
   ])
   return parseOrchestrationInboxPayload(payload)

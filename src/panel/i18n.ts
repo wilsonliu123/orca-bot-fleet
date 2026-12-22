@@ -232,6 +232,14 @@ export interface UiMessages {
   receiptNewBadge: string
   detailSectionRecentCompleted: string
   idleUnreadDotTooltip: string
+  // Scheme A: Overview persistent under-card collab arc rail & Topbar recent dot
+  collabArcAriaLabel: (leadName: string, helperName: string, topic?: string, count?: number) => string
+  collabArcOverflowLabel: (count: number) => string
+  collabArcOverflowTooltip: (count: number) => string
+  collabArcJumpChatAriaLabel: (helperName: string) => string
+  collabArcOffpageOutboundTooltip: (peerName: string) => string
+  collabArcOffpageInboundTooltip: (leadName: string) => string
+  squadTabRecentTooltip: (count: number) => string
 }
 
 export const MESSAGES: Record<LocaleCode, UiMessages> = {

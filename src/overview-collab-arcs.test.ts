@@ -1,0 +1,1169 @@
+import assert from 'node:assert/strict'
+import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
+import { describe, it } from 'node:test'
+import type { OrcaWorkerApi } from 'orca/worker'
+import {
+  buildSessionLookupFromWorktreePs,
+  buildWorkerOwnerLookup,
+  extractStructWorkerId,
+  parseOrchestrationInboxPayload,
+  resolveCollabGraph
+} from './collab.ts'
+import {
+  BoundedCliRunner,
+  DEFAULT_INBOX_LIMIT,
+  MAX_INBOX_LIMIT,
+  fetchOrchestrationInboxLocal
+} from './orca-cli.ts'
+import { MESSAGES, SUPPORTED_LOCALES, getMessages } from './panel/i18n.ts'
+import {
+  COLLAB_ARC_LANE_OFFSETS,
+  COLLAB_ARC_MIN_LEAF_GAPS,
+  type Rect,
+  computeCollabArcAnchor,
+  computeTopologyLayout,
+  rectsOverlap
+} from './panel/layout.ts'
+import {
+  OverviewSpotlightController,
+  SPOTLIGHT_CLEAR_GRACE_MS,
+  SPOTLIGHT_HOVER_DELAY_MS,
+  SQUAD_CVD_DASH,
+  SQUAD_CVD_SHAPES,
+  buildSquadGraph,
+  createAmbientCollabArcsSvg
+} from './panel/squad-stage.ts'
+import type { FleetBotNode, FleetGroup, FleetPeerEdge } from './protocol.ts'
+import { FleetEngine } from './worker.ts'
+
+const TEST_GROUPS: FleetGroup[] = [
+  { id: 'grp-sipx', name: 'SIPX 專案線', order: 0, isCustom: false },
+  { id: 'grp-project', name: '專案維護', order: 1, isCustom: false },
+  { id: 'grp-staff', name: '跨專案幕僚', order: 2, isCustom: false },
+  { id: 'grp-bridge', name: '群組橋接', order: 3, isCustom: false },
+  { id: 'grp-uncategorized', name: '未分類', order: 99, isCustom: false, isSystemDefault: true }
+]
+
+function makeBot(id: string, name: string, overrides: Partial<FleetBotNode> = {}): FleetBotNode {
+  return {
+    id,
+    dirName: id,
+    name,
+    agent: 'codex',
+    workspaceListId: `folder:${id}`,
+    path: `/tmp/bots/${id}`,
+    avatarKey: null,
+    avatarColor: null,
+    groupId: 'grp-sipx',
+    groupLocked: false,
+    state: 'running',
+    unread: false,
+    needsYouCount: 0,
+    needsYouItems: [],
+    waitingCount: 0,
+    plannedCount: 0,
+    inProgressCount: 1,
+    waitingLabel: null,
+    peerEdges: [],
+    runningWorkerCount: 1,
+    workers: [
+      {
+        id: `wk-${id}`,
+        workspaceListId: `wt-${id}`,
+        worktreeId: `repo::/tmp/wk-${id}`,
+        path: `/tmp/wk-${id}`,
+        name: `feat-${id}`,
+        repo: 'orca-bot-fleet',
+        branch: `feat/${id}`,
+        agent: 'codex',
+        state: 'working',
+        taskTitle: `Implement ${name}`,
+        terminalId: null,
+        dispatchId: `ctx_${id}`,
+        taskId: `task_${id}`,
+        prLink: null,
+        lastActivityAt: 1_800_000_000_000
+      }
+    ],
+    lastActivityAt: 1_800_000_000_000,
+    justFinishedAt: null,
+    specialty: '',
+    ...overrides
+  }
+}
+
+function makeEdge(
+  peerBotId: string,
+  peerBotName: string,
+  direction: 'outbound' | 'inbound',
+  kind: 'pending' | 'recent',
+  topicShort: string,
+  targetChatId: string | null = `chat-${peerBotId}`
+): FleetPeerEdge {
+  return {
+    peerBotId,
+    peerBotName,
+    direction,
+    kind,
+    targetChatId,
+    topicShort
+  }
+}
+
+function createFakeOrcaForInbox() {
+  const storageMap = new Map<string, unknown>()
+  const requestHandlers = new Map<
+    string,
+    (input: unknown, ctx: { panel: { id: string } }) => Promise<unknown> | unknown
+  >()
+  const orca = {
+    log() {},
+    storage: {
+      async get(key: string) {
+        return storageMap.get(key)
+      },
+      async set(key: string, val: unknown) {
+        storageMap.set(key, val)
+      }
+    },
+    events: {
+      on() {
+        return { dispose() {} }
+      }
+    },
+    panels: {
+      broadcast() {},
+      handle(name: string, fn: (input: unknown, ctx: { panel: { id: string } }) => unknown) {
+        requestHandlers.set(name, fn)
+        return { dispose() {} }
+      }
+    },
+    host: {
+      has: () => false,
+      async call() {
+        return { workspaces: [] }
+      }
+    }
+  } as unknown as OrcaWorkerApi
+
+  return {
+    orca,
+    request(name: string, input?: unknown, panelId = 'panel-1') {
+      const fn = requestHandlers.get(name)
+      if (!fn) throw new Error(`Missing handler ${name}`)
+      return fn(input, { panel: { id: panelId } })
+    }
+  }
+}
+
+describe('overview-collab-arcs: Fix A1/A2 data pipeline, Scheme A under-card arc rail geometry, Spotlight, 4 themes & 11 locales', () => {
+  const NOW = 1_800_000_000_000
+
+  it('Fix A1: raises fetchOrchestrationInboxLocal default & clamp limit to 150 while still never passing --full', async () => {
+    assert.equal(DEFAULT_INBOX_LIMIT, 150)
+    assert.equal(MAX_INBOX_LIMIT, 150)
+
+    const seenArgs: string[][] = []
+    const runner = new BoundedCliRunner({
+      execFn: async (args) => {
+        seenArgs.push([...args])
+        return { ok: true, result: { messages: [] } }
+      }
+    })
+
+    await fetchOrchestrationInboxLocal(runner)
+    await fetchOrchestrationInboxLocal(runner, 999)
+    await fetchOrchestrationInboxLocal(runner, 0)
+    await fetchOrchestrationInboxLocal(runner, 120)
+    runner.dispose()
+
+    assert.deepEqual(seenArgs[0], ['orchestration', 'inbox', '--limit', '150', '--json'])
+    assert.deepEqual(seenArgs[1], ['orchestration', 'inbox', '--limit', '150', '--json'])
+    assert.deepEqual(seenArgs[2], ['orchestration', 'inbox', '--limit', '1', '--json'])
+    assert.deepEqual(seenArgs[3], ['orchestration', 'inbox', '--limit', '120', '--json'])
+    for (const args of seenArgs) {
+      assert.equal(args.includes('--full'), false, 'Inbox fetch must NEVER pass --full')
+    }
+  })
+
+  it('Fix A2: resolves structworker_<uuid> to owning Bot via orchWorkers + worktree ps (0 extra CLI), blocks self-edges & worker_done', () => {
+    assert.equal(
+      extractStructWorkerId('structworker_19a9c34b-9373-4898-8ae4-849ebe8f3e54'),
+      'structworker_19a9c34b-9373-4898-8ae4-849ebe8f3e54'
+    )
+    assert.equal(extractStructWorkerId('structworker_   '), null)
+    assert.equal(extractStructWorkerId('orca_session_id:abc'), null)
+    assert.equal(extractStructWorkerId('run:run_123'), null)
+
+    const botIdByPath = new Map([
+      ['/bots/pluginer', 'bot-pluginer'],
+      ['/bots/reviewer', 'bot-reviewer'],
+      ['/bots/uiux', 'bot-uiux']
+    ])
+    const botIdByNameLower = new Map([
+      ['orca pluginer', 'bot-pluginer'],
+      ['pr 审查员', 'bot-reviewer'],
+      ['ui/ux 设计师', 'bot-uiux']
+    ])
+    const botNameById = new Map([
+      ['bot-pluginer', 'orca pluginer'],
+      ['bot-reviewer', 'PR 审查员'],
+      ['bot-uiux', 'UI/UX 设计师']
+    ])
+
+    const worktrees = [
+      {
+        path: '/bots/pluginer',
+        botName: 'orca pluginer',
+        botHome: true,
+        lastActivityAt: NOW - 5_000,
+        agents: [{ orcaSessionId: 'sess-pluginer-home', state: 'done' as const, updatedAt: NOW - 5_000 }]
+      },
+      {
+        path: '/bots/reviewer',
+        botName: 'PR 审查员',
+        botHome: true,
+        lastActivityAt: NOW - 2_000,
+        agents: [{ orcaSessionId: 'sess-rev-chat', state: 'working' as const, updatedAt: NOW - 2_000 }]
+      },
+      {
+        path: '/bots/uiux',
+        botName: 'UI/UX 设计师',
+        botHome: true,
+        lastActivityAt: NOW - 3_000,
+        agents: [{ orcaSessionId: 'sess-uiux-chat', state: 'working' as const, updatedAt: NOW - 3_000 }]
+      },
+      {
+        path: '/worktrees/feat-overview-collab-arcs',
+        botName: 'orca pluginer',
+        botHome: false,
+        lastActivityAt: NOW - 1_000,
+        agents: [{ orcaSessionId: 'sess-worker-ignore', state: 'working' as const, updatedAt: NOW - 1_000 }]
+      },
+      {
+        path: '/worktrees/uiux-audit',
+        botName: 'UI/UX 设计师',
+        botHome: false,
+        lastActivityAt: NOW - 1_000,
+        agents: [{ orcaSessionId: null, state: 'working' as const, updatedAt: NOW - 1_000 }]
+      }
+    ]
+
+    const sessionLookup = buildSessionLookupFromWorktreePs(
+      worktrees,
+      botIdByPath,
+      botIdByNameLower,
+      botNameById
+    )
+    const workerOwnerLookup = buildWorkerOwnerLookup(
+      [
+        {
+          terminal: 'structworker_dev-1111',
+          workspacePath: '/worktrees/feat-overview-collab-arcs',
+          state: 'working',
+          outcome: 'in_progress',
+          liveness: 'live'
+        },
+        {
+          terminal: 'structworker_ux-2222',
+          workspacePath: '/worktrees/uiux-audit',
+          state: 'working',
+          outcome: 'in_progress',
+          liveness: 'live'
+        }
+      ],
+      worktrees,
+      botIdByPath,
+      botIdByNameLower,
+      botNameById
+    )
+
+    assert.equal(workerOwnerLookup.get('structworker_dev-1111')?.botId, 'bot-pluginer')
+    assert.equal(workerOwnerLookup.get('structworker_ux-2222')?.botId, 'bot-uiux')
+
+    const messages = parseOrchestrationInboxPayload({
+      ok: true,
+      result: {
+        messages: [
+          // 1. Valid cross-bot: pluginer's dev worker sends PR review request directly to PR 审查员
+          {
+            id: 'msg_pr_review',
+            type: 'question',
+            from: 'structworker_dev-1111',
+            to: 'orca_session_id:sess-rev-chat',
+            subject: '[orca-bot-fleet] Scheme A PR review',
+            handled: true
+          },
+          // 2. Valid cross-bot: pluginer home sends handoff to UI/UX worker (to is structworker_*)
+          {
+            id: 'msg_to_worker',
+            type: 'handoff',
+            from: 'orca_session_id:sess-pluginer-home',
+            to: 'structworker_ux-2222',
+            subject: 'Visual QA check',
+            handled: true
+          },
+          // 3. Self-edge MUST BE IGNORED: pluginer's worker asking pluginer's own home session
+          {
+            id: 'msg_self_ask',
+            type: 'question',
+            from: 'structworker_dev-1111',
+            to: 'orca_session_id:sess-pluginer-home',
+            subject: 'Question to own coordinator',
+            handled: true
+          },
+          // 4. worker_done MUST BE IGNORED even if between two different bots
+          {
+            id: 'msg_worker_done_cross',
+            type: 'worker_done',
+            from: 'structworker_dev-1111',
+            to: 'orca_session_id:sess-rev-chat',
+            subject: 'Worker finished',
+            handled: true
+          }
+        ]
+      }
+    })
+
+    const graph = resolveCollabGraph({
+      messages,
+      sessionLookup,
+      workerOwnerLookup,
+      nowMs: NOW
+    })
+
+    const pluginer = graph.get('bot-pluginer')
+    const reviewer = graph.get('bot-reviewer')
+    const uiux = graph.get('bot-uiux')
+
+    assert.ok(pluginer)
+    assert.equal(pluginer.outboundPendingCount, 2)
+    assert.equal(
+      pluginer.peerEdges.some((e) => e.peerBotId === 'bot-pluginer'),
+      false,
+      'Self-edge (fromBotId === toBotId) must strictly be ignored'
+    )
+    const revEdge = pluginer.peerEdges.find((e) => e.peerBotId === 'bot-reviewer')
+    assert.ok(revEdge)
+    assert.equal(revEdge.kind, 'pending')
+    assert.equal(revEdge.targetChatId, 'sess-rev-chat')
+
+    const uiuxEdge = pluginer.peerEdges.find((e) => e.peerBotId === 'bot-uiux')
+    assert.ok(uiuxEdge)
+    assert.equal(uiuxEdge.kind, 'pending')
+    assert.equal(
+      uiuxEdge.targetChatId,
+      null,
+      'When target is structworker_*, targetChatId must be null rather than leaking raw terminal ID'
+    )
+
+    assert.ok(reviewer)
+    assert.equal(reviewer.inboundPendingCount, 1)
+    assert.equal(reviewer.peerEdges[0].peerBotId, 'bot-pluginer')
+
+    assert.ok(uiux)
+    assert.equal(uiux.inboundPendingCount, 1)
+    assert.equal(uiux.peerEdges[0].peerBotId, 'bot-pluginer')
+  })
+
+  it('Fix A1+A2 integration: FleetEngine fetches inbox limit=150 and resolves structworker cross-bot collab with zero extra CLI', async () => {
+    const tmpBots = fs.mkdtempSync(path.join(os.tmpdir(), 'bf-a1a2-'))
+    try {
+      for (const [dir, name] of [
+        ['pluginer', 'orca pluginer'],
+        ['reviewer', 'PR 审查员']
+      ] as const) {
+        const d = path.join(tmpBots, dir)
+        fs.mkdirSync(d, { recursive: true })
+        fs.writeFileSync(path.join(d, 'bot.json'), JSON.stringify({ name, agent: 'codex' }))
+        fs.writeFileSync(path.join(d, 'SOUL.md'), `# ${name}\n`)
+      }
+
+      const pluginerPath = fs.realpathSync(path.join(tmpBots, 'pluginer'))
+      const reviewerPath = fs.realpathSync(path.join(tmpBots, 'reviewer'))
+      const cliCalls: string[][] = []
+      const fake = createFakeOrcaForInbox()
+
+      const engine = new FleetEngine(fake.orca, {
+        botsRoot: tmpBots,
+        enableWatchers: false,
+        now: () => NOW,
+        cliExecFn: async (args) => {
+          cliCalls.push([...args])
+          if (args[0] === 'worktree' && args[1] === 'ps') {
+            return {
+              ok: true,
+              result: {
+                worktrees: [
+                  {
+                    worktreeId: 'folder:pluginer',
+                    path: pluginerPath,
+                    displayName: 'orca pluginer',
+                    bot: 'orca pluginer',
+                    botHome: true,
+                    status: 'done',
+                    lastActivityAt: NOW - 5_000,
+                    agents: [{ state: 'done', orcaSessionId: 'sess-p', updatedAt: NOW - 5_000 }]
+                  },
+                  {
+                    worktreeId: 'folder:reviewer',
+                    path: reviewerPath,
+                    displayName: 'PR 审查员',
+                    bot: 'PR 审查员',
+                    botHome: true,
+                    status: 'working',
+                    lastActivityAt: NOW - 1_000,
+                    agents: [{ state: 'working', orcaSessionId: 'sess-r', updatedAt: NOW - 1_000 }]
+                  },
+                  {
+                    worktreeId: 'repo::/tmp/wk-collab',
+                    path: '/tmp/wk-collab',
+                    displayName: 'feat-collab',
+                    bot: 'orca pluginer',
+                    botHome: false,
+                    status: 'working',
+                    lastActivityAt: NOW - 1_000,
+                    agents: [{ state: 'working', updatedAt: NOW - 1_000 }]
+                  }
+                ]
+              }
+            }
+          }
+          if (args[0] === 'orchestration' && args[1] === 'worker-list') {
+            return {
+              ok: true,
+              result: {
+                workers: [
+                  {
+                    dispatchId: 'ctx_1',
+                    taskId: 'task_1',
+                    state: 'working',
+                    outcome: 'in_progress',
+                    liveness: 'live',
+                    agent: 'codex',
+                    terminal: 'structworker_abc-999',
+                    workspace: 'repo::/tmp/wk-collab'
+                  }
+                ]
+              }
+            }
+          }
+          if (args[0] === 'orchestration' && args[1] === 'inbox') {
+            // Put 60 noisy worker_done messages ahead of our real cross-bot ask (index 60 > old limit 40!)
+            const noise = Array.from({ length: 60 }, (_, idx) => ({
+              id: `noise_${idx}`,
+              type: 'worker_done',
+              from: 'structworker_abc-999',
+              to: 'orca_session_id:sess-p',
+              subject: `Noise #${idx}`,
+              handled: true
+            }))
+            return {
+              ok: true,
+              result: {
+                messages: [
+                  ...noise,
+                  {
+                    id: 'msg_deep_ask',
+                    type: 'question',
+                    from: 'structworker_abc-999',
+                    to: 'orca_session_id:sess-r',
+                    subject: 'Deep inbox PR review beyond 40',
+                    handled: true
+                  }
+                ]
+              }
+            }
+          }
+          if (args[0] === 'bot' && args[1] === 'item' && args[2] === 'list') {
+            return { ok: true, result: { items: [] } }
+          }
+          return { ok: true, result: {} }
+        }
+      })
+
+      await engine.start()
+      await fake.request('fleet.connect', { visible: true })
+      await new Promise((r) => setTimeout(r, 80))
+
+      const inboxCall = cliCalls.find((c) => c[0] === 'orchestration' && c[1] === 'inbox')
+      assert.ok(inboxCall, 'Expected orchestration inbox CLI call')
+      assert.deepEqual(inboxCall, ['orchestration', 'inbox', '--limit', '150', '--json'])
+      assert.equal(
+        cliCalls.some((c) => c[0] === 'bot' && c[1] === 'chats'),
+        false,
+        'Zero extra bot chats CLI calls allowed'
+      )
+
+      const snap = engine.buildSnapshot()
+      const pluginerBot = snap.bots.find((b) => b.name === 'orca pluginer')!
+      assert.equal(pluginerBot.peerEdges.length, 1)
+      assert.equal(pluginerBot.peerEdges[0].peerBotName, 'PR 审查员')
+      assert.equal(pluginerBot.peerEdges[0].kind, 'pending')
+      assert.equal(pluginerBot.peerEdges[0].targetChatId, 'sess-r')
+
+      engine.dispose()
+    } finally {
+      fs.rmSync(tmpBots, { recursive: true, force: true })
+    }
+  })
+
+  it('Geometry: reserves 0px corridor when 0 collabs, enforces 1/2/3 lane depths & minLeafGap (24/31/38) with Bottom Dock, and downgrades/collapses on ultra-short viewports', () => {
+    const botsNoCollab = [
+      makeBot('b1', 'Alpha', { groupId: 'grp-sipx' }),
+      makeBot('b2', 'Beta', { groupId: 'grp-project' }),
+      makeBot('b3', 'Gamma', { groupId: 'grp-staff' }),
+      makeBot('b4', 'Delta', { groupId: 'grp-bridge' })
+    ]
+
+    // 1. Zero collab -> strictly 0px corridor reserve, identical layout
+    const layoutZero = computeTopologyLayout({
+      width: 840,
+      height: 540,
+      lens: 'overview',
+      selectedGroupId: null,
+      groups: TEST_GROUPS,
+      bots: botsNoCollab,
+      activePage: 0,
+      idlePage: 0,
+      filterNeedsYouOnly: false,
+      organizeMode: false,
+      showAutoBanner: false,
+      settledCompletionCount: 2
+    })
+    assert.equal(layoutZero.collabRail.arcs.length, 0)
+    assert.equal(layoutZero.collabRail.corridorHeight, 0)
+    assert.equal(layoutZero.collabRail.laneCount, 0)
+
+    // 2. 1, 2, 3 lanes with Tier 4 Leaves + 30px Bottom Dock at 840px wide
+    for (const laneTarget of [1, 2, 3] as const) {
+      const bots = [
+        makeBot('b1', 'Alpha', { groupId: 'grp-sipx' }),
+        makeBot('b2', 'Beta', { groupId: 'grp-project' }),
+        makeBot('b3', 'Gamma', { groupId: 'grp-staff' }),
+        makeBot('b4', 'Delta', { groupId: 'grp-bridge' })
+      ]
+      if (laneTarget >= 1) {
+        bots[0].peerEdges.push(makeEdge('b2', 'Beta', 'outbound', 'pending', 'Edge 1', 'c-1'))
+      }
+      if (laneTarget >= 2) {
+        bots[1].peerEdges.push(makeEdge('b3', 'Gamma', 'outbound', 'pending', 'Edge 2', 'c-2'))
+      }
+      if (laneTarget >= 3) {
+        bots[0].peerEdges.push(makeEdge('b4', 'Delta', 'outbound', 'pending', 'Edge 3', 'c-3'))
+      }
+
+      const lay = computeTopologyLayout({
+        width: 840,
+        height: 460,
+        lens: 'overview',
+        selectedGroupId: null,
+        groups: TEST_GROUPS,
+        bots,
+        activePage: 0,
+        idlePage: 0,
+        filterNeedsYouOnly: false,
+        organizeMode: false,
+        showAutoBanner: false,
+        settledCompletionCount: 2
+      })
+
+      assert.equal(lay.collabRail.arcs.length, laneTarget)
+      assert.equal(lay.collabRail.laneCount, laneTarget)
+      const tier3Bottom = lay.activeBots[0].rect.y + lay.activeBots[0].rect.h
+      const leafY = lay.leafNodes[0].rect.y
+      const leafBottom = leafY + lay.leafNodes[0].rect.h
+
+      assert.ok(
+        leafY - tier3Bottom >= COLLAB_ARC_MIN_LEAF_GAPS[laneTarget - 1],
+        `lane=${laneTarget}: leafGap ${leafY - tier3Bottom} < minLeafGap ${COLLAB_ARC_MIN_LEAF_GAPS[laneTarget - 1]}`
+      )
+      assert.ok(lay.bottomDockRect, 'Expected bottomDockRect')
+      assert.ok(
+        leafBottom <= lay.bottomDockRect!.y - 4,
+        `lane=${laneTarget}: leafBottom ${leafBottom} collided with bottomDockRect.y - 4 (${lay.bottomDockRect!.y - 4})`
+      )
+      for (let i = 0; i < laneTarget; i += 1) {
+        const arc = lay.collabRail.arcs[i]
+        assert.equal(arc.lane, i)
+        assert.equal(arc.laneY, tier3Bottom + COLLAB_ARC_LANE_OFFSETS[i])
+        assert.ok(leafY - arc.laneY >= 8, `Expected >= 8px air below lane ${i}`)
+      }
+      // Verify exact anchor formula
+      const b0Rect = lay.activeBots[0].rect
+      const expectedAnchor = computeCollabArcAnchor(b0Rect)
+      assert.equal(expectedAnchor.x, b0Rect.x + Math.min(20, Math.round(b0Rect.w * 0.22)))
+      assert.equal(expectedAnchor.y, b0Rect.y + b0Rect.h + 4)
+    }
+
+    // 3. No Tier 4 Leaves: force laneY <= bottomDockRect.y - 10 (and <= canvasHeight - 12 without dock)
+    const botsNoLeaves = [
+      makeBot('nl1', 'NoLeaf A', {
+        groupId: 'grp-sipx',
+        workers: [],
+        runningWorkerCount: 0,
+        peerEdges: [makeEdge('nl2', 'NoLeaf B', 'outbound', 'pending', 'Ping', 'c-nl')]
+      }),
+      makeBot('nl2', 'NoLeaf B', {
+        groupId: 'grp-project',
+        workers: [],
+        runningWorkerCount: 0
+      })
+    ]
+    const layNoLeavesDock = computeTopologyLayout({
+      width: 340,
+      height: 360,
+      lens: 'overview',
+      selectedGroupId: null,
+      groups: TEST_GROUPS,
+      bots: botsNoLeaves,
+      activePage: 0,
+      idlePage: 0,
+      filterNeedsYouOnly: false,
+      organizeMode: false,
+      showAutoBanner: false,
+      settledCompletionCount: 1
+    })
+    assert.equal(layNoLeavesDock.leafNodes.length, 0)
+    assert.equal(layNoLeavesDock.collabRail.arcs.length, 1)
+    assert.ok(
+      layNoLeavesDock.collabRail.arcs[0].laneY <= layNoLeavesDock.bottomDockRect!.y - 10,
+      'No-leaf laneY must stay <= bottomDockRect.y - 10'
+    )
+
+    // 4. Ultra-short viewport (canvasHeight < 340px): auto-downgrade to 1 lane, and collapse to +N when < 18px
+    const tightBots = [
+      makeBot('u1', 'Short A', {
+        groupId: 'grp-sipx',
+        peerEdges: [
+          makeEdge('u2', 'Short B', 'outbound', 'pending', 'Edge 1', 'c1'),
+          makeEdge('u3', 'Short C', 'outbound', 'pending', 'Edge 2', 'c2')
+        ]
+      }),
+      makeBot('u2', 'Short B', { groupId: 'grp-project' }),
+      makeBot('u3', 'Short C', { groupId: 'grp-staff' })
+    ]
+    // height=360, banner=false, dock=1 -> canvasHeight=324 (<340), tight enough to downgrade 2 lanes -> 1 lane
+    const layDowngrade = computeTopologyLayout({
+      width: 340,
+      height: 360,
+      lens: 'overview',
+      selectedGroupId: null,
+      groups: TEST_GROUPS,
+      bots: tightBots,
+      activePage: 0,
+      idlePage: 0,
+      filterNeedsYouOnly: false,
+      organizeMode: false,
+      showAutoBanner: false,
+      settledCompletionCount: 1
+    })
+    assert.ok(layDowngrade.canvasHeight < 340)
+    assert.equal(layDowngrade.collabRail.arcs.length, 1, 'Ultra-short viewport must downgrade 2 lanes to 1')
+    assert.equal(layDowngrade.collabRail.downgradedUltraShort, true)
+    assert.equal(layDowngrade.collabRail.overflowCount, 1)
+    const dgLeaf = layDowngrade.leafNodes[0]
+    assert.ok(dgLeaf.rect.y + dgLeaf.rect.h <= layDowngrade.bottomDockRect!.y - 4)
+
+    // height=360 + autoBanner=true (32px) + dock=1 -> canvasHeight=292, spareGap < 18px -> collapse all arcs to +N
+    const layCollapse = computeTopologyLayout({
+      width: 340,
+      height: 360,
+      lens: 'overview',
+      selectedGroupId: null,
+      groups: TEST_GROUPS,
+      bots: tightBots,
+      activePage: 0,
+      idlePage: 0,
+      filterNeedsYouOnly: false,
+      organizeMode: false,
+      showAutoBanner: true,
+      settledCompletionCount: 1
+    })
+    assert.equal(layCollapse.collabRail.arcs.length, 0, 'Cramped ultra-short viewport (<18px) must collapse all arcs')
+    assert.equal(layCollapse.collabRail.collapsedAllToOverflow, true)
+    assert.equal(layCollapse.collabRail.overflowCount, 2)
+    assert.ok(layCollapse.collabRail.overflowPillRect, 'Collapsed arcs must show +N collab pill')
+  })
+
+  it('Dedup, Concurrency Cap (2 narrow / 3 wide), Inner-Short-Outer-Long lane ordering, +N overflow & Off-Page Dock Chips', () => {
+    // Same pair (b1 -> b2) has 2 pending threads -> deduplicated into 1 arc with pendingCount=2 and singleTargetChatId=null
+    // 4 total same-page pairs -> capped to 2 at 340px (wait: 340px capacity=3 cards -> use 380px capacity=4 for 4 same-page cards!)
+    const bots = [
+      makeBot('b1', 'Alpha', {
+        groupId: 'grp-sipx',
+        state: 'running',
+        peerEdges: [
+          makeEdge('b2', 'Beta', 'outbound', 'pending', 'Thread A', 'chat-1'),
+          makeEdge('b2', 'Beta', 'outbound', 'pending', 'Thread B', 'chat-2'),
+          makeEdge('b4', 'Delta', 'outbound', 'pending', 'Long Span', 'chat-4')
+        ]
+      }),
+      makeBot('b2', 'Beta', {
+        groupId: 'grp-project',
+        state: 'running',
+        peerEdges: [makeEdge('b3', 'Gamma', 'outbound', 'pending', 'Mid Span', 'chat-3')]
+      }),
+      makeBot('b3', 'Gamma', {
+        groupId: 'grp-staff',
+        state: 'needs_you',
+        needsYouCount: 1,
+        needsYouItems: [
+          { uid: 'ny1', number: 1, title: 'Decide API', question: null, chatId: null, chatKind: null, prLink: null }
+        ],
+        peerEdges: [makeEdge('b4', 'Delta', 'outbound', 'pending', 'Urgent Pair', 'chat-ny')]
+      }),
+      makeBot('b4', 'Delta', { groupId: 'grp-bridge', state: 'running' })
+    ]
+
+    // Narrow (< 540px, width=400 -> 4 visible cards, cap=2 arcs)
+    const layNarrow = computeTopologyLayout({
+      width: 400,
+      height: 540,
+      lens: 'overview',
+      selectedGroupId: null,
+      groups: TEST_GROUPS,
+      bots,
+      activePage: 0,
+      idlePage: 0,
+      filterNeedsYouOnly: false,
+      organizeMode: false,
+      showAutoBanner: false
+    })
+    assert.equal(layNarrow.collabRail.arcs.length, 2, 'Narrow viewport (<540px) must cap ambient arcs at 2')
+    assert.equal(layNarrow.collabRail.overflowCount, 2, '4 unique pairs - 2 ambient = 2 overflow')
+    assert.ok(layNarrow.collabRail.overflowPillRect, 'Expected +N collab overflow pill')
+    // Needs-you pairs (b2->b3 and b3->b4) must be prioritized into the 2 ambient slots!
+    assert.ok(
+      layNarrow.collabRail.arcs.every(
+        (a) => a.leadBotId === 'b3' || a.helperBotId === 'b3'
+      ),
+      'needs_you/running_needs_you pairs must be prioritized for ambient slots'
+    )
+
+    // Wide (>= 540px, width=840 -> 4 visible cards, cap=3 arcs, sorted inner-short to outer-long)
+    const layWide = computeTopologyLayout({
+      width: 840,
+      height: 540,
+      lens: 'overview',
+      selectedGroupId: null,
+      groups: TEST_GROUPS,
+      bots,
+      activePage: 0,
+      idlePage: 0,
+      filterNeedsYouOnly: false,
+      organizeMode: false,
+      showAutoBanner: false
+    })
+    assert.equal(layWide.collabRail.arcs.length, 3, 'Wide viewport (>=540px) must cap ambient arcs at 3')
+    assert.equal(layWide.collabRail.overflowCount, 1)
+    assert.ok(
+      layWide.collabRail.arcs[0].span <= layWide.collabRail.arcs[1].span &&
+        layWide.collabRail.arcs[1].span <= layWide.collabRail.arcs[2].span,
+      'Selected arcs must be assigned inner-short to outer-long (Lane 0 <= Lane 1 <= Lane 2)'
+    )
+    assert.equal(layWide.collabRail.arcs[0].lane, 0)
+    assert.equal(layWide.collabRail.arcs[1].lane, 1)
+    assert.equal(layWide.collabRail.arcs[2].lane, 2)
+    // Verify dedup on b1->b2 (2 pending threads -> 1 arc entry, either ambient or overflow)
+    const allB1B2 = [...layWide.collabRail.arcs, ...layWide.collabRail.overflowArcs].filter(
+      (a) => a.leadBotId === 'b1' && a.helperBotId === 'b2'
+    )
+    assert.equal(allB1B2.length, 1, 'Multiple pending edges on same (Lead, Helper) pair must merge into 1 arc')
+    assert.equal(allB1B2[0].pendingCount, 2)
+    assert.equal(allB1B2[0].singleTargetChatId, null, 'Multi-thread pair must NOT expose singleTargetChatId')
+
+    // Off-page peer: 5 active bots at 340px (capacity=3 -> page 1 shows 3 bots, page 2 has 2 bots)
+    const pagedBots = [
+      makeBot('p1', 'Lead One', {
+        groupId: 'grp-sipx',
+        state: 'needs_you',
+        needsYouCount: 1,
+        peerEdges: [makeEdge('p4', 'Reviewer Bot', 'outbound', 'pending', 'Cross-page ask', 'c-p4')]
+      }),
+      makeBot('p2', 'Bot Two', { groupId: 'grp-project', state: 'running' }),
+      makeBot('p3', 'Bot Three', { groupId: 'grp-staff', state: 'running' }),
+      makeBot('p4', 'Reviewer Bot', { groupId: 'grp-bridge', state: 'waiting' }),
+      makeBot('p5', 'Bot Five', { groupId: 'grp-bridge', state: 'planned', workers: [], runningWorkerCount: 0 })
+    ]
+    // Compact (380px -> 4 cards, w < 84 compact; let's test 340px non-compact w>=84 AND 380px compact w<84)
+    const layOffpageWide = computeTopologyLayout({
+      width: 340,
+      height: 540,
+      lens: 'overview',
+      selectedGroupId: null,
+      groups: TEST_GROUPS,
+      bots: pagedBots,
+      activePage: 0,
+      idlePage: 0,
+      filterNeedsYouOnly: false,
+      organizeMode: false,
+      showAutoBanner: false
+    })
+    assert.equal(layOffpageWide.collabRail.arcs.length, 0, 'Off-page peer must NEVER draw a broken stub arc')
+    assert.equal(layOffpageWide.collabRail.offpageChips.length, 1)
+    assert.equal(layOffpageWide.collabRail.offpageChips[0].visibleBotId, 'p1')
+    assert.equal(layOffpageWide.collabRail.offpageChips[0].peerPageNumber, 2)
+    assert.ok(layOffpageWide.collabRail.offpageChips[0].label.startsWith('→ '))
+
+    // Compact card (380px with 4 active bots + 5th bot on page 2 -> compact cards w < 84 -> "→ P2")
+    const pagedCompactBots = [
+      makeBot('c1', 'Lead One', {
+        groupId: 'grp-sipx',
+        state: 'needs_you',
+        needsYouCount: 1,
+        peerEdges: [makeEdge('c5', 'Offpage Reviewer', 'outbound', 'pending', 'Ask P2', 'c-p5')]
+      }),
+      makeBot('c2', 'Bot Two', { groupId: 'grp-project', state: 'running' }),
+      makeBot('c3', 'Bot Three', { groupId: 'grp-staff', state: 'running' }),
+      makeBot('c4', 'Bot Four', { groupId: 'grp-bridge', state: 'running' }),
+      makeBot('c5', 'Offpage Reviewer', { groupId: 'grp-bridge', state: 'waiting' })
+    ]
+    const layOffpageCompact = computeTopologyLayout({
+      width: 380,
+      height: 540,
+      lens: 'overview',
+      selectedGroupId: null,
+      groups: TEST_GROUPS,
+      bots: pagedCompactBots,
+      activePage: 0,
+      idlePage: 0,
+      filterNeedsYouOnly: false,
+      organizeMode: false,
+      showAutoBanner: false
+    })
+    assert.equal(layOffpageCompact.collabRail.arcs.length, 0)
+    assert.equal(layOffpageCompact.collabRail.offpageChips.length, 1)
+    assert.equal(layOffpageCompact.collabRail.offpageChips[0].compact, true)
+    assert.equal(layOffpageCompact.collabRail.offpageChips[0].label, '→ P2')
+
+    // Zero overlap between offpage chip and Tier 4 leaves
+    for (const chip of layOffpageCompact.collabRail.offpageChips) {
+      for (const leaf of layOffpageCompact.leafNodes) {
+        assert.equal(
+          rectsOverlap(chip.rect, leaf.rect),
+          false,
+          'Off-page dock chip must not overlap Tier 4 leaf'
+        )
+      }
+    }
+  })
+
+  it('Topbar 3-state counts & Ambient <-> Spotlight interaction (0ms arc hover, 90ms badge hover, single-chat jump button)', async () => {
+    assert.equal(SPOTLIGHT_HOVER_DELAY_MS, 90)
+
+    // State 1: pending > 0 (must strictly count ONLY pending, never mix recent!)
+    const bPendingLead = makeBot('l1', 'Lead', {
+      peerEdges: [
+        makeEdge('h1', 'Helper', 'outbound', 'pending', 'Active review', 'chat-h1'),
+        makeEdge('h2', 'Old Peer', 'outbound', 'recent', 'Done review', 'chat-h2')
+      ]
+    })
+    const bH1 = makeBot('h1', 'Helper', { state: 'needs_you', needsYouCount: 1 })
+    const bH2 = makeBot('h2', 'Old Peer', { state: 'idle', workers: [], runningWorkerCount: 0 })
+    const gPending = buildSquadGraph([bPendingLead, bH1, bH2])
+    assert.equal(gPending.activeCollabEdgeCount, 1, 'Pending count must NOT include recent edges')
+    assert.equal(gPending.recentCollabEdgeCount, 1)
+
+    // State 2: pending === 0 && recent > 0 -> recent muted dot
+    const bRecentOnly = makeBot('l2', 'Lead 2', {
+      peerEdges: [makeEdge('h2', 'Old Peer', 'outbound', 'recent', 'Yesterday review', 'chat-h2')]
+    })
+    const gRecent = buildSquadGraph([bRecentOnly, bH2])
+    assert.equal(gRecent.activeCollabEdgeCount, 0)
+    assert.equal(gRecent.recentCollabEdgeCount, 1)
+
+    // State 3: pending === 0 && recent === 0 -> plain text
+    const gEmpty = buildSquadGraph([makeBot('solo', 'Solo')])
+    assert.equal(gEmpty.activeCollabEdgeCount, 0)
+    assert.equal(gEmpty.recentCollabEdgeCount, 0)
+
+    // DOM test: createAmbientCollabArcsSvg across follow/terminal/cvd + Spotlight 0ms activation + ↗ jump button
+    const prevDoc = (globalThis as Record<string, unknown>).document
+    class MiniEl {
+      tag: string
+      className = ''
+      attrs = new Map<string, string>()
+      dataset: Record<string, string> = {}
+      style: Record<string, string> = {}
+      textContent = ''
+      title = ''
+      type = ''
+      children: MiniEl[] = []
+      listeners = new Map<string, Array<(e: unknown) => void>>()
+      removed = false
+      classList = {
+        set: new Set<string>(),
+        add: (...ts: string[]) => ts.forEach((t) => this.classList.set.add(t)),
+        remove: (...ts: string[]) => ts.forEach((t) => this.classList.set.delete(t)),
+        has: (t: string) => this.classList.set.has(t)
+      }
+      constructor(tag: string) {
+        this.tag = tag
+      }
+      get isConnected() {
+        return !this.removed
+      }
+      setAttribute(k: string, v: string) {
+        this.attrs.set(k, v)
+        if (k === 'class') this.className = v
+        if (k.startsWith('data-')) {
+          const camel = k
+            .slice(5)
+            .replace(/-([a-z])/g, (_, ch: string) => ch.toUpperCase())
+          this.dataset[camel] = v
+        }
+      }
+      getAttribute(k: string) {
+        return this.attrs.get(k) ?? null
+      }
+      appendChild(c: MiniEl) {
+        this.children.push(c)
+        return c
+      }
+      remove() {
+        this.removed = true
+      }
+      contains(target: unknown): boolean {
+        return target === this || this.children.some((c) => c.contains(target))
+      }
+      addEventListener(type: string, fn: (e: unknown) => void) {
+        const list = this.listeners.get(type) ?? []
+        list.push(fn)
+        this.listeners.set(type, list)
+      }
+      fire(type: string, ev: unknown = { stopPropagation() {}, preventDefault() {} }) {
+        for (const fn of this.listeners.get(type) ?? []) fn(ev)
+      }
+      getBoundingClientRect() {
+        return { left: 0, top: 0, width: 640, height: 480 }
+      }
+      walk(pred: (n: MiniEl) => boolean, acc: MiniEl[] = []): MiniEl[] {
+        for (const c of this.children) {
+          if (pred(c)) acc.push(c)
+          c.walk(pred, acc)
+        }
+        return acc
+      }
+      querySelectorAll(sel: string): MiniEl[] {
+        if (sel === '[data-bot-id]') return this.walk((n) => Boolean(n.dataset.botId))
+        if (sel === '[data-collab-arc-id]') return this.walk((n) => Boolean(n.getAttribute('data-collab-arc-id')))
+        if (sel.includes('.is-spotlight-')) {
+          return this.walk(
+            (n) =>
+              n.classList.has('is-spotlight-lit') ||
+              n.classList.has('is-spotlight-dimmed') ||
+              n.classList.has('is-spotlight-target')
+          )
+        }
+        return []
+      }
+    }
+
+    ;(globalThis as Record<string, unknown>).document = {
+      createElement: (tag: string) => new MiniEl(tag),
+      createElementNS: (_ns: string, tag: string) => new MiniEl(tag)
+    }
+
+    try {
+      const layout = computeTopologyLayout({
+        width: 640,
+        height: 480,
+        lens: 'overview',
+        selectedGroupId: null,
+        groups: TEST_GROUPS,
+        bots: [bPendingLead, bH1],
+        activePage: 0,
+        idlePage: 0,
+        filterNeedsYouOnly: false,
+        organizeMode: false,
+        showAutoBanner: false
+      })
+      assert.equal(layout.collabRail.arcs.length, 1)
+      const arc = layout.collabRail.arcs[0]
+      assert.equal(arc.isHelperNeedsYou, true)
+      assert.equal(arc.singleTargetChatId, 'chat-h1')
+      assert.ok(arc.d.includes(' C '), 'Standard path must be cubic Bézier')
+      assert.ok(arc.orthogonalD.includes(' Q '), 'Terminal path must be 4px rounded orthogonal bus')
+
+      const msg = getMessages('zh-TW')
+      // Follow theme SVG: circle endpoints + role="button" tabindex="0" hit path
+      const followSvg = createAmbientCollabArcsSvg({
+        collabRail: layout.collabRail,
+        width: 640,
+        height: 480,
+        theme: 'follow',
+        msg,
+        onHoverArc() {},
+        onLeaveArc() {},
+        onActivateArc() {}
+      }) as unknown as MiniEl
+      const followHit = followSvg.walk((n) => n.className === 'bf-collab-arc-hit')[0]
+      assert.equal(followHit.getAttribute('role'), 'button')
+      assert.equal(followHit.getAttribute('tabindex'), '0')
+      assert.ok(followHit.getAttribute('aria-label')?.includes('Lead'))
+      assert.equal(followSvg.walk((n) => n.tag === 'circle' && n.className === 'bf-collab-arc-endpoint').length, 2)
+
+      // Terminal theme SVG: orthogonal path + 3x3 square <rect> endpoints
+      const termSvg = createAmbientCollabArcsSvg({
+        collabRail: layout.collabRail,
+        width: 640,
+        height: 480,
+        theme: 'terminal',
+        msg,
+        onHoverArc() {},
+        onLeaveArc() {},
+        onActivateArc() {}
+      }) as unknown as MiniEl
+      const termLine = termSvg.walk((n) => n.className === 'bf-collab-arc-line')[0]
+      assert.equal(termLine.getAttribute('d'), arc.orthogonalD)
+      const termRects = termSvg.walk((n) => n.tag === 'rect' && n.className === 'bf-collab-arc-endpoint')
+      assert.equal(termRects.length, 2)
+      assert.equal(termRects[0].getAttribute('width'), '3')
+
+      // CVD theme SVG: geometric symbol endpoints + amber warning triangle
+      const cvdSvg = createAmbientCollabArcsSvg({
+        collabRail: layout.collabRail,
+        width: 640,
+        height: 480,
+        theme: 'cvd',
+        msg,
+        onHoverArc() {},
+        onLeaveArc() {},
+        onActivateArc() {}
+      }) as unknown as MiniEl
+      const cvdSyms = cvdSvg.walk((n) => n.className === 'bf-collab-arc-cvd-sym')
+      assert.equal(cvdSyms.length, 2)
+      assert.equal(cvdSyms[0].textContent, SQUAD_CVD_SHAPES[arc.colorSlot])
+      const cvdWarn = cvdSvg.walk((n) => n.className === 'bf-collab-arc-cvd-warn')
+      assert.equal(cvdWarn.length, 1)
+      assert.equal(cvdWarn[0].textContent, '▲')
+
+      // Spotlight 0ms immediate activation + single-chat ↗ jump button + 180ms grace period
+      const stage = new MiniEl('section')
+      const c1 = new MiniEl('div')
+      c1.dataset.botId = 'l1'
+      const c2 = new MiniEl('div')
+      c2.dataset.botId = 'h1'
+      const c3 = new MiniEl('div')
+      c3.dataset.botId = 'unrelated'
+      stage.appendChild(c1)
+      stage.appendChild(c2)
+      stage.appendChild(c3)
+      stage.appendChild(followSvg)
+
+      const ctrl = new OverviewSpotlightController()
+      let jumped: { helper: string; chat: string | null | undefined } | null = null
+      let openedSquad: string | null = null
+      ctrl.activateArcSpotlight({
+        stageEl: stage as unknown as HTMLElement,
+        arc,
+        theme: 'follow',
+        msg,
+        onOpenSquad: (leadId) => {
+          openedSquad = leadId
+        },
+        onFocusPeerCollab: (helper, chat) => {
+          jumped = { helper, chat }
+        }
+      })
+
+      assert.equal(ctrl.isActive(), true, 'Arc hover must activate Spotlight immediately at 0ms')
+      assert.equal(c1.classList.has('is-spotlight-lit'), true)
+      assert.equal(c2.classList.has('is-spotlight-lit'), true)
+      assert.equal(c3.classList.has('is-spotlight-dimmed'), true)
+
+      const topicPill = stage.walk((n) => n.className.includes('bf-spotlight-topic-pill'))[0]
+      assert.ok(topicPill, 'Spotlight must float single-line topic summary capsule')
+      const jumpBtn = topicPill.walk((n) => n.className === 'bf-spotlight-topic-jump')[0]
+      assert.ok(jumpBtn, 'Single concrete targetChatId must render embedded ↗ jump button')
+
+      // Moving pointer onto topic pill during 180ms grace period keeps Spotlight alive
+      ctrl.scheduleClear(null, SPOTLIGHT_CLEAR_GRACE_MS)
+      topicPill.fire('pointerenter')
+      await new Promise((r) => setTimeout(r, SPOTLIGHT_CLEAR_GRACE_MS + 30))
+      assert.equal(ctrl.isActive(), true)
+
+      jumpBtn.fire('click')
+      assert.deepEqual(jumped, { helper: 'h1', chat: 'chat-h1' })
+      assert.equal(openedSquad, null)
+      assert.equal(ctrl.isActive(), false)
+    } finally {
+      ;(globalThis as Record<string, unknown>).document = prevDoc
+    }
+  })
+
+  it('4-Theme CSS tokens, z-index layering, Liquid Glass 0 new backdrop-filter, Follow Light >=0.85 opacity, CVD AAA & 11-locale parity', () => {
+    const srcDir = path.dirname(new URL(import.meta.url).pathname)
+    const css = fs.readFileSync(path.join(srcDir, 'panel/styles.css'), 'utf8')
+    const appSrc = fs.readFileSync(path.join(srcDir, 'panel/app.ts'), 'utf8')
+
+    // Z-index hierarchy check
+    assert.match(css, /\.bf-collab-ambient-svg\s*\{[^}]*z-index:\s*4/)
+    assert.match(css, /\.bf-collab-badge\s*\{[^}]*z-index:\s*6/)
+    assert.match(css, /\.bf-receipt-dock\s*\{[^}]*z-index:\s*14/)
+    assert.match(css, /\.bf-spotlight-svg\s*\{[^}]*z-index:\s*22/)
+    assert.match(css, /\.bf-spotlight-topic-pill\s*\{[^}]*z-index:\s*26/)
+
+    // Dimmed opacity = 0.34
+    assert.match(css, /\.bf-stage\.is-spotlight-active\s+\.bf-collab-arc-group\.is-spotlight-dimmed\s*\{[^}]*opacity:\s*0\.34/)
+
+    // Follow Light ambient opacity >= 0.85 (WCAG 1.4.11 >= 3.0:1)
+    assert.match(
+      css,
+      /html\.light:not\(\[data-bf-theme="glass"\]\):not\(\[data-bf-theme="terminal"\]\):not\(\[data-bf-theme="cvd"\]\)\s+\.bf-collab-arc-line\s*\{[^}]*opacity:\s*0\.85/
+    )
+
+    // Liquid Glass: 0 new backdrop-filter, rgba(7, 11, 20, 0.78) knockout, rgba(16, 25, 44, 0.88) capsule
+    assert.match(css, /html\[data-bf-theme="glass"\]\s+\.bf-collab-arc-knockout\s*\{[^}]*rgba\(7,\s*11,\s*20,\s*0\.78\)/)
+    const glassPillBlock = css.match(
+      /html\[data-bf-theme="glass"\]\s+\.bf-spotlight-topic-pill,[\s\S]*?\}/
+    )
+    assert.ok(glassPillBlock, 'Expected Liquid Glass topic pill override')
+    assert.match(glassPillBlock![0], /backdrop-filter:\s*none/)
+    assert.match(glassPillBlock![0], /rgba\(16,\s*25,\s*44,\s*0\.88\)/)
+
+    // Terminal: stroke-linecap: butt & 4px radius
+    assert.match(css, /html\[data-bf-theme="terminal"\]\s+\.bf-collab-arc-knockout,[\s\S]*?stroke-linecap:\s*butt/)
+    assert.match(css, /html\[data-bf-theme="terminal"\]\s+\.bf-spotlight-topic-pill,[\s\S]*?border-radius:\s*4px/)
+
+    // CVD AAA: #000000 4px knockout, 0.95 ambient opacity, 1.75px / 2.6px stroke, #121720 pill, diamond recent dot
+    assert.match(css, /html\[data-bf-theme="cvd"\]\s+\.bf-collab-arc-knockout\s*\{[^}]*stroke:\s*#000000;[^}]*stroke-width:\s*4/)
+    assert.match(css, /html\[data-bf-theme="cvd"\]\s+\.bf-collab-arc-line\s*\{[^}]*opacity:\s*0\.95;[^}]*stroke-width:\s*1\.75/)
+    assert.match(css, /html\[data-bf-theme="cvd"\]\s+\.bf-spotlight-arc-flow\s*\{[^}]*stroke-width:\s*2\.6/)
+    assert.match(css, /html\[data-bf-theme="cvd"\]\s+\.bf-spotlight-topic-pill\s*\{[^}]*background:\s*#121720/)
+    assert.match(css, /html\[data-bf-theme="cvd"\]\s+\.bf-seg-dot--recent\s*\{[^}]*width:\s*6px;[^}]*height:\s*6px/)
+    assert.equal(SQUAD_CVD_DASH.length, 4)
+
+    // Topbar 3-state dot (5x5 muted static dot) & app.ts 3-state branching
+    assert.match(css, /\.bf-seg-dot--recent\s*\{[^}]*width:\s*5px;[^}]*height:\s*5px;[^}]*opacity:\s*0\.78/)
+    assert.ok(appSrc.includes('bf-seg-dot--recent'), 'Topbar must mount .bf-seg-dot--recent when pending === 0 && recent > 0')
+
+    // Reduced motion guardrail for Spotlight arc
+    assert.match(css, /\.bf-spotlight-arc-casing\s*\{\s*display:\s*block;\s*\}/)
+    assert.match(css, /\.bf-spotlight-arc-flow\.is-animated\s*\{[^}]*stroke-width:\s*2\.5/)
+
+    // 11-locale parity for all 7 new keys
+    const newKeys = [
+      'collabArcAriaLabel',
+      'collabArcOverflowLabel',
+      'collabArcOverflowTooltip',
+      'collabArcJumpChatAriaLabel',
+      'collabArcOffpageOutboundTooltip',
+      'collabArcOffpageInboundTooltip',
+      'squadTabRecentTooltip'
+    ] as const
+    assert.equal(SUPPORTED_LOCALES.length, 11)
+    for (const loc of SUPPORTED_LOCALES) {
+      const m = MESSAGES[loc]
+      for (const k of newKeys) {
+        const fn = m[k] as (...args: unknown[]) => string
+        assert.equal(typeof fn, 'function', `Missing ${loc}.${k}`)
+        const out = fn('Alpha', 'Beta', 'Topic', 2)
+        assert.ok(out.trim().length > 0, `Empty localized text for ${loc}.${k}`)
+      }
+    }
+  })
+})

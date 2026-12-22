@@ -189,5 +189,13 @@ export const de: UiMessages = {
   receiptCollapseMoreTooltip: 'Ältere Abschlüsse einklappen',
   receiptNewBadge: 'NEW',
   detailSectionRecentCompleted: 'Kürzlich erledigt',
-  idleUnreadDotTooltip: 'Ungelesene abgeschlossene Arbeit'
+  idleUnreadDotTooltip: 'Ungelesene abgeschlossene Arbeit',
+  collabArcAriaLabel: (lead, helper, topic = '', count = 1) =>
+    `${lead} → ${helper}${topic ? `: ${topic}` : ''}${Number(count) > 1 ? ` (${count})` : ''} — Trupp-Ansicht öffnen`,
+  collabArcOverflowLabel: (count) => `+${count} Koop`,
+  collabArcOverflowTooltip: (count) => `${count} weitere aktive Kooperationen — Trupp-Ansicht öffnen`,
+  collabArcJumpChatAriaLabel: (helper) => `Zum Kooperations-Chat mit ${helper} springen`,
+  collabArcOffpageOutboundTooltip: (peer) => `Kooperiert mit ${peer} (andere Seite) — Trupp-Ansicht öffnen`,
+  collabArcOffpageInboundTooltip: (lead) => `Unterstützt ${lead} (andere Seite) — Trupp-Ansicht öffnen`,
+  squadTabRecentTooltip: (count) => `${count} kürzliche Kooperationen — Trupp-Ansicht öffnen`
 }
