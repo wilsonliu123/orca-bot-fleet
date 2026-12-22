@@ -35,6 +35,8 @@ import {
   type LayoutResult,
   type LeafLayoutNode,
   type LensMode,
+  type OverviewCollabRailLayout,
+  type OverviewOffpageCollabChip,
   computeTopologyLayout,
   getCardSealState,
   getVisibleWorkersForBot,
@@ -48,6 +50,7 @@ import {
   createFiberEdgesSvg,
   createGearSvg,
   createHourglassSvg,
+  createLiquidGlassDefsSvg,
   createLockSvg,
   createPencilSvg,
   createPlannedSvg,
@@ -68,7 +71,8 @@ import {
   type SquadGraph,
   OverviewSpotlightController,
   SquadStageController,
-  buildSquadGraph
+  buildSquadGraph,
+  createAmbientCollabArcsSvg
 } from './squad-stage.ts'
 
 const SKELETON_DELAY_MS = 180
@@ -298,6 +302,63 @@ function prefersReducedMotion(): boolean {
   }
 }
 
+export function prefersReducedTransparency(): boolean {
+  try {
+    return (
+      typeof window !== 'undefined' &&
+      typeof window.matchMedia === 'function' &&
+      window.matchMedia('(prefers-reduced-transparency: reduce)').matches
+    )
+  } catch {
+    return false
+  }
+}
+
+function supportsFineHover(): boolean {
+  try {
+    return (
+      typeof window !== 'undefined' &&
+      typeof window.matchMedia === 'function' &&
+      window.matchMedia('(hover: hover) and (pointer: fine)').matches
+    )
+  } catch {
+    return false
+  }
+}
+
+export function isLiquidGlassTheme(theme: FleetTheme): boolean {
+  return theme === 'glass-light' || theme === 'glass-dark'
+}
+
+/**
+ * Safely detects Chromium-family engines (Chrome, Chromium, Edge, Electron) that support
+ * SVG url(#lg-edge-refract) backdrop-filter progressive enhancement, strictly excluding
+ * Safari / WKWebView / Firefox.
+ */
+export function isChromiumLiquidRefractSupported(
+  ua?: string,
+  cssSupports?: (prop: string, value: string) => boolean
+): boolean {
+  const agent = ua ?? (typeof navigator !== 'undefined' ? navigator.userAgent : '')
+  if (!agent) return false
+  const hasChromium = /\b(Chrome|Chromium|Edg|Electron)\/\d+/i.test(agent)
+  const isFirefox = /\bFirefox\//i.test(agent)
+  if (!hasChromium || isFirefox) return false
+  const supportsFn =
+    cssSupports ??
+    (typeof CSS !== 'undefined' && typeof CSS.supports === 'function'
+      ? (p: string, v: string) => CSS.supports(p, v)
+      : null)
+  if (supportsFn) {
+    try {
+      return supportsFn('backdrop-filter', 'url(#lg-edge-refract)')
+    } catch {
+      return false
+    }
+  }
+  return true
+}
+
 function createDefaultCommanderSvg(): SVGSVGElement {
   const svg = svgEl('svg')
   svg.setAttribute('width', '16')
@@ -385,6 +446,104 @@ async function cropAndCompressOwnerAvatar(file: File): Promise<string | null> {
   }
 }
 
+export interface BuildThemeMenuOptions {
+  activeTheme: FleetTheme
+  msg: UiMessages
+  onSelect: (theme: FleetTheme) => void
+  onFocusIndexChange?: (idx: number) => void
+  onEscape?: () => void
+}
+
+export function buildThemeMenuElement(options: BuildThemeMenuOptions): HTMLElement {
+  const { activeTheme, msg, onSelect, onFocusIndexChange, onEscape } = options
+  const menu = el('div', 'bf-theme-menu')
+  menu.setAttribute('role', 'menu')
+  menu.setAttribute('aria-label', msg.themeMenuAriaLabel)
+
+  FLEET_THEMES.forEach((themeKey, idx) => {
+    const checked = activeTheme === themeKey
+    const item = el('button', `bf-theme-item${checked ? ' is-checked' : ''}`)
+    item.type = 'button'
+    item.setAttribute('role', 'menuitemradio')
+    item.setAttribute('aria-checked', String(checked))
+    item.dataset.themeOption = themeKey
+
+    // 28x20 mini swatch preview (1 status bar + 3 semantic dots; CVD uses ● ◆ ▲ geometric glyphs)
+    const swatch = el('span', `bf-theme-swatch bf-theme-swatch--${themeKey}`)
+    swatch.setAttribute('aria-hidden', 'true')
+    swatch.appendChild(el('span', 'bf-theme-swatch-bar'))
+    const dots = el('span', 'bf-theme-swatch-dots')
+    if (themeKey === 'cvd') {
+      dots.appendChild(el('span', 'bf-theme-swatch-glyph bf-theme-swatch-g1', '●'))
+      dots.appendChild(el('span', 'bf-theme-swatch-glyph bf-theme-swatch-g2', '◆'))
+      dots.appendChild(el('span', 'bf-theme-swatch-glyph bf-theme-swatch-g3', '▲'))
+    } else {
+      dots.appendChild(el('span', 'bf-theme-swatch-dot bf-theme-swatch-d1'))
+      dots.appendChild(el('span', 'bf-theme-swatch-dot bf-theme-swatch-d2'))
+      dots.appendChild(el('span', 'bf-theme-swatch-dot bf-theme-swatch-d3'))
+    }
+    swatch.appendChild(dots)
+    item.appendChild(swatch)
+
+    const labelWrap = el('span', 'bf-theme-label-wrap')
+    const baseName =
+      themeKey === 'follow'
+        ? msg.themeFollow
+        : themeKey === 'glass-light'
+          ? msg.themeGlassLight
+          : themeKey === 'glass-dark'
+            ? msg.themeGlassDark
+            : themeKey === 'terminal'
+              ? msg.themeTerminal
+              : msg.themeCvd
+    labelWrap.appendChild(el('span', 'bf-theme-label', baseName))
+    if (themeKey === 'cvd') {
+      labelWrap.appendChild(el('span', 'bf-theme-aaa-badge', 'AAA'))
+    }
+    item.appendChild(labelWrap)
+
+    item.appendChild(el('span', 'bf-theme-check', checked ? '✓' : ''))
+
+    item.addEventListener('click', (e) => {
+      e.stopPropagation()
+      onSelect(themeKey)
+    })
+    item.addEventListener('keydown', (e) => {
+      if (e.key === 'ArrowDown') {
+        e.preventDefault()
+        const nextIdx = (idx + 1) % FLEET_THEMES.length
+        onFocusIndexChange?.(nextIdx)
+        const nodes = menu.querySelectorAll<HTMLElement>('.bf-theme-item')
+        nodes[nextIdx]?.focus()
+      } else if (e.key === 'ArrowUp') {
+        e.preventDefault()
+        const nextIdx = (idx - 1 + FLEET_THEMES.length) % FLEET_THEMES.length
+        onFocusIndexChange?.(nextIdx)
+        const nodes = menu.querySelectorAll<HTMLElement>('.bf-theme-item')
+        nodes[nextIdx]?.focus()
+      } else if (e.key === 'Home') {
+        e.preventDefault()
+        onFocusIndexChange?.(0)
+        menu.querySelectorAll<HTMLElement>('.bf-theme-item')[0]?.focus()
+      } else if (e.key === 'End') {
+        e.preventDefault()
+        const lastIdx = FLEET_THEMES.length - 1
+        onFocusIndexChange?.(lastIdx)
+        menu.querySelectorAll<HTMLElement>('.bf-theme-item')[lastIdx]?.focus()
+      } else if (e.key === 'Enter' || e.key === ' ') {
+        e.preventDefault()
+        onSelect(themeKey)
+      } else if (e.key === 'Escape') {
+        e.preventDefault()
+        e.stopPropagation()
+        onEscape?.()
+      }
+    })
+    menu.appendChild(item)
+  })
+  return menu
+}
+
 class BotFleetApp {
   private readonly root: HTMLElement
   private readonly contentHost: HTMLElement
@@ -447,6 +606,11 @@ class BotFleetApp {
   >()
   private readonly avatarPending = new Set<string>()
   private heartbeatTimer: ReturnType<typeof setInterval> | null = null
+  private lgDefsSvg: SVGSVGElement | null = null
+  private lgSheenRafId: number | null = null
+  private lgSheenTarget: HTMLElement | null = null
+  private lgSheenClientX = 0
+  private lgSheenClientY = 0
 
   constructor(root: HTMLElement) {
     this.root = root
@@ -646,13 +810,34 @@ class BotFleetApp {
     this.theme = validateFleetTheme(theme)
     if (typeof document !== 'undefined' && document.documentElement) {
       document.documentElement.dataset.bfTheme = this.theme
+      this.syncLiquidGlassRuntime()
+    }
+  }
+
+  private syncLiquidGlassRuntime(): void {
+    if (typeof document === 'undefined' || !document.documentElement) return
+    const enableRefract =
+      isLiquidGlassTheme(this.theme) &&
+      isChromiumLiquidRefractSupported() &&
+      !prefersReducedTransparency()
+    document.documentElement.classList.toggle('bf-chromium-refract', enableRefract)
+    if (enableRefract) {
+      if (!this.lgDefsSvg || !this.lgDefsSvg.isConnected) {
+        this.lgDefsSvg = createLiquidGlassDefsSvg()
+        this.root.appendChild(this.lgDefsSvg)
+      }
+    } else if (this.lgDefsSvg) {
+      this.lgDefsSvg.remove()
+      this.lgDefsSvg = null
     }
   }
 
   private getThemeDisplayName(theme: FleetTheme, msg: UiMessages): string {
     switch (theme) {
-      case 'glass':
-        return msg.themeGlass
+      case 'glass-light':
+        return msg.themeGlassLight
+      case 'glass-dark':
+        return msg.themeGlassDark
       case 'terminal':
         return msg.themeTerminal
       case 'cvd':
@@ -989,6 +1174,10 @@ class BotFleetApp {
         return
       }
       if (e.key === 'Escape') {
+        if (this.spotlight.isActive()) {
+          this.spotlight.clear()
+          return
+        }
         if (this.themeMenuOpen) {
           this.themeMenuOpen = false
           this.render()
@@ -1077,6 +1266,50 @@ class BotFleetApp {
       // Flush after click event fires on the intact DOM node
       setTimeout(() => this.flushDeferredRenderIfReady(), 0)
     }
+
+    // Pointer-tracking liquid sheen (--mx, --my) throttled via rAF on fine-pointer hover devices
+    const LG_SHEEN_SELECTOR =
+      '.bf-hub, .bf-bot-card, .bf-idle-tile, .bf-group-card, .bf-leaf, .bf-receipt-dock, .bf-standby--receipts, .bf-theme-menu, .bf-receipt-tray, .bf-detail-face--back'
+    this.root.addEventListener(
+      'pointermove',
+      (e) => {
+        if (
+          !isLiquidGlassTheme(this.theme) ||
+          !supportsFineHover() ||
+          prefersReducedMotion() ||
+          prefersReducedTransparency()
+        ) {
+          return
+        }
+        const raw = e.target as HTMLElement | null
+        const hit = raw?.closest<HTMLElement>(LG_SHEEN_SELECTOR) ?? null
+        if (!hit) return
+        this.lgSheenTarget = hit
+        this.lgSheenClientX = e.clientX
+        this.lgSheenClientY = e.clientY
+        if (this.lgSheenRafId !== null) return
+        this.lgSheenRafId = requestAnimationFrame(() => {
+          this.lgSheenRafId = null
+          const target = this.lgSheenTarget
+          if (!target || !target.isConnected) return
+          const rect = target.getBoundingClientRect()
+          if (rect.width <= 0 || rect.height <= 0) return
+          const mx = Math.max(0, Math.min(rect.width, this.lgSheenClientX - rect.left))
+          const my = Math.max(0, Math.min(rect.height, this.lgSheenClientY - rect.top))
+          target.style.setProperty('--mx', `${Math.round(mx)}px`)
+          target.style.setProperty('--my', `${Math.round(my)}px`)
+        })
+      },
+      { passive: true }
+    )
+
+    if (typeof window !== 'undefined' && typeof window.matchMedia === 'function') {
+      const rtQuery = window.matchMedia('(prefers-reduced-transparency: reduce)')
+      const onRtChange = () => this.syncLiquidGlassRuntime()
+      if (typeof rtQuery.addEventListener === 'function') {
+        rtQuery.addEventListener('change', onRtChange)
+      }
+    }
     document.addEventListener('pointerup', clearPointerDown)
     document.addEventListener('pointercancel', clearPointerDown)
     document.addEventListener('dragend', clearPointerDown)
@@ -1117,6 +1350,14 @@ class BotFleetApp {
     this.render()
   }
 
+  private setExclusivePopover(next: PopoverState): void {
+    this.themeMenuOpen = false
+    this.searchOpen = false
+    if (this.cardDetail.isOpen()) this.cardDetail.close()
+    this.popoverNeedsFocus = true
+    this.popover = next
+  }
+
   private openOwnerAvatarMenu(
     anchorX: number,
     anchorY: number,
@@ -1124,12 +1365,11 @@ class BotFleetApp {
     returnSelector = '.bf-you-avatar-btn'
   ): void {
     this.captureOverlayFocus(triggerEl, returnSelector)
-    this.popoverNeedsFocus = true
-    this.popover = {
+    this.setExclusivePopover({
       kind: 'owner-avatar-menu',
       anchorX: Math.min(this.width - 196, Math.max(8, anchorX)),
       anchorY: Math.max(40, anchorY)
-    }
+    })
     this.render()
   }
 
@@ -1263,7 +1503,13 @@ class BotFleetApp {
 
   private openBotDetail(bot: FleetBotNode, originEl: HTMLElement | null): void {
     this.spotlight.clear()
+    const hadOverlay = this.popover !== null || this.themeMenuOpen || this.searchOpen
     this.popover = null
+    this.themeMenuOpen = false
+    this.searchOpen = false
+    if (hadOverlay) {
+      this.render()
+    }
     this.cardDetail.open(bot, originEl)
   }
 
@@ -1804,6 +2050,7 @@ class BotFleetApp {
         this.lens === 'overview' && !this.organizeMode && !this.filterNeedsYouOnly
           ? settledCompletions.length
           : 0,
+      squadGraph: this.latestSquadGraph,
       locale
     })
     const hasBottomDock = Boolean(layout.bottomDockRect && settledCompletions.length > 0)
@@ -1929,6 +2176,7 @@ class BotFleetApp {
       })
 
       const activeEdges = this.latestSquadGraph.activeCollabEdgeCount
+      const recentEdges = this.latestSquadGraph.recentCollabEdgeCount
       const squadTab = el(
         'button',
         `bf-mode-tab${this.viewMode === 'squad' ? ' is-active' : ''}`
@@ -1940,6 +2188,13 @@ class BotFleetApp {
       squadTab.appendChild(el('span', 'bf-mode-tab-label', msg.modeSquadCollab))
       if (activeEdges > 0) {
         squadTab.appendChild(el('span', 'bf-seg-count', String(activeEdges)))
+      } else if (recentEdges > 0) {
+        const recentDot = el('span', 'bf-seg-dot--recent')
+        recentDot.setAttribute('aria-hidden', 'true')
+        squadTab.appendChild(recentDot)
+        const recentTip = msg.squadTabRecentTooltip(recentEdges)
+        squadTab.title = recentTip
+        squadTab.setAttribute('aria-label', recentTip)
       }
       squadTab.addEventListener('click', () => {
         if (this.viewMode === 'squad') return
@@ -2042,6 +2297,10 @@ class BotFleetApp {
         this.searchQuery = ''
         this.lastAnnouncedSearchCount = null
         this.popover = null
+        this.themeMenuOpen = false
+        if (this.searchOpen && this.cardDetail.isOpen()) {
+          this.cardDetail.close()
+        }
         this.render()
         if (!this.searchOpen) this.restoreOverlayFocus()
       })
@@ -2070,13 +2329,12 @@ class BotFleetApp {
       grpMore.addEventListener('click', (e) => {
         e.stopPropagation()
         this.captureOverlayFocus(grpMore, '[data-group-more="1"]')
-        this.popoverNeedsFocus = true
-        this.popover = {
+        this.setExclusivePopover({
           kind: 'group-menu',
           anchorX: Math.max(8, this.width - 200),
           anchorY: 40,
           groupId: this.selectedGroupId ?? undefined
-        }
+        })
         this.render()
       })
       right.appendChild(grpMore)
@@ -2102,6 +2360,7 @@ class BotFleetApp {
       if (this.themeMenuOpen) {
         this.popover = null
         this.searchOpen = false
+        if (this.cardDetail.isOpen()) this.cardDetail.close()
         this.themeFocusIndex = Math.max(0, FLEET_THEMES.indexOf(this.theme))
       }
       this.render()
@@ -2112,6 +2371,7 @@ class BotFleetApp {
         this.themeMenuOpen = true
         this.popover = null
         this.searchOpen = false
+        if (this.cardDetail.isOpen()) this.cardDetail.close()
         this.themeFocusIndex = Math.max(0, FLEET_THEMES.indexOf(this.theme))
         this.render()
       }
@@ -2120,89 +2380,21 @@ class BotFleetApp {
   }
 
   private buildThemeMenu(msg: UiMessages): HTMLElement {
-    const menu = el('div', 'bf-theme-menu')
-    menu.setAttribute('role', 'menu')
-    menu.setAttribute('aria-label', msg.themeMenuAriaLabel)
-
-    FLEET_THEMES.forEach((themeKey, idx) => {
-      const checked = this.theme === themeKey
-      const item = el('button', `bf-theme-item${checked ? ' is-checked' : ''}`)
-      item.type = 'button'
-      item.setAttribute('role', 'menuitemradio')
-      item.setAttribute('aria-checked', String(checked))
-      item.dataset.themeOption = themeKey
-
-      // 28x20 mini swatch preview (1 status bar + 3 semantic dots; CVD uses ● ◆ ▲ geometric glyphs)
-      const swatch = el('span', `bf-theme-swatch bf-theme-swatch--${themeKey}`)
-      swatch.setAttribute('aria-hidden', 'true')
-      swatch.appendChild(el('span', 'bf-theme-swatch-bar'))
-      const dots = el('span', 'bf-theme-swatch-dots')
-      if (themeKey === 'cvd') {
-        dots.appendChild(el('span', 'bf-theme-swatch-glyph bf-theme-swatch-g1', '●'))
-        dots.appendChild(el('span', 'bf-theme-swatch-glyph bf-theme-swatch-g2', '◆'))
-        dots.appendChild(el('span', 'bf-theme-swatch-glyph bf-theme-swatch-g3', '▲'))
-      } else {
-        dots.appendChild(el('span', 'bf-theme-swatch-dot bf-theme-swatch-d1'))
-        dots.appendChild(el('span', 'bf-theme-swatch-dot bf-theme-swatch-d2'))
-        dots.appendChild(el('span', 'bf-theme-swatch-dot bf-theme-swatch-d3'))
-      }
-      swatch.appendChild(dots)
-      item.appendChild(swatch)
-
-      const labelWrap = el('span', 'bf-theme-label-wrap')
-      const baseName =
-        themeKey === 'follow'
-          ? msg.themeFollow
-          : themeKey === 'glass'
-            ? msg.themeGlass
-            : themeKey === 'terminal'
-              ? msg.themeTerminal
-              : msg.themeCvd
-      labelWrap.appendChild(el('span', 'bf-theme-label', baseName))
-      if (themeKey === 'cvd') {
-        labelWrap.appendChild(el('span', 'bf-theme-aaa-badge', 'AAA'))
-      }
-      item.appendChild(labelWrap)
-
-      item.appendChild(el('span', 'bf-theme-check', checked ? '✓' : ''))
-
-      item.addEventListener('click', (e) => {
-        e.stopPropagation()
+    return buildThemeMenuElement({
+      activeTheme: this.theme,
+      msg,
+      onSelect: (themeKey) => {
         void this.selectTheme(themeKey)
-      })
-      item.addEventListener('keydown', (e) => {
-        if (e.key === 'ArrowDown') {
-          e.preventDefault()
-          this.themeFocusIndex = (idx + 1) % FLEET_THEMES.length
-          const nodes = menu.querySelectorAll<HTMLElement>('.bf-theme-item')
-          nodes[this.themeFocusIndex]?.focus()
-        } else if (e.key === 'ArrowUp') {
-          e.preventDefault()
-          this.themeFocusIndex = (idx - 1 + FLEET_THEMES.length) % FLEET_THEMES.length
-          const nodes = menu.querySelectorAll<HTMLElement>('.bf-theme-item')
-          nodes[this.themeFocusIndex]?.focus()
-        } else if (e.key === 'Home') {
-          e.preventDefault()
-          this.themeFocusIndex = 0
-          menu.querySelectorAll<HTMLElement>('.bf-theme-item')[0]?.focus()
-        } else if (e.key === 'End') {
-          e.preventDefault()
-          this.themeFocusIndex = FLEET_THEMES.length - 1
-          menu.querySelectorAll<HTMLElement>('.bf-theme-item')[this.themeFocusIndex]?.focus()
-        } else if (e.key === 'Enter' || e.key === ' ') {
-          e.preventDefault()
-          void this.selectTheme(themeKey)
-        } else if (e.key === 'Escape') {
-          e.preventDefault()
-          e.stopPropagation()
-          this.themeMenuOpen = false
-          this.render()
-          this.restoreThemeTriggerFocus()
-        }
-      })
-      menu.appendChild(item)
+      },
+      onFocusIndexChange: (nextIdx) => {
+        this.themeFocusIndex = nextIdx
+      },
+      onEscape: () => {
+        this.themeMenuOpen = false
+        this.render()
+        this.restoreThemeTriggerFocus()
+      }
     })
-    return menu
   }
 
   private buildOrganizeDock(snap: FleetSnapshot, locale: LocaleCode, msg: UiMessages): HTMLElement {
@@ -2233,14 +2425,13 @@ class BotFleetApp {
     addChip.dataset.dockNewGroup = '1'
     addChip.addEventListener('click', () => {
       this.captureOverlayFocus(addChip, '[data-dock-new-group="1"]')
-      this.popoverNeedsFocus = true
-      this.popover = {
+      this.setExclusivePopover({
         kind: 'new-group',
         anchorX: Math.max(8, this.width - 210),
         anchorY: 72,
         inlineInputOpen: true,
         inlineMode: 'create'
-      }
+      })
       this.render()
     })
     dock.appendChild(addChip)
@@ -2257,6 +2448,11 @@ class BotFleetApp {
     hub.style.top = `${layout.hubRect.y}px`
     hub.style.width = `${layout.hubRect.w}px`
     hub.style.height = `${layout.hubRect.h}px`
+
+    // Independent Chromium edge-only refraction backing layer (center text zone masked out)
+    const refractLayer = el('span', 'bf-hub-refract')
+    refractLayer.setAttribute('aria-hidden', 'true')
+    hub.appendChild(refractLayer)
 
     // Left zone: independent circular avatar button (28px / 30px)
     const avatarBtn = el('button', 'bf-you-avatar-btn')
@@ -2332,6 +2528,19 @@ class BotFleetApp {
     // Style 1 Fiber-Optic SVG edge layer (0 SMIL motion, <=12 capped comet tails)
     stage.appendChild(createFiberEdgesSvg(layout.edges, layout.canvasWidth, layout.canvasHeight))
 
+    // Scheme A: Persistent Under-Card Collab Arc Rail SVG layer (z-index: 4, static ambient dashed arcs)
+    if (layout.lens === 'overview' && layout.collabRail.arcs.length > 0) {
+      stage.appendChild(
+        this.buildAmbientCollabArcsSvg(
+          layout.collabRail,
+          layout.canvasWidth,
+          layout.canvasHeight,
+          stage,
+          msg
+        )
+      )
+    }
+
     // HTML card layer
     const nodesLayer = el('div', 'bf-nodes')
 
@@ -2345,7 +2554,10 @@ class BotFleetApp {
       hub.style.top = `${layout.hubRect.y}px`
       hub.style.width = `${layout.hubRect.w}px`
       hub.style.height = `${layout.hubRect.h}px`
-      hub.appendChild(el('span', '', layout.hubLabel))
+      const refractLayer = el('span', 'bf-hub-refract')
+      refractLayer.setAttribute('aria-hidden', 'true')
+      hub.appendChild(refractLayer)
+      hub.appendChild(el('span', 'bf-hub-label', layout.hubLabel))
       hub.appendChild(el('span', 'bf-hub-sub', layout.hubSublabel))
       hub.title = msg.hubTooltipBackOverview
       hub.addEventListener('click', () => this.exitGroupLens())
@@ -2362,14 +2574,32 @@ class BotFleetApp {
     for (const item of layout.activeBots) {
       const seal = getCardSealState(item.bot)
       const currentBellIdx = seal?.kind === 'bell' ? bellIdx++ : 0
-      nodesLayer.appendChild(this.buildBotCard(item, layout.fontSizePx, currentBellIdx, stage, snap, msg))
+      nodesLayer.appendChild(
+        this.buildBotCard(item, layout.fontSizePx, currentBellIdx, stage, snap, layout.collabRail, msg)
+      )
+    }
+
+    // Scheme A: Under-Card Collab Off-Page Dock Chips & Overflow "+N collab" capsule
+    if (layout.lens === 'overview') {
+      for (const chip of layout.collabRail.offpageChips) {
+        nodesLayer.appendChild(this.buildOffpageCollabChip(chip, msg))
+      }
+      if (layout.collabRail.overflowCount > 0 && layout.collabRail.overflowPillRect) {
+        nodesLayer.appendChild(
+          this.buildCollabOverflowPill(
+            layout.collabRail.overflowCount,
+            layout.collabRail.overflowPillRect,
+            msg
+          )
+        )
+      }
     }
 
     // Inline active row pager (+N ›)
     if (layout.activePageCount > 1 && layout.activeBots.length > 0) {
       const lastBot = layout.activeBots[layout.activeBots.length - 1]
       const pager = el('div', 'bf-pager')
-      pager.style.left = `${Math.min(layout.canvasWidth - 32, lastBot.rect.x + lastBot.rect.w + 4)}px`
+      pager.style.left = `${Math.min(layout.canvasWidth - 34, lastBot.rect.x + lastBot.rect.w + 4)}px`
       pager.style.top = `${lastBot.rect.y + Math.max(0, Math.round((lastBot.rect.h - 60) / 2))}px`
 
       if (layout.activePage > 0) {
@@ -2492,12 +2722,11 @@ class BotFleetApp {
       return
     }
     this.captureOverlayFocus(triggerEl, '[data-receipt-dock="1"]')
-    this.popoverNeedsFocus = true
-    this.popover = {
+    this.setExclusivePopover({
       kind: 'receipt-tray',
       anchorX,
       anchorY
-    }
+    })
     this.render()
   }
 
@@ -2700,14 +2929,13 @@ class BotFleetApp {
       addCard.addEventListener('click', (e) => {
         e.stopPropagation()
         this.captureOverlayFocus(addCard, '.bf-group-card--new')
-        this.popoverNeedsFocus = true
-        this.popover = {
+        this.setExclusivePopover({
           kind: 'new-group',
           anchorX: Math.min(this.width - 210, Math.max(8, r.x - 60)),
           anchorY: r.y + r.h + 42,
           inlineInputOpen: true,
           inlineMode: 'create'
-        }
+        })
         this.render()
       })
       inner.appendChild(addCard)
@@ -2868,13 +3096,12 @@ class BotFleetApp {
             moreBtn,
             `[data-group-id="${escapeCssAttrValue(gn.group.id)}"] .bf-group-more-btn`
           )
-          this.popoverNeedsFocus = true
-          this.popover = {
+          this.setExclusivePopover({
             kind: 'group-menu',
             anchorX: Math.min(this.width - 200, Math.max(8, gn.rect.x)),
             anchorY: gn.rect.y + gn.rect.h + 42,
             groupId: gn.group.id
-          }
+          })
           this.render()
         })
         head.appendChild(moreBtn)
@@ -2952,28 +3179,135 @@ class BotFleetApp {
     return btn
   }
 
+  private buildAmbientCollabArcsSvg(
+    collabRail: OverviewCollabRailLayout,
+    width: number,
+    height: number,
+    stageEl: HTMLElement,
+    msg: UiMessages
+  ): SVGSVGElement {
+    return createAmbientCollabArcsSvg({
+      collabRail,
+      width,
+      height,
+      theme: this.theme,
+      msg,
+      onHoverArc: (arc, hitEl) => {
+        if (this.organizeMode || this.draggingBotId !== null) return
+        this.spotlight.activateArcSpotlight({
+          stageEl,
+          arc,
+          sourceEl: hitEl,
+          theme: this.theme,
+          msg,
+          onOpenSquad: (leadId) => this.openSquadView(leadId),
+          onFocusPeerCollab: (helperId, chatId, topic) =>
+            void this.focusPeerCollab(helperId, chatId, topic)
+        })
+      },
+      onLeaveArc: (relatedTarget) => this.spotlight.scheduleClear(relatedTarget),
+      onActivateArc: (arc) => {
+        this.spotlight.clear()
+        this.openSquadView(arc.leadBotId)
+      }
+    })
+  }
+
+  private buildOffpageCollabChip(
+    chip: OverviewOffpageCollabChip,
+    msg: UiMessages
+  ): HTMLElement {
+    const toneClass = chip.isHelperNeedsYou
+      ? 'bf-collab-arc--amber'
+      : `bf-collab-arc--slot-${chip.colorSlot}`
+    const btn = el(
+      'button',
+      `bf-collab-offpage-chip ${toneClass}${chip.compact ? ' is-compact' : ''}`
+    )
+    btn.type = 'button'
+    btn.dataset.collabOffpage = chip.peerBotId
+    btn.dataset.collabOffpageOwner = chip.visibleBotId
+    btn.style.left = `${chip.rect.x}px`
+    btn.style.top = `${chip.rect.y}px`
+    btn.style.maxWidth = `${chip.rect.w}px`
+    btn.style.height = `${chip.rect.h}px`
+
+    const tooltip =
+      chip.direction === 'outbound'
+        ? msg.collabArcOffpageOutboundTooltip(chip.peerBotName)
+        : msg.collabArcOffpageInboundTooltip(chip.peerBotName)
+    btn.title = tooltip
+    btn.setAttribute('aria-label', tooltip)
+
+    if (this.theme === 'cvd') {
+      const sym = chip.isHelperNeedsYou
+        ? `▲${SQUAD_CVD_SHAPES[chip.colorSlot]}`
+        : SQUAD_CVD_SHAPES[chip.colorSlot]
+      btn.appendChild(el('span', 'bf-collab-offpage-cvd', sym))
+    } else {
+      btn.appendChild(el('span', 'bf-collab-offpage-dot'))
+    }
+    btn.appendChild(el('span', 'bf-collab-offpage-label', chip.label))
+
+    btn.addEventListener('click', (e) => {
+      e.stopPropagation()
+      this.spotlight.clear()
+      this.openSquadView(chip.leadBotId)
+    })
+    return btn
+  }
+
+  private buildCollabOverflowPill(
+    overflowCount: number,
+    rect: { x: number; y: number; w: number; h: number },
+    msg: UiMessages
+  ): HTMLElement {
+    const btn = el('button', 'bf-collab-overflow-pill', msg.collabArcOverflowLabel(overflowCount))
+    btn.type = 'button'
+    btn.dataset.collabOverflow = '1'
+    btn.style.left = `${rect.x}px`
+    btn.style.top = `${rect.y}px`
+    btn.style.height = `${rect.h}px`
+    const tip = msg.collabArcOverflowTooltip(overflowCount)
+    btn.title = tip
+    btn.setAttribute('aria-label', tip)
+    btn.addEventListener('click', (e) => {
+      e.stopPropagation()
+      this.spotlight.clear()
+      this.openSquadView()
+    })
+    return btn
+  }
+
   private buildOverviewCollabBadge(
     indicator: OverviewCollabIndicator,
     stageEl: HTMLElement,
     snap: FleetSnapshot,
+    collabRail: OverviewCollabRailLayout,
+    narrowBadge: boolean,
     msg: UiMessages
   ): HTMLElement {
     const isLead = indicator.activeHelpers.length > 0
     const badge = el(
       'button',
-      `bf-collab-badge${isLead ? ' bf-collab-badge--lead' : ' bf-collab-badge--helper'}`
+      `bf-collab-badge${isLead ? ' bf-collab-badge--lead' : ' bf-collab-badge--helper'}${narrowBadge ? ' is-narrow' : ''}`
     )
     badge.type = 'button'
     badge.dataset.collabBadge = indicator.botId
+    const totalActiveHelpers = indicator.activeHelpers.length + indicator.activeHelperOverflow
     const tooltip = isLead
-      ? msg.collabBadgeLeadTooltip(indicator.activeHelpers.length + indicator.activeHelperOverflow)
+      ? msg.collabBadgeLeadTooltip(totalActiveHelpers)
       : msg.collabBadgeHelperTooltip(indicator.supportedLeads.length)
     badge.title = tooltip
     badge.setAttribute('aria-label', tooltip)
 
     if (isLead) {
       const stack = el('span', 'bf-collab-av-stack')
-      for (const h of indicator.activeHelpers) {
+      // Narrow cards (<400px or botW<100px): cap avatars to <=2 (1 + "+N" when >=3) to keep >=6px clearance from center stem
+      const maxShownAvatars = narrowBadge ? (totalActiveHelpers > 2 ? 1 : 2) : 3
+      const shownHelpers = indicator.activeHelpers.slice(0, maxShownAvatars)
+      const hiddenOverflow = Math.max(0, totalActiveHelpers - shownHelpers.length)
+      for (const h of shownHelpers) {
         const helperBot = snap.bots.find((b) => b.id === h.helperBotId)
         const av = el('span', 'bf-collab-mini-av')
         if (helperBot) {
@@ -2984,8 +3318,8 @@ class BotFleetApp {
         }
         stack.appendChild(av)
       }
-      if (indicator.activeHelperOverflow > 0) {
-        stack.appendChild(el('span', 'bf-collab-av-more', `+${indicator.activeHelperOverflow}`))
+      if (hiddenOverflow > 0) {
+        stack.appendChild(el('span', 'bf-collab-av-more', `+${hiddenOverflow}`))
       }
       badge.appendChild(stack)
     }
@@ -3013,7 +3347,12 @@ class BotFleetApp {
         sourceBadgeEl: badge,
         indicator,
         allBots: snap.bots,
-        onOpenSquad: (leadId) => this.openSquadView(leadId)
+        collabRail,
+        theme: this.theme,
+        msg,
+        onOpenSquad: (leadId) => this.openSquadView(leadId),
+        onFocusPeerCollab: (helperId, chatId, topic) =>
+          void this.focusPeerCollab(helperId, chatId, topic)
       })
     }
     badge.addEventListener('pointerenter', triggerSpotlight)
@@ -3038,6 +3377,7 @@ class BotFleetApp {
     bellIndex: number,
     stageEl: HTMLElement,
     snap: FleetSnapshot,
+    collabRail: OverviewCollabRailLayout,
     msg: UiMessages
   ): HTMLElement {
     const { bot, rect, compact } = item
@@ -3213,7 +3553,28 @@ class BotFleetApp {
     const collabIndicator = this.latestSquadGraph.overviewIndicatorsByBotId.get(bot.id)
     if (collabIndicator) {
       card.classList.add('has-collab-badge')
-      card3d.appendChild(this.buildOverviewCollabBadge(collabIndicator, stageEl, snap, msg))
+      const narrowBadge = this.width < 400 || rect.w < 100
+      card3d.appendChild(
+        this.buildOverviewCollabBadge(collabIndicator, stageEl, snap, collabRail, narrowBadge, msg)
+      )
+    }
+
+    // Tier 1 Card Hover: micro-brighten only this card's own under-card collab arcs (NEVER dim other cards)
+    if (
+      collabRail.arcs.some((a) => a.leadBotId === bot.id || a.helperBotId === bot.id)
+    ) {
+      const escapedId = escapeCssAttrValue(bot.id)
+      const toggleCardArcHover = (active: boolean) => {
+        for (const arcGrp of Array.from(
+          stageEl.querySelectorAll<Element>(
+            `[data-arc-lead="${escapedId}"], [data-arc-helper="${escapedId}"]`
+          )
+        )) {
+          arcGrp.classList.toggle('is-card-hover', active)
+        }
+      }
+      card.addEventListener('pointerenter', () => toggleCardArcHover(true))
+      card.addEventListener('pointerleave', () => toggleCardArcHover(false))
     }
 
     card.appendChild(card3d)
@@ -3459,13 +3820,12 @@ class BotFleetApp {
             stackBtn,
             `[data-leaf-bot-id="${escapeCssAttrValue(leaf.botId)}"] .bf-stack-btn`
           )
-          this.popoverNeedsFocus = true
-          this.popover = {
+          this.setExclusivePopover({
             kind: 'leaf-stack',
             anchorX: leaf.rect.x,
             anchorY: leaf.rect.y + 36,
             botId: leaf.botId
-          }
+          })
           this.render()
         })
         footer.appendChild(stackBtn)
@@ -3484,13 +3844,12 @@ class BotFleetApp {
     returnSelector?: string | null
   ): void {
     this.captureOverlayFocus(triggerEl, returnSelector)
-    this.popoverNeedsFocus = true
-    this.popover = {
+    this.setExclusivePopover({
       kind: 'bot-menu',
       anchorX: Math.min(this.width - 205, Math.max(8, rawX)),
       anchorY: Math.min(this.height - 210, Math.max(40, rawY)),
       botId
-    }
+    })
     this.render()
   }
 

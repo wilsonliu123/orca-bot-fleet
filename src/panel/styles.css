@@ -176,8 +176,9 @@ html:lang(ko) {
   --bf-font-mono: "Geist Mono", ui-monospace, "SF Mono", Menlo, "Apple SD Gothic Neo", "Noto Sans KR", monospace;
 }
 
-/* Follow Orca Light (Alabaster): Scheme A WCAG 2.2 AA (>=4.5:1), strictly scoped so non-follow themes are NEVER overridden! */
-html.light:not([data-bf-theme="glass"]):not([data-bf-theme="terminal"]):not([data-bf-theme="cvd"]) {
+/* Follow Orca Light (Alabaster): Scheme A WCAG 2.2 AA (>=4.5:1), strictly positive host-light scope */
+html.light[data-bf-theme="follow"],
+html.light:not([data-bf-theme]) {
   --bf-bg: var(--orca-background, #f6f8fb);
   --bf-fg: var(--orca-foreground, #0f172a);
   --bf-muted: var(--orca-muted-foreground, #475569);
@@ -599,6 +600,7 @@ input {
   width: 100%;
   height: 100%;
   pointer-events: none;
+  z-index: 1;
   overflow: visible;
 }
 
@@ -1421,6 +1423,7 @@ input {
   perspective: 520px;
   overflow: visible;
   cursor: pointer;
+  z-index: 5;
   background: transparent;
   border: none;
   padding: 0;
@@ -2098,6 +2101,7 @@ input {
   display: flex;
   flex-direction: column;
   justify-content: center;
+  z-index: 5;
   gap: 3px;
   padding: 5px 7px;
   border-radius: 8px;
@@ -2331,6 +2335,7 @@ input {
   font-weight: 600;
   line-height: 1.25;
   line-break: strict;
+  text-wrap: balance;
   display: -webkit-box;
   -webkit-line-clamp: 2;
   -webkit-box-orient: vertical;
@@ -3020,6 +3025,11 @@ input {
   align-items: center;
 }
 
+.bf-collab-badge.is-narrow {
+  max-width: calc(50% - 10px);
+  overflow: hidden;
+}
+
 .bf-collab-mini-av {
   width: 14px;
   height: 14px;
@@ -3029,8 +3039,11 @@ input {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  font-size: 8px;
+  font-size: 7.5px;
   font-weight: 700;
+  line-height: 1;
+  white-space: nowrap;
+  letter-spacing: -0.04em;
   color: var(--bf-on-accent);
   background: var(--bf-card);
   flex: 0 0 auto;
@@ -3080,8 +3093,9 @@ input {
 
 /* In-viewport single-source spotlight */
 .bf-stage.is-spotlight-active .bf-bot-card.is-spotlight-dimmed,
-.bf-stage.is-spotlight-active .bf-idle-tile.is-spotlight-dimmed {
-  opacity: 0.28;
+.bf-stage.is-spotlight-active .bf-idle-tile.is-spotlight-dimmed,
+.bf-stage.is-spotlight-active .bf-leaf.is-spotlight-dimmed {
+  opacity: 0.34;
   filter: saturate(0.35);
   transition: opacity 160ms ease;
 }
@@ -5006,6 +5020,7 @@ input {
   .bf-squad-ring,
   .bf-squad-beam.is-animated,
   .bf-spotlight-flow.is-animated,
+  .bf-spotlight-arc-flow.is-animated,
   .bf-detail-holo-sweep {
     animation: none !important;
   }
@@ -5112,14 +5127,36 @@ input {
   flex: 0 0 auto;
 }
 
+.bf-lg-defs {
+  position: fixed;
+  width: 0;
+  height: 0;
+  pointer-events: none;
+  overflow: hidden;
+}
+
+.bf-hub-refract {
+  display: none;
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  pointer-events: none;
+  z-index: 0;
+}
+
+.bf-hub > :not(.bf-hub-refract) {
+  position: relative;
+  z-index: 1;
+}
+
 .bf-theme-menu {
   position: absolute;
   right: 6px;
   top: 40px;
-  width: 228px;
+  width: 242px;
   max-width: calc(100vw - 16px);
   padding: 4px;
-  border-radius: 10px;
+  border-radius: 12px;
   border: 1px solid var(--bf-border);
   background: var(--bf-card-elev);
   box-shadow: var(--bf-shadow);
@@ -5214,21 +5251,39 @@ input {
   background: #34d399;
 }
 
-/* Swatch: Liquid Glass */
-.bf-theme-swatch--glass {
-  background: linear-gradient(145deg, #173466 0%, #0b1426 60%, #1d1540 100%);
-  border-color: rgba(196, 222, 255, 0.45);
+/* Swatch: Liquid Glass · Light */
+.bf-theme-swatch--glass-light {
+  background: linear-gradient(145deg, #f8fbff 0%, #dcebff 52%, #e6deff 100%);
+  border-color: rgba(2, 132, 199, 0.45);
 }
-.bf-theme-swatch--glass .bf-theme-swatch-bar {
+.bf-theme-swatch--glass-light .bf-theme-swatch-bar {
+  background: #0284c7;
+}
+.bf-theme-swatch--glass-light .bf-theme-swatch-d1 {
+  background: #d9580b;
+}
+.bf-theme-swatch--glass-light .bf-theme-swatch-d2 {
+  background: #7c3aed;
+}
+.bf-theme-swatch--glass-light .bf-theme-swatch-d3 {
+  background: #047857;
+}
+
+/* Swatch: Liquid Glass · Dark */
+.bf-theme-swatch--glass-dark {
+  background: linear-gradient(145deg, #1346a8 0%, #050914 58%, #341872 100%);
+  border-color: rgba(196, 222, 255, 0.5);
+}
+.bf-theme-swatch--glass-dark .bf-theme-swatch-bar {
   background: #56ccff;
 }
-.bf-theme-swatch--glass .bf-theme-swatch-d1 {
+.bf-theme-swatch--glass-dark .bf-theme-swatch-d1 {
   background: #fb923c;
 }
-.bf-theme-swatch--glass .bf-theme-swatch-d2 {
+.bf-theme-swatch--glass-dark .bf-theme-swatch-d2 {
   background: #b79cff;
 }
-.bf-theme-swatch--glass .bf-theme-swatch-d3 {
+.bf-theme-swatch--glass-dark .bf-theme-swatch-d3 {
   background: #3ee6a8;
 }
 
@@ -5359,55 +5414,218 @@ input {
 }
 
 /* ==========================================================================
- * v0.2b-2: Theme 2 — Liquid Glass (Deep Sapphire Refraction, Tier 1 <= 3 blur)
+ * v2 True Apple Liquid Glass — Dual Mode (glass-light + glass-dark)
+ * Hard Guardrail: Concurrent live backdrop-filter strictly <= 3 layers:
+ *   1) .bf-topbar  2) .bf-hub  3) 1 exclusive floating overlay slot
+ * All cards / group bus / leaves / idle tiles / 30px dock / collab pills = Tier 2 zero-blur!
  * ========================================================================== */
 
-html[data-bf-theme="glass"] {
+html[data-bf-theme="glass-light"] {
+  color-scheme: light;
+  --bf-bg: #e6eef9;
+  --bf-fg: #081226;
+  --bf-muted: #2f405c;
+  --bf-card: rgba(255, 255, 255, 0.56);
+  --bf-card-elev: rgba(252, 254, 255, 0.74);
+  --bf-border: rgba(15, 36, 72, 0.18);
+  --bf-border-subtle: rgba(15, 36, 72, 0.11);
+  --bf-hover: rgba(15, 36, 72, 0.06);
+  --bf-radius-card: 14px;
+  --bf-focus-ring: #1d4ed8;
+  --bf-scrim: rgba(15, 28, 54, 0.28);
+  --bf-shadow: 0 12px 32px rgba(15, 36, 72, 0.14);
+
+  /* Scheme A 6-state semantic tokens (WCAG 2.2 AA verified on glass-light) */
+  --bf-blue: #0284c7;
+  --bf-blue-fg: #025c8f;
+  --bf-blue-bg: rgba(2, 132, 199, 0.14);
+  --bf-blue-border: rgba(2, 132, 199, 0.58);
+  --bf-blue-glow: 0 4px 16px rgba(2, 132, 199, 0.14);
+
+  --bf-amber: #d9580b;
+  --bf-amber-fg: #944006;
+  --bf-amber-bg: rgba(217, 88, 11, 0.14);
+  --bf-amber-border: rgba(217, 88, 11, 0.6);
+  --bf-amber-glow: 0 4px 16px rgba(217, 88, 11, 0.15);
+
+  --bf-waiting: #7c3aed;
+  --bf-waiting-fg: #5e21c4;
+  --bf-waiting-bg: rgba(124, 58, 237, 0.13);
+  --bf-waiting-border: rgba(124, 58, 237, 0.54);
+
+  --bf-emerald: #047857;
+  --bf-emerald-fg: #036045;
+  --bf-emerald-bg: rgba(4, 120, 87, 0.13);
+  --bf-emerald-border: rgba(4, 120, 87, 0.52);
+
+  --bf-planned: #64748b;
+  --bf-planned-fg: #3b4b63;
+  --bf-planned-bg: rgba(100, 116, 139, 0.13);
+  --bf-planned-border: rgba(59, 75, 99, 0.42);
+
+  --bf-error: #e11d48;
+  --bf-error-fg: #b00f36;
+  --bf-error-bg: rgba(225, 29, 72, 0.13);
+  --bf-error-border: rgba(225, 29, 72, 0.58);
+
+  /* Tier 1 Hub anchor & portrait fades */
+  --bf-hub-inner-hi: rgba(255, 255, 255, 0.96);
+  --bf-you-default-bg: #0f172a;
+  --bf-you-default-fg: #f8fafc;
+  --bf-card-amber-hi: rgba(255, 255, 255, 0.92);
+  --bf-card-blue-hi: rgba(255, 255, 255, 0.92);
+  --bf-card-emerald-hi: rgba(255, 255, 255, 0.92);
+  --bf-card-waiting-hi: rgba(255, 255, 255, 0.92);
+  --bf-card-idle-hi: rgba(255, 255, 255, 0.9);
+  --bf-portrait-fade-amber: rgba(255, 244, 232, 0.78);
+  --bf-portrait-fade-blue: rgba(235, 247, 255, 0.78);
+  --bf-portrait-fade-emerald: rgba(232, 252, 243, 0.78);
+  --bf-portrait-fade-waiting: rgba(244, 240, 255, 0.78);
+  --bf-portrait-fade-idle: rgba(242, 247, 255, 0.74);
+
+  /* 5-State Seal Family (glass-light WCAG 2.2 AA) */
+  --bf-seal-bell-bg: rgba(255, 245, 234, 0.92);
+  --bf-seal-bell-fg: #944006;
+  --bf-seal-bell-rim: #d9580b;
+
+  --bf-seal-gear-bg: rgba(234, 247, 255, 0.92);
+  --bf-seal-gear-fg: #025c8f;
+  --bf-seal-gear-rim: #0284c7;
+
+  --bf-seal-wait-bg: rgba(242, 237, 255, 0.92);
+  --bf-seal-wait-fg: #5e21c4;
+  --bf-seal-wait-rim: #7c3aed;
+
+  --bf-seal-done-bg: rgba(227, 249, 239, 0.92);
+  --bf-seal-done-fg: #036045;
+  --bf-seal-done-rim: #047857;
+  --bf-seal-sparkle: #d97706;
+
+  --bf-seal-planned-bg: rgba(241, 245, 252, 0.9);
+  --bf-seal-planned-fg: #3b4b63;
+
+  --bf-seal-error-bg: rgba(255, 238, 242, 0.92);
+  --bf-seal-error-fg: #b00f36;
+  --bf-seal-error-rim: #e11d48;
+
+  /* Deep-sea fiber cores for high contrast under bright white prism hairline */
+  --bf-fiber-blue-a: #0284c7;
+  --bf-fiber-blue-b: #025c8f;
+  --bf-fiber-amber-a: #ea580c;
+  --bf-fiber-amber-b: #944006;
+  --bf-fiber-waiting-a: #7c3aed;
+  --bf-fiber-waiting-b: #5e21c4;
+  --bf-fiber-emerald-a: #059669;
+  --bf-fiber-emerald-b: #036045;
+  --bf-fiber-planned-a: #64748b;
+  --bf-fiber-planned-b: #3b4b63;
+  --bf-fiber-error-a: #e11d48;
+  --bf-fiber-error-b: #b00f36;
+
+  /* Collab & Squad palette (verified >= 3.3:1 on #e6eef9) */
+  --bf-squad-0: #0284c7;
+  --bf-squad-0-bg: rgba(2, 132, 199, 0.14);
+  --bf-squad-1: #7c3aed;
+  --bf-squad-1-bg: rgba(124, 58, 237, 0.14);
+  --bf-squad-2: #047857;
+  --bf-squad-2-bg: rgba(4, 120, 87, 0.14);
+  --bf-squad-3: #d9580b;
+  --bf-squad-3-bg: rgba(217, 88, 11, 0.14);
+
+  --bf-worker-working-border: rgba(2, 132, 199, 0.45);
+  --bf-worker-working-bg: rgba(224, 242, 254, 0.62);
+  --bf-worker-blocked-bg: rgba(255, 240, 224, 0.68);
+  --bf-worker-waiting-bg: rgba(237, 233, 254, 0.64);
+  --bf-worker-done-bg: rgba(227, 249, 239, 0.66);
+
+  --bf-idle-edge: rgba(59, 75, 99, 0.34);
+  --bf-danger-fg: #b00f36;
+  --bf-dot-grid: rgba(15, 40, 80, 0.06);
+  --bf-dot-grid-org: rgba(2, 132, 199, 0.16);
+  --bf-cta-hover-bg: #025c8f;
+  --bf-cta-hover-fg: #ffffff;
+  --bf-frosted-btn-bg: rgba(255, 255, 255, 0.78);
+  --bf-frosted-btn-fg: #081226;
+  --bf-group-count-fg: #2f405c;
+  --bf-group-count-bg: rgba(255, 255, 255, 0.66);
+  --bf-glare-color: rgba(255, 255, 255, 0.68);
+  --bf-holo-a: rgba(56, 189, 248, 0.18);
+  --bf-holo-b: rgba(167, 139, 250, 0.16);
+  --bf-holo-c: rgba(108, 229, 200, 0.16);
+  --bf-holo-blend: overlay;
+  --bf-holo-opacity: 0.48;
+
+  /* 360° dual-diagonal micro-chromatic prism rim & pointer sheen tokens */
+  --bf-lg-prism-rim: conic-gradient(
+    from 215deg,
+    rgba(255, 255, 255, 0.96) 0deg,
+    rgba(124, 200, 255, 0.68) 42deg,
+    rgba(255, 255, 255, 0.24) 105deg,
+    rgba(183, 162, 255, 0.62) 178deg,
+    rgba(255, 255, 255, 0.92) 222deg,
+    rgba(108, 229, 200, 0.56) 288deg,
+    rgba(255, 255, 255, 0.96) 360deg
+  );
+  --bf-lg-sheen-inner: rgba(255, 255, 255, 0.52);
+  --bf-lg-sheen-mid: rgba(124, 200, 255, 0.18);
+}
+
+html[data-bf-theme="glass-dark"] {
   color-scheme: dark;
-  --bf-bg: #070b14;
-  --bf-fg: #f1f5ff;
-  --bf-muted: #a8bad8;
-  --bf-card: rgba(18, 28, 48, 0.78);
-  --bf-card-elev: rgba(16, 25, 44, 0.74);
+  --bf-bg: #050914;
+  --bf-fg: #f6f9ff;
+  --bf-muted: #b6c8e6;
+  --bf-card: rgba(16, 28, 52, 0.44);
+  --bf-card-elev: rgba(12, 20, 38, 0.78);
   --bf-border: rgba(196, 222, 255, 0.24);
   --bf-border-subtle: rgba(196, 222, 255, 0.14);
-  --bf-hover: rgba(196, 222, 255, 0.1);
+  --bf-hover: rgba(186, 226, 255, 0.11);
   --bf-radius-card: 14px;
   --bf-focus-ring: #7dd3fc;
-  --bf-scrim: rgba(4, 8, 18, 0.62);
-  --bf-shadow: 0 14px 36px rgba(2, 6, 18, 0.56);
+  --bf-scrim: rgba(3, 7, 16, 0.64);
+  --bf-shadow: 0 14px 36px rgba(2, 6, 18, 0.58);
+
+  /* Scheme A 6-state semantic tokens (WCAG 2.2 AA verified on glass-dark) */
+  --bf-blue: #56ccff;
+  --bf-blue-fg: #7dd3fc;
+  --bf-blue-bg: rgba(86, 204, 255, 0.16);
+  --bf-blue-border: rgba(86, 204, 255, 0.64);
+  --bf-blue-glow: 0 0 16px rgba(86, 204, 255, 0.24);
 
   --bf-amber: #fb923c;
-  --bf-amber-fg: #ffedd5;
-  --bf-amber-bg: #2d211d;
-  --bf-amber-border: #fb923c;
-  --bf-amber-glow: 0 0 14px rgba(251, 146, 60, 0.24);
-
-  --bf-blue: #56ccff;
-  --bf-blue-fg: #dff4ff;
-  --bf-blue-bg: #132944;
-  --bf-blue-border: #56ccff;
-  --bf-blue-glow: 0 0 14px rgba(86, 204, 255, 0.24);
+  --bf-amber-fg: #fdba74;
+  --bf-amber-bg: rgba(251, 146, 60, 0.17);
+  --bf-amber-border: rgba(251, 146, 60, 0.68);
+  --bf-amber-glow: 0 0 16px rgba(251, 146, 60, 0.24);
 
   --bf-waiting: #b79cff;
-  --bf-waiting-fg: #e9ddff;
-  --bf-waiting-bg: #241d42;
-  --bf-waiting-border: #b79cff;
+  --bf-waiting-fg: #d0c2ff;
+  --bf-waiting-bg: rgba(183, 156, 255, 0.17);
+  --bf-waiting-border: rgba(183, 156, 255, 0.62);
 
   --bf-emerald: #3ee6a8;
-  --bf-emerald-fg: #cdfae5;
-  --bf-emerald-bg: #112c2a;
-  --bf-emerald-border: #3ee6a8;
+  --bf-emerald-fg: #6ee7b7;
+  --bf-emerald-bg: rgba(62, 230, 168, 0.16);
+  --bf-emerald-border: rgba(62, 230, 168, 0.62);
 
   --bf-planned: #8ca0bd;
-  --bf-planned-fg: #d5e0f0;
-  --bf-planned-bg: #1a2436;
-  --bf-planned-border: #8ca0bd;
+  --bf-planned-fg: #bfd0e8;
+  --bf-planned-bg: rgba(140, 160, 189, 0.15);
+  --bf-planned-border: rgba(140, 160, 189, 0.48);
 
   --bf-error: #ff5c7a;
-  --bf-error-fg: #ffd0d9;
-  --bf-error-bg: #341926;
-  --bf-error-border: #ff5c7a;
+  --bf-error-fg: #fda4af;
+  --bf-error-bg: rgba(255, 92, 122, 0.18);
+  --bf-error-border: rgba(255, 92, 122, 0.68);
+
+  --bf-hub-inner-hi: rgba(255, 255, 255, 0.42);
+  --bf-you-default-bg: #172542;
+  --bf-you-default-fg: #f6f9ff;
+  --bf-portrait-fade-amber: rgba(24, 15, 10, 0.72);
+  --bf-portrait-fade-blue: rgba(10, 20, 40, 0.72);
+  --bf-portrait-fade-emerald: rgba(8, 26, 24, 0.72);
+  --bf-portrait-fade-waiting: rgba(20, 14, 42, 0.72);
+  --bf-portrait-fade-idle: rgba(10, 18, 36, 0.72);
 
   --bf-seal-bell-bg: #9a3412;
   --bf-seal-bell-fg: #fff3e0;
@@ -5425,11 +5643,11 @@ html[data-bf-theme="glass"] {
   --bf-seal-done-fg: #d9fceb;
   --bf-seal-done-rim: #3ee6a8;
 
-  --bf-seal-planned-bg: #243248;
-  --bf-seal-planned-fg: #d5e0f0;
+  --bf-seal-planned-bg: #1e2c44;
+  --bf-seal-planned-fg: #bfd0e8;
 
-  --bf-seal-error-bg: #4a1525;
-  --bf-seal-error-fg: #ffd0d9;
+  --bf-seal-error-bg: #9f1239;
+  --bf-seal-error-fg: #ffe4e8;
   --bf-seal-error-rim: #ff5c7a;
 
   --bf-fiber-blue-a: #7dd3fc;
@@ -5440,132 +5658,633 @@ html[data-bf-theme="glass"] {
   --bf-fiber-waiting-b: #9333ea;
   --bf-fiber-emerald-a: #6ee7b7;
   --bf-fiber-emerald-b: #10b981;
-  --bf-fiber-planned-a: #a5b8d4;
+  --bf-fiber-planned-a: #bfd0e8;
   --bf-fiber-planned-b: #8ca0bd;
-  --bf-fiber-error-a: #ff8aa0;
+  --bf-fiber-error-a: #fda4af;
   --bf-fiber-error-b: #ff5c7a;
 
+  /* Collab & Squad palette (verified >= 3.3:1 on #050914) */
   --bf-squad-0: #56ccff;
   --bf-squad-0-bg: rgba(86, 204, 255, 0.18);
-  --bf-squad-1: #ff7597;
-  --bf-squad-1-bg: rgba(255, 117, 151, 0.18);
+  --bf-squad-1: #b79cff;
+  --bf-squad-1-bg: rgba(183, 156, 255, 0.18);
   --bf-squad-2: #3ee6a8;
   --bf-squad-2-bg: rgba(62, 230, 168, 0.18);
-  --bf-squad-3: #ffd84d;
-  --bf-squad-3-bg: rgba(255, 216, 77, 0.18);
+  --bf-squad-3: #fb923c;
+  --bf-squad-3-bg: rgba(251, 146, 60, 0.18);
+
+  --bf-worker-working-border: rgba(86, 204, 255, 0.48);
+  --bf-worker-working-bg: rgba(12, 34, 62, 0.48);
+  --bf-worker-blocked-bg: rgba(48, 26, 16, 0.52);
+  --bf-worker-waiting-bg: rgba(34, 22, 64, 0.5);
+  --bf-worker-done-bg: rgba(10, 38, 34, 0.5);
 
   --bf-cta-hover-bg: #56ccff;
-  --bf-cta-hover-fg: #07101f;
-  --bf-dot-grid: rgba(196, 222, 255, 0.08);
-  --bf-frosted-btn-bg: rgba(16, 25, 44, 0.84);
-  --bf-frosted-btn-fg: #f1f5ff;
-  --bf-group-count-fg: #d5e0f0;
-  --bf-group-count-bg: #1e2f4d;
+  --bf-cta-hover-fg: #050914;
+  --bf-dot-grid: rgba(186, 226, 255, 0.08);
+  --bf-frosted-btn-bg: rgba(12, 20, 38, 0.78);
+  --bf-frosted-btn-fg: #f6f9ff;
+  --bf-group-count-fg: #bfd0e8;
+  --bf-group-count-bg: rgba(24, 38, 66, 0.62);
+
+  /* 360° dual-diagonal micro-chromatic prism rim & pointer sheen tokens */
+  --bf-lg-prism-rim: conic-gradient(
+    from 215deg,
+    rgba(255, 255, 255, 0.56) 0deg,
+    rgba(125, 211, 252, 0.42) 45deg,
+    rgba(255, 255, 255, 0.08) 108deg,
+    rgba(183, 156, 255, 0.38) 180deg,
+    rgba(255, 255, 255, 0.48) 225deg,
+    rgba(110, 231, 183, 0.32) 288deg,
+    rgba(255, 255, 255, 0.56) 360deg
+  );
+  --bf-lg-sheen-inner: rgba(255, 255, 255, 0.22);
+  --bf-lg-sheen-mid: rgba(125, 211, 252, 0.11);
 }
 
-/* Static deep-sea aurora backdrop (ZERO background animation!) */
-html[data-bf-theme="glass"] .bf-shell {
-  background-color: #070b14;
+/* A. Luminance-bounded sculpted liquid light-field canvases (ZERO background animation!) */
+html[data-bf-theme="glass-light"] .bf-shell {
+  background-color: #e6eef9;
   background-image:
-    radial-gradient(ellipse 80% 55% at 18% 12%, rgba(15, 34, 71, 0.92), transparent 68%),
-    radial-gradient(ellipse 72% 52% at 84% 24%, rgba(26, 19, 56, 0.86), transparent 65%),
-    radial-gradient(ellipse 85% 60% at 50% 88%, rgba(9, 37, 48, 0.82), transparent 70%);
+    repeating-linear-gradient(128deg, rgba(15, 40, 80, 0.032) 0 1px, transparent 1px 28px),
+    radial-gradient(circle 220px at 14% 12%, rgba(124, 200, 255, 0.42), transparent 72%),
+    radial-gradient(circle 210px at 88% 18%, rgba(183, 162, 255, 0.36), transparent 72%),
+    radial-gradient(circle 230px at 78% 78%, rgba(108, 229, 200, 0.32), transparent 66%),
+    radial-gradient(circle 180px at 22% 72%, rgba(255, 208, 168, 0.24), transparent 64%);
 }
 
-/* Glass Tier 1 (True blur, strictly <= 3 concurrent layers): topbar, YOU hub, active settled overlay */
-html[data-bf-theme="glass"] .bf-topbar,
-html[data-bf-theme="glass"] .bf-hub,
-html[data-bf-theme="glass"] .bf-detail-overlay.is-open.is-content-ready .bf-detail-face--back,
-html[data-bf-theme="glass"] .bf-search-overlay,
-html[data-bf-theme="glass"] .bf-popover,
-html[data-bf-theme="glass"] .bf-theme-menu {
-  background: rgba(16, 25, 44, 0.78);
-  backdrop-filter: blur(16px) saturate(165%);
-  -webkit-backdrop-filter: blur(16px) saturate(165%);
+html[data-bf-theme="glass-dark"] .bf-shell {
+  background-color: #050914;
+  background-image:
+    radial-gradient(rgba(186, 226, 255, 0.11) 1px, transparent 1px),
+    radial-gradient(circle 240px at 16% 14%, rgba(19, 70, 168, 0.52), transparent 72%),
+    radial-gradient(circle 220px at 86% 20%, rgba(67, 29, 138, 0.44), transparent 72%),
+    radial-gradient(circle 240px at 54% 82%, rgba(12, 91, 110, 0.44), transparent 68%);
+  background-size: 18px 18px, 100% 100%, 100% 100%, 100% 100%;
+}
+
+/* B. Tier 1 Ultra-Clear Liquid Lens Floating Capsules (.bf-topbar & .bf-hub) */
+html[data-bf-theme="glass-light"] .bf-topbar,
+html[data-bf-theme="glass-light"] .bf-hub {
+  background: linear-gradient(
+    168deg,
+    rgba(255, 255, 255, 0.52) 0%,
+    rgba(255, 255, 255, 0.22) 46%,
+    rgba(255, 255, 255, 0.34) 100%
+  );
+  backdrop-filter: blur(8px) saturate(210%) brightness(1.08);
+  -webkit-backdrop-filter: blur(8px) saturate(210%) brightness(1.08);
   box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.34),
-    inset 1px 0 0 rgba(255, 255, 255, 0.14),
+    inset 0 1.5px 1px rgba(255, 255, 255, 0.96),
+    inset 0 -1.5px 2px rgba(255, 255, 255, 0.62),
+    inset 0 0 14px rgba(255, 255, 255, 0.28),
+    0 8px 24px rgba(15, 36, 72, 0.12);
+  text-shadow: 0 0.5px 0 rgba(255, 255, 255, 0.68);
+}
+
+html[data-bf-theme="glass-light"] .bf-hub.is-filter-ny {
+  background: linear-gradient(
+    168deg,
+    rgba(255, 244, 232, 0.72) 0%,
+    rgba(255, 234, 210, 0.46) 52%,
+    rgba(254, 215, 170, 0.52) 100%
+  );
+}
+
+html[data-bf-theme="glass-dark"] .bf-topbar,
+html[data-bf-theme="glass-dark"] .bf-hub {
+  background: linear-gradient(
+    168deg,
+    rgba(255, 255, 255, 0.17) 0%,
+    rgba(16, 28, 52, 0.2) 48%,
+    rgba(186, 226, 255, 0.1) 100%
+  );
+  backdrop-filter: blur(10px) saturate(190%) brightness(1.18) contrast(1.06);
+  -webkit-backdrop-filter: blur(10px) saturate(190%) brightness(1.18) contrast(1.06);
+  box-shadow:
+    inset 0 1.5px 1px rgba(255, 255, 255, 0.42),
+    inset 0 -1.5px 2px rgba(140, 200, 255, 0.18),
+    inset 0 0 14px rgba(186, 226, 255, 0.08),
+    0 12px 32px rgba(2, 6, 18, 0.58);
+  text-shadow: 0 1px 2px rgba(4, 10, 24, 0.55);
+}
+
+html[data-bf-theme="glass-dark"] .bf-hub.is-filter-ny {
+  background: linear-gradient(
+    168deg,
+    rgba(251, 146, 60, 0.28) 0%,
+    rgba(48, 26, 14, 0.36) 50%,
+    rgba(251, 146, 60, 0.18) 100%
+  );
+}
+
+/* Chromium progressive-enhancement edge-only refraction on fixed-height .bf-hub backing layer */
+html.bf-chromium-refract[data-bf-theme="glass-light"] .bf-hub-refract,
+html.bf-chromium-refract[data-bf-theme="glass-dark"] .bf-hub-refract {
+  display: block;
+  padding: 5px;
+  backdrop-filter: url(#lg-edge-refract);
+  -webkit-mask: linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0);
+  -webkit-mask-composite: xor;
+  mask: linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0);
+  mask-composite: exclude;
+}
+
+/* Keep total live backdrop-filter strictly <= 3 on Chromium whenever any Tier 3 overlay opens */
+html.bf-chromium-refract .bf-shell:has(.bf-theme-menu, .bf-search-overlay, .bf-popover, .bf-detail-overlay.is-open) .bf-hub-refract {
+  display: none;
+}
+
+/* D. Tier 3 High-Clarity Reading Overlays (mutually exclusive slot #3: <= 3 total concurrent blur!) */
+html[data-bf-theme="glass-light"] .bf-detail-overlay.is-open.is-content-ready .bf-detail-face--back,
+html[data-bf-theme="glass-light"] .bf-search-overlay,
+html[data-bf-theme="glass-light"] .bf-popover,
+html[data-bf-theme="glass-light"] .bf-theme-menu {
+  background: rgba(252, 254, 255, 0.84);
+  backdrop-filter: blur(20px) saturate(150%);
+  -webkit-backdrop-filter: blur(20px) saturate(150%);
+  box-shadow:
+    inset 0 1.5px 1px rgba(255, 255, 255, 0.94),
+    inset 0 -1px 2px rgba(255, 255, 255, 0.52),
     var(--bf-shadow);
 }
 
-/* Keep Liquid Glass scrim blur-free so concurrent Tier 1 blur layers stay strictly <= 3 during 3D detail view */
-html[data-bf-theme="glass"] .bf-detail-scrim {
+html[data-bf-theme="glass-dark"] .bf-detail-overlay.is-open.is-content-ready .bf-detail-face--back,
+html[data-bf-theme="glass-dark"] .bf-search-overlay,
+html[data-bf-theme="glass-dark"] .bf-popover,
+html[data-bf-theme="glass-dark"] .bf-theme-menu {
+  background: rgba(12, 20, 38, 0.78);
+  backdrop-filter: blur(18px) saturate(185%);
+  -webkit-backdrop-filter: blur(18px) saturate(185%);
+  box-shadow:
+    inset 0 1.5px 1px rgba(255, 255, 255, 0.36),
+    inset 0 -1px 2px rgba(140, 200, 255, 0.14),
+    var(--bf-shadow);
+}
+
+/* Hard guardrail: scrim NEVER blurs in either Liquid Glass mode */
+html[data-bf-theme="glass-light"] .bf-detail-scrim,
+html[data-bf-theme="glass-dark"] .bf-detail-scrim {
   backdrop-filter: none;
   -webkit-backdrop-filter: none;
 }
 
-/* Flight-phase back face stays translucent solid dark sapphire until settled (zero preserve-3d blur flicker) */
-html[data-bf-theme="glass"] .bf-detail-face--back {
-  background: rgba(16, 25, 44, 0.88);
+/* 3D flight-phase back face stays blur-free translucent solid until .is-content-ready (zero preserve-3d flicker!) */
+html[data-bf-theme="glass-light"] .bf-detail-face--back {
+  background: rgba(248, 252, 255, 0.94);
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
 }
 
-/* Glass Tier 2 (Zero-blur synthetic specular glass on cards to preserve 3D preserve-3d & 60fps!) */
-html[data-bf-theme="glass"] .bf-bot-card .bf-card-chrome,
-html[data-bf-theme="glass"] .bf-group-card {
+html[data-bf-theme="glass-dark"] .bf-detail-face--back {
+  background: rgba(12, 20, 38, 0.92);
   backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+}
+
+/* 360° dual-diagonal micro-chromatic specular prism rim (::before conic-gradient + mask-composite: exclude) */
+html[data-bf-theme="glass-light"] .bf-hub::before,
+html[data-bf-theme="glass-light"] .bf-bot-card .bf-card-chrome::before,
+html[data-bf-theme="glass-light"] .bf-idle-tile .bf-card-chrome::before,
+html[data-bf-theme="glass-light"] .bf-group-card > .bf-group-hit::before,
+html[data-bf-theme="glass-light"] .bf-leaf::before,
+html[data-bf-theme="glass-light"] .bf-standby::before,
+html[data-bf-theme="glass-light"] .bf-receipt-dock::before,
+html[data-bf-theme="glass-light"] .bf-receipt-tray::before,
+html[data-bf-theme="glass-light"] .bf-theme-menu::before,
+html[data-bf-theme="glass-light"] .bf-search-overlay::before,
+html[data-bf-theme="glass-light"] .bf-popover:not(.bf-popover--stack)::before,
+html[data-bf-theme="glass-light"] .bf-detail-face--back::before,
+html[data-bf-theme="glass-dark"] .bf-hub::before,
+html[data-bf-theme="glass-dark"] .bf-bot-card .bf-card-chrome::before,
+html[data-bf-theme="glass-dark"] .bf-idle-tile .bf-card-chrome::before,
+html[data-bf-theme="glass-dark"] .bf-group-card > .bf-group-hit::before,
+html[data-bf-theme="glass-dark"] .bf-leaf::before,
+html[data-bf-theme="glass-dark"] .bf-standby::before,
+html[data-bf-theme="glass-dark"] .bf-receipt-dock::before,
+html[data-bf-theme="glass-dark"] .bf-receipt-tray::before,
+html[data-bf-theme="glass-dark"] .bf-theme-menu::before,
+html[data-bf-theme="glass-dark"] .bf-search-overlay::before,
+html[data-bf-theme="glass-dark"] .bf-popover:not(.bf-popover--stack)::before,
+html[data-bf-theme="glass-dark"] .bf-detail-face--back::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  padding: 1.25px;
+  background: var(--bf-lg-prism-rim);
+  -webkit-mask: linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0);
+  -webkit-mask-composite: xor;
+  mask: linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0);
+  mask-composite: exclude;
+  pointer-events: none;
+  z-index: 4;
+}
+
+/* Pointer-following liquid sheen (::after --mx/--my, fine-pointer hover devices only) */
+@media (hover: hover) and (pointer: fine) {
+  html[data-bf-theme="glass-light"] .bf-hub::after,
+  html[data-bf-theme="glass-light"] .bf-bot-card .bf-card-chrome::after,
+  html[data-bf-theme="glass-light"] .bf-idle-tile .bf-card-chrome::after,
+  html[data-bf-theme="glass-light"] .bf-group-card > .bf-group-hit::after,
+  html[data-bf-theme="glass-light"] .bf-leaf::after,
+  html[data-bf-theme="glass-light"] .bf-receipt-dock::after,
+  html[data-bf-theme="glass-light"] .bf-standby--receipts::after,
+  html[data-bf-theme="glass-dark"] .bf-hub::after,
+  html[data-bf-theme="glass-dark"] .bf-bot-card .bf-card-chrome::after,
+  html[data-bf-theme="glass-dark"] .bf-idle-tile .bf-card-chrome::after,
+  html[data-bf-theme="glass-dark"] .bf-group-card > .bf-group-hit::after,
+  html[data-bf-theme="glass-dark"] .bf-leaf::after,
+  html[data-bf-theme="glass-dark"] .bf-receipt-dock::after,
+  html[data-bf-theme="glass-dark"] .bf-standby--receipts::after {
+    content: '';
+    position: absolute;
+    inset: 0;
+    border-radius: inherit;
+    background: radial-gradient(
+      110px circle at var(--mx, 50%) var(--my, 50%),
+      var(--bf-lg-sheen-inner) 0%,
+      var(--bf-lg-sheen-mid) 44%,
+      transparent 74%
+    );
+    opacity: 0;
+    transition: opacity 180ms ease;
+    pointer-events: none;
+    z-index: 1;
+  }
+
+  html[data-bf-theme="glass-light"] .bf-hub:hover::after,
+  html[data-bf-theme="glass-light"] .bf-bot-card:hover .bf-card-chrome::after,
+  html[data-bf-theme="glass-light"] .bf-idle-tile:hover .bf-card-chrome::after,
+  html[data-bf-theme="glass-light"] .bf-group-card:hover > .bf-group-hit::after,
+  html[data-bf-theme="glass-light"] .bf-leaf:hover::after,
+  html[data-bf-theme="glass-light"] .bf-receipt-dock:hover::after,
+  html[data-bf-theme="glass-light"] .bf-standby--receipts:hover::after,
+  html[data-bf-theme="glass-dark"] .bf-hub:hover::after,
+  html[data-bf-theme="glass-dark"] .bf-bot-card:hover .bf-card-chrome::after,
+  html[data-bf-theme="glass-dark"] .bf-idle-tile:hover .bf-card-chrome::after,
+  html[data-bf-theme="glass-dark"] .bf-group-card:hover > .bf-group-hit::after,
+  html[data-bf-theme="glass-dark"] .bf-leaf:hover::after,
+  html[data-bf-theme="glass-dark"] .bf-receipt-dock:hover::after,
+  html[data-bf-theme="glass-dark"] .bf-standby--receipts:hover::after {
+    opacity: 1;
+  }
+}
+
+/* C. Tier 2 Zero-Blur Synthetic Liquid Glass Cards & Group Bus (preserves 3D preserve-3d & 60fps!) */
+html[data-bf-theme="glass-light"] .bf-bot-card .bf-card-chrome,
+html[data-bf-theme="glass-light"] .bf-group-card {
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
   background: linear-gradient(
     155deg,
-    rgba(255, 255, 255, 0.13) 0%,
-    rgba(18, 28, 48, 0.78) 34%,
-    rgba(12, 20, 36, 0.84) 100%
+    rgba(255, 255, 255, 0.68) 0%,
+    rgba(240, 247, 255, 0.42) 52%,
+    rgba(226, 238, 255, 0.56) 100%
   );
   box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.34),
-    inset 1px 0 0 rgba(255, 255, 255, 0.14),
-    inset 0 -1px 0 rgba(255, 255, 255, 0.06);
+    inset 0 1.5px 1px rgba(255, 255, 255, 0.94),
+    inset 0 -1px 2px rgba(255, 255, 255, 0.56),
+    0 4px 16px rgba(15, 36, 72, 0.08);
 }
 
-html[data-bf-theme="glass"] .bf-group-card {
+html[data-bf-theme="glass-light"] .bf-bot-card--needs_you .bf-card-chrome,
+html[data-bf-theme="glass-light"] .bf-bot-card--running_needs_you .bf-card-chrome,
+html[data-bf-theme="glass-light"] .bf-group-card--needs_you,
+html[data-bf-theme="glass-light"] .bf-group-card--running_needs_you {
+  background: linear-gradient(
+    155deg,
+    rgba(255, 248, 238, 0.68) 0%,
+    rgba(255, 237, 213, 0.44) 52%,
+    rgba(254, 215, 170, 0.36) 100%
+  );
+}
+
+html[data-bf-theme="glass-light"] .bf-bot-card--running .bf-card-chrome,
+html[data-bf-theme="glass-light"] .bf-group-card--running {
+  background: linear-gradient(
+    155deg,
+    rgba(240, 250, 255, 0.68) 0%,
+    rgba(224, 242, 254, 0.44) 52%,
+    rgba(186, 230, 253, 0.38) 100%
+  );
+}
+
+html[data-bf-theme="glass-light"] .bf-bot-card--waiting .bf-card-chrome,
+html[data-bf-theme="glass-light"] .bf-group-card--waiting {
+  background: linear-gradient(
+    155deg,
+    rgba(246, 243, 255, 0.68) 0%,
+    rgba(237, 233, 254, 0.44) 52%,
+    rgba(221, 214, 254, 0.38) 100%
+  );
+}
+
+html[data-bf-theme="glass-light"] .bf-bot-card--just_finished .bf-card-chrome,
+html[data-bf-theme="glass-light"] .bf-group-card--just_finished {
+  background: linear-gradient(
+    155deg,
+    rgba(236, 253, 245, 0.68) 0%,
+    rgba(209, 250, 229, 0.44) 52%,
+    rgba(167, 243, 208, 0.38) 100%
+  );
+}
+
+html[data-bf-theme="glass-light"] .bf-bot-card--planned .bf-card-chrome,
+html[data-bf-theme="glass-light"] .bf-group-card--planned {
+  background: linear-gradient(
+    155deg,
+    rgba(248, 250, 255, 0.62) 0%,
+    rgba(241, 245, 252, 0.4) 52%,
+    rgba(226, 232, 244, 0.48) 100%
+  );
+}
+
+html[data-bf-theme="glass-light"] .bf-bot-card--error .bf-card-chrome,
+html[data-bf-theme="glass-light"] .bf-group-card--error {
+  background: linear-gradient(
+    155deg,
+    rgba(255, 241, 244, 0.68) 0%,
+    rgba(255, 228, 234, 0.48) 52%,
+    rgba(254, 205, 216, 0.4) 100%
+  );
+}
+
+html[data-bf-theme="glass-dark"] .bf-bot-card .bf-card-chrome,
+html[data-bf-theme="glass-dark"] .bf-group-card {
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  background: linear-gradient(
+    155deg,
+    rgba(255, 255, 255, 0.16) 0%,
+    rgba(16, 28, 52, 0.42) 48%,
+    rgba(10, 18, 36, 0.54) 100%
+  );
+  box-shadow:
+    inset 0 1.5px 1px rgba(255, 255, 255, 0.34),
+    inset 0 -1px 2px rgba(140, 200, 255, 0.12),
+    0 6px 20px rgba(2, 6, 18, 0.42);
+}
+
+html[data-bf-theme="glass-dark"] .bf-bot-card--needs_you .bf-card-chrome,
+html[data-bf-theme="glass-dark"] .bf-bot-card--running_needs_you .bf-card-chrome,
+html[data-bf-theme="glass-dark"] .bf-group-card--needs_you,
+html[data-bf-theme="glass-dark"] .bf-group-card--running_needs_you {
+  background: linear-gradient(
+    155deg,
+    rgba(253, 186, 116, 0.2) 0%,
+    rgba(44, 28, 18, 0.44) 48%,
+    rgba(24, 15, 10, 0.54) 100%
+  );
+}
+
+html[data-bf-theme="glass-dark"] .bf-bot-card--running .bf-card-chrome,
+html[data-bf-theme="glass-dark"] .bf-group-card--running {
+  background: linear-gradient(
+    155deg,
+    rgba(125, 211, 252, 0.2) 0%,
+    rgba(14, 34, 62, 0.44) 48%,
+    rgba(10, 20, 40, 0.54) 100%
+  );
+}
+
+html[data-bf-theme="glass-dark"] .bf-bot-card--waiting .bf-card-chrome,
+html[data-bf-theme="glass-dark"] .bf-group-card--waiting {
+  background: linear-gradient(
+    155deg,
+    rgba(208, 194, 255, 0.19) 0%,
+    rgba(34, 24, 64, 0.44) 48%,
+    rgba(20, 14, 42, 0.54) 100%
+  );
+}
+
+html[data-bf-theme="glass-dark"] .bf-bot-card--just_finished .bf-card-chrome,
+html[data-bf-theme="glass-dark"] .bf-group-card--just_finished {
+  background: linear-gradient(
+    155deg,
+    rgba(110, 231, 183, 0.19) 0%,
+    rgba(12, 42, 36, 0.44) 48%,
+    rgba(8, 26, 24, 0.54) 100%
+  );
+}
+
+html[data-bf-theme="glass-dark"] .bf-bot-card--planned .bf-card-chrome,
+html[data-bf-theme="glass-dark"] .bf-group-card--planned {
+  background: linear-gradient(
+    155deg,
+    rgba(191, 208, 232, 0.16) 0%,
+    rgba(20, 30, 48, 0.4) 48%,
+    rgba(12, 20, 36, 0.5) 100%
+  );
+}
+
+html[data-bf-theme="glass-dark"] .bf-bot-card--error .bf-card-chrome,
+html[data-bf-theme="glass-dark"] .bf-group-card--error {
+  background: linear-gradient(
+    155deg,
+    rgba(253, 164, 175, 0.2) 0%,
+    rgba(52, 18, 30, 0.46) 48%,
+    rgba(32, 10, 18, 0.54) 100%
+  );
+}
+
+html[data-bf-theme="glass-light"] .bf-group-card,
+html[data-bf-theme="glass-dark"] .bf-group-card {
   border-radius: 13px;
 }
 
-/* Glass Tier 3 (Zero-blur light translucent chips) */
-html[data-bf-theme="glass"] .bf-idle-tile .bf-card-chrome,
-html[data-bf-theme="glass"] .bf-leaf,
-html[data-bf-theme="glass"] .bf-summary-pill {
+/* Tier 2 zero-blur translucent chips: Idle Tiles, Worker Leaves, Standby, Summary Pill */
+html[data-bf-theme="glass-light"] .bf-idle-tile .bf-card-chrome,
+html[data-bf-theme="glass-light"] .bf-leaf,
+html[data-bf-theme="glass-light"] .bf-standby,
+html[data-bf-theme="glass-light"] .bf-summary-pill {
   backdrop-filter: none;
-  background: rgba(18, 28, 48, 0.72);
+  -webkit-backdrop-filter: none;
+  background: linear-gradient(
+    160deg,
+    rgba(255, 255, 255, 0.66) 0%,
+    rgba(240, 247, 255, 0.48) 100%
+  );
   box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.22),
-    inset 1px 0 0 rgba(255, 255, 255, 0.08);
+    inset 0 1px 0 rgba(255, 255, 255, 0.9),
+    inset 0 -1px 1px rgba(255, 255, 255, 0.46);
 }
 
-/* Glass prism refraction fiber connectors */
-html[data-bf-theme="glass"] .bf-fiber-core {
+html[data-bf-theme="glass-dark"] .bf-idle-tile .bf-card-chrome,
+html[data-bf-theme="glass-dark"] .bf-leaf,
+html[data-bf-theme="glass-dark"] .bf-standby,
+html[data-bf-theme="glass-dark"] .bf-summary-pill {
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  background: linear-gradient(
+    160deg,
+    rgba(255, 255, 255, 0.14) 0%,
+    rgba(16, 28, 52, 0.48) 100%
+  );
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.26),
+    inset 0 -1px 1px rgba(140, 200, 255, 0.1);
+}
+
+/* Light glass topbar segmented control & button contrast polish */
+html[data-bf-theme="glass-light"] .bf-mode-seg,
+html[data-bf-theme="glass-light"] .bf-btn {
+  background: rgba(255, 255, 255, 0.56);
+}
+
+html[data-bf-theme="glass-light"] .bf-mode-tab.is-active {
+  background: rgba(255, 255, 255, 0.92);
+  color: #081226;
+}
+
+/* Fiber-optic specular prism refraction connectors (both light & dark liquid glass) */
+html[data-bf-theme="glass-light"] .bf-fiber-core,
+html[data-bf-theme="glass-dark"] .bf-fiber-core {
   stroke-width: 1.8;
-  opacity: 0.78;
+  opacity: 0.84;
 }
 
-html[data-bf-theme="glass"] .bf-fiber-prism {
+html[data-bf-theme="glass-light"] .bf-fiber-prism {
   display: block;
+  stroke: rgba(255, 255, 255, 0.42);
+  stroke-width: 0.45;
 }
 
-/* Mandatory reduced-transparency fallback for Liquid Glass (preserves semantic state borders!) */
-@media (prefers-reduced-transparency: reduce) {
-  html[data-bf-theme="glass"] {
-    --bf-border: rgba(196, 222, 255, 0.42);
-    --bf-border-subtle: rgba(196, 222, 255, 0.28);
+html[data-bf-theme="glass-dark"] .bf-fiber-prism {
+  display: block;
+  stroke: rgba(255, 255, 255, 0.72);
+}
+
+/* Reduced motion: disable pointer-tracking liquid sheen in both liquid glass modes */
+@media (prefers-reduced-motion: reduce) {
+  html[data-bf-theme="glass-light"] .bf-hub::after,
+  html[data-bf-theme="glass-light"] .bf-bot-card .bf-card-chrome::after,
+  html[data-bf-theme="glass-light"] .bf-idle-tile .bf-card-chrome::after,
+  html[data-bf-theme="glass-light"] .bf-group-card > .bf-group-hit::after,
+  html[data-bf-theme="glass-light"] .bf-leaf::after,
+  html[data-bf-theme="glass-light"] .bf-receipt-dock::after,
+  html[data-bf-theme="glass-light"] .bf-standby--receipts::after,
+  html[data-bf-theme="glass-dark"] .bf-hub::after,
+  html[data-bf-theme="glass-dark"] .bf-bot-card .bf-card-chrome::after,
+  html[data-bf-theme="glass-dark"] .bf-idle-tile .bf-card-chrome::after,
+  html[data-bf-theme="glass-dark"] .bf-group-card > .bf-group-hit::after,
+  html[data-bf-theme="glass-dark"] .bf-leaf::after,
+  html[data-bf-theme="glass-dark"] .bf-receipt-dock::after,
+  html[data-bf-theme="glass-dark"] .bf-standby--receipts::after {
+    display: none !important;
   }
-  html[data-bf-theme="glass"] .bf-topbar,
-  html[data-bf-theme="glass"] .bf-hub,
-  html[data-bf-theme="glass"] .bf-detail-face--back,
-  html[data-bf-theme="glass"] .bf-detail-overlay.is-open.is-content-ready .bf-detail-face--back,
-  html[data-bf-theme="glass"] .bf-search-overlay,
-  html[data-bf-theme="glass"] .bf-popover,
-  html[data-bf-theme="glass"] .bf-theme-menu,
-  html[data-bf-theme="glass"] .bf-detail-scrim {
+}
+
+/* E. Mandatory reduced-transparency fallback for both glass-light & glass-dark (preserves semantic state borders!) */
+@media (prefers-reduced-transparency: reduce) {
+  html[data-bf-theme="glass-light"] {
+    --bf-bg: #eef2f7;
+    --bf-card: #ffffff;
+    --bf-card-elev: #ffffff;
+    --bf-border: rgba(15, 30, 58, 0.28);
+    --bf-border-subtle: rgba(15, 30, 58, 0.18);
+  }
+  html[data-bf-theme="glass-dark"] {
+    --bf-bg: #090e1a;
+    --bf-card: #141f35;
+    --bf-card-elev: #141f35;
+    --bf-border: rgba(196, 222, 255, 0.4);
+    --bf-border-subtle: rgba(196, 222, 255, 0.26);
+  }
+  html[data-bf-theme="glass-light"] .bf-shell {
+    background-color: #eef2f7 !important;
+    background-image: none !important;
+  }
+  html[data-bf-theme="glass-dark"] .bf-shell {
+    background-color: #090e1a !important;
+    background-image: none !important;
+  }
+  html[data-bf-theme="glass-light"] .bf-topbar,
+  html[data-bf-theme="glass-light"] .bf-hub,
+  html[data-bf-theme="glass-light"] .bf-detail-face--back,
+  html[data-bf-theme="glass-light"] .bf-detail-overlay.is-open.is-content-ready .bf-detail-face--back,
+  html[data-bf-theme="glass-light"] .bf-search-overlay,
+  html[data-bf-theme="glass-light"] .bf-popover,
+  html[data-bf-theme="glass-light"] .bf-theme-menu,
+  html[data-bf-theme="glass-light"] .bf-detail-scrim,
+  html[data-bf-theme="glass-light"] .bf-bot-card .bf-card-chrome,
+  html[data-bf-theme="glass-light"] .bf-group-card,
+  html[data-bf-theme="glass-light"] .bf-idle-tile .bf-card-chrome,
+  html[data-bf-theme="glass-light"] .bf-leaf,
+  html[data-bf-theme="glass-light"] .bf-standby,
+  html[data-bf-theme="glass-light"] .bf-summary-pill {
     backdrop-filter: none !important;
     -webkit-backdrop-filter: none !important;
-    background: #162138 !important;
+    background: #ffffff !important;
   }
-  html[data-bf-theme="glass"] .bf-detail-scrim {
-    background: rgba(7, 11, 20, 0.82) !important;
+  html[data-bf-theme="glass-light"] .bf-detail-scrim {
+    background: rgba(15, 28, 54, 0.56) !important;
   }
-  html[data-bf-theme="glass"] .bf-bot-card .bf-card-chrome,
-  html[data-bf-theme="glass"] .bf-group-card,
-  html[data-bf-theme="glass"] .bf-idle-tile .bf-card-chrome,
-  html[data-bf-theme="glass"] .bf-leaf {
-    background: #111a2d !important;
+  html[data-bf-theme="glass-dark"] .bf-topbar,
+  html[data-bf-theme="glass-dark"] .bf-hub,
+  html[data-bf-theme="glass-dark"] .bf-detail-face--back,
+  html[data-bf-theme="glass-dark"] .bf-detail-overlay.is-open.is-content-ready .bf-detail-face--back,
+  html[data-bf-theme="glass-dark"] .bf-search-overlay,
+  html[data-bf-theme="glass-dark"] .bf-popover,
+  html[data-bf-theme="glass-dark"] .bf-theme-menu,
+  html[data-bf-theme="glass-dark"] .bf-detail-scrim,
+  html[data-bf-theme="glass-dark"] .bf-bot-card .bf-card-chrome,
+  html[data-bf-theme="glass-dark"] .bf-group-card,
+  html[data-bf-theme="glass-dark"] .bf-idle-tile .bf-card-chrome,
+  html[data-bf-theme="glass-dark"] .bf-leaf,
+  html[data-bf-theme="glass-dark"] .bf-standby,
+  html[data-bf-theme="glass-dark"] .bf-summary-pill {
+    backdrop-filter: none !important;
+    -webkit-backdrop-filter: none !important;
+    background: #141f35 !important;
+  }
+  html[data-bf-theme="glass-dark"] .bf-detail-scrim {
+    background: rgba(9, 14, 26, 0.84) !important;
+  }
+  html[data-bf-theme="glass-light"] .bf-hub-refract,
+  html[data-bf-theme="glass-dark"] .bf-hub-refract,
+  html[data-bf-theme="glass-light"] .bf-fiber-prism,
+  html[data-bf-theme="glass-dark"] .bf-fiber-prism,
+  html[data-bf-theme="glass-light"] .bf-hub::before,
+  html[data-bf-theme="glass-light"] .bf-bot-card .bf-card-chrome::before,
+  html[data-bf-theme="glass-light"] .bf-idle-tile .bf-card-chrome::before,
+  html[data-bf-theme="glass-light"] .bf-group-card > .bf-group-hit::before,
+  html[data-bf-theme="glass-light"] .bf-leaf::before,
+  html[data-bf-theme="glass-light"] .bf-standby::before,
+  html[data-bf-theme="glass-light"] .bf-receipt-dock::before,
+  html[data-bf-theme="glass-light"] .bf-receipt-tray::before,
+  html[data-bf-theme="glass-light"] .bf-theme-menu::before,
+  html[data-bf-theme="glass-light"] .bf-search-overlay::before,
+  html[data-bf-theme="glass-light"] .bf-popover:not(.bf-popover--stack)::before,
+  html[data-bf-theme="glass-light"] .bf-detail-face--back::before,
+  html[data-bf-theme="glass-dark"] .bf-hub::before,
+  html[data-bf-theme="glass-dark"] .bf-bot-card .bf-card-chrome::before,
+  html[data-bf-theme="glass-dark"] .bf-idle-tile .bf-card-chrome::before,
+  html[data-bf-theme="glass-dark"] .bf-group-card > .bf-group-hit::before,
+  html[data-bf-theme="glass-dark"] .bf-leaf::before,
+  html[data-bf-theme="glass-dark"] .bf-standby::before,
+  html[data-bf-theme="glass-dark"] .bf-receipt-dock::before,
+  html[data-bf-theme="glass-dark"] .bf-receipt-tray::before,
+  html[data-bf-theme="glass-dark"] .bf-theme-menu::before,
+  html[data-bf-theme="glass-dark"] .bf-search-overlay::before,
+  html[data-bf-theme="glass-dark"] .bf-popover:not(.bf-popover--stack)::before,
+  html[data-bf-theme="glass-dark"] .bf-detail-face--back::before,
+  html[data-bf-theme="glass-light"] .bf-hub::after,
+  html[data-bf-theme="glass-light"] .bf-bot-card .bf-card-chrome::after,
+  html[data-bf-theme="glass-light"] .bf-idle-tile .bf-card-chrome::after,
+  html[data-bf-theme="glass-light"] .bf-group-card > .bf-group-hit::after,
+  html[data-bf-theme="glass-light"] .bf-leaf::after,
+  html[data-bf-theme="glass-light"] .bf-receipt-dock::after,
+  html[data-bf-theme="glass-light"] .bf-standby--receipts::after,
+  html[data-bf-theme="glass-dark"] .bf-hub::after,
+  html[data-bf-theme="glass-dark"] .bf-bot-card .bf-card-chrome::after,
+  html[data-bf-theme="glass-dark"] .bf-idle-tile .bf-card-chrome::after,
+  html[data-bf-theme="glass-dark"] .bf-group-card > .bf-group-hit::after,
+  html[data-bf-theme="glass-dark"] .bf-leaf::after,
+  html[data-bf-theme="glass-dark"] .bf-receipt-dock::after,
+  html[data-bf-theme="glass-dark"] .bf-standby--receipts::after {
+    display: none !important;
+    backdrop-filter: none !important;
   }
 }
 
@@ -6192,7 +6911,8 @@ html[data-bf-theme="cvd"] .bf-fiber-core--error {
   --bf-receipt-dot-read: var(--bf-muted);
 }
 
-html.light:not([data-bf-theme="glass"]):not([data-bf-theme="terminal"]):not([data-bf-theme="cvd"]) {
+html.light[data-bf-theme="follow"],
+html.light:not([data-bf-theme]) {
   --bf-receipt-unread-border: rgba(5, 150, 105, 0.4);
   --bf-receipt-unread-bg: #ecfdf5;
   --bf-receipt-unread-fg: var(--bf-emerald-fg);
@@ -6897,43 +7617,83 @@ html.light:not([data-bf-theme="glass"]):not([data-bf-theme="terminal"]):not([dat
   pointer-events: none;
 }
 
-/* Theme 2: Liquid Glass overrides (1px inner top highlight, >= 4.5:1 contrast, reduced-transparency fallback) */
-html[data-bf-theme="glass"] {
-  --bf-receipt-unread-border: rgba(62, 230, 168, 0.48);
-  --bf-receipt-unread-bg: rgba(12, 34, 38, 0.84);
-  --bf-receipt-unread-fg: #d9fceb;
-  --bf-receipt-read-border: rgba(196, 222, 255, 0.24);
-  --bf-receipt-read-bg: rgba(16, 25, 44, 0.82);
-  --bf-receipt-read-fg: #b8c9e2;
-  --bf-receipt-dot-unread: #3ee6a8;
-  --bf-receipt-dot-read: #8ca0bd;
+/* Liquid Glass Light & Dark overrides for 30px receipt dock (Tier 2 zero-blur) & tray (Tier 3 blur) */
+html[data-bf-theme="glass-light"] {
+  --bf-receipt-unread-border: rgba(3, 96, 69, 0.36);
+  --bf-receipt-unread-bg: rgba(227, 249, 239, 0.82);
+  --bf-receipt-unread-fg: #036045;
+  --bf-receipt-read-border: rgba(15, 36, 72, 0.2);
+  --bf-receipt-read-bg: rgba(255, 255, 255, 0.68);
+  --bf-receipt-read-fg: #3b4b63;
+  --bf-receipt-dot-unread: #036045;
+  --bf-receipt-dot-read: #3b4b63;
 }
 
-html[data-bf-theme="glass"] .bf-receipt-dock,
-html[data-bf-theme="glass"] .bf-standby--receipts {
+html[data-bf-theme="glass-dark"] {
+  --bf-receipt-unread-border: rgba(110, 231, 183, 0.46);
+  --bf-receipt-unread-bg: rgba(10, 36, 38, 0.72);
+  --bf-receipt-unread-fg: #6ee7b7;
+  --bf-receipt-read-border: rgba(196, 222, 255, 0.26);
+  --bf-receipt-read-bg: rgba(14, 24, 44, 0.66);
+  --bf-receipt-read-fg: #bfd0e8;
+  --bf-receipt-dot-unread: #6ee7b7;
+  --bf-receipt-dot-read: #bfd0e8;
+}
+
+html[data-bf-theme="glass-light"] .bf-receipt-dock,
+html[data-bf-theme="glass-light"] .bf-standby--receipts {
   backdrop-filter: none;
+  -webkit-backdrop-filter: none;
   box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.28),
-    inset 1px 0 0 rgba(255, 255, 255, 0.1);
+    inset 0 1.5px 1px rgba(255, 255, 255, 0.92),
+    inset 0 -1px 1px rgba(255, 255, 255, 0.52),
+    0 4px 14px rgba(15, 36, 72, 0.08);
 }
 
-html[data-bf-theme="glass"] .bf-receipt-tray {
-  background: rgba(14, 21, 38, 0.92);
-  backdrop-filter: blur(20px) saturate(130%);
-  -webkit-backdrop-filter: blur(20px) saturate(130%);
+html[data-bf-theme="glass-dark"] .bf-receipt-dock,
+html[data-bf-theme="glass-dark"] .bf-standby--receipts {
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
   box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.34),
-    inset 1px 0 0 rgba(255, 255, 255, 0.14),
+    inset 0 1px 0 rgba(255, 255, 255, 0.3),
+    inset 0 -1px 1px rgba(140, 200, 255, 0.12),
+    0 6px 18px rgba(2, 6, 18, 0.36);
+}
+
+html[data-bf-theme="glass-light"] .bf-receipt-tray {
+  background: rgba(252, 254, 255, 0.84);
+  backdrop-filter: blur(20px) saturate(150%);
+  -webkit-backdrop-filter: blur(20px) saturate(150%);
+  box-shadow:
+    inset 0 1.5px 1px rgba(255, 255, 255, 0.94),
+    inset 0 -1px 2px rgba(255, 255, 255, 0.52),
+    var(--bf-shadow);
+}
+
+html[data-bf-theme="glass-dark"] .bf-receipt-tray {
+  background: rgba(12, 20, 38, 0.78);
+  backdrop-filter: blur(18px) saturate(185%);
+  -webkit-backdrop-filter: blur(18px) saturate(185%);
+  box-shadow:
+    inset 0 1.5px 1px rgba(255, 255, 255, 0.36),
+    inset 0 -1px 2px rgba(140, 200, 255, 0.14),
     var(--bf-shadow);
 }
 
 @media (prefers-reduced-transparency: reduce) {
-  html[data-bf-theme="glass"] .bf-receipt-dock,
-  html[data-bf-theme="glass"] .bf-standby--receipts,
-  html[data-bf-theme="glass"] .bf-receipt-tray {
+  html[data-bf-theme="glass-light"] .bf-receipt-dock,
+  html[data-bf-theme="glass-light"] .bf-standby--receipts,
+  html[data-bf-theme="glass-light"] .bf-receipt-tray {
     backdrop-filter: none !important;
     -webkit-backdrop-filter: none !important;
-    background: #162138 !important;
+    background: #ffffff !important;
+  }
+  html[data-bf-theme="glass-dark"] .bf-receipt-dock,
+  html[data-bf-theme="glass-dark"] .bf-standby--receipts,
+  html[data-bf-theme="glass-dark"] .bf-receipt-tray {
+    backdrop-filter: none !important;
+    -webkit-backdrop-filter: none !important;
+    background: #141f35 !important;
   }
 }
 
@@ -7097,5 +7857,551 @@ html[data-bf-theme="cvd"] .bf-receipt-tray :where(button):focus-visible {
 @media (prefers-reduced-motion: reduce) {
   .bf-receipt-dock.is-entering {
     animation: none !important;
+  }
+}
+
+/* ==========================================================================
+ * Scheme A: Overview Persistent Under-Card Collab Arc Rail & Topbar Recent Dot
+ * ========================================================================== */
+
+/* Topbar Squad Tab: 3-state indicator (recent-only static 5x5 muted dot, 0 motion) */
+.bf-seg-dot--recent {
+  display: inline-block;
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: var(--bf-muted);
+  opacity: 0.78;
+  flex: 0 0 auto;
+}
+
+html[data-bf-theme="cvd"] .bf-seg-dot--recent {
+  width: 6px;
+  height: 6px;
+  border-radius: 1px;
+  transform: rotate(45deg);
+  background: #ffffff;
+  border: 1px solid #000000;
+  opacity: 1;
+}
+
+/* Semantic color slot bindings for ambient & spotlight under-card arcs */
+.bf-collab-arc--slot-0 {
+  --bf-arc-color: var(--bf-squad-0);
+}
+
+.bf-collab-arc--slot-1 {
+  --bf-arc-color: var(--bf-squad-1);
+}
+
+.bf-collab-arc--slot-2 {
+  --bf-arc-color: var(--bf-squad-2);
+}
+
+.bf-collab-arc--slot-3 {
+  --bf-arc-color: var(--bf-squad-3);
+}
+
+.bf-collab-arc--amber {
+  --bf-arc-color: var(--bf-amber);
+}
+
+/* Ambient Under-Card Collab Arc Rail SVG Layer (z-index: 4, above .bf-svg, below cards/badges) */
+.bf-collab-ambient-svg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  z-index: 4;
+  overflow: visible;
+}
+
+.bf-collab-arc-group {
+  transition: opacity 150ms ease;
+}
+
+.bf-collab-arc-knockout {
+  fill: none;
+  stroke: var(--bf-bg);
+  stroke-width: 3.5;
+  stroke-linecap: round;
+  pointer-events: none;
+}
+
+.bf-collab-arc-knockout--spotlight {
+  stroke-width: 4.5;
+}
+
+.bf-collab-arc-line {
+  fill: none;
+  stroke: var(--bf-arc-color);
+  stroke-width: 1.5;
+  stroke-dasharray: 4 4;
+  stroke-linecap: round;
+  opacity: 0.74;
+  pointer-events: none;
+  transition: opacity 140ms ease, stroke-width 140ms ease;
+}
+
+.bf-collab-arc-arrow {
+  fill: var(--bf-arc-color);
+  opacity: 0.88;
+  pointer-events: none;
+  transition: opacity 140ms ease;
+}
+
+.bf-collab-arc-endpoint {
+  fill: var(--bf-arc-color);
+  opacity: 0.88;
+  pointer-events: none;
+}
+
+.bf-collab-arc-hit {
+  fill: none;
+  stroke: transparent;
+  stroke-width: 14;
+  stroke-linecap: round;
+  pointer-events: stroke;
+  cursor: pointer;
+}
+
+.bf-collab-arc-hit:focus-visible {
+  outline: 2px solid var(--bf-focus-ring);
+  outline-offset: 2px;
+}
+
+html[data-bf-theme="cvd"] .bf-collab-arc-hit:focus-visible {
+  outline: 2.5px solid #ffd60a;
+  outline-offset: 2px;
+}
+
+/* Tier 1 Card Hover: micro-brighten only the card's own arcs (never dim unrelated cards) */
+.bf-collab-arc-group.is-card-hover .bf-collab-arc-line {
+  opacity: 1;
+  stroke-width: 1.8;
+}
+
+.bf-collab-arc-group.is-card-hover .bf-collab-arc-arrow,
+.bf-collab-arc-group.is-card-hover .bf-collab-arc-endpoint {
+  opacity: 1;
+}
+
+/* Tier 2 Spotlight state: dim unrelated ambient arcs, vertical backbone, overflow pill & offpage chips */
+.bf-stage.is-spotlight-active .bf-svg {
+  opacity: 0.3;
+  transition: opacity 150ms ease;
+}
+
+.bf-stage.is-spotlight-active .bf-collab-arc-group.is-spotlight-dimmed {
+  opacity: 0.34;
+}
+
+.bf-stage.is-spotlight-active .bf-collab-overflow-pill,
+.bf-stage.is-spotlight-active .bf-collab-offpage-chip.is-spotlight-dimmed {
+  opacity: 0.32;
+  transition: opacity 150ms ease;
+}
+
+.bf-stage.is-spotlight-active .bf-collab-arc-group.is-spotlight-target {
+  opacity: 0;
+}
+
+/* Spotlight Focused Arc (z-index: 22 inside .bf-spotlight-svg) */
+.bf-spotlight-arc-casing {
+  display: none;
+  fill: none;
+  stroke: var(--bf-fg);
+  stroke-width: 4.2;
+  stroke-linecap: round;
+  opacity: 0.45;
+  pointer-events: none;
+}
+
+.bf-spotlight-arc-flow {
+  fill: none;
+  stroke: var(--bf-arc-color);
+  stroke-width: 2.2;
+  stroke-dasharray: 6 6;
+  stroke-linecap: round;
+  opacity: 1;
+  pointer-events: none;
+}
+
+.bf-spotlight-arc-flow.is-animated {
+  animation: bf-squad-dash-out 1.4s linear infinite;
+}
+
+.bf-spotlight-arc-arrow,
+.bf-spotlight-arc-endpoint {
+  fill: var(--bf-arc-color);
+  opacity: 1;
+  pointer-events: none;
+}
+
+/* Spotlight Single-Line Topic Summary Capsule (z-index: 26, WCAG 1.4.13 hoverable) */
+.bf-spotlight-topic-pill {
+  position: absolute;
+  z-index: 26;
+  display: inline-flex;
+  align-items: center;
+  height: 24px;
+  border-radius: 999px;
+  border: 1px solid var(--bf-border);
+  background: var(--bf-card-elev);
+  color: var(--bf-fg);
+  box-shadow: var(--bf-shadow);
+  pointer-events: auto;
+  overflow: hidden;
+}
+
+.bf-spotlight-topic-main {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  height: 100%;
+  padding: 0 8px;
+  border: none;
+  background: transparent;
+  color: inherit;
+  font-family: inherit;
+  font-size: 11px;
+  font-weight: 500;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.bf-spotlight-topic-main:hover {
+  background: var(--bf-hover);
+}
+
+.bf-spotlight-topic-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--bf-arc-color);
+  flex: 0 0 6px;
+}
+
+.bf-spotlight-topic-cvd {
+  font-size: 10px;
+  font-weight: 700;
+  color: var(--bf-arc-color);
+  flex: 0 0 auto;
+}
+
+.bf-spotlight-topic-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.bf-spotlight-topic-count {
+  flex: 0 0 auto;
+  font-size: 10px;
+  font-family: var(--bf-font-mono);
+  font-weight: 700;
+  color: var(--bf-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+/* >= 24x24px embedded direct-jump button (rendered ONLY when exactly 1 concrete targetChatId) */
+.bf-spotlight-topic-jump {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 24px;
+  min-height: 24px;
+  height: 24px;
+  padding: 0;
+  border: none;
+  border-left: 1px solid var(--bf-border-subtle);
+  background: transparent;
+  color: var(--bf-arc-color);
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+  flex: 0 0 24px;
+}
+
+.bf-spotlight-topic-jump:hover {
+  background: var(--bf-hover);
+}
+
+/* Off-Page Dock Chip (z-index: 6, >= 24x24px expanded hit target) */
+.bf-collab-offpage-chip {
+  position: absolute;
+  z-index: 6;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 16px;
+  padding: 0 6px;
+  border-radius: 999px;
+  border: 1px solid var(--bf-border);
+  background: var(--bf-card-elev);
+  color: var(--bf-fg);
+  font-family: inherit;
+  font-size: 10px;
+  font-weight: 600;
+  line-height: 1;
+  white-space: nowrap;
+  cursor: pointer;
+  overflow: visible;
+  transition: border-color 140ms ease, background-color 140ms ease;
+}
+
+.bf-collab-offpage-chip::after {
+  content: '';
+  position: absolute;
+  inset: -4px;
+}
+
+.bf-collab-offpage-chip:hover,
+.bf-collab-offpage-chip:focus-visible {
+  border-color: var(--bf-arc-color);
+  background: var(--bf-card);
+}
+
+.bf-collab-offpage-chip.is-compact {
+  padding: 0 4px;
+  gap: 3px;
+  font-family: var(--bf-font-mono);
+}
+
+.bf-collab-offpage-dot {
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: var(--bf-arc-color);
+  flex: 0 0 5px;
+}
+
+.bf-collab-offpage-cvd {
+  font-size: 9px;
+  font-weight: 700;
+  color: var(--bf-arc-color);
+  flex: 0 0 auto;
+}
+
+.bf-collab-offpage-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Overflow "+N collab" capsule (visual height 18px, >= 24x24px expanded hit target) */
+.bf-collab-overflow-pill {
+  position: absolute;
+  z-index: 6;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 18px;
+  padding: 0 7px;
+  border-radius: 999px;
+  border: 1px solid var(--bf-border);
+  background: var(--bf-card-elev);
+  color: var(--bf-muted);
+  font-family: var(--bf-font-mono);
+  font-size: 10px;
+  font-weight: 600;
+  line-height: 1;
+  white-space: nowrap;
+  cursor: pointer;
+  overflow: visible;
+  transition: border-color 140ms ease, color 140ms ease, background-color 140ms ease;
+}
+
+.bf-collab-overflow-pill::after {
+  content: '';
+  position: absolute;
+  inset: -4px;
+}
+
+.bf-collab-overflow-pill:hover,
+.bf-collab-overflow-pill:focus-visible {
+  border-color: var(--bf-blue-border);
+  color: var(--bf-fg);
+}
+
+/* Follow Light: >= 0.85 ambient opacity guarantees WCAG 1.4.11 >= 3.0:1 non-text contrast */
+html.light[data-bf-theme="follow"] .bf-collab-arc-line,
+html.light:not([data-bf-theme]) .bf-collab-arc-line {
+  opacity: 0.85;
+}
+
+html.light[data-bf-theme="follow"] .bf-collab-arc-arrow,
+html.light[data-bf-theme="follow"] .bf-collab-arc-endpoint,
+html.light:not([data-bf-theme]) .bf-collab-arc-arrow,
+html.light:not([data-bf-theme]) .bf-collab-arc-endpoint {
+  opacity: 0.92;
+}
+
+/* Liquid Glass Light & Dark: ZERO new backdrop-filter; crisp canvas knockout + high-contrast topic pills */
+html[data-bf-theme="glass-light"] .bf-collab-arc-knockout {
+  stroke: rgba(230, 238, 249, 0.92);
+  stroke-width: 5;
+}
+
+html[data-bf-theme="glass-light"] .bf-collab-arc-line {
+  opacity: 0.88;
+}
+
+html[data-bf-theme="glass-light"] .bf-collab-arc-arrow,
+html[data-bf-theme="glass-light"] .bf-collab-arc-endpoint {
+  opacity: 0.94;
+}
+
+html[data-bf-theme="glass-light"] .bf-spotlight-topic-pill,
+html[data-bf-theme="glass-light"] .bf-collab-offpage-chip,
+html[data-bf-theme="glass-light"] .bf-collab-overflow-pill {
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  background: rgba(252, 254, 255, 0.86);
+  color: #081226;
+  border-color: rgba(15, 36, 72, 0.22);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.94),
+    var(--bf-shadow);
+}
+
+html[data-bf-theme="glass-dark"] .bf-collab-arc-knockout {
+  stroke: rgba(6, 12, 26, 0.9);
+}
+
+html[data-bf-theme="glass-dark"] .bf-spotlight-topic-pill,
+html[data-bf-theme="glass-dark"] .bf-collab-offpage-chip,
+html[data-bf-theme="glass-dark"] .bf-collab-overflow-pill {
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  background: rgba(12, 20, 38, 0.88);
+  color: #f6f9ff;
+  border-color: rgba(196, 222, 255, 0.3);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.3),
+    var(--bf-shadow);
+}
+
+@media (prefers-reduced-transparency: reduce) {
+  html[data-bf-theme="glass-light"] .bf-collab-arc-knockout {
+    stroke: #eef2f7;
+  }
+  html[data-bf-theme="glass-light"] .bf-spotlight-topic-pill,
+  html[data-bf-theme="glass-light"] .bf-collab-offpage-chip,
+  html[data-bf-theme="glass-light"] .bf-collab-overflow-pill {
+    backdrop-filter: none !important;
+    -webkit-backdrop-filter: none !important;
+    background: #ffffff !important;
+    color: #081226 !important;
+  }
+  html[data-bf-theme="glass-dark"] .bf-collab-arc-knockout {
+    stroke: #090e1a;
+  }
+  html[data-bf-theme="glass-dark"] .bf-spotlight-topic-pill,
+  html[data-bf-theme="glass-dark"] .bf-collab-offpage-chip,
+  html[data-bf-theme="glass-dark"] .bf-collab-overflow-pill {
+    backdrop-filter: none !important;
+    -webkit-backdrop-filter: none !important;
+    background: #141f35 !important;
+    color: #f6f9ff !important;
+  }
+}
+
+/* Terminal: crisp butt caps, 4px square monospace capsules */
+html[data-bf-theme="terminal"] .bf-collab-arc-knockout,
+html[data-bf-theme="terminal"] .bf-collab-arc-line,
+html[data-bf-theme="terminal"] .bf-spotlight-arc-flow,
+html[data-bf-theme="terminal"] .bf-spotlight-arc-casing {
+  stroke-linecap: butt;
+  stroke-linejoin: miter;
+}
+
+html[data-bf-theme="terminal"] .bf-collab-arc-line {
+  opacity: 0.84;
+}
+
+html[data-bf-theme="terminal"] .bf-spotlight-topic-pill,
+html[data-bf-theme="terminal"] .bf-collab-offpage-chip,
+html[data-bf-theme="terminal"] .bf-collab-overflow-pill {
+  border-radius: 4px;
+  font-family: var(--bf-font-mono);
+  background: #131c23;
+}
+
+html[data-bf-theme="terminal"] .bf-collab-badge {
+  border-radius: 3px;
+}
+
+html[data-bf-theme="terminal"] .bf-collab-dot,
+html[data-bf-theme="terminal"] .bf-collab-mini-av {
+  border-radius: 1px;
+}
+
+/* CVD AAA: high-contrast #000 knockout, 0.95 ambient opacity, 1.75px / 2.6px stroke, geometric markers */
+html[data-bf-theme="cvd"] .bf-collab-arc-knockout {
+  stroke: #000000;
+  stroke-width: 4;
+}
+
+html[data-bf-theme="cvd"] .bf-collab-arc-knockout--spotlight {
+  stroke-width: 5.2;
+}
+
+html[data-bf-theme="cvd"] .bf-collab-arc-line {
+  opacity: 0.95;
+  stroke-width: 1.75;
+}
+
+html[data-bf-theme="cvd"] .bf-collab-arc-group.is-card-hover .bf-collab-arc-line {
+  stroke-width: 2.2;
+}
+
+html[data-bf-theme="cvd"] .bf-spotlight-arc-flow {
+  stroke-width: 2.6;
+}
+
+.bf-collab-arc-cvd-sym,
+.bf-collab-arc-cvd-warn {
+  fill: var(--bf-arc-color);
+  stroke: #000000;
+  stroke-width: 1.6;
+  paint-order: stroke;
+  font-size: 9px;
+  font-weight: 800;
+  pointer-events: none;
+}
+
+html[data-bf-theme="cvd"] .bf-spotlight-topic-pill {
+  background: #121720;
+  color: var(--bf-on-accent);
+  border: 1.5px solid var(--bf-arc-color);
+}
+
+html[data-bf-theme="cvd"] .bf-spotlight-topic-count {
+  color: #e2e8f0;
+}
+
+html[data-bf-theme="cvd"] .bf-collab-offpage-chip,
+html[data-bf-theme="cvd"] .bf-collab-overflow-pill {
+  background: #121720;
+  color: var(--bf-on-accent);
+  border: 1.5px solid #8b9bb4;
+}
+
+/* Reduced motion: zero flow displacement, replace with 2.5px bold stroke + high-contrast outer casing */
+@media (prefers-reduced-motion: reduce) {
+  .bf-spotlight-arc-casing {
+    display: block;
+  }
+  .bf-spotlight-arc-flow,
+  .bf-spotlight-arc-flow.is-animated {
+    animation: none !important;
+    stroke-width: 2.5 !important;
+    stroke-dasharray: none !important;
   }
 }

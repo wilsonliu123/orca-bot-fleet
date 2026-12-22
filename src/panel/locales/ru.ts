@@ -151,7 +151,8 @@ export const ru: UiMessages = {
   themeButtonTooltip: (name) => `Тема: ${name}`,
   themeMenuAriaLabel: 'Выбрать тему',
   themeFollow: 'Как в Orca',
-  themeGlass: 'Жидкое стекло',
+  themeGlassLight: 'Жидкое стекло · Свет.',
+  themeGlassDark: 'Жидкое стекло · Тёмн.',
   themeTerminal: 'Terminal',
   themeCvd: 'Безопасный цвет',
   themeCvdFull: 'Безопасный цвет AAA',
@@ -187,5 +188,13 @@ export const ru: UiMessages = {
   receiptCollapseMoreTooltip: 'Свернуть более ранние',
   receiptNewBadge: 'NEW',
   detailSectionRecentCompleted: 'Недавно завершено',
-  idleUnreadDotTooltip: 'Есть непрочитанная завершённая работа'
+  idleUnreadDotTooltip: 'Есть непрочитанная завершённая работа',
+  collabArcAriaLabel: (lead, helper, topic = '', count = 1) =>
+    `${lead} → ${helper}${topic ? `: ${topic}` : ''}${Number(count) > 1 ? ` (${count})` : ''} — открыть Отряд`,
+  collabArcOverflowLabel: (count) => `+${count} связ.`,
+  collabArcOverflowTooltip: (count) => `Ещё ${count} активных связей — открыть Отряд`,
+  collabArcJumpChatAriaLabel: (helper) => `Перейти к чату совместной работы с ${helper}`,
+  collabArcOffpageOutboundTooltip: (peer) => `Взаимодействие с ${peer} (другая стр.) — открыть Отряд`,
+  collabArcOffpageInboundTooltip: (lead) => `Поддержка ${lead} (другая стр.) — открыть Отряд`,
+  squadTabRecentTooltip: (count) => `Недавних связей: ${count} — открыть Отряд`
 }

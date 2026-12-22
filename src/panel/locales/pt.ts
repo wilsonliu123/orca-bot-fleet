@@ -153,7 +153,8 @@ export const pt: UiMessages = {
   themeButtonTooltip: (name) => `Tema: ${name}`,
   themeMenuAriaLabel: 'Selecionar tema',
   themeFollow: 'Seguir Orca',
-  themeGlass: 'Vidro líquido',
+  themeGlassLight: 'Vidro líquido · Claro',
+  themeGlassDark: 'Vidro líquido · Escuro',
   themeTerminal: 'Terminal',
   themeCvd: 'Cor segura',
   themeCvdFull: 'Cor segura AAA',
@@ -189,5 +190,13 @@ export const pt: UiMessages = {
   receiptCollapseMoreTooltip: 'Recolher anteriores',
   receiptNewBadge: 'NEW',
   detailSectionRecentCompleted: 'Concluídos recentes',
-  idleUnreadDotTooltip: 'Trabalho concluído não lido'
+  idleUnreadDotTooltip: 'Trabalho concluído não lido',
+  collabArcAriaLabel: (lead, helper, topic = '', count = 1) =>
+    `${lead} → ${helper}${topic ? `: ${topic}` : ''}${Number(count) > 1 ? ` (${count})` : ''} — abrir vista Equipe`,
+  collabArcOverflowLabel: (count) => `+${count} colab`,
+  collabArcOverflowTooltip: (count) => `Mais ${count} colaborações ativas — abrir vista Equipe`,
+  collabArcJumpChatAriaLabel: (helper) => `Ir para o chat de colaboração com ${helper}`,
+  collabArcOffpageOutboundTooltip: (peer) => `Colaborando com ${peer} (outra página) — abrir vista Equipe`,
+  collabArcOffpageInboundTooltip: (lead) => `Apoiando ${lead} (outra página) — abrir vista Equipe`,
+  squadTabRecentTooltip: (count) => `${count} colaborações recentes — abrir vista Equipe`
 }

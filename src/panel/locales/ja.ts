@@ -151,7 +151,8 @@ export const ja: UiMessages = {
   themeButtonTooltip: (name) => `テーマ：${name}`,
   themeMenuAriaLabel: 'テーマを選択',
   themeFollow: 'Orca に合わせる',
-  themeGlass: 'リキッドグラス',
+  themeGlassLight: 'リキッドグラス・明',
+  themeGlassDark: 'リキッドグラス・暗',
   themeTerminal: 'Terminal',
   themeCvd: '色覚配慮',
   themeCvdFull: '色覚配慮 AAA',
@@ -187,5 +188,13 @@ export const ja: UiMessages = {
   receiptCollapseMoreTooltip: '過去の完了を折りたたむ',
   receiptNewBadge: 'NEW',
   detailSectionRecentCompleted: '最近の完了',
-  idleUnreadDotTooltip: '未読の完了作業があります'
+  idleUnreadDotTooltip: '未読の完了作業があります',
+  collabArcAriaLabel: (lead, helper, topic = '', count = 1) =>
+    `${lead} → ${helper}${topic ? `：${topic}` : ''}${Number(count) > 1 ? `（${count}件）` : ''} — 部隊ビューを開く`,
+  collabArcOverflowLabel: (count) => `+${count} 連携`,
+  collabArcOverflowTooltip: (count) => `ほか ${count}件の進行中連携 — 部隊ビューを開く`,
+  collabArcJumpChatAriaLabel: (helper) => `${helper} との連携チャットを開く`,
+  collabArcOffpageOutboundTooltip: (peer) => `${peer} とページ外で連携中 — 部隊ビューを開く`,
+  collabArcOffpageInboundTooltip: (lead) => `ページ外の主 Bot ${lead} を支援中 — 部隊ビューを開く`,
+  squadTabRecentTooltip: (count) => `最近の連携 ${count}件 — 部隊ビューを開く`
 }

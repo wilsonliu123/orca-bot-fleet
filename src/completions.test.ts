@@ -1092,7 +1092,8 @@ describe('completed receipt dock: pure store, lifecycle, anti-false-positive, la
     const css = fs.readFileSync(path.join(process.cwd(), 'src/panel/styles.css'), 'utf8')
     // Follow Dark/Light, Liquid Glass, Terminal, CVD AAA tokens & rules present
     assert.ok(css.includes('--bf-receipt-unread-border'))
-    assert.ok(css.includes('html[data-bf-theme="glass"] .bf-receipt-tray'))
+    assert.ok(css.includes('html[data-bf-theme="glass-light"] .bf-receipt-tray'))
+    assert.ok(css.includes('html[data-bf-theme="glass-dark"] .bf-receipt-tray'))
     assert.ok(css.includes('html[data-bf-theme="terminal"] .bf-receipt-dock'))
     assert.ok(css.includes('html[data-bf-theme="cvd"] .bf-receipt-dock.is-unread'))
     assert.ok(css.includes('3px double #4be3b5'))

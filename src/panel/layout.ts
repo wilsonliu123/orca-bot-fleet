@@ -7,6 +7,7 @@ import {
   isBotActiveState
 } from '../protocol.ts'
 import { type LocaleCode, getLocalizedGroupName, getMessages } from './i18n.ts'
+import { type SquadColorSlot, type SquadGraph, buildSquadGraph } from './squad-stage.ts'
 
 export type LensMode = 'overview' | 'group'
 export type EdgeTone = 'amber' | 'blue' | 'waiting' | 'emerald' | 'planned' | 'error' | 'idle'
@@ -72,6 +73,61 @@ export interface EdgeLayout {
   opacity?: number
 }
 
+export interface OverviewCollabArc {
+  id: string
+  leadBotId: string
+  leadBotName: string
+  helperBotId: string
+  helperBotName: string
+  colorSlot: SquadColorSlot
+  isHelperNeedsYou: boolean
+  pendingCount: number
+  primaryTopic: string
+  singleTargetChatId: string | null
+  lane: 0 | 1 | 2
+  laneY: number
+  x1: number
+  y1: number
+  x2: number
+  y2: number
+  span: number
+  direction: 1 | -1
+  d: string
+  midX: number
+  midY: number
+  orthogonalD: string
+  orthogonalMidY: number
+  ambient: boolean
+}
+
+export interface OverviewOffpageCollabChip {
+  id: string
+  visibleBotId: string
+  leadBotId: string
+  peerBotId: string
+  peerBotName: string
+  direction: 'outbound' | 'inbound'
+  colorSlot: SquadColorSlot
+  isHelperNeedsYou: boolean
+  peerPageNumber: number | null
+  offpagePeerCount: number
+  compact: boolean
+  label: string
+  rect: Rect
+}
+
+export interface OverviewCollabRailLayout {
+  arcs: OverviewCollabArc[]
+  overflowArcs: OverviewCollabArc[]
+  overflowCount: number
+  overflowPillRect: Rect | null
+  offpageChips: OverviewOffpageCollabChip[]
+  laneCount: number
+  corridorHeight: number
+  downgradedUltraShort: boolean
+  collapsedAllToOverflow: boolean
+}
+
 export interface LayoutInput {
   width: number
   height: number
@@ -85,6 +141,7 @@ export interface LayoutInput {
   organizeMode: boolean
   showAutoBanner: boolean
   settledCompletionCount?: number
+  squadGraph?: SquadGraph
   locale?: LocaleCode
 }
 
@@ -121,7 +178,108 @@ export interface LayoutResult {
   standbyCapsuleRect: Rect | null
   bottomDockReserve: number
   bottomDockRect: Rect | null
+  collabRail: OverviewCollabRailLayout
   edges: EdgeLayout[]
+}
+
+export const COLLAB_ARC_LANE_OFFSETS: readonly [number, number, number] = [16, 23, 30]
+export const COLLAB_ARC_MIN_LEAF_GAPS: readonly [number, number, number] = [24, 31, 38]
+export const COLLAB_ARC_WIDE_BREAKPOINT_PX = 540
+export const COLLAB_ARC_ULTRA_SHORT_CANVAS_PX = 340
+
+export function createEmptyCollabRail(): OverviewCollabRailLayout {
+  return {
+    arcs: [],
+    overflowArcs: [],
+    overflowCount: 0,
+    overflowPillRect: null,
+    offpageChips: [],
+    laneCount: 0,
+    corridorHeight: 0,
+    downgradedUltraShort: false,
+    collapsedAllToOverflow: false
+  }
+}
+
+export function computeCollabArcAnchor(
+  rect: Rect,
+  badgeKind: 'lead' | 'helper' = 'lead'
+): { x: number; y: number } {
+  const offsetX =
+    badgeKind === 'helper' ? 12 : Math.min(20, Math.round(rect.w * 0.22))
+  return {
+    x: Math.round((rect.x + offsetX) * 10) / 10,
+    y: Math.round((rect.y + rect.h + 4) * 10) / 10
+  }
+}
+
+export function buildCollabBezierPath(
+  x1: number,
+  y1: number,
+  x2: number,
+  y2: number,
+  laneY: number
+): { d: string; midX: number; midY: number } {
+  const rx1 = Math.round(x1 * 10) / 10
+  const ry1 = Math.round(y1 * 10) / 10
+  const rx2 = Math.round(x2 * 10) / 10
+  const ry2 = Math.round(y2 * 10) / 10
+  const rLaneY = Math.round(laneY * 10) / 10
+  const midX = Math.round(((rx1 + rx2) / 2) * 10) / 10
+  // Exact cubic Bézier apex at t = 0.5
+  const midY = Math.round((0.125 * ry1 + 0.75 * rLaneY + 0.125 * ry2) * 10) / 10
+  return {
+    d: `M ${rx1} ${ry1} C ${rx1} ${rLaneY}, ${rx2} ${rLaneY}, ${rx2} ${ry2}`,
+    midX,
+    midY
+  }
+}
+
+export function buildCollabOrthogonalPath(
+  x1: number,
+  y1: number,
+  x2: number,
+  y2: number,
+  laneY: number,
+  cornerRadius = 4
+): { d: string; midX: number; midY: number } {
+  const rx1 = Math.round(x1 * 10) / 10
+  const ry1 = Math.round(y1 * 10) / 10
+  const rx2 = Math.round(x2 * 10) / 10
+  const ry2 = Math.round(y2 * 10) / 10
+  const rLaneY = Math.round(laneY * 10) / 10
+  const dx = rx2 - rx1
+  const dir = dx >= 0 ? 1 : -1
+  const r =
+    Math.round(
+      Math.max(
+        0,
+        Math.min(cornerRadius, Math.abs(dx) / 4, Math.max(0, (rLaneY - Math.max(ry1, ry2)) / 2))
+      ) * 10
+    ) / 10
+  const midX = Math.round(((rx1 + rx2) / 2) * 10) / 10
+  if (r <= 0.2) {
+    return {
+      d: `M ${rx1} ${ry1} L ${rx1} ${rLaneY} L ${rx2} ${rLaneY} L ${rx2} ${ry2}`,
+      midX,
+      midY: rLaneY
+    }
+  }
+  const yCorner = Math.round((rLaneY - r) * 10) / 10
+  const x1Turn = Math.round((rx1 + dir * r) * 10) / 10
+  const x2Turn = Math.round((rx2 - dir * r) * 10) / 10
+  return {
+    d: `M ${rx1} ${ry1} L ${rx1} ${yCorner} Q ${rx1} ${rLaneY} ${x1Turn} ${rLaneY} L ${x2Turn} ${rLaneY} Q ${rx2} ${rLaneY} ${rx2} ${yCorner} L ${rx2} ${ry2}`,
+    midX,
+    midY: rLaneY
+  }
+}
+
+function truncateShortPeerName(raw: string, maxChars = 7): string {
+  const clean = raw.trim().replace(/\s+/g, ' ')
+  const chars = Array.from(clean)
+  if (chars.length <= maxChars) return clean
+  return `${chars.slice(0, Math.max(1, maxChars - 1)).join('').trimEnd()}…`
 }
 
 export const TOPBAR_HEIGHT = 36
@@ -659,6 +817,7 @@ function computeOverviewLayout(ctx: InternalLayoutCtx): LayoutResult {
   const leafNodes: LeafLayoutNode[] = []
   let standbyCapsuleRect: Rect | null = null
   let bottomDockRect: Rect | null = null
+  let collabRail: OverviewCollabRailLayout = createEmptyCollabRail()
 
   if (bottomDockReserve > 0) {
     const dockW = Math.min(usableW, canvasWidth >= 420 ? Math.min(540, usableW) : usableW)
@@ -681,27 +840,278 @@ function computeOverviewLayout(ctx: InternalLayoutCtx): LayoutResult {
       h: capH
     }
   } else {
+    // Gather active pending cross-bot collaboration pairs for Under-Card Collab Arc Rail
+    interface PendingPairCandidate {
+      leadBotId: string
+      leadBotName: string
+      helperBotId: string
+      helperBotName: string
+      colorSlot: SquadColorSlot
+      isNeedsYouPriority: boolean
+      isHelperNeedsYou: boolean
+      pendingCount: number
+      primaryTopic: string
+      singleTargetChatId: string | null
+      squadOrderIndex: number
+    }
+
+    const visibleBotIdSet = new Set<string>(pageBots.map((b) => b.id))
+    const activePageByBotId = new Map<string, number>()
+    for (let idx = 0; idx < allActive.length; idx += 1) {
+      activePageByBotId.set(allActive[idx].id, Math.floor(idx / capacity))
+    }
+
+    const samePageCandidates: PendingPairCandidate[] = []
+    const offpageByVisibleBot = new Map<
+      string,
+      Array<{
+        candidate: PendingPairCandidate
+        direction: 'outbound' | 'inbound'
+        peerBotId: string
+        peerBotName: string
+        peerPageNumber: number | null
+      }>
+    >()
+
+    const squadGraphForRail = !ctx.organizeMode ? (ctx.squadGraph ?? buildSquadGraph(ctx.bots)) : null
+    if (squadGraphForRail) {
+      let seqIdx = 0
+      for (const squad of squadGraphForRail.squads) {
+        for (const sat of squad.satellites) {
+          if (!sat.hasPending) continue
+          const leadBot = squad.leadBot
+          const helperBot = sat.helperBot
+          if (leadBot.id === helperBot.id) continue
+          const pendingEdges = sat.edges.filter((e) => e.kind === 'pending')
+          if (pendingEdges.length === 0) continue
+
+          const isLeadNy =
+            leadBot.state === 'needs_you' || leadBot.state === 'running_needs_you'
+          const isHelperNy =
+            helperBot.state === 'needs_you' || helperBot.state === 'running_needs_you'
+          const firstTargetChatId = pendingEdges[0]?.targetChatId?.trim() || null
+          const candidate: PendingPairCandidate = {
+            leadBotId: leadBot.id,
+            leadBotName: leadBot.name,
+            helperBotId: helperBot.id,
+            helperBotName: helperBot.name,
+            colorSlot: squad.colorSlot,
+            isNeedsYouPriority: isLeadNy || isHelperNy,
+            isHelperNeedsYou: isHelperNy,
+            pendingCount: pendingEdges.length,
+            primaryTopic: pendingEdges[0]?.topicShort || sat.primaryTopic || '',
+            singleTargetChatId: pendingEdges.length === 1 ? firstTargetChatId : null,
+            squadOrderIndex: seqIdx++
+          }
+
+          const leadVis = visibleBotIdSet.has(leadBot.id)
+          const helperVis = visibleBotIdSet.has(helperBot.id)
+          if (leadVis && helperVis) {
+            samePageCandidates.push(candidate)
+          } else if (leadVis && !helperVis) {
+            const pIdx = activePageByBotId.get(helperBot.id)
+            const list = offpageByVisibleBot.get(leadBot.id) ?? []
+            list.push({
+              candidate,
+              direction: 'outbound',
+              peerBotId: helperBot.id,
+              peerBotName: helperBot.name,
+              peerPageNumber: pIdx !== undefined ? pIdx + 1 : null
+            })
+            offpageByVisibleBot.set(leadBot.id, list)
+          } else if (!leadVis && helperVis) {
+            const pIdx = activePageByBotId.get(leadBot.id)
+            const list = offpageByVisibleBot.get(helperBot.id) ?? []
+            list.push({
+              candidate,
+              direction: 'inbound',
+              peerBotId: leadBot.id,
+              peerBotName: leadBot.name,
+              peerPageNumber: pIdx !== undefined ? pIdx + 1 : null
+            })
+            offpageByVisibleBot.set(helperBot.id, list)
+          }
+        }
+      }
+    }
+
+    // Priority order: needs_you/running_needs_you pairs first, then buildSquadGraph order
+    samePageCandidates.sort((a, b) => {
+      const aNy = a.isNeedsYouPriority ? 0 : 1
+      const bNy = b.isNeedsYouPriority ? 0 : 1
+      if (aNy !== bNy) return aNy - bNy
+      return a.squadOrderIndex - b.squadOrderIndex
+    })
+
+    const maxConcurrentArcs = canvasWidth >= COLLAB_ARC_WIDE_BREAKPOINT_PX ? 3 : 2
+    const desiredLaneCount = Math.min(maxConcurrentArcs, samePageCandidates.length)
+
     const hasAnyLeaves = pageBots.some(
       (b) => getVisibleWorkersForBot(b).length > 0 || b.needsYouItems.length > 0
     )
-    const leafGap = hasAnyLeaves ? Math.max(14, Math.min(26, Math.round(remainingH * 0.11))) : 0
-    const leafH = hasAnyLeaves ? Math.min(52, Math.max(38, Math.round(remainingH * 0.25))) : 0
+    const baseLeafGap = hasAnyLeaves ? Math.max(14, Math.min(26, Math.round(remainingH * 0.11))) : 0
+    const baseLeafH = hasAnyLeaves ? Math.min(52, Math.max(38, Math.round(remainingH * 0.25))) : 0
     const targetHeroH = canvasWidth >= 420 ? 122 : pageBots.length <= 3 ? 114 : 110
-    const maxAllowedBotH = hasAnyLeaves ? remainingH - leafGap - leafH - 8 : remainingH - 12
-    const minHeroH = bottomDockReserve > 0 ? 84 : 96
-    const botH = Math.max(minHeroH, Math.min(targetHeroH, maxAllowedBotH))
-
-    // Guarantee zero overlap between Tier 4 leaves and Bottom Dock Pill even on ultra-short viewports
     const maxLeafBottom = bottomDockRect ? bottomDockRect.y - 4 : canvasHeight - 4
-    let safeLeafY = tier3Y + botH + leafGap
-    let safeLeafH = leafH
-    if (hasAnyLeaves && safeLeafY + safeLeafH > maxLeafBottom) {
-      const overflow = safeLeafY + safeLeafH - maxLeafBottom
-      const shrinkGap = Math.min(overflow, Math.max(0, leafGap - 8))
-      safeLeafY -= shrinkGap
-      const stillOver = safeLeafY + safeLeafH - maxLeafBottom
-      if (stillOver > 0) {
-        safeLeafH = Math.max(34, safeLeafH - stillOver)
+    const maxNoLeafLaneY = bottomDockRect ? bottomDockRect.y - 10 : canvasHeight - 12
+
+    let effectiveLaneCount = 0
+    let downgradedUltraShort = false
+    let collapsedAllToOverflow = false
+    let corridorHeight = 0
+    let customSingleLaneOffset: number | null = null
+
+    let botH: number
+    let safeLeafY: number
+    let safeLeafH: number
+
+    if (desiredLaneCount === 0) {
+      // Strictly 0px corridor reserve when no same-page persistent arcs (pixel-identical to v0.3.0)
+      const maxAllowedBotH = hasAnyLeaves ? remainingH - baseLeafGap - baseLeafH - 8 : remainingH - 12
+      const minHeroH = bottomDockReserve > 0 ? 84 : 96
+      botH = Math.max(minHeroH, Math.min(targetHeroH, maxAllowedBotH))
+
+      let leafGap = baseLeafGap
+      safeLeafH = baseLeafH
+      // If off-page chips exist alongside leaves, ensure >= 28px air (wide) / >= 22px (narrow) when space allows
+      const minOffpageLeafGap = canvasWidth >= 400 ? 30 : 22
+      if (hasAnyLeaves && offpageByVisibleBot.size > 0 && leafGap < minOffpageLeafGap) {
+        const extra = minOffpageLeafGap - leafGap
+        const availForExtra = Math.max(0, maxLeafBottom - (tier3Y + botH + leafGap + safeLeafH))
+        const botCanShrink = Math.max(0, botH - 84)
+        if (availForExtra + botCanShrink >= extra) {
+          const takeFromBot = Math.max(0, extra - availForExtra)
+          botH -= takeFromBot
+          leafGap = minOffpageLeafGap
+        }
+      }
+      safeLeafY = tier3Y + botH + leafGap
+      if (hasAnyLeaves && safeLeafY + safeLeafH > maxLeafBottom) {
+        const overflow = safeLeafY + safeLeafH - maxLeafBottom
+        const shrinkGap = Math.min(overflow, Math.max(0, leafGap - 8))
+        safeLeafY -= shrinkGap
+        const stillOver = safeLeafY + safeLeafH - maxLeafBottom
+        if (stillOver > 0) {
+          safeLeafH = Math.max(34, safeLeafH - stillOver)
+        }
+      }
+    } else if (hasAnyLeaves) {
+      const availH = maxLeafBottom - tier3Y
+      const minHeroH = 84
+      const minLeafH = 34
+      let chosenGap = baseLeafGap
+      let resolved = false
+
+      // Try desiredLaneCount down to 1 with standard minLeafGap (38 / 31 / 24)
+      for (let lanes = desiredLaneCount; lanes >= 1; lanes -= 1) {
+        const reqGap = COLLAB_ARC_MIN_LEAF_GAPS[lanes - 1]
+        if (availH >= minHeroH + reqGap + minLeafH) {
+          effectiveLaneCount = lanes
+          if (lanes < desiredLaneCount && canvasHeight < COLLAB_ARC_ULTRA_SHORT_CANVAS_PX) {
+            downgradedUltraShort = true
+          }
+          chosenGap = Math.max(baseLeafGap, reqGap)
+          corridorHeight = chosenGap
+          resolved = true
+          break
+        }
+      }
+
+      if (resolved) {
+        // Prefer shrinking botH within [84..targetHeroH] first, then leafH within [34..baseLeafH], never colliding with bottomDockRect.y - 4
+        safeLeafH = baseLeafH
+        const maxBotForTargetLeaf = availH - chosenGap - safeLeafH
+        if (maxBotForTargetLeaf >= minHeroH) {
+          botH = Math.min(targetHeroH, maxBotForTargetLeaf)
+        } else {
+          botH = minHeroH
+          safeLeafH = Math.max(minLeafH, Math.min(baseLeafH, availH - chosenGap - botH))
+        }
+        safeLeafY = tier3Y + botH + chosenGap
+      } else {
+        // Ultra-short viewport guardrail (canvasHeight < 340 and botH=84, leafH=34 still tight)
+        const spareGap = availH - minHeroH - minLeafH
+        if (spareGap >= 20) {
+          effectiveLaneCount = 1
+          downgradedUltraShort = true
+          chosenGap = spareGap
+          corridorHeight = spareGap
+          customSingleLaneOffset = Math.min(16, Math.max(12, spareGap - 6))
+          botH = minHeroH
+          safeLeafH = minLeafH
+          safeLeafY = tier3Y + botH + chosenGap
+        } else if (spareGap >= 18) {
+          effectiveLaneCount = 1
+          downgradedUltraShort = true
+          chosenGap = spareGap
+          corridorHeight = spareGap
+          customSingleLaneOffset = 12
+          botH = minHeroH
+          safeLeafH = minLeafH
+          safeLeafY = tier3Y + botH + chosenGap
+        } else {
+          // < 18px gap: do NOT force-draw arcs; fold all into +N collab overflow pill
+          effectiveLaneCount = 0
+          downgradedUltraShort = true
+          collapsedAllToOverflow = true
+          corridorHeight = 0
+          const maxAllowedBotH = remainingH - baseLeafGap - baseLeafH - 8
+          botH = Math.max(minHeroH, Math.min(targetHeroH, maxAllowedBotH))
+          safeLeafY = tier3Y + botH + baseLeafGap
+          safeLeafH = baseLeafH
+          if (safeLeafY + safeLeafH > maxLeafBottom) {
+            const overflow = safeLeafY + safeLeafH - maxLeafBottom
+            const shrinkGap = Math.min(overflow, Math.max(0, baseLeafGap - 8))
+            safeLeafY -= shrinkGap
+            const stillOver = safeLeafY + safeLeafH - maxLeafBottom
+            if (stillOver > 0) {
+              safeLeafH = Math.max(minLeafH, safeLeafH - stillOver)
+            }
+          }
+        }
+      }
+    } else {
+      // No Tier 4 Leaves: force laneY <= (bottomDockRect ? bottomDockRect.y - 10 : canvasHeight - 12)
+      const minHeroH = 84
+      const defaultBotH = Math.max(
+        bottomDockReserve > 0 ? 84 : 96,
+        Math.min(targetHeroH, remainingH - 12)
+      )
+      botH = defaultBotH
+      safeLeafY = tier3Y + botH
+      safeLeafH = 0
+
+      let resolved = false
+      for (let lanes = desiredLaneCount; lanes >= 1; lanes -= 1) {
+        const reqLaneDepth = COLLAB_ARC_LANE_OFFSETS[lanes - 1]
+        const maxBotForLanes = maxNoLeafLaneY - tier3Y - reqLaneDepth
+        if (maxBotForLanes >= minHeroH) {
+          effectiveLaneCount = lanes
+          botH = Math.max(minHeroH, Math.min(defaultBotH, maxBotForLanes))
+          corridorHeight = reqLaneDepth + 8
+          if (lanes < desiredLaneCount && canvasHeight < COLLAB_ARC_ULTRA_SHORT_CANVAS_PX) {
+            downgradedUltraShort = true
+          }
+          resolved = true
+          break
+        }
+      }
+
+      if (!resolved) {
+        const spareBelowMinHero = maxNoLeafLaneY - (tier3Y + minHeroH)
+        if (spareBelowMinHero >= 12) {
+          effectiveLaneCount = 1
+          downgradedUltraShort = true
+          botH = minHeroH
+          customSingleLaneOffset = Math.min(16, spareBelowMinHero)
+          corridorHeight = customSingleLaneOffset + 6
+        } else {
+          effectiveLaneCount = 0
+          downgradedUltraShort = true
+          collapsedAllToOverflow = true
+          botH = Math.max(minHeroH, Math.min(defaultBotH, maxNoLeafLaneY - tier3Y))
+          corridorHeight = 0
+        }
       }
     }
 
@@ -717,6 +1127,7 @@ function computeOverviewLayout(ctx: InternalLayoutCtx): LayoutResult {
     const rowTotalW = pageBots.length * botW + Math.max(0, pageBots.length - 1) * botGapX
     const botStartX = Math.round(padX + (rowUsableW - rowTotalW) / 2)
 
+    const botNodeById = new Map<string, BotLayoutNode>()
     for (let i = 0; i < pageBots.length; i += 1) {
       const bot = pageBots[i]
       const rect: Rect = {
@@ -725,7 +1136,9 @@ function computeOverviewLayout(ctx: InternalLayoutCtx): LayoutResult {
         w: botW,
         h: botH
       }
-      activeBots.push({ bot, rect, compact: botW < 84 })
+      const botNode: BotLayoutNode = { bot, rect, compact: botW < 84 }
+      activeBots.push(botNode)
+      botNodeById.set(bot.id, botNode)
 
       // Edge from parent group -> bot
       const parentGroup = groupNodeById.get(bot.groupId)
@@ -775,6 +1188,323 @@ function computeOverviewLayout(ctx: InternalLayoutCtx): LayoutResult {
         }
       }
     }
+
+    // Build Under-Card Collab Arc Rail paths, overflow pill, and off-page dock chips
+    const tier3Bottom = tier3Y + botH
+    const selectedCandidates = samePageCandidates.slice(0, effectiveLaneCount)
+    const overflowCandidates = samePageCandidates.slice(effectiveLaneCount)
+
+    const getBadgeKindForBot = (botId: string): 'lead' | 'helper' => {
+      const ind = squadGraphForRail?.overviewIndicatorsByBotId.get(botId)
+      return ind && ind.activeHelpers.length > 0 ? 'lead' : 'helper'
+    }
+
+    // Inner-short, outer-long lane assignment (shortest horizontal span -> Lane 0)
+    const measuredSelected = selectedCandidates.map((cand) => {
+      const leadNode = botNodeById.get(cand.leadBotId)!
+      const helperNode = botNodeById.get(cand.helperBotId)!
+      const p1 = computeCollabArcAnchor(leadNode.rect, getBadgeKindForBot(cand.leadBotId))
+      const p2 = computeCollabArcAnchor(helperNode.rect, getBadgeKindForBot(cand.helperBotId))
+      return {
+        cand,
+        leadRect: leadNode.rect,
+        helperRect: helperNode.rect,
+        x1: p1.x,
+        y1: p1.y,
+        x2: p2.x,
+        y2: p2.y,
+        span: Math.abs(p2.x - p1.x),
+        minX: Math.min(p1.x, p2.x)
+      }
+    })
+    measuredSelected.sort((a, b) => {
+      if (a.span !== b.span) return a.span - b.span
+      if (a.minX !== b.minX) return a.minX - b.minX
+      return a.cand.squadOrderIndex - b.cand.squadOrderIndex
+    })
+
+    // Fan out multiple arcs sharing the same card anchor (±4px ordered by peer X) so vertical drops never collide
+    const fanAttachmentsByBot = new Map<
+      string,
+      Array<{ itemIdx: number; end: 'lead' | 'helper'; peerX: number }>
+    >()
+    measuredSelected.forEach((item, idx) => {
+      const leadList = fanAttachmentsByBot.get(item.cand.leadBotId) ?? []
+      leadList.push({ itemIdx: idx, end: 'lead', peerX: item.x2 })
+      fanAttachmentsByBot.set(item.cand.leadBotId, leadList)
+
+      const helperList = fanAttachmentsByBot.get(item.cand.helperBotId) ?? []
+      helperList.push({ itemIdx: idx, end: 'helper', peerX: item.x1 })
+      fanAttachmentsByBot.set(item.cand.helperBotId, helperList)
+    })
+    for (const [botId, attachments] of fanAttachmentsByBot) {
+      if (attachments.length <= 1) continue
+      const botRect = botNodeById.get(botId)?.rect
+      if (!botRect) continue
+      attachments.sort((a, b) => a.peerX - b.peerX || a.itemIdx - b.itemIdx)
+      const mid = (attachments.length - 1) / 2
+      const minXBound = botRect.x + 8
+      const maxXBound = botRect.x + Math.max(24, Math.floor(botRect.w / 2) - 10)
+      attachments.forEach((att, slotIdx) => {
+        const delta = Math.round((slotIdx - mid) * 4 * 10) / 10
+        const targetItem = measuredSelected[att.itemIdx]
+        if (att.end === 'lead') {
+          targetItem.x1 = Math.round(
+            Math.max(minXBound, Math.min(maxXBound, targetItem.x1 + delta)) * 10
+          ) / 10
+        } else {
+          targetItem.x2 = Math.round(
+            Math.max(minXBound, Math.min(maxXBound, targetItem.x2 + delta)) * 10
+          ) / 10
+        }
+      })
+    }
+
+    const ambientArcs: OverviewCollabArc[] = measuredSelected.map((item, idx) => {
+      const lane = Math.min(2, idx) as 0 | 1 | 2
+      const rawOffset =
+        lane === 0 && customSingleLaneOffset !== null
+          ? customSingleLaneOffset
+          : COLLAB_ARC_LANE_OFFSETS[lane]
+      const rawLaneY = tier3Bottom + rawOffset
+      const clampedLaneY = hasAnyLeaves
+        ? Math.min(rawLaneY, safeLeafY - 6)
+        : Math.min(rawLaneY, maxNoLeafLaneY)
+      const bez = buildCollabBezierPath(item.x1, item.y1, item.x2, item.y2, clampedLaneY)
+      const ortho = buildCollabOrthogonalPath(item.x1, item.y1, item.x2, item.y2, clampedLaneY)
+      return {
+        id: `collab-arc-${item.cand.leadBotId}-${item.cand.helperBotId}`,
+        leadBotId: item.cand.leadBotId,
+        leadBotName: item.cand.leadBotName,
+        helperBotId: item.cand.helperBotId,
+        helperBotName: item.cand.helperBotName,
+        colorSlot: item.cand.colorSlot,
+        isHelperNeedsYou: item.cand.isHelperNeedsYou,
+        pendingCount: item.cand.pendingCount,
+        primaryTopic: item.cand.primaryTopic,
+        singleTargetChatId: item.cand.singleTargetChatId,
+        lane,
+        laneY: clampedLaneY,
+        x1: item.x1,
+        y1: item.y1,
+        x2: item.x2,
+        y2: item.y2,
+        span: Math.round(Math.abs(item.x2 - item.x1) * 10) / 10,
+        direction: item.x2 >= item.x1 ? 1 : -1,
+        d: bez.d,
+        midX: bez.midX,
+        midY: bez.midY,
+        orthogonalD: ortho.d,
+        orthogonalMidY: ortho.midY,
+        ambient: true
+      }
+    })
+
+    // Precompute geometry for overflowed same-page arcs so badge hover can reveal them cleanly in Spotlight
+    const overflowArcs: OverviewCollabArc[] = overflowCandidates.map((cand) => {
+      const leadNode = botNodeById.get(cand.leadBotId)!
+      const helperNode = botNodeById.get(cand.helperBotId)!
+      const p1 = computeCollabArcAnchor(leadNode.rect, getBadgeKindForBot(cand.leadBotId))
+      const p2 = computeCollabArcAnchor(helperNode.rect, getBadgeKindForBot(cand.helperBotId))
+      const rawLaneY = tier3Bottom + (customSingleLaneOffset ?? COLLAB_ARC_LANE_OFFSETS[0])
+      const clampedLaneY = hasAnyLeaves
+        ? Math.min(rawLaneY, safeLeafY - 6)
+        : Math.min(rawLaneY, maxNoLeafLaneY)
+      const bez = buildCollabBezierPath(p1.x, p1.y, p2.x, p2.y, clampedLaneY)
+      const ortho = buildCollabOrthogonalPath(p1.x, p1.y, p2.x, p2.y, clampedLaneY)
+      return {
+        id: `collab-arc-ov-${cand.leadBotId}-${cand.helperBotId}`,
+        leadBotId: cand.leadBotId,
+        leadBotName: cand.leadBotName,
+        helperBotId: cand.helperBotId,
+        helperBotName: cand.helperBotName,
+        colorSlot: cand.colorSlot,
+        isHelperNeedsYou: cand.isHelperNeedsYou,
+        pendingCount: cand.pendingCount,
+        primaryTopic: cand.primaryTopic,
+        singleTargetChatId: cand.singleTargetChatId,
+        lane: 0,
+        laneY: clampedLaneY,
+        x1: p1.x,
+        y1: p1.y,
+        x2: p2.x,
+        y2: p2.y,
+        span: Math.round(Math.abs(p2.x - p1.x) * 10) / 10,
+        direction: p2.x >= p1.x ? 1 : -1,
+        d: bez.d,
+        midX: bez.midX,
+        midY: bez.midY,
+        orthogonalD: ortho.d,
+        orthogonalMidY: ortho.midY,
+        ambient: false
+      }
+    })
+
+    // Overflow "+N collab" capsule rect at right end of bottom rail
+    const overflowCount = overflowCandidates.length
+    let overflowPillRect: Rect | null = null
+    if (overflowCount > 0 && activeBots.length > 0) {
+      const lastBotRect = activeBots[activeBots.length - 1].rect
+      const pillW = canvasWidth < 380 ? 58 : 66
+      const pillH = 18
+      const pillX = Math.max(padX, Math.min(canvasWidth - padX - pillW, lastBotRect.x + lastBotRect.w - pillW))
+      const maxPillBottom = hasAnyLeaves
+        ? safeLeafY - 2
+        : bottomDockRect
+          ? bottomDockRect.y - 4
+          : canvasHeight - 4
+      const deepestArcY =
+        ambientArcs.length > 0 ? Math.max(...ambientArcs.map((a) => a.laneY)) : tier3Bottom + 16
+      const desiredY =
+        ambientArcs.length > 0
+          ? tier3Bottom + Math.max(3, Math.round((deepestArcY - tier3Bottom - pillH) / 2))
+          : tier3Bottom + 2
+      const pillY = Math.max(tier3Bottom + 2, Math.min(desiredY, maxPillBottom - pillH))
+      overflowPillRect = {
+        x: Math.round(pillX),
+        y: Math.round(pillY),
+        w: pillW,
+        h: pillH
+      }
+    }
+
+    // Off-page Dock Chips (NEVER draw broken stub lines toward canvas edges!)
+    const botsWithAmbientArc = new Set<string>()
+    for (const arc of ambientArcs) {
+      botsWithAmbientArc.add(arc.leadBotId)
+      botsWithAmbientArc.add(arc.helperBotId)
+    }
+    const offpageChips: OverviewOffpageCollabChip[] = []
+    for (const botNode of activeBots) {
+      const entries = offpageByVisibleBot.get(botNode.bot.id)
+      if (!entries || entries.length === 0) continue
+      entries.sort((a, b) => {
+        const aNy = a.candidate.isNeedsYouPriority ? 0 : 1
+        const bNy = b.candidate.isNeedsYouPriority ? 0 : 1
+        if (aNy !== bNy) return aNy - bNy
+        return a.candidate.squadOrderIndex - b.candidate.squadOrderIndex
+      })
+      const primary = entries[0]
+      const arrow = primary.direction === 'outbound' ? '→' : '←'
+      let useCompactChip = botNode.compact || canvasWidth < 400
+      const formatCompactLabel = () =>
+        entries.length > 1
+          ? `${arrow} ${entries.length}`
+          : primary.peerPageNumber !== null
+            ? `${arrow} P${primary.peerPageNumber}`
+            : `${arrow} 1`
+      let label = useCompactChip
+        ? formatCompactLabel()
+        : `${arrow} ${truncateShortPeerName(primary.peerBotName, 7)}`
+      const chipH = 16
+      let chipW = useCompactChip
+        ? Math.min(Math.floor(botNode.rect.w * 0.48), 44)
+        : Math.min(botNode.rect.w + 4, 108)
+      const maxChipBottom = hasAnyLeaves
+        ? safeLeafY - 3
+        : bottomDockRect
+          ? bottomDockRect.y - 4
+          : canvasHeight - 4
+      let chipX: number
+      let chipY: number
+      if (useCompactChip) {
+        // Right-align compact chip under right half of card: clears left .bf-collab-badge & center vertical stem.
+        // When the card ALSO participates in a same-page ambient arc, dock symmetrically on the card bottom edge
+        // (tier3Bottom - 7px, matching bottom-left .bf-collab-badge) so tier3Bottom + 10..30px corridor stays 100% clear!
+        chipX = Math.max(
+          padX,
+          Math.min(canvasWidth - padX - chipW, botNode.rect.x + botNode.rect.w - chipW - 2)
+        )
+        chipY = botsWithAmbientArc.has(botNode.bot.id)
+          ? tier3Bottom - 7
+          : Math.max(tier3Bottom + 2, Math.min(tier3Bottom + 3, maxChipBottom - chipH))
+      } else {
+        // Wide card: sit cleanly below .bf-collab-badge bottom (+10px) so portrait/badge are 0px occluded
+        const anchor = computeCollabArcAnchor(botNode.rect, getBadgeKindForBot(botNode.bot.id))
+        const rawX = botsWithAmbientArc.has(botNode.bot.id)
+          ? Math.max(botNode.rect.x + 2, Math.round(anchor.x + 8))
+          : botNode.rect.x + 2
+        chipX = Math.max(padX, Math.min(canvasWidth - padX - chipW, rawX))
+        chipY = Math.max(tier3Bottom + 4, Math.min(tier3Bottom + 11, maxChipBottom - chipH))
+      }
+
+      // Guard against collision with rightmost "+N collab" overflowPillRect (same z-index: 6)
+      let chipRect: Rect = {
+        x: Math.round(chipX),
+        y: Math.round(chipY),
+        w: Math.round(chipW),
+        h: chipH
+      }
+      if (overflowPillRect && rectsOverlap(chipRect, overflowPillRect)) {
+        const maxPillBottom = hasAnyLeaves
+          ? safeLeafY - 2
+          : bottomDockRect
+            ? bottomDockRect.y - 4
+            : canvasHeight - 4
+        if (!useCompactChip) {
+          // Wide card: try clamping width cleanly to the left of overflowPillRect first
+          const availLeftW = overflowPillRect.x - chipRect.x - 4
+          if (availLeftW >= 44) {
+            chipW = Math.min(chipW, availLeftW)
+            chipRect = { ...chipRect, w: Math.round(chipW) }
+          } else {
+            // Degrade to compact dock chip symmetrically on card bottom edge
+            useCompactChip = true
+            label = formatCompactLabel()
+            chipW = Math.min(Math.floor(botNode.rect.w * 0.48), 44)
+            chipX = Math.max(
+              padX,
+              Math.min(canvasWidth - padX - chipW, botNode.rect.x + botNode.rect.w - chipW - 2)
+            )
+            chipY = tier3Bottom - 7
+            chipRect = { x: Math.round(chipX), y: Math.round(chipY), w: Math.round(chipW), h: chipH }
+          }
+        } else {
+          // Narrow card: dock symmetrically on card bottom edge (tier3Bottom - 7) to yield the rail corridor
+          chipY = tier3Bottom - 7
+          chipRect = { ...chipRect, y: Math.round(chipY) }
+        }
+
+        // If docked bottom-edge chip still vertically touches overflowPillRect, nudge overflowPillRect down
+        // when corridor space allows, otherwise lift chipY cleanly above overflowPillRect.
+        if (rectsOverlap(chipRect, overflowPillRect)) {
+          const pushedPillY = chipRect.y + chipRect.h + 2
+          if (pushedPillY + overflowPillRect.h <= maxPillBottom) {
+            overflowPillRect = { ...overflowPillRect, y: Math.round(pushedPillY) }
+          } else {
+            chipRect = { ...chipRect, y: Math.round(overflowPillRect.y - chipH - 2) }
+          }
+        }
+      }
+
+      offpageChips.push({
+        id: `collab-offpage-${botNode.bot.id}-${primary.peerBotId}`,
+        visibleBotId: botNode.bot.id,
+        leadBotId: primary.candidate.leadBotId,
+        peerBotId: primary.peerBotId,
+        peerBotName: primary.peerBotName,
+        direction: primary.direction,
+        colorSlot: primary.candidate.colorSlot,
+        isHelperNeedsYou: primary.candidate.isHelperNeedsYou,
+        peerPageNumber: primary.peerPageNumber,
+        offpagePeerCount: entries.length,
+        compact: useCompactChip,
+        label,
+        rect: chipRect
+      })
+    }
+
+    collabRail = {
+      arcs: ambientArcs,
+      overflowArcs,
+      overflowCount,
+      overflowPillRect,
+      offpageChips,
+      laneCount: effectiveLaneCount,
+      corridorHeight,
+      downgradedUltraShort,
+      collapsedAllToOverflow
+    }
   }
 
   const msg = getMessages(ctx.locale)
@@ -813,6 +1543,7 @@ function computeOverviewLayout(ctx: InternalLayoutCtx): LayoutResult {
     standbyCapsuleRect,
     bottomDockReserve,
     bottomDockRect,
+    collabRail,
     edges: applyEdgeAnimationCap(edges)
   }
 }
@@ -1089,6 +1820,7 @@ function computeGroupDrillDownLayout(ctx: InternalLayoutCtx): LayoutResult {
     standbyCapsuleRect,
     bottomDockReserve: 0,
     bottomDockRect: null,
+    collabRail: createEmptyCollabRail(),
     edges: applyEdgeAnimationCap(edges)
   }
 }

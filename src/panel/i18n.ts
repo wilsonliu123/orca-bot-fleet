@@ -188,12 +188,13 @@ export interface UiMessages {
   squadViewOrbit: string
   squadViewList: string
   squadViewToggleAriaLabel: string
-  // v0.2b-2: 4-Theme System & Color-Safe AAA explicit capsules
+  // v0.2b-2 / v0.4: 5-Theme System (dual Apple Liquid Glass) & Color-Safe AAA explicit capsules
   themeButtonAriaLabel: string
   themeButtonTooltip: (themeName: string) => string
   themeMenuAriaLabel: string
   themeFollow: string
-  themeGlass: string
+  themeGlassLight: string
+  themeGlassDark: string
   themeTerminal: string
   themeCvd: string
   themeCvdFull: string
@@ -232,6 +233,14 @@ export interface UiMessages {
   receiptNewBadge: string
   detailSectionRecentCompleted: string
   idleUnreadDotTooltip: string
+  // Scheme A: Overview persistent under-card collab arc rail & Topbar recent dot
+  collabArcAriaLabel: (leadName: string, helperName: string, topic?: string, count?: number) => string
+  collabArcOverflowLabel: (count: number) => string
+  collabArcOverflowTooltip: (count: number) => string
+  collabArcJumpChatAriaLabel: (helperName: string) => string
+  collabArcOffpageOutboundTooltip: (peerName: string) => string
+  collabArcOffpageInboundTooltip: (leadName: string) => string
+  squadTabRecentTooltip: (count: number) => string
 }
 
 export const MESSAGES: Record<LocaleCode, UiMessages> = {

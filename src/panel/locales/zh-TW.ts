@@ -151,7 +151,8 @@ export const zhTW: UiMessages = {
   themeButtonTooltip: (name) => `主題：${name}`,
   themeMenuAriaLabel: '選擇主題',
   themeFollow: '跟隨 Orca',
-  themeGlass: '液態玻璃',
+  themeGlassLight: '液態玻璃・亮',
+  themeGlassDark: '液態玻璃・暗',
   themeTerminal: '終端機',
   themeCvd: '色弱友善',
   themeCvdFull: '色弱友善 AAA',
@@ -187,5 +188,13 @@ export const zhTW: UiMessages = {
   receiptCollapseMoreTooltip: '收起較早完成記錄',
   receiptNewBadge: 'NEW',
   detailSectionRecentCompleted: '近期完成',
-  idleUnreadDotTooltip: '有未讀完成工作'
+  idleUnreadDotTooltip: '有未讀完成工作',
+  collabArcAriaLabel: (lead, helper, topic = '', count = 1) =>
+    `${lead} → ${helper}${topic ? `：${topic}` : ''}${Number(count) > 1 ? `（${count} 筆）` : ''} — 開啟戰隊視圖`,
+  collabArcOverflowLabel: (count) => `+${count} 協作`,
+  collabArcOverflowTooltip: (count) => `尚有 ${count} 條進行中協作 — 點擊開啟戰隊視圖`,
+  collabArcJumpChatAriaLabel: (helper) => `直跳與 ${helper} 的跨 Bot 協作對話`,
+  collabArcOffpageOutboundTooltip: (peer) => `與跨頁 Bot ${peer} 協作中 — 點擊開啟戰隊視圖`,
+  collabArcOffpageInboundTooltip: (lead) => `正在支援跨頁主 Bot ${lead} — 點擊開啟戰隊視圖`,
+  squadTabRecentTooltip: (count) => `近期有 ${count} 筆跨 Bot 協作紀錄 — 點擊檢視戰隊`
 }
