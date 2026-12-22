@@ -4,6 +4,22 @@ All notable changes to `orca-bot-fleet` are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.4.0] - 2026-12-22
+
+### Added
+
+- **Overview Tier 3 Under-Card Collaboration Arc Rail**: Added a persistent Scheme A bottom-edge dashed collaboration arc rail beneath Tier 3 Bot cards in Overview, complete with hover Spotlight highlighting, off-page cross-page relay tags (with rightmost overflow collision protection), direct collab-thread jumps, and a Topbar recent cool-gray indicator dot.
+- **v2 Apple Liquid Glass Dual Mode (`glass-light` / `glass-dark`) & Unified 5-Theme Menu**: Upgraded Liquid Glass to true optical Apple Liquid Glass in both Light and Dark modes, paired with a unified 5-item flat theme menu (`Follow Orca`, `Liquid Glass · Light`, `Liquid Glass · Dark`, `Terminal`, `Color-Safe AAA`), `<= 3` Chromium refract guards, and `prefers-reduced-transparency` / `prefers-reduced-motion` accessibility degradation.
+- **11-Locale Coverage & Expanded Automated Test Suite**: Added localized strings for the collaboration arc rail and dual-mode Liquid Glass theme labels across all 11 built-in Orca UI languages, and expanded the test suite to **116 unit and integration tests** across **11 suites** (`src/overview-collab-arcs.test.ts` and `src/liquid-glass.test.ts`).
+
+### Changed
+
+- **Seamless Legacy Theme Migration**: Automatically migrates previously saved `glass` preferences in `storage:own` (`fleet.theme.v1`) to `glass-dark` without resetting user settings.
+
+### Fixed
+
+- **Cross-Bot Collaboration Data Loss & Stale Resurrection**: Raised orchestration inbox fetch limits from `40` to `150` with a message age cap to prevent stale thread resurrection, and added worker direct-connection owner reverse lookup so active cross-bot handoffs are reliably surfaced.
+
 ## [0.3.0] - 2026-12-22
 
 ### Added
