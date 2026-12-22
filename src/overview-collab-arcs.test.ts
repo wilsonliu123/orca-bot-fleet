@@ -1198,4 +1198,198 @@ describe('overview-collab-arcs: Fix A1/A2 data pipeline, Scheme A under-card arc
       }
     }
   })
+
+  it('PR Fix 1: parses ISO timestamps and prevents old handoffs / cross-day questions from reviving as ghost pending arcs when target Home Chat is working', () => {
+    const STALE = 45 * 60 * 1000
+    const botIdByPath = new Map([
+      ['/bots/a', 'bot-a'],
+      ['/bots/b', 'bot-b']
+    ])
+    const botIdByNameLower = new Map([
+      ['bot a', 'bot-a'],
+      ['bot b', 'bot-b']
+    ])
+    const botNameById = new Map([
+      ['bot-a', 'Bot A'],
+      ['bot-b', 'Bot B']
+    ])
+    const sessionLookup = buildSessionLookupFromWorktreePs(
+      [
+        {
+          path: '/bots/a',
+          botName: 'Bot A',
+          botHome: true,
+          lastActivityAt: NOW - 1_000,
+          agents: [{ orcaSessionId: 'sess-a', state: 'done', updatedAt: NOW - 1_000 }]
+        },
+        {
+          // Target Home Chat is currently working on an unrelated new task
+          path: '/bots/b',
+          botName: 'Bot B',
+          botHome: true,
+          lastActivityAt: NOW - 1_000,
+          agents: [{ orcaSessionId: 'sess-b-home', state: 'working', updatedAt: NOW - 1_000 }]
+        }
+      ],
+      botIdByPath,
+      botIdByNameLower,
+      botNameById
+    )
+
+    const oldIsoHandoff = new Date(NOW - STALE - 60_000).toISOString() // 46m ago (> staleAskMs)
+    const crossDayIsoQuestion = new Date(NOW - STALE * 4 - 60_000).toISOString() // > 3h ago (> 4*staleAskMs)
+    const freshQuestion = NOW - 10 * 60 * 1000 // 10m ago (valid active ask)
+
+    const messages = parseOrchestrationInboxPayload({
+      ok: true,
+      result: {
+        messages: [
+          {
+            id: 'msg_old_handoff',
+            type: 'handoff',
+            from: 'orca_session_id:sess-a',
+            to: 'orca_session_id:sess-b-home',
+            subject: 'Yesterday handoff',
+            handled: true,
+            createdAt: oldIsoHandoff
+          },
+          {
+            id: 'msg_cross_day_question',
+            type: 'question',
+            from: 'orca_session_id:sess-a',
+            to: 'orca_session_id:sess-b-home',
+            subject: 'Cross-day abandoned question',
+            handled: true,
+            timestamp: crossDayIsoQuestion
+          },
+          {
+            id: 'msg_fresh_question',
+            type: 'question',
+            from: 'orca_session_id:sess-a',
+            to: 'orca_session_id:sess-b-home',
+            subject: 'Fresh active review',
+            handled: true,
+            createdAt: freshQuestion
+          }
+        ]
+      }
+    })
+
+    assert.equal(messages[0].createdAt, NOW - STALE - 60_000, 'ISO string createdAt must parse to epoch ms')
+    assert.equal(messages[1].createdAt, NOW - STALE * 4 - 60_000, 'ISO string timestamp must parse to epoch ms')
+
+    const graph = resolveCollabGraph({
+      messages,
+      sessionLookup,
+      nowMs: NOW,
+      staleAskMs: STALE
+    })
+    const aSummary = graph.get('bot-a')
+    assert.ok(aSummary)
+    assert.equal(aSummary.outboundPendingCount, 1, 'Only the fresh question may remain pending')
+    assert.equal(aSummary.peerEdges.length, 1)
+    assert.equal(aSummary.peerEdges[0].topicShort, 'Fresh active review')
+  })
+
+  it('PR Fix 2: prevents overlap between rightmost card off-page dock chip and +N collab overflowPillRect in both narrow and wide viewports', () => {
+    // Build 5 same-page active bots (4 visible on 400px, 5 visible on 840px) + 1 idle off-page peer
+    // with enough same-page pending arcs to trigger overflowCount > 0 AND an off-page pending ask on the rightmost visible card!
+    const offpageIdlePeer = makeBot('off-peer', 'Offpage Peer', {
+      groupId: 'grp-bridge',
+      state: 'idle',
+      workers: [],
+      runningWorkerCount: 0
+    })
+
+    // Narrow viewport (380px -> 4 cards visible, cap=2 arcs; 3 same-page arcs -> overflowCount=1; rightmost card b4 has offpage ask)
+    const narrowBots = [
+      makeBot('nb1', 'Alpha', {
+        groupId: 'grp-sipx',
+        peerEdges: [
+          makeEdge('nb2', 'Beta', 'outbound', 'pending', 'Arc 1', 'c1'),
+          makeEdge('nb3', 'Gamma', 'outbound', 'pending', 'Arc 2', 'c2')
+        ]
+      }),
+      makeBot('nb2', 'Beta', {
+        groupId: 'grp-project',
+        peerEdges: [makeEdge('nb3', 'Gamma', 'outbound', 'pending', 'Arc 3', 'c3')]
+      }),
+      makeBot('nb3', 'Gamma', { groupId: 'grp-staff' }),
+      makeBot('nb4', 'Delta', {
+        groupId: 'grp-bridge',
+        peerEdges: [makeEdge('off-peer', 'Offpage Peer', 'outbound', 'pending', 'Rightmost offpage', 'c-off')]
+      }),
+      offpageIdlePeer
+    ]
+
+    for (const height of [540, 360]) {
+      const layNarrow = computeTopologyLayout({
+        width: 380,
+        height,
+        lens: 'overview',
+        selectedGroupId: null,
+        groups: TEST_GROUPS,
+        bots: narrowBots,
+        activePage: 0,
+        idlePage: 0,
+        filterNeedsYouOnly: false,
+        organizeMode: false,
+        showAutoBanner: height === 360,
+        settledCompletionCount: 1
+      })
+      assert.ok(layNarrow.collabRail.overflowCount > 0, `Expected overflowCount > 0 at 380x${height}`)
+      assert.ok(layNarrow.collabRail.overflowPillRect, `Expected overflowPillRect at 380x${height}`)
+      assert.equal(layNarrow.collabRail.offpageChips.length, 1)
+      assert.equal(
+        rectsOverlap(layNarrow.collabRail.offpageChips[0].rect, layNarrow.collabRail.overflowPillRect!),
+        false,
+        `Narrow 380x${height}: rightmost off-page chip must NOT overlap +N collab overflowPillRect`
+      )
+    }
+
+    // Wide viewport (840px -> 5 cards visible, cap=3 arcs; 4 same-page arcs -> overflowCount=1; rightmost card wb5 has offpage ask)
+    const wideBots = [
+      makeBot('wb1', 'Alpha', {
+        groupId: 'grp-sipx',
+        peerEdges: [
+          makeEdge('wb2', 'Beta', 'outbound', 'pending', 'Arc 1', 'c1'),
+          makeEdge('wb3', 'Gamma', 'outbound', 'pending', 'Arc 2', 'c2'),
+          makeEdge('wb4', 'Delta', 'outbound', 'pending', 'Arc 3', 'c3')
+        ]
+      }),
+      makeBot('wb2', 'Beta', {
+        groupId: 'grp-project',
+        peerEdges: [makeEdge('wb4', 'Delta', 'outbound', 'pending', 'Arc 4', 'c4')]
+      }),
+      makeBot('wb3', 'Gamma', { groupId: 'grp-staff' }),
+      makeBot('wb4', 'Delta', { groupId: 'grp-staff' }),
+      makeBot('wb5', 'Epsilon', {
+        groupId: 'grp-bridge',
+        peerEdges: [makeEdge('off-peer', 'Offpage Peer', 'outbound', 'pending', 'Wide rightmost offpage', 'c-off2')]
+      }),
+      offpageIdlePeer
+    ]
+    const layWide = computeTopologyLayout({
+      width: 840,
+      height: 540,
+      lens: 'overview',
+      selectedGroupId: null,
+      groups: TEST_GROUPS,
+      bots: wideBots,
+      activePage: 0,
+      idlePage: 0,
+      filterNeedsYouOnly: false,
+      organizeMode: false,
+      showAutoBanner: false,
+      settledCompletionCount: 1
+    })
+    assert.ok(layWide.collabRail.overflowCount > 0)
+    assert.ok(layWide.collabRail.overflowPillRect)
+    assert.equal(layWide.collabRail.offpageChips.length, 1)
+    assert.equal(
+      rectsOverlap(layWide.collabRail.offpageChips[0].rect, layWide.collabRail.overflowPillRect!),
+      false,
+      'Wide 840x540: rightmost off-page chip must NOT overlap +N collab overflowPillRect'
+    )
+  })
 })

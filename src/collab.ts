@@ -100,7 +100,13 @@ export function parseOrchestrationInboxPayload(payload: unknown): ParsedInboxMes
         ? payloadObj.requestId.trim()
         : null
     const tsCandidate = rec.createdAt ?? rec.updatedAt ?? rec.at ?? rec.timestamp
-    const createdAt = typeof tsCandidate === 'number' && Number.isFinite(tsCandidate) ? tsCandidate : null
+    let createdAt: number | null = null
+    if (typeof tsCandidate === 'number' && Number.isFinite(tsCandidate)) {
+      createdAt = tsCandidate
+    } else if (typeof tsCandidate === 'string' && tsCandidate.trim()) {
+      const parsedTs = Date.parse(tsCandidate.trim())
+      if (Number.isFinite(parsedTs)) createdAt = parsedTs
+    }
 
     out.push({
       id,
@@ -393,6 +399,19 @@ export function resolveCollabGraph(options: {
         toEntry.state === 'blocked'
       const isTargetFresh =
         toEntry.updatedAt > 0 && nowMs - toEntry.updatedAt < staleAskMs
+      // Protect against reviving old inbox messages (within limit=150 window) when target Home Chat is reused
+      if (msg.createdAt !== null) {
+        const msgAgeMs = nowMs - msg.createdAt
+        if (msg.type === 'handoff' && msgAgeMs >= staleAskMs) {
+          continue
+        }
+        if (
+          msg.type === 'question' &&
+          (msgAgeMs >= staleAskMs * 4 || (!isTargetActive && msgAgeMs >= staleAskMs))
+        ) {
+          continue
+        }
+      }
       if (isTargetActive || isTargetFresh) {
         kind = 'pending'
       } else {

@@ -1386,16 +1386,18 @@ function computeOverviewLayout(ctx: InternalLayoutCtx): LayoutResult {
       })
       const primary = entries[0]
       const arrow = primary.direction === 'outbound' ? '→' : '←'
-      const useCompactChip = botNode.compact || canvasWidth < 400
-      const label = useCompactChip
-        ? entries.length > 1
+      let useCompactChip = botNode.compact || canvasWidth < 400
+      const formatCompactLabel = () =>
+        entries.length > 1
           ? `${arrow} ${entries.length}`
           : primary.peerPageNumber !== null
             ? `${arrow} P${primary.peerPageNumber}`
             : `${arrow} 1`
+      let label = useCompactChip
+        ? formatCompactLabel()
         : `${arrow} ${truncateShortPeerName(primary.peerBotName, 7)}`
       const chipH = 16
-      const chipW = useCompactChip
+      let chipW = useCompactChip
         ? Math.min(Math.floor(botNode.rect.w * 0.48), 44)
         : Math.min(botNode.rect.w + 4, 108)
       const maxChipBottom = hasAnyLeaves
@@ -1426,6 +1428,55 @@ function computeOverviewLayout(ctx: InternalLayoutCtx): LayoutResult {
         chipY = Math.max(tier3Bottom + 4, Math.min(tier3Bottom + 11, maxChipBottom - chipH))
       }
 
+      // Guard against collision with rightmost "+N collab" overflowPillRect (same z-index: 6)
+      let chipRect: Rect = {
+        x: Math.round(chipX),
+        y: Math.round(chipY),
+        w: Math.round(chipW),
+        h: chipH
+      }
+      if (overflowPillRect && rectsOverlap(chipRect, overflowPillRect)) {
+        const maxPillBottom = hasAnyLeaves
+          ? safeLeafY - 2
+          : bottomDockRect
+            ? bottomDockRect.y - 4
+            : canvasHeight - 4
+        if (!useCompactChip) {
+          // Wide card: try clamping width cleanly to the left of overflowPillRect first
+          const availLeftW = overflowPillRect.x - chipRect.x - 4
+          if (availLeftW >= 44) {
+            chipW = Math.min(chipW, availLeftW)
+            chipRect = { ...chipRect, w: Math.round(chipW) }
+          } else {
+            // Degrade to compact dock chip symmetrically on card bottom edge
+            useCompactChip = true
+            label = formatCompactLabel()
+            chipW = Math.min(Math.floor(botNode.rect.w * 0.48), 44)
+            chipX = Math.max(
+              padX,
+              Math.min(canvasWidth - padX - chipW, botNode.rect.x + botNode.rect.w - chipW - 2)
+            )
+            chipY = tier3Bottom - 7
+            chipRect = { x: Math.round(chipX), y: Math.round(chipY), w: Math.round(chipW), h: chipH }
+          }
+        } else {
+          // Narrow card: dock symmetrically on card bottom edge (tier3Bottom - 7) to yield the rail corridor
+          chipY = tier3Bottom - 7
+          chipRect = { ...chipRect, y: Math.round(chipY) }
+        }
+
+        // If docked bottom-edge chip still vertically touches overflowPillRect, nudge overflowPillRect down
+        // when corridor space allows, otherwise lift chipY cleanly above overflowPillRect.
+        if (rectsOverlap(chipRect, overflowPillRect)) {
+          const pushedPillY = chipRect.y + chipRect.h + 2
+          if (pushedPillY + overflowPillRect.h <= maxPillBottom) {
+            overflowPillRect = { ...overflowPillRect, y: Math.round(pushedPillY) }
+          } else {
+            chipRect = { ...chipRect, y: Math.round(overflowPillRect.y - chipH - 2) }
+          }
+        }
+      }
+
       offpageChips.push({
         id: `collab-offpage-${botNode.bot.id}-${primary.peerBotId}`,
         visibleBotId: botNode.bot.id,
@@ -1439,12 +1490,7 @@ function computeOverviewLayout(ctx: InternalLayoutCtx): LayoutResult {
         offpagePeerCount: entries.length,
         compact: useCompactChip,
         label,
-        rect: {
-          x: Math.round(chipX),
-          y: Math.round(chipY),
-          w: Math.round(chipW),
-          h: chipH
-        }
+        rect: chipRect
       })
     }
 
