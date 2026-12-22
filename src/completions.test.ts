@@ -1094,9 +1094,10 @@ describe('completed receipt dock: pure store, lifecycle, anti-false-positive, la
     assert.ok(css.includes('html[data-bf-theme="glass"] .bf-receipt-tray'))
     assert.ok(css.includes('html[data-bf-theme="terminal"] .bf-receipt-dock'))
     assert.ok(css.includes('html[data-bf-theme="cvd"] .bf-receipt-dock.is-unread'))
-    assert.ok(css.includes('2px double #4be3b5'))
+    assert.ok(css.includes('3px double #4be3b5'))
     assert.ok(css.includes('1.5px solid #8b9bb4'))
     assert.ok(css.includes('2.5px solid #ffd60a'))
+    assert.ok(css.includes('--bf-receipt-dot-read: #64748b'))
     assert.ok(css.includes('.bf-idle-unread-dot'))
     assert.ok(css.includes('overscroll-behavior: contain'))
 
@@ -1161,6 +1162,64 @@ describe('completed receipt dock: pure store, lifecycle, anti-false-positive, la
     const dismissed = dismissCompletionInStore(rAll.store, rAll.store.items[0].id, now + 1000)
     assert.equal(dismissed.changed, true)
     assert.equal(dismissed.store.items.length, 1)
+
+    // Dismissing ONLY the newest completion of a Bot with 2 items must preserve its older item while blocking resurrection
+    let multiStore: FleetRecentCompletionsStoreV1 = { version: 1, items: [], dismissedAtByBotId: {} }
+    multiStore = upsertRecentCompletion(
+      multiStore,
+      {
+        botId: 'b-multi',
+        botName: 'Multi',
+        groupId: 'grp-project',
+        completedAt: now - 30_000,
+        summary: 'Older run',
+        chatId: null,
+        prLink: null,
+        branch: null,
+        outcome: 'success',
+        source: 'event'
+      },
+      now
+    ).store
+    multiStore = upsertRecentCompletion(
+      multiStore,
+      {
+        botId: 'b-multi',
+        botName: 'Multi',
+        groupId: 'grp-project',
+        completedAt: now - 5_000,
+        summary: 'Newer run',
+        chatId: null,
+        prLink: null,
+        branch: null,
+        outcome: 'success',
+        source: 'event'
+      },
+      now
+    ).store
+    assert.equal(multiStore.items.length, 2)
+    const afterSingleDismiss = dismissCompletionInStore(multiStore, multiStore.items[0].id, now + 100)
+    assert.equal(afterSingleDismiss.store.items.length, 1, 'Older item of same Bot must survive dismissing newer item')
+    assert.equal(afterSingleDismiss.store.items[0].summary, 'Older run')
+    // Re-syncing the dismissed newer timestamp must NOT resurrect it
+    const afterResync = upsertRecentCompletion(
+      afterSingleDismiss.store,
+      {
+        botId: 'b-multi',
+        botName: 'Multi',
+        groupId: 'grp-project',
+        completedAt: now - 5_000,
+        summary: 'Newer run',
+        chatId: null,
+        prLink: null,
+        branch: null,
+        outcome: 'success',
+        source: 'worktree_ps'
+      },
+      now + 200
+    )
+    assert.equal(afterResync.changed, false)
+    assert.equal(afterResync.store.items.length, 1)
 
     const cleared = clearAllCompletionsInStore(dismissed.store, now + 2000)
     assert.equal(cleared.changed, true)

@@ -108,8 +108,6 @@ export function pruneAndBoundCompletionsStore(
     if (!item || !item.id || !item.botId) continue
     if (seenIds.has(item.id)) continue
     if (isCompletionExpired(item, nowMs)) continue
-    const dismissedAt = dismissedAtByBotId[item.botId] ?? 0
-    if (item.completedAt <= dismissedAt) continue
     seenIds.add(item.id)
     kept.push(item)
   }

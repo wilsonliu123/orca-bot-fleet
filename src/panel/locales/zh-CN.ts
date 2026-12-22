@@ -173,7 +173,7 @@ export const zhCN: UiMessages = {
   receiptDockLatestPrefix: '最新：',
   receiptDockViewLabel: '查看',
   receiptDockAriaLabel: (total, unread) => `近期完成回执：${total} 项已完成，${unread} 项未读`,
-  receiptStandbyMergedUnread: (total, unread) => `全体待机 · 刚刚完成 ${total} 项（${unread} 未读）`,
+  receiptStandbyMergedUnread: (total, unread) => `全体待机 · 刚刚完成 ${total} 项 (${unread} 未读)`,
   receiptStandbyMergedRead: (total) => `全体待机 · 刚刚完成 ${total} 项`,
   receiptTrayTitle: (total) => `近期完成 (${total})`,
   receiptTrayAriaLabel: '近期完成回执托盘',

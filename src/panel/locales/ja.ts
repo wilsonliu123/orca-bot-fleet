@@ -173,7 +173,7 @@ export const ja: UiMessages = {
   receiptDockLatestPrefix: '最新：',
   receiptDockViewLabel: '表示',
   receiptDockAriaLabel: (total, unread) => `最近の完了：${total}件完了、未読 ${unread}件`,
-  receiptStandbyMergedUnread: (total, unread) => `全機待機 · ${total}件完了（未読 ${unread}）`,
+  receiptStandbyMergedUnread: (total, unread) => `全機待機 · ${total}件完了 (未読 ${unread})`,
   receiptStandbyMergedRead: (total) => `全機待機 · ${total}件完了`,
   receiptTrayTitle: (total) => `最近の完了 (${total})`,
   receiptTrayAriaLabel: '最近の完了トレイ',

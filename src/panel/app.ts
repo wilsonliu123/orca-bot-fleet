@@ -43,6 +43,7 @@ import {
 import {
   createBellSvg,
   createCheckSvg,
+  createChevronUpSvg,
   createErrorSvg,
   createFiberEdgesSvg,
   createGearSvg,
@@ -2515,7 +2516,6 @@ class BotFleetApp {
     const isUnread = unread > 0
     const isOpen = this.popover?.kind === 'receipt-tray'
     const isTerminal = this.theme === 'terminal'
-    const isCvd = this.theme === 'cvd'
     const arrow = isOpen ? '▾' : '▴'
 
     const btn = el(
@@ -2542,14 +2542,14 @@ class BotFleetApp {
       const checkEl = el('span', 'bf-receipt-dock-check', '✓')
       checkEl.setAttribute('aria-hidden', 'true')
       btn.appendChild(checkEl)
-      if (isCvd && isUnread) {
-        btn.appendChild(el('span', 'bf-receipt-cvd-new', msg.receiptNewBadge))
-      }
       const text = isUnread
         ? msg.receiptStandbyMergedUnread(total, unread)
         : msg.receiptStandbyMergedRead(total)
       btn.appendChild(el('span', 'bf-receipt-dock-text bf-tabular-nums', text))
-      btn.appendChild(el('span', 'bf-receipt-dock-cta', `${msg.receiptDockViewLabel} ${arrow}`))
+      const cta = el('span', 'bf-receipt-dock-cta')
+      cta.appendChild(el('span', '', msg.receiptDockViewLabel))
+      cta.appendChild(createChevronUpSvg('bf-receipt-dock-chevron'))
+      btn.appendChild(cta)
     }
 
     btn.addEventListener('click', (e) => {
@@ -2574,7 +2574,6 @@ class BotFleetApp {
     const isOpen = this.popover?.kind === 'receipt-tray'
     const isWide = this.width >= 420
     const isTerminal = this.theme === 'terminal'
-    const isCvd = this.theme === 'cvd'
     const arrow = isOpen ? '▾' : '▴'
 
     const btn = el(
@@ -2601,9 +2600,6 @@ class BotFleetApp {
       const checkEl = el('span', 'bf-receipt-dock-check', '✓')
       checkEl.setAttribute('aria-hidden', 'true')
       btn.appendChild(checkEl)
-      if (isCvd && isUnread) {
-        btn.appendChild(el('span', 'bf-receipt-cvd-new', msg.receiptNewBadge))
-      }
 
       if (isWide) {
         const latestGroup = coalesced[0]
@@ -2616,7 +2612,11 @@ class BotFleetApp {
         const relTime = latestItem ? formatRelativeTime(latestItem.completedAt, Date.now(), msg) : ''
         const wideBody = el('span', 'bf-receipt-dock-text bf-tabular-nums')
         wideBody.appendChild(el('span', 'bf-receipt-dock-lead', leadText))
-        wideBody.appendChild(el('span', 'bf-receipt-dock-sep', ' · '))
+        if (isUnread) {
+          wideBody.appendChild(el('span', 'bf-receipt-dock-sep', '\u00a0·\u00a0'))
+          wideBody.appendChild(el('span', 'bf-receipt-dock-unread', msg.receiptSectionUnread(unread)))
+        }
+        wideBody.appendChild(el('span', 'bf-receipt-dock-sep', '\u00a0·\u00a0'))
         wideBody.appendChild(
           el(
             'span',
@@ -2625,13 +2625,16 @@ class BotFleetApp {
           )
         )
         btn.appendChild(wideBody)
-        btn.appendChild(el('span', 'bf-receipt-dock-cta', `${msg.receiptDockViewLabel} ${arrow}`))
+        const cta = el('span', 'bf-receipt-dock-cta')
+        cta.appendChild(el('span', '', msg.receiptDockViewLabel))
+        cta.appendChild(createChevronUpSvg('bf-receipt-dock-chevron'))
+        btn.appendChild(cta)
       } else {
         const narrowText = isUnread
           ? msg.receiptDockNarrowUnread(total, unread)
           : msg.receiptDockNarrowRead(total)
         btn.appendChild(el('span', 'bf-receipt-dock-text bf-tabular-nums', narrowText))
-        btn.appendChild(el('span', 'bf-receipt-dock-caret', arrow))
+        btn.appendChild(createChevronUpSvg('bf-receipt-dock-chevron'))
       }
     }
 
@@ -3274,7 +3277,12 @@ class BotFleetApp {
     chrome.appendChild(hitBtn)
 
     const portraitFrame = this.buildPortraitFrame(bot)
+    portraitFrame.appendChild(this.buildQuickChatButton(bot, tile, msg))
+    chrome.appendChild(portraitFrame)
+
+    const nameplate = el('div', 'bf-nameplate')
     if (hasUnreadReceipt) {
+      const nameRow = el('div', 'bf-idle-name-row')
       const dot = el(
         'span',
         'bf-idle-unread-dot',
@@ -3282,13 +3290,12 @@ class BotFleetApp {
       )
       dot.title = msg.idleUnreadDotTooltip
       dot.setAttribute('aria-hidden', 'true')
-      portraitFrame.appendChild(dot)
+      nameRow.appendChild(dot)
+      nameRow.appendChild(el('div', 'bf-bot-name', bot.name))
+      nameplate.appendChild(nameRow)
+    } else {
+      nameplate.appendChild(el('div', 'bf-bot-name', bot.name))
     }
-    portraitFrame.appendChild(this.buildQuickChatButton(bot, tile, msg))
-    chrome.appendChild(portraitFrame)
-
-    const nameplate = el('div', 'bf-nameplate')
-    nameplate.appendChild(el('div', 'bf-bot-name', bot.name))
     chrome.appendChild(nameplate)
     card3d.appendChild(chrome)
     tile.appendChild(card3d)
@@ -3866,6 +3873,9 @@ class BotFleetApp {
         void this.markAllCompletionsRead()
       })
       headerActions.appendChild(markAllBtn)
+      const sep = el('span', 'bf-receipt-header-sep')
+      sep.setAttribute('aria-hidden', 'true')
+      headerActions.appendChild(sep)
     }
     const clearBtn = el('button', 'bf-receipt-clear-btn')
     clearBtn.type = 'button'
@@ -3897,7 +3907,7 @@ class BotFleetApp {
 
     if (unreadGroups.length > 0) {
       if (showSectionHeaders) {
-        const unreadItemCount = unreadGroups.reduce((sum, g) => sum + g.totalCount, 0)
+        const unreadItemCount = unreadGroups.reduce((sum, g) => sum + g.unreadCount, 0)
         listEl.appendChild(
           el('div', 'bf-receipt-section-divider bf-tabular-nums', msg.receiptSectionUnread(unreadItemCount))
         )
@@ -3936,6 +3946,56 @@ class BotFleetApp {
     )
     row.dataset.completionId = item.id
 
+    // Compact child row when expanded from +k: omit repeated avatar & Bot name
+    if (isChild) {
+      const mainBtn = el('button', 'bf-menu-item bf-receipt-main bf-receipt-main--child')
+      mainBtn.type = 'button'
+      const bodyCol = el('span', 'bf-receipt-row-body')
+      const line1 = el('span', 'bf-receipt-row-top')
+      const summaryText = item.summary || msg.receiptFallbackSummary
+      const summaryEl = el('span', 'bf-receipt-row-summary bf-receipt-child-summary', summaryText)
+      summaryEl.title = summaryText
+      line1.appendChild(summaryEl)
+      const rel = formatRelativeTime(item.completedAt, nowMs, msg)
+      if (rel) {
+        line1.appendChild(el('span', 'bf-receipt-row-time bf-tabular-nums', rel))
+      }
+      bodyCol.appendChild(line1)
+      mainBtn.appendChild(bodyCol)
+      mainBtn.addEventListener('click', () => {
+        if (hasActiveTextSelection()) return
+        void this.focusCompletion(item.id)
+      })
+      row.appendChild(mainBtn)
+
+      if (item.prLink) {
+        const subBar = el('div', 'bf-receipt-row-chips bf-receipt-row-chips--child')
+        const prUrl = item.prLink.url
+        const prBtn = el('button', 'bf-pr-chip bf-receipt-pr-chip', `${item.prLink.label} ↗`)
+        prBtn.type = 'button'
+        prBtn.addEventListener('click', (e) => {
+          e.stopPropagation()
+          void this.markCompletionRead({ id: item.id })
+          this.openExternalPr(prUrl)
+        })
+        subBar.appendChild(prBtn)
+        row.appendChild(subBar)
+      }
+
+      const actions = el('div', 'bf-receipt-row-actions bf-receipt-row-actions--child')
+      const dismissBtn = el('button', 'bf-receipt-act-btn bf-receipt-dismiss-btn', '×')
+      dismissBtn.type = 'button'
+      dismissBtn.title = msg.receiptDismissAriaLabel(item.botName)
+      dismissBtn.setAttribute('aria-label', msg.receiptDismissAriaLabel(item.botName))
+      dismissBtn.addEventListener('click', (e) => {
+        e.stopPropagation()
+        void this.dismissCompletion(item.id)
+      })
+      actions.appendChild(dismissBtn)
+      row.appendChild(actions)
+      return row
+    }
+
     // Main clickable area (sibling of action controls -> ARIA 1.2 compliant, zero nested buttons)
     const mainBtn = el('button', 'bf-menu-item bf-receipt-main')
     mainBtn.type = 'button'
@@ -3953,19 +4013,30 @@ class BotFleetApp {
       }
       avWrap.appendChild(av)
     }
-    const statusDot = el(
-      'span',
-      `bf-receipt-status-dot${isUnread ? ' is-unread' : ' is-read'}`,
-      isCvd || this.theme === 'terminal' ? '✓' : ''
-    )
-    statusDot.setAttribute('aria-hidden', 'true')
-    avWrap.appendChild(statusDot)
+    if (!isCvd) {
+      const statusDot = el(
+        'span',
+        `bf-receipt-status-dot${isUnread ? ' is-unread' : ' is-read'}`,
+        this.theme === 'terminal' ? '✓' : ''
+      )
+      statusDot.setAttribute('aria-hidden', 'true')
+      avWrap.appendChild(statusDot)
+    }
     leftWrap.appendChild(avWrap)
     mainBtn.appendChild(leftWrap)
 
     const bodyCol = el('span', 'bf-receipt-row-body')
     const line1 = el('span', 'bf-receipt-row-top')
     const nameWrap = el('span', 'bf-receipt-row-name-wrap')
+    if (isCvd) {
+      const inlineCheck = el(
+        'span',
+        `bf-receipt-cvd-check${isUnread ? ' is-unread' : ' is-read'}`,
+        '✓'
+      )
+      inlineCheck.setAttribute('aria-hidden', 'true')
+      nameWrap.appendChild(inlineCheck)
+    }
     nameWrap.appendChild(el('span', 'bf-receipt-row-name', item.botName))
     if (isCvd && isUnread) {
       nameWrap.appendChild(el('span', 'bf-receipt-cvd-new', msg.receiptNewBadge))
