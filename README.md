@@ -26,7 +26,12 @@ A lightweight, zero-dependency **Orca** plugin that renders your local Bots as a
 
 ---
 
-## Highlights (`v0.2.4`)
+## Highlights (`v0.3.0`)
+
+- **Away-Completion Review — Bottom Receipt Dock & Upward Claim Tray**
+  - **Settled Bottom Capsule Dock & Upward Tray**: Finished Bot work settles cleanly into a bottom receipt capsule dock that expands upward into a claim popover tray, preserving unread receipts for **24 hours** and read cool-gray retention traces for **2 hours** in `storage:own` (`fleet.recentCompletions.v1`).
+  - **Same-Bot `+k` Collapsing & All-Standby Fusion**: Multiple finished receipts from the same Bot collapse under a crisp `+k` pill, and the dock fuses smoothly into the standby canvas when all Bots are idle.
+  - **Orca Native Unread Sync & Full Topology Integration**: Syncs read/unread receipt state with Orca's native Bot chat read markers while isolating per-Bot signals to prevent cross-bot noise; wired directly into the 3D flipped detail back card and Group Drill-Down view across all 4 themes and all 11 built-in Orca UI languages.
 
 - **Single-Screen Dual-Lens Topology & Precision Bus Node Group Cards**
   - **Overview Active Lens**: `YOU` → centered Precision Bus Node group row (`max 156px` on wide viewports, `124px` cap when `>= 5` groups scroll, compact `< 120px` mode for `340px` sidebars) → active Bots (`Needs you > Running > Waiting > Just finished > Planned > Error`; responsive `3` cards per row under `380px` and `2` under `300px` with inline paging) → `Needs you`-first / Worker leaf chips with ellipsis-clamped PR chips.
@@ -108,7 +113,7 @@ orca plugin dev load . --approve <fingerprint>
 | `workspace:read` | Read local workspaces (`workspace.list`), active agents (`agents.list`), and workspace lifecycle events (`workspace.created` / `workspace.removed` / `workspace.changed`). |
 | `workspace:write` | Jump to a Bot Home or Worker workspace (`workspace.open`) and focus PTY worker terminals (`terminal.focus`) on explicit user click. |
 | `agent:read` | Receive real-time `agent.status.changed` events for sub-second status updates. |
-| `storage:own` | Persist group overrides/locks (`fleet.groups.v1`), theme choice (`fleet.theme.v1`), and optional compressed `YOU` avatar (`fleet.ownerAvatar.v1`) in the plugin's private store. |
+| `storage:own` | Persist group overrides/locks (`fleet.groups.v1`), theme choice (`fleet.theme.v1`), recent completion receipts (`fleet.recentCompletions.v1`), and optional compressed `YOU` avatar (`fleet.ownerAvatar.v1`) in the plugin's private store. |
 
 ---
 
@@ -141,10 +146,11 @@ src/
   worker.ts               # FleetEngine: 3-layer pipeline, IPC handlers, focus routing, 30s TTL timer
   orca-cli.ts             # BoundedCliRunner (<=3 concurrency, single-flight, --environment local)
   collab.ts               # Pure cross-bot collaboration graph & pending peer ask detection
+  completions.ts          # Away-completion receipt store, 24h/2h TTL, +k collapsing & unread sync
   grouping.ts             # Deterministic SOUL.md grouping, manual locks, zero-loss group CRUD
   avatars.ts              # Safe local avatar & native Orca mascot loader (jail/size/magic-bytes/SVG)
   protocol.ts             # Shared types, theme & avatar validation, strict JSON helpers
-  *.test.ts               # 91 unit & integration tests (avatars, card-detail, collab, grouping, i18n, layout, pipeline, squad-stage)
+  *.test.ts               # 103 unit & integration tests (avatars, card-detail, collab, completions, grouping, i18n, layout, pipeline, squad-stage)
   panel/
     index.html            # Standalone panel entry
     app.ts                # Topology renderer, bus-node group cards, 3D tilt, theme switcher, popovers
