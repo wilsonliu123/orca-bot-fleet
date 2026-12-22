@@ -1,6 +1,6 @@
 # orca-bot-fleet
 
-A lightweight, zero-dependency **Orca** plugin that renders your local Bots as a real-time, single-screen topology command map—featuring Precision Bus Node group cards, hero-portrait 3D flippable Bot cards, a Solar System Squad collaboration view, 4 built-in themes, and all 11 built-in Orca UI languages.
+A lightweight, zero-dependency **Orca** plugin that renders your local Bots as a real-time, single-screen topology command map—featuring Precision Bus Node group cards, under-card cross-bot collaboration arcs, hero-portrait 3D flippable Bot cards, a Solar System Squad collaboration view, 5 built-in themes (including v2 Apple Liquid Glass Light / Dark), and all 11 built-in Orca UI languages.
 
 ---
 
@@ -12,7 +12,7 @@ A lightweight, zero-dependency **Orca** plugin that renders your local Bots as a
 
 ![Wide viewport overview with Precision Bus Node group cards and member micro-rails](docs/screenshots/overview-wide.png)
 
-### Four Built-In Themes (`340px` Compact Sidebar)
+### Built-In Theme Previews (`340px` Compact Sidebar)
 
 | Follow Orca (Light) | Liquid Glass | Terminal (ANSI) | Color-Safe AAA (CVD) |
 | :---: | :---: | :---: | :---: |
@@ -26,12 +26,20 @@ A lightweight, zero-dependency **Orca** plugin that renders your local Bots as a
 
 ---
 
-## Highlights (`v0.3.0`)
+## Highlights (`v0.4.0`)
+
+- **Overview Cross-Bot Collaboration Arc Rail & Data Reliability**
+  - **Under-Card Collaboration Arc Rail (Scheme A)**: Renders a persistent bottom-edge dashed collaboration arc rail directly beneath Tier 3 active Bot cards in Overview, complete with hover Spotlight highlighting, off-page relay tags for collaborations spanning pages or groups, direct collab-thread jumps, and a subtle Topbar cool-gray indicator dot for recent collaborations.
+  - **Complete Cross-Bot Capture**: Raises orchestration inbox fetch limits from `40` to `150` with a message age cap to prevent stale thread resurrection, and performs worker direct-connection owner reverse lookup so active cross-bot handoffs are never missed.
+
+- **v2 Apple Liquid Glass (Light / Dark) & Unified 5-Theme Menu**
+  - **True Optical Dual-Mode Liquid Glass**: Introduces `Liquid Glass · Light` (`glass-light`) and `Liquid Glass · Dark` (`glass-dark`) optical themes with specular highlights, soft fiber-prism accents, a `<= 3` Chromium refract guard, and automatic `prefers-reduced-transparency` / `prefers-reduced-motion` accessibility degradation.
+  - **Unified 5-Item Flat Theme Menu & Seamless Migration**: Consolidates the topbar theme switcher into a unified 5-option flat menu (`Follow Orca`, `Liquid Glass · Light`, `Liquid Glass · Dark`, `Terminal`, `Color-Safe AAA`) persisted in `storage:own` (`fleet.theme.v1`), automatically migrating legacy `glass` preferences to `glass-dark` with full copy across all 11 built-in Orca UI languages.
 
 - **Away-Completion Review — Bottom Receipt Dock & Upward Claim Tray**
   - **Settled Bottom Capsule Dock & Upward Tray**: Finished Bot work settles cleanly into a bottom receipt capsule dock that expands upward into a claim popover tray, preserving unread receipts for **24 hours** and read cool-gray retention traces for **2 hours** in `storage:own` (`fleet.recentCompletions.v1`).
   - **Same-Bot `+k` Collapsing & All-Standby Fusion**: Multiple finished receipts from the same Bot collapse under a crisp `+k` pill, and the dock fuses smoothly into the standby canvas when all Bots are idle.
-  - **Orca Native Unread Sync & Full Topology Integration**: Syncs read/unread receipt state with Orca's native Bot chat read markers while isolating per-Bot signals to prevent cross-bot noise; wired directly into the 3D flipped detail back card and Group Drill-Down view across all 4 themes and all 11 built-in Orca UI languages.
+  - **Orca Native Unread Sync & Full Topology Integration**: Syncs read/unread receipt state with Orca's native Bot chat read markers while isolating per-Bot signals to prevent cross-bot noise; wired directly into the 3D flipped detail back card and Group Drill-Down view across all 5 themes and all 11 built-in Orca UI languages.
 
 - **Single-Screen Dual-Lens Topology & Precision Bus Node Group Cards**
   - **Overview Active Lens**: `YOU` → centered Precision Bus Node group row (`max 156px` on wide viewports, `124px` cap when `>= 5` groups scroll, compact `< 120px` mode for `340px` sidebars) → active Bots (`Needs you > Running > Waiting > Just finished > Planned > Error`; responsive `3` cards per row under `380px` and `2` under `300px` with inline paging) → `Needs you`-first / Worker leaf chips with ellipsis-clamped PR chips.
@@ -42,9 +50,9 @@ A lightweight, zero-dependency **Orca** plugin that renders your local Bots as a
   - Three-layer anti-clipping card architecture with rAF-throttled 3D tilt, native Orca mascot & safe local avatar loading (symlink, realpath jail, 1 MiB cap, magic-bytes, and SVG checks), plus full `prefers-reduced-motion` degradation.
 - **Solar System Squad Stage, Narrow Compact List Mode & Collaboration Spotlight**
   - Switch between `Fleet` and `Squad` in the topbar to visualize many-to-many Lead ↔ Helper cross-bot collaborations orbiting each Lead Bot, complete with Split-Ring shared helper arcs, dynamic `orbitRadius`-clamped satellite labels, a compact **Orbit / List** toggle for narrow sidebars (`≤ 360px`), Orbital Pivot FLIP transitions, hover spotlight beams, and direct collab-thread jumps.
-- **4-Theme Visual System (Scheme A AA & Color-Safe AAA)**
-  - Switch themes instantly from the topbar (`Follow Orca`, `Liquid Glass`, `Terminal`, `Color-Safe AAA`), persisted privately in `storage:own` (`fleet.theme.v1`).
-  - Scheme A WCAG 2.2 AA (`≥ 4.5:1`) verified light palette, full WCAG AAA (`≥ 7.0:1`) non-color triple encoding in Color-Safe mode, reduced ambient motion (decorative loops settle after 1–2 entrance plays or trigger on hover/focus), 0 SMIL, 0 `feGaussianBlur`, 0 `drop-shadow`, zero `backdrop-filter` on cards, and `prefers-reduced-transparency` degradation preserving state borders.
+- **5-Theme Visual System (v2 Apple Liquid Glass, Scheme A AA & Color-Safe AAA)**
+  - Switch themes instantly from the topbar (`Follow Orca`, `Liquid Glass · Light`, `Liquid Glass · Dark`, `Terminal`, `Color-Safe AAA`), persisted privately in `storage:own` (`fleet.theme.v1`, with legacy `glass` auto-migrated to `glass-dark`).
+  - Scheme A WCAG 2.2 AA (`≥ 4.5:1`) verified light palette, full WCAG AAA (`≥ 7.0:1`) non-color triple encoding in Color-Safe mode, reduced ambient motion (decorative loops settle after 1–2 entrance plays or trigger on hover/focus), 0 SMIL, 0 `feGaussianBlur`, 0 `drop-shadow`, bounded `<= 3` Chromium refract guards, and `prefers-reduced-transparency` degradation preserving state borders.
 - **ARIA 1.2 Accessibility, Keyboard Navigation & Per-Locale CJK Typography**
   - Semantic `<main>` shell (zero `role="application"`), non-nested sibling stretched `<button>` card triggers with `keydown` target guards, popover focus-in with `ArrowUp`/`ArrowDown`/`Escape` focus restoration across re-renders, `ArrowLeft`/`ArrowRight` tablist switching, and a persistent `aria-live="polite"` status announcer.
   - Live `<html lang>` synchronization with per-locale CJK font stacks (`zh-TW`/`zh-HK`, `zh-CN`, `ja`, `ko`) for both sans-serif and Terminal monospace themes, plus `line-break: strict` and `line-height: 1.5` on multi-line copy.
@@ -150,7 +158,7 @@ src/
   grouping.ts             # Deterministic SOUL.md grouping, manual locks, zero-loss group CRUD
   avatars.ts              # Safe local avatar & native Orca mascot loader (jail/size/magic-bytes/SVG)
   protocol.ts             # Shared types, theme & avatar validation, strict JSON helpers
-  *.test.ts               # 103 unit & integration tests (avatars, card-detail, collab, completions, grouping, i18n, layout, pipeline, squad-stage)
+  *.test.ts               # 116 unit & integration tests (avatars, card-detail, collab, completions, grouping, i18n, layout, liquid-glass, overview-collab-arcs, pipeline, squad-stage)
   panel/
     index.html            # Standalone panel entry
     app.ts                # Topology renderer, bus-node group cards, 3D tilt, theme switcher, popovers
@@ -160,7 +168,7 @@ src/
     i18n.ts               # Host-following locale normalizer & group-name localizer
     locales/*.ts          # All 11 built-in Orca UI language packs (en, zh-CN, zh-TW, ja, ko, es, fr, pt, ru, tr, de)
     svg-icons.ts          # Pure inline SVG icon builders (0 external assets)
-    styles.css            # 4-theme tokens, Precision Bus Nodes, 3D cards, 5-state seals, 60fps guardrails
+    styles.css            # 5-theme tokens, v2 Liquid Glass, Precision Bus Nodes, 3D cards, collab arc rail, 5-state seals, 60fps guardrails
 ```
 
 ## License
