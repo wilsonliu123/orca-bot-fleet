@@ -17,6 +17,7 @@ import {
   upsertRecentCompletion
 } from './completions.ts'
 import { parseWorktreePsPayload } from './orca-cli.ts'
+import { executeIdleTileActivation } from './panel/app.ts'
 import { computeDetailSectionPlan } from './panel/card-detail.ts'
 import { MESSAGES, SUPPORTED_LOCALES } from './panel/i18n.ts'
 import {
@@ -1224,5 +1225,292 @@ describe('completed receipt dock: pure store, lifecycle, anti-false-positive, la
     const cleared = clearAllCompletionsInStore(dismissed.store, now + 2000)
     assert.equal(cleared.changed, true)
     assert.equal(cleared.store.items.length, 0)
+  })
+
+  it('preserves worker-origin unread receipts across Host/worktree unread=false sync and cold restart until explicitly viewed', async () => {
+    const { root, pathsByName } = createTempBotsDir(['Lead Bot'])
+    const workerPath = path.join(root, 'wk-feat-1')
+    let fakeNow = 70_000_000
+
+    const fake = createFakeOrca({
+      workspaces: [
+        {
+          id: 'folder:lead',
+          kind: 'folder',
+          name: 'Lead Bot',
+          path: pathsByName['Lead Bot'],
+          branch: null,
+          hostId: 'local',
+          status: { state: 'inactive', unread: false, terminalCount: 0, lastActivityAt: fakeNow - 60_000 }
+        },
+        {
+          id: 'wt:feat-1',
+          kind: 'worktree',
+          name: 'wk-feat-1',
+          path: workerPath,
+          branch: 'feat/receipt',
+          hostId: 'local',
+          status: { state: 'working', unread: false, terminalCount: 0, lastActivityAt: fakeNow - 5_000 }
+        }
+      ]
+    })
+
+    const makeEngine = () =>
+      new FleetEngine(fake.orca, {
+        botsRoot: root,
+        enableWatchers: false,
+        now: () => fakeNow,
+        justFinishedTtlMs: 30_000,
+        patchDebounceMs: 5,
+        cliExecFn: async (args) => {
+          if (args[0] === 'worktree') return { ok: true, result: { worktrees: [] } }
+          if (args[0] === 'orchestration') return { ok: true, result: { workers: [], messages: [] } }
+          return { ok: true, result: { items: [] } }
+        }
+      })
+
+    const engine = makeEngine()
+    try {
+      await engine.start()
+      await fake.request('fleet.connect', { visible: true }, 'p-1')
+
+      // Seed active child worker belonging to Lead Bot
+      engine.applyWorktreePsSnapshot(
+        parseWorktreePsPayload({
+          ok: true,
+          result: {
+            worktrees: [
+              {
+                worktreeId: 'wt:feat-1',
+                path: workerPath,
+                displayName: 'wk-feat-1',
+                repo: 'orca-bot-fleet',
+                branch: 'feat/receipt',
+                bot: 'Lead Bot',
+                botHome: false,
+                status: 'working',
+                unread: false,
+                lastActivityAt: fakeNow,
+                agents: [
+                  {
+                    state: 'working',
+                    agentType: 'antigravity',
+                    taskTitle: 'Implement worker receipt fix',
+                    updatedAt: fakeNow
+                  }
+                ]
+              }
+            ]
+          }
+        }),
+        [],
+        fakeNow
+      )
+
+      // Child worker finishes -> records unread worker-origin receipt
+      fakeNow += 2_000
+      fake.emit('agent.status.changed', {
+        workspaceId: 'wt:feat-1',
+        workspaceListId: 'wt:feat-1',
+        paneKey: 'pane-wk',
+        state: 'done',
+        receivedAt: fakeNow
+      })
+      const afterDone = engine.getRecentCompletions()
+      assert.equal(afterDone.length, 1)
+      assert.equal(afterDone[0].origin, 'worker')
+      assert.equal(afterDone[0].readAt, null)
+
+      // Host syncHostWorkspaces with Bot Home unread=false MUST NOT mark worker-origin receipt read!
+      fakeNow += 20_000
+      await engine.syncHostWorkspaces()
+      assert.equal(
+        engine.getRecentCompletions()[0].readAt,
+        null,
+        'Host workspace.list unread=false must not mark worker-origin receipt read'
+      )
+
+      // worktree ps with Bot Home unread=false & isActive=false MUST NOT mark worker-origin receipt read!
+      engine.applyWorktreePsSnapshot(
+        parseWorktreePsPayload({
+          ok: true,
+          result: {
+            worktrees: [
+              {
+                worktreeId: 'folder:lead',
+                path: pathsByName['Lead Bot'],
+                displayName: 'Lead Bot',
+                bot: 'Lead Bot',
+                botHome: true,
+                status: 'inactive',
+                unread: false,
+                isActive: false,
+                lastActivityAt: fakeNow - 60_000,
+                agents: []
+              }
+            ]
+          }
+        }),
+        [],
+        fakeNow
+      )
+      assert.equal(
+        engine.getRecentCompletions()[0].readAt,
+        null,
+        'worktree ps unread=false (inactive) must not mark worker-origin receipt read'
+      )
+
+      // Flush persisted storage and simulate plugin cold restart -> worker receipt MUST stay unread!
+      await new Promise((r) => setTimeout(r, 300))
+      engine.dispose()
+
+      const restarted = makeEngine()
+      try {
+        await restarted.start()
+        const afterRestart = restarted.getRecentCompletions()
+        assert.equal(afterRestart.length, 1)
+        assert.equal(afterRestart[0].origin, 'worker')
+        assert.equal(
+          afterRestart[0].readAt,
+          null,
+          'Cold restart syncHostWorkspaces must keep worker-origin receipt unread'
+        )
+
+        // Explicit workspace.changed DOES mark worker-origin receipt read!
+        fakeNow += 1_000
+        fake.emit('workspace.changed', {
+          context: { workspaceId: 'folder:lead' }
+        } as unknown as PluginEvents['workspace.changed'])
+        assert.equal(restarted.getRecentCompletions()[0].readAt, fakeNow)
+      } finally {
+        restarted.dispose()
+      }
+    } finally {
+      engine.dispose()
+      fs.rmSync(root, { recursive: true, force: true })
+    }
+  })
+
+  it('prevents dismissed/cleared Layer 0 receipts from resurrecting when worktree ps reports a slightly later timestamp', () => {
+    const eventTs = 80_000_000
+    const dismissNow = eventTs + 5_000
+    const slightlyLaterPsTs = eventTs + 2_500 // transcript flush lags ev.receivedAt by 2.5s (still <= dismissNow)
+
+    let store: FleetRecentCompletionsStoreV1 = { version: 1, items: [], dismissedAtByBotId: {} }
+    store = upsertRecentCompletion(
+      store,
+      {
+        botId: 'bot-lag',
+        botName: 'Lag Bot',
+        groupId: 'grp-project',
+        completedAt: eventTs,
+        summary: 'Layer 0 event completion',
+        chatId: null,
+        prLink: null,
+        branch: null,
+        outcome: 'success',
+        source: 'event'
+      },
+      eventTs
+    ).store
+
+    const afterDismiss = dismissCompletionInStore(store, store.items[0].id, dismissNow)
+    assert.equal(afterDismiss.store.items.length, 0)
+    assert.ok(afterDismiss.store.dismissedAtByBotId['bot-lag'] >= dismissNow)
+
+    // Subsequent worktree ps arrives with completedAt = eventTs + 2500 -> MUST NOT resurrect!
+    const afterPs = upsertRecentCompletion(
+      afterDismiss.store,
+      {
+        botId: 'bot-lag',
+        botName: 'Lag Bot',
+        groupId: 'grp-project',
+        completedAt: slightlyLaterPsTs,
+        summary: 'Lag Bot transcript summary',
+        chatId: 'chat-1',
+        prLink: null,
+        branch: null,
+        outcome: 'success',
+        source: 'worktree_ps'
+      },
+      dismissNow + 1_000
+    )
+    assert.equal(afterPs.changed, false)
+    assert.equal(afterPs.store.items.length, 0)
+
+    // Same guarantee for clearAllCompletionsInStore
+    const s2 = upsertRecentCompletion(
+      { version: 1, items: [], dismissedAtByBotId: {} },
+      {
+        botId: 'bot-lag',
+        botName: 'Lag Bot',
+        groupId: 'grp-project',
+        completedAt: eventTs,
+        summary: 'Cleared item',
+        chatId: null,
+        prLink: null,
+        branch: null,
+        outcome: 'success',
+        source: 'event'
+      },
+      eventTs
+    ).store
+    const afterClear = clearAllCompletionsInStore(s2, dismissNow)
+    const afterClearPs = upsertRecentCompletion(
+      afterClear.store,
+      {
+        botId: 'bot-lag',
+        botName: 'Lag Bot',
+        groupId: 'grp-project',
+        completedAt: slightlyLaterPsTs,
+        summary: 'Cleared item transcript',
+        chatId: null,
+        prLink: null,
+        branch: null,
+        outcome: 'success',
+        source: 'worktree_ps'
+      },
+      dismissNow + 1_000
+    )
+    assert.equal(afterClearPs.changed, false)
+    assert.equal(afterClearPs.store.items.length, 0)
+  })
+
+  it('orders Idle Tile activation so openBotDetail runs BEFORE markCompletionRead and guards organizeMode', () => {
+    // 1. organizeMode=true: must NOT open detail and must NOT clear unread receipt
+    const orgCalls: string[] = []
+    executeIdleTileActivation({
+      metaOrCtrl: false,
+      organizeMode: true,
+      hasUnreadReceipt: true,
+      onFocusBot: () => orgCalls.push('focus'),
+      onOpenDetail: () => orgCalls.push('openDetail'),
+      onMarkRead: () => orgCalls.push('markRead')
+    })
+    assert.deepEqual(orgCalls, [], 'organizeMode click must not open detail or clear unread')
+
+    // 2. Normal click with unread receipt: openDetail MUST run strictly BEFORE markRead (so originEl stays in DOM!)
+    const normalCalls: string[] = []
+    executeIdleTileActivation({
+      metaOrCtrl: false,
+      organizeMode: false,
+      hasUnreadReceipt: true,
+      onFocusBot: () => normalCalls.push('focus'),
+      onOpenDetail: () => normalCalls.push('openDetail'),
+      onMarkRead: () => normalCalls.push('markRead')
+    })
+    assert.deepEqual(normalCalls, ['openDetail', 'markRead'])
+
+    // 3. Cmd/Ctrl click with unread receipt: focusBot runs before markRead, no detail card opened
+    const metaCalls: string[] = []
+    executeIdleTileActivation({
+      metaOrCtrl: true,
+      organizeMode: false,
+      hasUnreadReceipt: true,
+      onFocusBot: () => metaCalls.push('focus'),
+      onOpenDetail: () => metaCalls.push('openDetail'),
+      onMarkRead: () => metaCalls.push('markRead')
+    })
+    assert.deepEqual(metaCalls, ['focus', 'markRead'])
   })
 })

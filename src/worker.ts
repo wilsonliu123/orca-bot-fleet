@@ -51,6 +51,7 @@ import {
 import {
   type AvatarPayload,
   type BotState,
+  type CompletionOrigin,
   type FleetBotDetail,
   type FleetBotItem,
   type FleetBotNode,
@@ -812,11 +813,12 @@ export class FleetEngine {
     botId: string,
     nowTs: number,
     upToTimestamp?: number,
-    persistImmediately = false
+    persistImmediately = false,
+    excludeOrigin?: CompletionOrigin
   ): boolean {
     const res = markCompletionReadInStore(
       this.completionsStore,
-      { botId, upToTimestamp },
+      { botId, upToTimestamp, excludeOrigin },
       nowTs
     )
     if (!res.changed) return false
@@ -987,7 +989,8 @@ export class FleetEngine {
               changed = true
             }
             if (!nextUnread) {
-              this.markBotCompletionsReadInternal(botId, nowTs, nowTs)
+              // Host workspace.list unread reflects Bot Home; never auto-read worker-origin receipts
+              this.markBotCompletionsReadInternal(botId, nowTs, nowTs, false, 'worker')
             }
             if (row.status.lastActivityAt && row.status.lastActivityAt > bot.lastActivityAt) {
               if (bot.syncedItemsSeq >= 0) {
@@ -1183,6 +1186,7 @@ export class FleetEngine {
                 (w) => w.state === 'working'
               )
               if (!remainingRunning && owner.agentState !== 'working') {
+                owner.lastFastEventTs = Math.max(owner.lastFastEventTs, eventTs)
                 owner.justFinishedAt = eventTs
                 owner.unread = true
                 this.scheduleJustFinishedExpiry()
@@ -1203,6 +1207,7 @@ export class FleetEngine {
                   prLink: worker.prLink ?? primaryItem?.prLink ?? null,
                   branch: worker.branch,
                   outcome: normalizeCompletionOutcome(ev.mainAgent?.outcome ?? 'success'),
+                  origin: 'worker',
                   source: 'event'
                 })
               }
@@ -1402,7 +1407,15 @@ export class FleetEngine {
               bot.unread = false
             }
             if (!isBotWorking) {
-              this.markBotCompletionsReadInternal(botId, nowTs, cliStartedAt)
+              // When the Bot Home is actively viewed (wt.isActive), mark all receipts read;
+              // when only !wt.unread, preserve worker-origin receipts until explicitly viewed.
+              this.markBotCompletionsReadInternal(
+                botId,
+                nowTs,
+                cliStartedAt,
+                false,
+                wt.isActive ? undefined : 'worker'
+              )
             }
           } else {
             bot.unread = true

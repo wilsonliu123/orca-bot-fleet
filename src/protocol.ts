@@ -20,6 +20,8 @@ export type BotItemStatus = 'needs_you' | 'waiting' | 'planned' | 'in_progress'
 
 export type CompletionOutcome = 'success' | 'failed' | 'unknown'
 
+export type CompletionOrigin = 'bot_home' | 'worker'
+
 export interface FleetRecentCompletion {
   id: string
   botId: string
@@ -31,6 +33,7 @@ export interface FleetRecentCompletion {
   prLink: WorkerPrLink | null
   branch: string | null
   outcome: CompletionOutcome
+  origin?: CompletionOrigin
   readAt: number | null
 }
 

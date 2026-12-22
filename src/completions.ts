@@ -1,4 +1,5 @@
 import {
+  type CompletionOrigin,
   type CompletionOutcome,
   type FleetBotNode,
   type FleetRecentCompletion,
@@ -199,6 +200,7 @@ export function reconcileRecentCompletionsStore(
       prLink,
       branch: typeof rec.branch === 'string' && rec.branch.trim() ? rec.branch.trim().slice(0, 96) : null,
       outcome: normalizeCompletionOutcome(rec.outcome),
+      origin: rec.origin === 'worker' ? 'worker' : 'bot_home',
       readAt
     })
   }
@@ -216,6 +218,7 @@ export interface RecordCompletionInput {
   prLink: FleetRecentCompletion['prLink']
   branch: string | null
   outcome: CompletionOutcome
+  origin?: CompletionOrigin
   source: 'event' | 'worktree_ps'
 }
 
@@ -314,6 +317,7 @@ export function upsertRecentCompletion(
     prLink: input.prLink,
     branch: input.branch,
     outcome: normalizeCompletionOutcome(input.outcome),
+    origin: input.origin ?? 'bot_home',
     readAt: null
   }
 
@@ -328,12 +332,13 @@ export function upsertRecentCompletion(
 
 export function markCompletionReadInStore(
   store: FleetRecentCompletionsStoreV1,
-  target: { id?: string; botId?: string; upToTimestamp?: number },
+  target: { id?: string; botId?: string; upToTimestamp?: number; excludeOrigin?: CompletionOrigin },
   nowMs: number
 ): { store: FleetRecentCompletionsStoreV1; changed: boolean } {
   let changed = false
   const nextItems = store.items.map((item) => {
     if (item.readAt !== null) return item
+    if (target.excludeOrigin && (item.origin ?? 'bot_home') === target.excludeOrigin) return item
     const matchId = target.id ? item.id === target.id : true
     const matchBot = target.botId ? item.botId === target.botId : true
     const matchTs =
@@ -383,12 +388,17 @@ export function dismissCompletionInStore(
   if (!target) {
     return { store: pruneAndBoundCompletionsStore(store, nowMs), changed: false, dismissedBotId: null }
   }
+  const nextItems = store.items.filter((i) => i.id !== id)
+  const hasNewerSameBot = nextItems.some(
+    (i) => i.botId === target.botId && i.completedAt > target.completedAt
+  )
   const prevDismissed = store.dismissedAtByBotId[target.botId] ?? 0
   const nextDismissed = {
     ...store.dismissedAtByBotId,
-    [target.botId]: Math.max(prevDismissed, target.completedAt)
+    [target.botId]: hasNewerSameBot
+      ? Math.max(prevDismissed, target.completedAt)
+      : Math.max(prevDismissed, target.completedAt, nowMs)
   }
-  const nextItems = store.items.filter((i) => i.id !== id)
   return {
     store: pruneAndBoundCompletionsStore(
       { version: 1, items: nextItems, dismissedAtByBotId: nextDismissed },
@@ -409,7 +419,7 @@ export function clearAllCompletionsInStore(
   const nextDismissed = { ...store.dismissedAtByBotId }
   for (const item of store.items) {
     const prev = nextDismissed[item.botId] ?? 0
-    nextDismissed[item.botId] = Math.max(prev, item.completedAt)
+    nextDismissed[item.botId] = Math.max(prev, item.completedAt, nowMs)
   }
   return {
     store: pruneAndBoundCompletionsStore(

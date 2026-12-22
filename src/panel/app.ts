@@ -167,6 +167,25 @@ export function syncDocumentLang(
   rootEl.removeAttribute?.('data-bf-default-lang')
 }
 
+export function executeIdleTileActivation(params: {
+  metaOrCtrl: boolean
+  organizeMode: boolean
+  hasUnreadReceipt: boolean
+  onFocusBot: () => void
+  onOpenDetail: () => void
+  onMarkRead: () => void
+}): void {
+  if (params.metaOrCtrl) {
+    params.onFocusBot()
+    if (params.hasUnreadReceipt) params.onMarkRead()
+    return
+  }
+  if (params.organizeMode) return
+  // Capture originRect & mount 3D FLIP detail BEFORE optimistic markRead triggers a full DOM re-render
+  params.onOpenDetail()
+  if (params.hasUnreadReceipt) params.onMarkRead()
+}
+
 export function escapeCssAttrValue(value: string): string {
   if (typeof CSS !== 'undefined' && typeof CSS.escape === 'function') {
     return CSS.escape(value)
@@ -3250,28 +3269,27 @@ class BotFleetApp {
     hitBtn.title = bot.specialty ? `${bot.name} — ${bot.specialty}` : bot.name
     hitBtn.addEventListener('click', (e) => {
       if (hasActiveTextSelection()) return
-      if (hasUnreadReceipt) {
-        void this.markCompletionRead({ botId: bot.id })
-      }
-      if (e.metaKey || e.ctrlKey) {
-        void this.focusBot(bot, tile)
-        return
-      }
-      if (this.organizeMode) return
-      this.openBotDetail(bot, tile)
+      executeIdleTileActivation({
+        metaOrCtrl: e.metaKey || e.ctrlKey,
+        organizeMode: this.organizeMode,
+        hasUnreadReceipt,
+        onFocusBot: () => void this.focusBot(bot, tile),
+        onOpenDetail: () => this.openBotDetail(bot, tile),
+        onMarkRead: () => void this.markCompletionRead({ botId: bot.id })
+      })
     })
     hitBtn.addEventListener('keydown', (e) => {
       if (e.target !== hitBtn) return
       if (e.key === 'Enter' || e.key === ' ') {
         e.preventDefault()
-        if (hasUnreadReceipt) {
-          void this.markCompletionRead({ botId: bot.id })
-        }
-        if (e.metaKey || e.ctrlKey) {
-          void this.focusBot(bot, tile)
-        } else if (!this.organizeMode) {
-          this.openBotDetail(bot, tile)
-        }
+        executeIdleTileActivation({
+          metaOrCtrl: e.metaKey || e.ctrlKey,
+          organizeMode: this.organizeMode,
+          hasUnreadReceipt,
+          onFocusBot: () => void this.focusBot(bot, tile),
+          onOpenDetail: () => this.openBotDetail(bot, tile),
+          onMarkRead: () => void this.markCompletionRead({ botId: bot.id })
+        })
       }
     })
     chrome.appendChild(hitBtn)
