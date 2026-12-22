@@ -84,6 +84,7 @@ export interface LayoutInput {
   filterNeedsYouOnly: boolean
   organizeMode: boolean
   showAutoBanner: boolean
+  settledCompletionCount?: number
   locale?: LocaleCode
 }
 
@@ -118,12 +119,16 @@ export interface LayoutResult {
   idlePageCount: number
   idleHiddenCount: number
   standbyCapsuleRect: Rect | null
+  bottomDockReserve: number
+  bottomDockRect: Rect | null
   edges: EdgeLayout[]
 }
 
 export const TOPBAR_HEIGHT = 36
 export const ORGANIZE_DOCK_HEIGHT = 34
 export const AUTO_BANNER_HEIGHT = 32
+export const BOTTOM_DOCK_RESERVE_PX = 36
+export const BOTTOM_DOCK_HEIGHT = 30
 export const YOU_HUB_HEIGHT = 40
 export const MIN_FONT_SIZE_PX = 11
 
@@ -642,16 +647,32 @@ function computeOverviewLayout(ctx: InternalLayoutCtx): LayoutResult {
     return a.name.localeCompare(b.name)
   })
 
+  const hasSettledCompletions = (ctx.settledCompletionCount ?? 0) > 0
+  const bottomDockReserve =
+    pageBots.length > 0 && hasSettledCompletions && !ctx.organizeMode ? BOTTOM_DOCK_RESERVE_PX : 0
+
   const gap2 = Math.max(24, Math.min(44, Math.round(canvasHeight * 0.08)))
   const tier3Y = groupY + groupH + gap2
-  const remainingH = Math.max(96, canvasHeight - tier3Y - 10)
+  const remainingH = Math.max(96, canvasHeight - tier3Y - 10 - bottomDockReserve)
 
   const activeBots: BotLayoutNode[] = []
   const leafNodes: LeafLayoutNode[] = []
   let standbyCapsuleRect: Rect | null = null
+  let bottomDockRect: Rect | null = null
+
+  if (bottomDockReserve > 0) {
+    const dockW = Math.min(usableW, canvasWidth >= 420 ? Math.min(540, usableW) : usableW)
+    bottomDockRect = {
+      x: Math.round((canvasWidth - dockW) / 2),
+      y: canvasHeight - BOTTOM_DOCK_HEIGHT - 4,
+      w: dockW,
+      h: BOTTOM_DOCK_HEIGHT
+    }
+  }
 
   if (pageBots.length === 0) {
-    const capW = Math.min(usableW, Math.max(220, Math.round(usableW * 0.86)))
+    const capRatio = hasSettledCompletions && usableW < 420 ? 0.98 : 0.86
+    const capW = Math.min(usableW, Math.max(220, Math.round(usableW * capRatio)))
     const capH = 44
     standbyCapsuleRect = {
       x: Math.round((canvasWidth - capW) / 2),
@@ -663,11 +684,26 @@ function computeOverviewLayout(ctx: InternalLayoutCtx): LayoutResult {
     const hasAnyLeaves = pageBots.some(
       (b) => getVisibleWorkersForBot(b).length > 0 || b.needsYouItems.length > 0
     )
-    const leafGap = hasAnyLeaves ? Math.max(16, Math.min(26, Math.round(remainingH * 0.11))) : 0
-    const leafH = hasAnyLeaves ? Math.min(52, Math.max(40, Math.round(remainingH * 0.25))) : 0
+    const leafGap = hasAnyLeaves ? Math.max(14, Math.min(26, Math.round(remainingH * 0.11))) : 0
+    const leafH = hasAnyLeaves ? Math.min(52, Math.max(38, Math.round(remainingH * 0.25))) : 0
     const targetHeroH = canvasWidth >= 420 ? 122 : pageBots.length <= 3 ? 114 : 110
     const maxAllowedBotH = hasAnyLeaves ? remainingH - leafGap - leafH - 8 : remainingH - 12
-    const botH = Math.max(96, Math.min(targetHeroH, maxAllowedBotH))
+    const minHeroH = bottomDockReserve > 0 ? 84 : 96
+    const botH = Math.max(minHeroH, Math.min(targetHeroH, maxAllowedBotH))
+
+    // Guarantee zero overlap between Tier 4 leaves and Bottom Dock Pill even on ultra-short viewports
+    const maxLeafBottom = bottomDockRect ? bottomDockRect.y - 4 : canvasHeight - 4
+    let safeLeafY = tier3Y + botH + leafGap
+    let safeLeafH = leafH
+    if (hasAnyLeaves && safeLeafY + safeLeafH > maxLeafBottom) {
+      const overflow = safeLeafY + safeLeafH - maxLeafBottom
+      const shrinkGap = Math.min(overflow, Math.max(0, leafGap - 8))
+      safeLeafY -= shrinkGap
+      const stillOver = safeLeafY + safeLeafH - maxLeafBottom
+      if (stillOver > 0) {
+        safeLeafH = Math.max(34, safeLeafH - stillOver)
+      }
+    }
 
     // Reserve compact right slot if paged; keep >= 7px gap in narrow 4-col so compact raised seals keep >= 3.5px clearance
     const pagerReserve = activePageCount > 1 ? 26 : 0
@@ -712,7 +748,7 @@ function computeOverviewLayout(ctx: InternalLayoutCtx): LayoutResult {
 
       // Tier 4 leaf chip
       if (hasAnyLeaves) {
-        const leaf = buildPrimaryLeafForBot(bot, rect, rect.y + rect.h + leafGap, leafH)
+        const leaf = buildPrimaryLeafForBot(bot, rect, safeLeafY, safeLeafH)
         if (leaf) {
           leafNodes.push(leaf)
           const leafEdgeVis =
@@ -775,6 +811,8 @@ function computeOverviewLayout(ctx: InternalLayoutCtx): LayoutResult {
     idlePageCount: 1,
     idleHiddenCount: 0,
     standbyCapsuleRect,
+    bottomDockReserve,
+    bottomDockRect,
     edges: applyEdgeAnimationCap(edges)
   }
 }
@@ -1049,6 +1087,8 @@ function computeGroupDrillDownLayout(ctx: InternalLayoutCtx): LayoutResult {
     idlePageCount,
     idleHiddenCount,
     standbyCapsuleRect,
+    bottomDockReserve: 0,
+    bottomDockRect: null,
     edges: applyEdgeAnimationCap(edges)
   }
 }

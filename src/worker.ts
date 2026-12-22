@@ -14,6 +14,19 @@ import {
   resolveCollabGraph
 } from './collab.ts'
 import {
+  type RecordCompletionInput,
+  clearAllCompletionsInStore,
+  dismissCompletionInStore,
+  getNextCompletionExpiryAt,
+  markAllCompletionsReadInStore,
+  markCompletionReadInStore,
+  normalizeCompletionOutcome,
+  pruneAndBoundCompletionsStore,
+  reconcileRecentCompletionsStore,
+  sanitizeCompletionSummary,
+  upsertRecentCompletion
+} from './completions.ts'
+import {
   createCustomGroup,
   deleteGroup,
   moveBotToGroup,
@@ -45,6 +58,8 @@ import {
   type FleetGroupsStoreV1,
   type FleetNeedsYouItem,
   type FleetPatch,
+  type FleetRecentCompletion,
+  type FleetRecentCompletionsStoreV1,
   type FleetSnapshot,
   type FleetTheme,
   type FleetWaitingDetailItem,
@@ -54,6 +69,8 @@ import {
   type GroupActionResult,
   JUST_FINISHED_TTL_MS,
   OWNER_AVATAR_STORAGE_KEY,
+  RECENT_COMPLETION_UNREAD_TTL_MS,
+  RECENT_COMPLETIONS_STORAGE_KEY,
   THEME_STORAGE_KEY,
   type WorkerRunState,
   computeSummary,
@@ -257,14 +274,18 @@ export class FleetEngine {
   private idleRotationCursor = 0
 
   private groupsStore: FleetGroupsStoreV1 = reconcileGroupsStore(null, [])
+  private completionsStore: FleetRecentCompletionsStoreV1 = reconcileRecentCompletionsStore(null, 0)
   private ownerAvatarDataUrl: string | null = null
   private theme: FleetTheme = 'follow'
   private seq = 0
   private readonly dirtyBotIds = new Set<string>()
   private readonly removedBotIds = new Set<string>()
   private groupsDirty = false
+  private completionsDirty = false
   private patchTimer: ReturnType<typeof setTimeout> | null = null
   private justFinishedTimer: ReturnType<typeof setTimeout> | null = null
+  private completionsExpiryTimer: ReturnType<typeof setTimeout> | null = null
+  private completionsPersistTimer: ReturnType<typeof setTimeout> | null = null
   private reconcileTimer: ReturnType<typeof setInterval> | null = null
   private walDebounceTimer: ReturnType<typeof setTimeout> | null = null
   private idleWalSweepTimer: ReturnType<typeof setTimeout> | null = null
@@ -322,12 +343,16 @@ export class FleetEngine {
     this.disposed = true
     if (this.patchTimer) clearTimeout(this.patchTimer)
     if (this.justFinishedTimer) clearTimeout(this.justFinishedTimer)
+    if (this.completionsExpiryTimer) clearTimeout(this.completionsExpiryTimer)
+    if (this.completionsPersistTimer) clearTimeout(this.completionsPersistTimer)
     if (this.reconcileTimer) clearInterval(this.reconcileTimer)
     if (this.walDebounceTimer) clearTimeout(this.walDebounceTimer)
     if (this.idleWalSweepTimer) clearTimeout(this.idleWalSweepTimer)
     if (this.botsDirDebounceTimer) clearTimeout(this.botsDirDebounceTimer)
     this.patchTimer = null
     this.justFinishedTimer = null
+    this.completionsExpiryTimer = null
+    this.completionsPersistTimer = null
     this.reconcileTimer = null
     this.walDebounceTimer = null
     this.idleWalSweepTimer = null
@@ -647,7 +672,15 @@ export class FleetEngine {
     } catch {
       this.theme = 'follow'
     }
+    try {
+      const rawCompletions = await this.orca.storage.get(RECENT_COMPLETIONS_STORAGE_KEY)
+      this.completionsStore = reconcileRecentCompletionsStore(rawCompletions, this.now())
+    } catch {
+      this.completionsStore = reconcileRecentCompletionsStore(null, this.now())
+    }
+    this.scheduleCompletionExpiry()
     this.groupsDirty = true
+    this.completionsDirty = true
   }
 
   private rebuildBotLookupMaps(): void {
@@ -674,6 +707,232 @@ export class FleetEngine {
         `orca-bot-fleet: failed to persist ${GROUPS_STORAGE_KEY}: ${err instanceof Error ? err.message : String(err)}`
       )
     }
+  }
+
+  private async persistCompletionsStore(): Promise<void> {
+    if (this.completionsPersistTimer) {
+      clearTimeout(this.completionsPersistTimer)
+      this.completionsPersistTimer = null
+    }
+    try {
+      await this.orca.storage.set(
+        RECENT_COMPLETIONS_STORAGE_KEY,
+        this.completionsStore as unknown as import('orca/worker').JsonValue
+      )
+    } catch (err) {
+      this.orca.log(
+        `orca-bot-fleet: failed to persist ${RECENT_COMPLETIONS_STORAGE_KEY}: ${err instanceof Error ? err.message : String(err)}`
+      )
+    }
+  }
+
+  private schedulePersistCompletions(): void {
+    if (this.disposed) return
+    if (this.completionsPersistTimer) clearTimeout(this.completionsPersistTimer)
+    this.completionsPersistTimer = setTimeout(() => {
+      this.completionsPersistTimer = null
+      if (!this.disposed) {
+        void this.persistCompletionsStore()
+      }
+    }, 250)
+  }
+
+  private scheduleCompletionExpiry(): void {
+    if (this.completionsExpiryTimer) {
+      clearTimeout(this.completionsExpiryTimer)
+      this.completionsExpiryTimer = null
+    }
+    if (this.disposed) return
+    const nextAt = getNextCompletionExpiryAt(this.completionsStore)
+    if (nextAt === null) return
+    // Clamp timer delay to max safe 32-bit signed int (~24.8 days)
+    const delayMs = Math.min(2_147_000_000, Math.max(0, nextAt - this.now()))
+    this.completionsExpiryTimer = setTimeout(() => {
+      this.completionsExpiryTimer = null
+      this.expireCompletions()
+    }, delayMs)
+  }
+
+  private expireCompletions(): void {
+    if (this.disposed) return
+    const nowTs = this.now()
+    const prevCount = this.completionsStore.items.length
+    const prevBotIds = new Set(this.completionsStore.items.map((i) => i.botId))
+    this.completionsStore = pruneAndBoundCompletionsStore(this.completionsStore, nowTs)
+    if (this.completionsStore.items.length !== prevCount) {
+      for (const botId of prevBotIds) {
+        const bot = this.botsById.get(botId)
+        if (bot && bot.unread && bot.justFinishedAt === null && !this.hasUnreadCompletionForBot(botId)) {
+          bot.unread = false
+          this.markBotDirty(botId)
+        }
+      }
+      this.markCompletionsDirty()
+      this.schedulePersistCompletions()
+    }
+    this.scheduleCompletionExpiry()
+  }
+
+  private hasUnreadCompletionForBot(botId: string): boolean {
+    return this.completionsStore.items.some((i) => i.botId === botId && i.readAt === null)
+  }
+
+  private getCompletionsSnapshot(): FleetRecentCompletion[] {
+    const nowTs = this.now()
+    const pruned = pruneAndBoundCompletionsStore(this.completionsStore, nowTs)
+    if (pruned.items.length !== this.completionsStore.items.length) {
+      this.completionsStore = pruned
+      this.schedulePersistCompletions()
+      this.scheduleCompletionExpiry()
+    }
+    return this.completionsStore.items.map((i) => ({ ...i }))
+  }
+
+  private markCompletionsDirty(): void {
+    this.completionsDirty = true
+    this.schedulePatchFlush()
+  }
+
+  private recordCompletion(input: RecordCompletionInput, persistImmediately = false): boolean {
+    const nowTs = this.now()
+    const res = upsertRecentCompletion(this.completionsStore, input, nowTs)
+    if (!res.changed) return false
+    this.completionsStore = res.store
+    this.scheduleCompletionExpiry()
+    this.markCompletionsDirty()
+    if (persistImmediately) {
+      void this.persistCompletionsStore()
+    } else {
+      this.schedulePersistCompletions()
+    }
+    return true
+  }
+
+  private markBotCompletionsReadInternal(
+    botId: string,
+    nowTs: number,
+    upToTimestamp?: number,
+    persistImmediately = false
+  ): boolean {
+    const res = markCompletionReadInStore(
+      this.completionsStore,
+      { botId, upToTimestamp },
+      nowTs
+    )
+    if (!res.changed) return false
+    this.completionsStore = res.store
+    this.scheduleCompletionExpiry()
+    this.markCompletionsDirty()
+    if (persistImmediately) {
+      void this.persistCompletionsStore()
+    } else {
+      this.schedulePersistCompletions()
+    }
+    return true
+  }
+
+  getRecentCompletions(): FleetRecentCompletion[] {
+    return this.getCompletionsSnapshot()
+  }
+
+  async markCompletionRead(target: { id?: string; botId?: string }): Promise<{ ok: boolean }> {
+    const nowTs = this.now()
+    const res = markCompletionReadInStore(this.completionsStore, target, nowTs)
+    this.completionsStore = res.store
+    if (res.changed) {
+      const affectedBotIds = new Set<string>()
+      if (target.botId) affectedBotIds.add(target.botId)
+      for (const item of this.completionsStore.items) {
+        if (target.id && item.id === target.id) affectedBotIds.add(item.botId)
+      }
+      for (const botId of affectedBotIds) {
+        const bot = this.botsById.get(botId)
+        if (bot && !this.hasUnreadCompletionForBot(botId) && bot.unread) {
+          bot.unread = false
+          this.markBotDirty(botId)
+        }
+      }
+      await this.persistCompletionsStore()
+      this.scheduleCompletionExpiry()
+      this.markCompletionsDirty()
+    }
+    return { ok: true }
+  }
+
+  async markAllCompletionsRead(): Promise<{ ok: boolean }> {
+    const nowTs = this.now()
+    const res = markAllCompletionsReadInStore(this.completionsStore, nowTs)
+    this.completionsStore = res.store
+    if (res.changed) {
+      for (const bot of this.botsById.values()) {
+        if (bot.unread && bot.justFinishedAt === null) {
+          bot.unread = false
+          this.markBotDirty(bot.meta.id)
+        }
+      }
+      await this.persistCompletionsStore()
+      this.scheduleCompletionExpiry()
+      this.markCompletionsDirty()
+    }
+    return { ok: true }
+  }
+
+  async dismissCompletion(id: string): Promise<{ ok: boolean }> {
+    const nowTs = this.now()
+    const res = dismissCompletionInStore(this.completionsStore, id, nowTs)
+    this.completionsStore = res.store
+    if (res.changed) {
+      if (res.dismissedBotId) {
+        const bot = this.botsById.get(res.dismissedBotId)
+        if (bot && bot.unread && !this.hasUnreadCompletionForBot(res.dismissedBotId)) {
+          bot.unread = false
+          this.markBotDirty(res.dismissedBotId)
+        }
+      }
+      await this.persistCompletionsStore()
+      this.scheduleCompletionExpiry()
+      this.markCompletionsDirty()
+    }
+    return { ok: true }
+  }
+
+  async clearCompletions(): Promise<{ ok: boolean }> {
+    const nowTs = this.now()
+    const res = clearAllCompletionsInStore(this.completionsStore, nowTs)
+    this.completionsStore = res.store
+    if (res.changed) {
+      for (const bot of this.botsById.values()) {
+        if (bot.unread && bot.justFinishedAt === null) {
+          bot.unread = false
+          this.markBotDirty(bot.meta.id)
+        }
+      }
+      await this.persistCompletionsStore()
+      this.scheduleCompletionExpiry()
+      this.markCompletionsDirty()
+    }
+    return { ok: true }
+  }
+
+  async focusCompletion(id: string): Promise<FocusResult> {
+    const item = this.completionsStore.items.find((i) => i.id === id)
+    if (!item) {
+      return { ok: false, method: 'none', error: 'Completion not found' }
+    }
+    await this.markCompletionRead({ id: item.id, botId: item.botId })
+    const bot = this.botsById.get(item.botId)
+    if (!bot) {
+      return { ok: false, method: 'none', error: 'Bot not found' }
+    }
+    if (item.chatId) {
+      try {
+        const opened = await openBotChatFocusLocal(this.cliRunner, bot.meta.name, item.chatId)
+        if (opened) return { ok: true, method: 'bot.chats.open' }
+      } catch {
+        // Fall back cleanly to Bot Home workspace.open
+      }
+    }
+    return this.focusBotHome(bot.meta.id)
   }
 
   async syncHostWorkspaces(): Promise<void> {
@@ -722,9 +981,13 @@ export class FleetEngine {
             if (!preserveFailed && nextAgentState === 'done' && bot.activeChatSessionId !== null) {
               bot.activeChatSessionId = null
             }
-            if (bot.lastFastEventTs === 0 && bot.unread !== Boolean(row.status.unread)) {
-              bot.unread = Boolean(row.status.unread)
+            const nextUnread = Boolean(row.status.unread)
+            if (bot.unread !== nextUnread) {
+              bot.unread = nextUnread
               changed = true
+            }
+            if (!nextUnread) {
+              this.markBotCompletionsReadInternal(botId, nowTs, nowTs)
             }
             if (row.status.lastActivityAt && row.status.lastActivityAt > bot.lastActivityAt) {
               if (bot.syncedItemsSeq >= 0) {
@@ -830,6 +1093,7 @@ export class FleetEngine {
           this.getWorkersForBot(bot.meta.name),
           this.collabByBotId.get(bot.meta.id)
         )
+        const prevChatSessionId = bot.activeChatSessionId
         bot.lastFastEventTs = Math.max(bot.lastFastEventTs, eventTs)
         bot.agentState = nextState
         if (nextState === 'done') {
@@ -859,6 +1123,26 @@ export class FleetEngine {
           bot.justFinishedAt = eventTs
           bot.unread = true
           this.scheduleJustFinishedExpiry()
+          const workers = this.getWorkersForBot(bot.meta.name)
+          const latestWorker = workers[0]
+          const primaryItem = bot.inProgressItems[0]
+          const summary =
+            sanitizeCompletionSummary(latestWorker?.taskTitle) ||
+            sanitizeCompletionSummary(primaryItem?.title) ||
+            ''
+          const assignment = this.groupsStore.assignments[bot.meta.id]
+          this.recordCompletion({
+            botId: bot.meta.id,
+            botName: bot.meta.name,
+            groupId: assignment?.groupId ?? 'grp-uncategorized',
+            completedAt: eventTs,
+            summary,
+            chatId: ev.sessionId ?? prevChatSessionId ?? primaryItem?.chatId ?? null,
+            prLink: latestWorker?.prLink ?? primaryItem?.prLink ?? null,
+            branch: latestWorker?.branch ?? null,
+            outcome: normalizeCompletionOutcome(ev.mainAgent?.outcome ?? 'success'),
+            source: 'event'
+          })
         }
 
         this.markBotDirty(bot.meta.id)
@@ -902,6 +1186,25 @@ export class FleetEngine {
                 owner.justFinishedAt = eventTs
                 owner.unread = true
                 this.scheduleJustFinishedExpiry()
+                const primaryItem = owner.inProgressItems[0]
+                const summary =
+                  sanitizeCompletionSummary(worker.taskTitle) ||
+                  sanitizeCompletionSummary(primaryItem?.title) ||
+                  sanitizeCompletionSummary(worker.name) ||
+                  ''
+                const assignment = this.groupsStore.assignments[owner.meta.id]
+                this.recordCompletion({
+                  botId: owner.meta.id,
+                  botName: owner.meta.name,
+                  groupId: assignment?.groupId ?? 'grp-uncategorized',
+                  completedAt: eventTs,
+                  summary,
+                  chatId: primaryItem?.chatId ?? null,
+                  prLink: worker.prLink ?? primaryItem?.prLink ?? null,
+                  branch: worker.branch,
+                  outcome: normalizeCompletionOutcome(ev.mainAgent?.outcome ?? 'success'),
+                  source: 'event'
+                })
               }
             } else if (nextState === 'working') {
               if (owner.justFinishedAt !== null) {
@@ -1028,6 +1331,19 @@ export class FleetEngine {
       }
     }
 
+    const workingWorkerBotNames = new Set<string>()
+    for (const wt of worktrees) {
+      if (wt.botHome || !wt.botName) continue
+      const ow = orchByPath.get(wt.path)
+      const isActiveWorker =
+        wt.status === 'working' ||
+        wt.agents.some((a) => a.state === 'working') ||
+        (ow !== undefined && ow.outcome === 'in_progress' && ow.liveness === 'live')
+      if (isActiveWorker) {
+        workingWorkerBotNames.add(wt.botName.toLowerCase())
+      }
+    }
+
     const activeWorkerPaths = new Set<string>()
     const touchedBotIds = new Set<string>()
 
@@ -1072,6 +1388,74 @@ export class FleetEngine {
             this.markBotItemsDirty(bot)
           }
           bot.lastActivityAt = Math.max(bot.lastActivityAt, wt.lastActivityAt)
+
+          const nowTs = this.now()
+          const isBotWorking =
+            wt.status === 'working' ||
+            Boolean(workingAgent) ||
+            bot.agentState === 'working' ||
+            workingWorkerBotNames.has(bot.meta.name.toLowerCase()) ||
+            this.getWorkersForBot(bot.meta.name).some((w) => w.state === 'working')
+
+          if (wt.isActive || !wt.unread) {
+            if (bot.unread) {
+              bot.unread = false
+            }
+            if (!isBotWorking) {
+              this.markBotCompletionsReadInternal(botId, nowTs, cliStartedAt)
+            }
+          } else {
+            bot.unread = true
+            // Step 0 verified owner-facing completion filter:
+            // Require wt.unread === true (blocks pure cross-bot Side Chats where wt.unread === false),
+            // !wt.isActive, !isBotWorking, and a completed Home session within 24h.
+            const homeAgent =
+              wt.agents.find((a) => a.activity?.title === 'Home') ??
+              (wt.agents.length === 1 &&
+              !(wt.agents[0].activity?.title && /^[^:：]{1,40}[:：]\s/.test(wt.agents[0].activity.title))
+                ? wt.agents[0]
+                : undefined)
+            const homeDone =
+              homeAgent !== undefined &&
+              (homeAgent.state === 'done' || homeAgent.activity?.status === 'done') &&
+              homeAgent.activity?.unread !== false
+            if (!isBotWorking && homeDone && homeAgent) {
+              const completedAt = Math.max(
+                homeAgent.activity?.sortAt ?? 0,
+                homeAgent.updatedAt ?? 0,
+                wt.lastActivityAt
+              )
+              if (completedAt > 0 && nowTs - completedAt < RECENT_COMPLETION_UNREAD_TTL_MS) {
+                const doneWorker = this.getWorkersForBot(bot.meta.name).find(
+                  (w) => w.state === 'done'
+                )
+                const primaryItem = bot.inProgressItems[0]
+                const actTitle =
+                  homeAgent.activity?.title && homeAgent.activity.title !== 'Home'
+                    ? homeAgent.activity.title
+                    : null
+                const summary =
+                  sanitizeCompletionSummary(doneWorker?.taskTitle) ||
+                  sanitizeCompletionSummary(primaryItem?.title) ||
+                  sanitizeCompletionSummary(actTitle) ||
+                  sanitizeCompletionSummary(homeAgent.lastAssistantMessage) ||
+                  ''
+                const assignment = this.groupsStore.assignments[bot.meta.id]
+                this.recordCompletion({
+                  botId: bot.meta.id,
+                  botName: bot.meta.name,
+                  groupId: assignment?.groupId ?? 'grp-uncategorized',
+                  completedAt,
+                  summary,
+                  chatId: homeAgent.orcaSessionId ?? primaryItem?.chatId ?? null,
+                  prLink: wt.prLink ?? doneWorker?.prLink ?? primaryItem?.prLink ?? null,
+                  branch: wt.branch ?? doneWorker?.branch ?? null,
+                  outcome: normalizeCompletionOutcome(homeAgent.outcome ?? 'success'),
+                  source: 'worktree_ps'
+                })
+              }
+            }
+          }
           touchedBotIds.add(botId)
         }
         continue
@@ -1350,6 +1734,7 @@ export class FleetEngine {
         needsYouItems: [],
         plannedItems: [],
         peerEdges: [],
+        recentCompletions: [],
         generatedAt: nowTs,
         error: 'Bot not found'
       }
@@ -1435,6 +1820,9 @@ export class FleetEngine {
       })),
       plannedItems: bot.plannedItems.slice(0, 10).map(toDetailItem),
       peerEdges: collab?.allPeerEdges ?? [],
+      recentCompletions: this.getCompletionsSnapshot()
+        .filter((c) => c.botId === bot.meta.id)
+        .slice(0, 5),
       generatedAt: nowTs
     }
   }
@@ -1457,6 +1845,7 @@ export class FleetEngine {
         return copy
       }),
       bots,
+      recentCompletions: this.getCompletionsSnapshot(),
       summary,
       autoBannerVisible: !this.groupsStore.autoBannerDismissed && bots.length > 0,
       expandedGroupId: this.groupsStore.expandedGroupId,
@@ -1518,6 +1907,7 @@ export class FleetEngine {
       bot.unread = false
       this.pruneDoneWorkersForBot(bot.meta.name)
       this.markBotDirty(bot.meta.id)
+      this.completionsDirty = true
     }
     this.scheduleJustFinishedExpiry()
   }
@@ -1543,7 +1933,14 @@ export class FleetEngine {
 
   flushPatchNow(): void {
     if (this.disposed) return
-    if (this.dirtyBotIds.size === 0 && this.removedBotIds.size === 0 && !this.groupsDirty) return
+    if (
+      this.dirtyBotIds.size === 0 &&
+      this.removedBotIds.size === 0 &&
+      !this.groupsDirty &&
+      !this.completionsDirty
+    ) {
+      return
+    }
 
     const updatedBots: FleetBotNode[] = []
     if (this.groupsDirty) {
@@ -1558,10 +1955,12 @@ export class FleetEngine {
     }
     const removedBotIds = [...this.removedBotIds]
     const includeGroups = this.groupsDirty
+    const includeCompletions = this.completionsDirty || this.groupsDirty
 
     this.dirtyBotIds.clear()
     this.removedBotIds.clear()
     this.groupsDirty = false
+    this.completionsDirty = false
 
     if (!this.hasActivePanels()) return
 
@@ -1573,6 +1972,7 @@ export class FleetEngine {
       updatedBots,
       removedBotIds,
       summary: computeSummary(allBots),
+      ...(includeCompletions ? { recentCompletions: this.getCompletionsSnapshot() } : {}),
       ...(includeGroups
         ? {
             groups: this.groupsStore.groups.map((g) => {
@@ -1719,17 +2119,26 @@ export class FleetEngine {
     )
     this.disposables.push(
       this.orca.events.on('workspace.changed', (ev) => {
-        // When the user focuses a Bot's Home workspace directly in Orca, clear its just_finished dot
+        // When the user focuses a Bot's Home workspace directly in Orca, clear its just_finished highlight
+        // and mark any unread completion receipts as read (entering 2h cool-gray retention)
         const wsId = ev.context?.workspaceId
         if (wsId && this.botIdByWorkspaceListId.has(wsId)) {
           const botId = this.botIdByWorkspaceListId.get(wsId)!
           const bot = this.botsById.get(botId)
-          if (bot && bot.justFinishedAt !== null) {
-            bot.justFinishedAt = null
-            bot.unread = false
-            this.pruneDoneWorkersForBot(bot.meta.name)
-            this.scheduleJustFinishedExpiry()
-            this.markBotDirty(botId)
+          if (bot) {
+            let botChanged = false
+            if (bot.justFinishedAt !== null) {
+              bot.justFinishedAt = null
+              this.pruneDoneWorkersForBot(bot.meta.name)
+              this.scheduleJustFinishedExpiry()
+              botChanged = true
+            }
+            if (bot.unread) {
+              bot.unread = false
+              botChanged = true
+            }
+            if (botChanged) this.markBotDirty(botId)
+            this.markBotCompletionsReadInternal(botId, this.now(), undefined, true)
           }
         }
       })
@@ -1740,7 +2149,7 @@ export class FleetEngine {
     const bot = this.botsById.get(botId)
     if (!bot) return { ok: false, method: 'none', error: 'Bot not found' }
 
-    // Clear just_finished state immediately on click
+    // Clear just_finished state and mark unread receipts read immediately on click
     if (bot.justFinishedAt !== null || bot.unread) {
       bot.justFinishedAt = null
       bot.unread = false
@@ -1748,6 +2157,7 @@ export class FleetEngine {
       this.scheduleJustFinishedExpiry()
       this.markBotDirty(botId)
     }
+    this.markBotCompletionsReadInternal(botId, this.now(), undefined, true)
 
     // If the Bot itself is actively working/waiting/blocked in a specific Home/Side Chat session,
     // focus that exact chat tab first via `orca bot chats open --focus`, then fall back to workspace.open.
@@ -2213,6 +2623,32 @@ export class FleetEngine {
         this.markGroupsDirty()
         return { ok: true, theme: validated }
       })
+    )
+
+    this.disposables.push(
+      this.orca.panels.handle('fleet.markCompletionRead', (input) =>
+        this.markCompletionRead(input ?? {})
+      )
+    )
+
+    this.disposables.push(
+      this.orca.panels.handle('fleet.markAllCompletionsRead', () =>
+        this.markAllCompletionsRead()
+      )
+    )
+
+    this.disposables.push(
+      this.orca.panels.handle('fleet.dismissCompletion', (input) =>
+        this.dismissCompletion(input.id)
+      )
+    )
+
+    this.disposables.push(
+      this.orca.panels.handle('fleet.clearCompletions', () => this.clearCompletions())
+    )
+
+    this.disposables.push(
+      this.orca.panels.handle('fleet.focusCompletion', (input) => this.focusCompletion(input.id))
     )
   }
 }

@@ -6174,3 +6174,818 @@ html[data-bf-theme="cvd"] .bf-fiber-core--planned {
 html[data-bf-theme="cvd"] .bf-fiber-core--error {
   stroke-dasharray: 4 2;
 }
+
+/* ==========================================================================
+ * Scheme A: Bottom Completed Receipt Dock Pill, Upward Popover Tray,
+ * 3D Back-Card Recent Section & Group Drill-Down Idle Unread Corner Dot
+ * (Zero idle breathing / zero pulse / zero outer glow; 4-theme verified)
+ * ========================================================================== */
+
+:root {
+  --bf-receipt-unread-border: rgba(52, 211, 153, 0.4);
+  --bf-receipt-unread-bg: rgba(15, 36, 28, 0.72);
+  --bf-receipt-unread-fg: var(--bf-emerald-fg);
+  --bf-receipt-read-border: var(--bf-border);
+  --bf-receipt-read-bg: var(--bf-card);
+  --bf-receipt-read-fg: var(--bf-muted);
+  --bf-receipt-dot-unread: var(--bf-emerald);
+  --bf-receipt-dot-read: var(--bf-muted);
+}
+
+html.light:not([data-bf-theme="glass"]):not([data-bf-theme="terminal"]):not([data-bf-theme="cvd"]) {
+  --bf-receipt-unread-border: rgba(5, 150, 105, 0.4);
+  --bf-receipt-unread-bg: #ecfdf5;
+  --bf-receipt-unread-fg: var(--bf-emerald-fg);
+  --bf-receipt-read-border: var(--bf-border);
+  --bf-receipt-read-bg: var(--bf-card);
+  --bf-receipt-read-fg: var(--bf-muted);
+  --bf-receipt-dot-unread: var(--bf-emerald);
+  --bf-receipt-dot-read: #94a3b8;
+}
+
+.bf-tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+.bf-shell.has-receipt-dock .bf-toast {
+  bottom: 44px;
+}
+
+@keyframes bf-receipt-dock-enter {
+  0% {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+/* Bottom Settled Receipt Dock Pill (fixed single-line 30px, zero idle animation) */
+.bf-receipt-dock {
+  position: absolute;
+  height: 30px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 0 11px;
+  border-radius: 999px;
+  border: 1px solid var(--bf-receipt-read-border);
+  background: var(--bf-receipt-read-bg);
+  color: var(--bf-receipt-read-fg);
+  font-size: 11px;
+  line-height: 1;
+  white-space: nowrap;
+  overflow: hidden;
+  cursor: pointer;
+  z-index: 14;
+  transition: background-color 140ms ease, border-color 140ms ease, color 140ms ease;
+}
+
+.bf-receipt-dock.is-entering {
+  animation: bf-receipt-dock-enter 220ms cubic-bezier(0.23, 1, 0.32, 1) both;
+}
+
+.bf-receipt-dock.is-unread {
+  border-color: var(--bf-receipt-unread-border);
+  background: var(--bf-receipt-unread-bg);
+  color: var(--bf-receipt-unread-fg);
+}
+
+.bf-receipt-dock.is-read {
+  border-color: var(--bf-receipt-read-border);
+  background: var(--bf-receipt-read-bg);
+  color: var(--bf-receipt-read-fg);
+}
+
+.bf-receipt-dock:hover,
+.bf-receipt-dock.is-open {
+  background: var(--bf-card-elev);
+}
+
+.bf-receipt-dock.is-unread:hover,
+.bf-receipt-dock.is-unread.is-open {
+  border-color: var(--bf-emerald);
+}
+
+/* Merged Standby Capsule (0 active bots + settled receipts -> single clickable capsule) */
+.bf-standby--receipts {
+  cursor: pointer;
+  gap: 5px;
+  padding: 0 10px;
+  white-space: nowrap;
+  overflow: hidden;
+  transition: background-color 140ms ease, border-color 140ms ease, color 140ms ease;
+}
+
+.bf-standby--receipts .bf-receipt-dock-text {
+  display: block;
+}
+
+.bf-standby--receipts.is-unread {
+  border-color: var(--bf-receipt-unread-border);
+  background: var(--bf-receipt-unread-bg);
+  color: var(--bf-receipt-unread-fg);
+}
+
+.bf-standby--receipts.is-read {
+  border-color: var(--bf-receipt-read-border);
+  background: var(--bf-receipt-read-bg);
+  color: var(--bf-receipt-read-fg);
+}
+
+.bf-standby--receipts:hover,
+.bf-standby--receipts.is-open {
+  background: var(--bf-card-elev);
+}
+
+.bf-receipt-av-stack {
+  display: inline-flex;
+  align-items: center;
+  flex: 0 0 auto;
+}
+
+.bf-receipt-mini-av {
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  border: 1.5px solid var(--bf-bg);
+  overflow: hidden;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 8px;
+  font-weight: 700;
+  color: var(--bf-on-accent);
+  background: var(--bf-card-elev);
+  flex: 0 0 16px;
+}
+
+.bf-receipt-mini-av + .bf-receipt-mini-av {
+  margin-left: -5px;
+}
+
+.bf-receipt-mini-av img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.bf-receipt-dock-check {
+  font-size: 11px;
+  font-weight: 700;
+  flex: 0 0 auto;
+}
+
+.bf-receipt-dock-text {
+  display: inline-flex;
+  align-items: center;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 500;
+}
+
+.bf-receipt-dock.is-unread .bf-receipt-dock-lead,
+.bf-standby--receipts.is-unread .bf-receipt-dock-text {
+  font-weight: 600;
+}
+
+.bf-receipt-dock-lead {
+  flex: 0 0 auto;
+}
+
+.bf-receipt-dock-sep {
+  flex: 0 0 auto;
+  opacity: 0.7;
+}
+
+.bf-receipt-dock-summary {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  opacity: 0.88;
+}
+
+.bf-receipt-dock-cta,
+.bf-receipt-dock-caret {
+  flex: 0 0 auto;
+  font-size: 10.5px;
+  font-weight: 600;
+  opacity: 0.9;
+  margin-left: 2px;
+}
+
+.bf-receipt-cvd-new {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 4px;
+  border-radius: 3px;
+  font-size: 9.5px;
+  font-weight: 700;
+  letter-spacing: 0.03em;
+  line-height: 1.15;
+  flex: 0 0 auto;
+  border: 1px solid #4be3b5;
+  background: #04241c;
+  color: #ccfff0;
+}
+
+/* Upward Popover Tray (reuses .bf-popover--stack chrome) */
+.bf-receipt-tray {
+  max-height: min(340px, 60vh);
+  padding: 0;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+  overscroll-behavior: contain;
+}
+
+.bf-receipt-tray-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 7px 8px 6px 10px;
+  border-bottom: 1px solid var(--bf-border-subtle);
+  flex: 0 0 auto;
+}
+
+.bf-receipt-tray-title {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--bf-fg);
+}
+
+.bf-receipt-tray-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.bf-receipt-mark-all-btn {
+  min-height: 24px;
+  padding: 0 7px;
+  border-radius: 5px;
+  border: 1px solid var(--bf-border);
+  background: transparent;
+  color: var(--bf-muted);
+  font-size: 10.5px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.bf-receipt-mark-all-btn:hover {
+  background: var(--bf-hover);
+  color: var(--bf-fg);
+}
+
+.bf-receipt-clear-btn {
+  width: 24px;
+  height: 24px;
+  min-width: 24px;
+  min-height: 24px;
+  padding: 0;
+  border-radius: 5px;
+  border: none;
+  background: transparent;
+  color: var(--bf-muted);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+}
+
+.bf-receipt-clear-btn:hover {
+  background: var(--bf-hover);
+  color: var(--bf-danger-fg);
+}
+
+.bf-receipt-clear-icon {
+  width: 13px;
+  height: 13px;
+}
+
+.bf-receipt-tray-list {
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 4px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.bf-receipt-section-divider {
+  padding: 5px 8px 3px;
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  color: var(--bf-muted);
+  border-top: 1px solid var(--bf-border-subtle);
+  margin-top: 2px;
+}
+
+.bf-receipt-section-divider:first-child {
+  border-top: none;
+  margin-top: 0;
+}
+
+.bf-receipt-row {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  border-radius: 7px;
+  border: 1px solid transparent;
+  transition: background-color 120ms ease, border-color 120ms ease;
+}
+
+.bf-receipt-row:hover,
+.bf-receipt-row:focus-within {
+  background: var(--bf-hover);
+}
+
+.bf-receipt-row.is-child {
+  margin-left: 16px;
+  border-left: 1.5px solid var(--bf-border-subtle);
+  border-top-left-radius: 0;
+  border-bottom-left-radius: 0;
+}
+
+.bf-receipt-main {
+  width: 100%;
+  min-height: 44px;
+  padding: 6px 8px;
+  align-items: flex-start;
+  justify-content: flex-start;
+  gap: 8px;
+  border-radius: 7px;
+}
+
+.bf-receipt-main:hover {
+  background: transparent;
+}
+
+.bf-receipt-row-left {
+  flex: 0 0 auto;
+  padding-top: 1px;
+}
+
+.bf-receipt-av-wrap {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+}
+
+.bf-receipt-row-av {
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  overflow: hidden;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 10px;
+  font-weight: 700;
+  color: var(--bf-on-accent);
+  background: var(--bf-card);
+  border: 1px solid var(--bf-border-subtle);
+}
+
+.bf-receipt-row-av img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.bf-receipt-status-dot {
+  position: absolute;
+  right: -2px;
+  bottom: -2px;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  border: 1.5px solid var(--bf-card-elev);
+  background: var(--bf-receipt-dot-read);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 7px;
+  line-height: 1;
+}
+
+.bf-receipt-status-dot.is-unread {
+  background: var(--bf-receipt-dot-unread);
+}
+
+.bf-receipt-row-body {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.bf-receipt-row-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  min-width: 0;
+}
+
+.bf-receipt-row-name-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+}
+
+.bf-receipt-row-name {
+  font-size: 11.5px;
+  font-weight: 500;
+  color: var(--bf-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.bf-receipt-row.is-unread .bf-receipt-row-name {
+  font-weight: 600;
+  color: var(--bf-fg);
+}
+
+.bf-receipt-row-time {
+  flex: 0 0 auto;
+  font-size: 10.5px;
+  color: var(--bf-muted);
+}
+
+.bf-receipt-row:hover .bf-receipt-row-time,
+.bf-receipt-row:focus-within .bf-receipt-row-time {
+  opacity: 0;
+}
+
+.bf-receipt-row:hover .bf-receipt-row-body,
+.bf-receipt-row:focus-within .bf-receipt-row-body {
+  padding-right: 68px;
+}
+
+.bf-receipt-row-summary {
+  font-size: 11px;
+  line-height: 1.35;
+  line-break: strict;
+  color: var(--bf-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  user-select: text;
+  -webkit-user-select: text;
+}
+
+.bf-receipt-row.is-unread .bf-receipt-row-summary {
+  color: var(--bf-fg);
+  opacity: 0.9;
+}
+
+.bf-receipt-row-chips {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  padding: 0 8px 6px 40px;
+  margin-top: -2px;
+}
+
+.bf-receipt-coalesce-btn {
+  min-height: 20px;
+  padding: 0 6px;
+  border-radius: 999px;
+  border: 1px solid var(--bf-border);
+  background: var(--bf-card);
+  color: var(--bf-muted);
+  font-size: 10px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.bf-receipt-coalesce-btn:hover {
+  color: var(--bf-fg);
+  border-color: var(--bf-emerald);
+}
+
+.bf-receipt-row-actions {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  opacity: 0;
+  pointer-events: none;
+  background: transparent;
+  border-radius: 5px;
+  padding: 0;
+  transition: opacity 110ms ease;
+}
+
+.bf-receipt-row:hover .bf-receipt-row-actions,
+.bf-receipt-row:focus-within .bf-receipt-row-actions {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+@media (hover: none) {
+  .bf-receipt-row-actions {
+    opacity: 1;
+    pointer-events: auto;
+  }
+  .bf-receipt-row-time {
+    display: none;
+  }
+}
+
+.bf-receipt-act-btn {
+  min-width: 24px;
+  min-height: 24px;
+  height: 24px;
+  padding: 0 6px;
+  border: none;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--bf-muted);
+  font-size: 10.5px;
+  font-weight: 600;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+}
+
+.bf-receipt-act-btn:hover {
+  background: var(--bf-hover);
+  color: var(--bf-fg);
+}
+
+.bf-receipt-dismiss-btn {
+  width: 24px;
+  padding: 0;
+  font-size: 14px;
+  line-height: 1;
+}
+
+.bf-receipt-dismiss-btn:hover {
+  color: var(--bf-danger-fg);
+}
+
+/* 3D Back-Card: Recently Completed compact section */
+.bf-detail-recent-item {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.bf-detail-row--recent {
+  align-items: center;
+}
+
+.bf-detail-recent-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  flex: 0 0 7px;
+  background: var(--bf-receipt-dot-read);
+}
+
+.bf-detail-recent-dot.is-unread {
+  background: var(--bf-receipt-dot-unread);
+}
+
+.bf-detail-recent-glyph {
+  font-size: 11px;
+  font-weight: 700;
+  flex: 0 0 auto;
+  color: var(--bf-receipt-read-fg);
+}
+
+.bf-detail-recent-glyph.is-unread {
+  color: var(--bf-emerald-fg);
+}
+
+.bf-detail-recent-item.is-read .bf-detail-row-title {
+  color: var(--bf-muted);
+}
+
+.bf-detail-recent-pr {
+  align-self: flex-start;
+  margin-left: 20px;
+}
+
+/* Group Drill-Down: static 6px emerald unread corner dot on Idle Tile portrait */
+.bf-idle-unread-dot {
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--bf-emerald);
+  box-shadow: 0 0 0 1.5px var(--bf-card);
+  z-index: 3;
+  pointer-events: none;
+}
+
+/* Theme 2: Liquid Glass overrides (1px inner top highlight, >= 4.5:1 contrast, reduced-transparency fallback) */
+html[data-bf-theme="glass"] {
+  --bf-receipt-unread-border: rgba(62, 230, 168, 0.48);
+  --bf-receipt-unread-bg: rgba(12, 34, 38, 0.84);
+  --bf-receipt-unread-fg: #d9fceb;
+  --bf-receipt-read-border: rgba(196, 222, 255, 0.24);
+  --bf-receipt-read-bg: rgba(16, 25, 44, 0.82);
+  --bf-receipt-read-fg: #b8c9e2;
+  --bf-receipt-dot-unread: #3ee6a8;
+  --bf-receipt-dot-read: #8ca0bd;
+}
+
+html[data-bf-theme="glass"] .bf-receipt-dock,
+html[data-bf-theme="glass"] .bf-standby--receipts {
+  backdrop-filter: none;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.28),
+    inset 1px 0 0 rgba(255, 255, 255, 0.1);
+}
+
+html[data-bf-theme="glass"] .bf-receipt-tray {
+  background: rgba(16, 25, 44, 0.86);
+  backdrop-filter: blur(16px) saturate(165%);
+  -webkit-backdrop-filter: blur(16px) saturate(165%);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.34),
+    inset 1px 0 0 rgba(255, 255, 255, 0.14),
+    var(--bf-shadow);
+}
+
+@media (prefers-reduced-transparency: reduce) {
+  html[data-bf-theme="glass"] .bf-receipt-dock,
+  html[data-bf-theme="glass"] .bf-standby--receipts,
+  html[data-bf-theme="glass"] .bf-receipt-tray {
+    backdrop-filter: none !important;
+    -webkit-backdrop-filter: none !important;
+    background: #162138 !important;
+  }
+}
+
+/* Theme 3: Terminal ANSI overrides (2px radius, mono text, zero circular avatars) */
+html[data-bf-theme="terminal"] {
+  --bf-receipt-unread-border: rgba(57, 255, 136, 0.55);
+  --bf-receipt-unread-bg: #0b2116;
+  --bf-receipt-unread-fg: #c4ffdc;
+  --bf-receipt-read-border: rgba(57, 255, 136, 0.24);
+  --bf-receipt-read-bg: #0e1419;
+  --bf-receipt-read-fg: #86ad9a;
+  --bf-receipt-dot-unread: #39ff88;
+  --bf-receipt-dot-read: #86ad9a;
+}
+
+html[data-bf-theme="terminal"] .bf-receipt-dock,
+html[data-bf-theme="terminal"] .bf-standby--receipts,
+html[data-bf-theme="terminal"] .bf-receipt-tray,
+html[data-bf-theme="terminal"] .bf-receipt-mark-all-btn,
+html[data-bf-theme="terminal"] .bf-receipt-clear-btn,
+html[data-bf-theme="terminal"] .bf-receipt-coalesce-btn,
+html[data-bf-theme="terminal"] .bf-receipt-row {
+  border-radius: 2px;
+  font-family: var(--bf-font-mono);
+}
+
+html[data-bf-theme="terminal"] .bf-receipt-av-wrap {
+  width: 16px;
+  height: 18px;
+}
+
+html[data-bf-theme="terminal"] .bf-receipt-status-dot {
+  position: static;
+  width: auto;
+  height: auto;
+  border: none;
+  background: transparent;
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--bf-receipt-dot-read);
+}
+
+html[data-bf-theme="terminal"] .bf-receipt-status-dot.is-unread {
+  color: var(--bf-receipt-dot-unread);
+}
+
+html[data-bf-theme="terminal"] .bf-receipt-row-chips {
+  padding-left: 32px;
+}
+
+/* Theme 4: Color-Safe AAA (CVD) overrides (>= 7:1 contrast, triple non-color encoding) */
+html[data-bf-theme="cvd"] {
+  --bf-receipt-unread-border: #4be3b5;
+  --bf-receipt-unread-bg: #04241c;
+  --bf-receipt-unread-fg: #ccfff0;
+  --bf-receipt-read-border: #8b9bb4;
+  --bf-receipt-read-bg: #0d1117;
+  --bf-receipt-read-fg: #cbd5e1;
+  --bf-receipt-dot-unread: #4be3b5;
+  --bf-receipt-dot-read: #8b9bb4;
+}
+
+html[data-bf-theme="cvd"] .bf-receipt-dock.is-unread,
+html[data-bf-theme="cvd"] .bf-standby--receipts.is-unread {
+  border: 2px double #4be3b5;
+  color: #ccfff0;
+  font-weight: 600;
+}
+
+html[data-bf-theme="cvd"] .bf-receipt-dock.is-read,
+html[data-bf-theme="cvd"] .bf-standby--receipts.is-read {
+  border: 1.5px solid #8b9bb4;
+  color: #cbd5e1;
+}
+
+html[data-bf-theme="cvd"] .bf-receipt-dock.is-unread .bf-receipt-dock-check {
+  font-weight: 800;
+  color: #4be3b5;
+}
+
+html[data-bf-theme="cvd"] .bf-receipt-dock.is-read .bf-receipt-dock-check {
+  font-weight: 400;
+  color: #cbd5e1;
+}
+
+html[data-bf-theme="cvd"] .bf-receipt-tray {
+  border: 1.5px solid #8b9bb4;
+  background: #0d1117;
+}
+
+html[data-bf-theme="cvd"] .bf-receipt-row.is-unread {
+  border: 2px double #4be3b5;
+  background: #04241c;
+}
+
+html[data-bf-theme="cvd"] .bf-receipt-row.is-read {
+  border: 1.5px solid #8b9bb4;
+  background: #0d1117;
+}
+
+html[data-bf-theme="cvd"] .bf-receipt-row.is-read .bf-receipt-row-name,
+html[data-bf-theme="cvd"] .bf-receipt-row.is-read .bf-receipt-row-summary,
+html[data-bf-theme="cvd"] .bf-receipt-row.is-read .bf-receipt-row-time {
+  color: #cbd5e1;
+}
+
+html[data-bf-theme="cvd"] .bf-receipt-status-dot {
+  width: 12px;
+  height: 12px;
+  font-size: 8.5px;
+  font-weight: 400;
+  color: #cbd5e1;
+  background: #0d1117;
+  border: 1px solid #8b9bb4;
+}
+
+html[data-bf-theme="cvd"] .bf-receipt-status-dot.is-unread {
+  font-weight: 800;
+  color: #000000;
+  background: #4be3b5;
+  border-color: #000000;
+}
+
+html[data-bf-theme="cvd"] .bf-idle-unread-dot {
+  width: 14px;
+  height: 14px;
+  border-radius: 3px;
+  background: #4be3b5;
+  color: #000000;
+  font-size: 10px;
+  font-weight: 800;
+  line-height: 14px;
+  text-align: center;
+  box-shadow: 0 0 0 1px #000000;
+}
+
+html[data-bf-theme="cvd"] .bf-receipt-dock:focus-visible,
+html[data-bf-theme="cvd"] .bf-standby--receipts:focus-visible,
+html[data-bf-theme="cvd"] .bf-receipt-tray :where(button):focus-visible {
+  outline: 2.5px solid #ffd60a;
+  outline-offset: -2px;
+  box-shadow: inset 0 0 0 1px #000000;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .bf-receipt-dock.is-entering {
+    animation: none !important;
+  }
+}

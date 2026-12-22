@@ -72,7 +72,13 @@ export interface DetailWorkingTask {
   state: 'working' | 'waiting' | 'blocked' | 'failed'
 }
 
-export type DetailSectionKey = 'needs_you' | 'working' | 'waiting' | 'collab' | 'planned'
+export type DetailSectionKey =
+  | 'needs_you'
+  | 'working'
+  | 'waiting'
+  | 'collab'
+  | 'planned'
+  | 'recent_completed'
 
 export interface DetailSectionPlan {
   workingTasks: DetailWorkingTask[]
@@ -315,25 +321,30 @@ export function computeDetailSectionPlan(
   const hasNeedsYou = detail.needsYouItems.length > 0
   const hasCollab = detail.peerEdges.length > 0
   const hasPlanned = detail.plannedItems.length > 0
+  const hasRecentCompleted = (detail.recentCompletions?.length ?? 0) > 0
 
   const plannedPromoted =
     detail.state === 'planned' && hasPlanned && !hasWorking && !hasWaiting && !hasNeedsYou
   const plannedInitialLimit = plannedPromoted ? PLANNED_PROMOTED_LIMIT : PLANNED_NORMAL_LIMIT
 
   const noTaskActivity = !hasWorking && !hasWaiting && !hasNeedsYou && !hasPlanned
-  const isJustFinishedOnly = noTaskActivity && detail.state === 'just_finished'
-  const isEmptyStandby = noTaskActivity && detail.state !== 'just_finished'
+  const isJustFinishedOnly =
+    noTaskActivity && detail.state === 'just_finished' && !hasRecentCompleted
+  const isEmptyStandby =
+    noTaskActivity && detail.state !== 'just_finished' && !hasRecentCompleted
 
   const sections: DetailSectionKey[] = []
   if (plannedPromoted) {
     sections.push('planned')
     if (hasCollab) sections.push('collab')
+    if (hasRecentCompleted) sections.push('recent_completed')
   } else {
     if (hasNeedsYou) sections.push('needs_you')
     if (hasWorking) sections.push('working')
     if (hasWaiting) sections.push('waiting')
     if (hasCollab) sections.push('collab')
     if (hasPlanned) sections.push('planned')
+    if (hasRecentCompleted) sections.push('recent_completed')
   }
 
   return {
@@ -404,6 +415,8 @@ export interface CardDetailCallbacks {
   onFocusWorker: (botId: string, workerId: string) => void
   onFocusNeedsYou: (botId: string, itemUid?: string, chatId?: string | null) => void
   onFocusPeerCollab: (helperBotId: string, targetChatId?: string | null, topicShort?: string | null) => void
+  onFocusCompletion?: (completionId: string) => void
+  onOpenExternalPr?: (url: string, completionId?: string) => void
   onOpenSquadView: (leadBotId: string) => void
   findOriginCardElement: (botId: string) => HTMLElement | null
   prefersReducedMotion: () => boolean
@@ -1113,6 +1126,9 @@ export class CardDetailController {
         if (collabEl) frag.appendChild(collabEl)
       } else if (section === 'planned') {
         frag.appendChild(this.buildPlannedSection(bot, detail, plan, msg))
+      } else if (section === 'recent_completed') {
+        const recentEl = this.buildRecentCompletedSection(bot, detail, nowMs, msg)
+        if (recentEl) frag.appendChild(recentEl)
       }
     }
 
@@ -1460,6 +1476,79 @@ export class CardDetailController {
       sec.appendChild(toggle)
     }
 
+    return sec
+  }
+
+  private buildRecentCompletedSection(
+    bot: FleetBotNode,
+    detail: FleetBotDetail,
+    nowMs: number,
+    msg: UiMessages
+  ): HTMLElement | null {
+    const items = (detail.recentCompletions ?? []).slice(0, 5)
+    if (items.length === 0) return null
+
+    const sec = el('section', 'bf-detail-section bf-detail-section--recent')
+    sec.appendChild(el('h3', 'bf-detail-section-title', msg.detailSectionRecentCompleted))
+
+    const list = el('div', 'bf-detail-list')
+    const isCvd = this.cb.isCvdTheme?.() ?? false
+    for (const item of items) {
+      const isUnread = item.readAt === null
+      const rowWrap = el(
+        'div',
+        `bf-detail-recent-item${isUnread ? ' is-unread' : ' is-read'}`
+      )
+      const rowBtn = el('button', 'bf-detail-row bf-detail-row--recent')
+      rowBtn.type = 'button'
+
+      if (isCvd) {
+        rowBtn.appendChild(
+          el(
+            'span',
+            `bf-detail-recent-glyph${isUnread ? ' is-unread' : ' is-read'}`,
+            '✓'
+          )
+        )
+      } else {
+        rowBtn.appendChild(
+          el('span', `bf-detail-recent-dot${isUnread ? ' is-unread' : ' is-read'}`)
+        )
+      }
+
+      const textCol = el('div', 'bf-detail-row-text')
+      const summary = sanitizeDisplayTitle(item.summary, msg.receiptFallbackSummary)
+      textCol.appendChild(el('span', 'bf-detail-row-title', summary))
+      const rel = formatRelativeTime(item.completedAt, nowMs, msg)
+      if (rel) {
+        textCol.appendChild(el('span', 'bf-detail-row-sub bf-tabular-nums', rel))
+      }
+      rowBtn.appendChild(textCol)
+      rowBtn.appendChild(el('span', 'bf-detail-row-arrow', '↗'))
+      rowBtn.addEventListener('click', () => {
+        if (hasActiveTextSelection()) return
+        if (this.cb.onFocusCompletion) {
+          this.cb.onFocusCompletion(item.id)
+        } else {
+          this.cb.onFocusBot(bot)
+        }
+      })
+      rowWrap.appendChild(rowBtn)
+
+      if (item.prLink && this.cb.onOpenExternalPr) {
+        const prUrl = item.prLink.url
+        const prBtn = el('button', 'bf-pr-chip bf-detail-recent-pr', `${item.prLink.label} ↗`)
+        prBtn.type = 'button'
+        prBtn.addEventListener('click', (e) => {
+          e.stopPropagation()
+          this.cb.onOpenExternalPr?.(prUrl, item.id)
+        })
+        rowWrap.appendChild(prBtn)
+      }
+      list.appendChild(rowWrap)
+    }
+
+    sec.appendChild(list)
     return sec
   }
 

@@ -6,6 +6,7 @@ import {
   type FleetGroupsStoreV1,
   type FleetNeedsYouItem,
   type FleetPatch,
+  type FleetRecentCompletion,
   type FleetSnapshot,
   type FleetTheme,
   type FleetWorkerNode,
@@ -15,6 +16,11 @@ import {
   validateFleetTheme,
   validateOwnerAvatarDataUrl
 } from '../protocol.ts'
+import {
+  type CoalescedBotCompletions,
+  coalesceCompletionsByBot,
+  filterSettledCompletions
+} from '../completions.ts'
 import {
   type LocaleCode,
   type UiMessages,
@@ -50,7 +56,11 @@ import {
   createUnlockSvg,
   svgEl
 } from './svg-icons.ts'
-import { CardDetailController, hasActiveTextSelection } from './card-detail.ts'
+import {
+  CardDetailController,
+  formatRelativeTime,
+  hasActiveTextSelection
+} from './card-detail.ts'
 import {
   type OverviewCollabIndicator,
   SQUAD_CVD_SHAPES,
@@ -73,7 +83,7 @@ interface UndoState {
 }
 
 interface PopoverState {
-  kind: 'bot-menu' | 'group-menu' | 'leaf-stack' | 'new-group' | 'owner-avatar-menu'
+  kind: 'bot-menu' | 'group-menu' | 'leaf-stack' | 'new-group' | 'owner-avatar-menu' | 'receipt-tray'
   anchorX: number
   anchorY: number
   botId?: string
@@ -386,6 +396,8 @@ class BotFleetApp {
   private searchQuery = ''
   private popover: PopoverState | null = null
   private popoverNeedsFocus = false
+  private readonly expandedReceiptBotIds = new Set<string>()
+  private receiptDockWasVisible = false
   private undoState: UndoState | null = null
   private lastFocusedBeforeOverlay: HTMLElement | null = null
   private lastFocusSelectorBeforeOverlay: string | null = null
@@ -440,6 +452,11 @@ class BotFleetApp {
       onFocusNeedsYou: (botId, itemUid, chatId) => void this.focusNeedsYou(botId, itemUid, chatId),
       onFocusPeerCollab: (helperBotId, targetChatId, topicShort) =>
         void this.focusPeerCollab(helperBotId, targetChatId, topicShort),
+      onFocusCompletion: (completionId) => void this.focusCompletion(completionId),
+      onOpenExternalPr: (url, completionId) => {
+        if (completionId) void this.markCompletionRead({ id: completionId })
+        this.openExternalPr(url)
+      },
       onOpenSquadView: (leadBotId) => this.openSquadView(leadBotId),
       findOriginCardElement: (botId) => {
         const node = this.contentHost.querySelector<HTMLElement>(
@@ -847,6 +864,10 @@ class BotFleetApp {
       generatedAt: patch.generatedAt,
       groups: nextGroups,
       bots: [...byId.values()],
+      recentCompletions:
+        patch.recentCompletions !== undefined
+          ? patch.recentCompletions
+          : this.snapshot.recentCompletions,
       summary: patch.summary,
       autoBannerVisible:
         patch.autoBannerVisible !== undefined
@@ -1012,7 +1033,8 @@ class BotFleetApp {
         !target.closest('.bf-stack-btn') &&
         !target.closest('[data-group-more="1"]') &&
         !target.closest('.bf-group-card--new') &&
-        !target.closest('.bf-you-avatar-btn')
+        !target.closest('.bf-you-avatar-btn') &&
+        !target.closest('[data-receipt-dock="1"]')
       ) {
         this.popover = null
         this.render()
@@ -1451,6 +1473,116 @@ class BotFleetApp {
     void orca.shell?.openExternal(url).catch(() => {})
   }
 
+  private getSettledCompletions(snap: FleetSnapshot): FleetRecentCompletion[] {
+    return filterSettledCompletions(snap.recentCompletions ?? [], snap.bots)
+  }
+
+  private hasUnreadCompletion(snap: FleetSnapshot, botId: string): boolean {
+    return (snap.recentCompletions ?? []).some((c) => c.botId === botId && c.readAt === null)
+  }
+
+  private async markCompletionRead(target: { id?: string; botId?: string }): Promise<void> {
+    if (this.snapshot?.recentCompletions) {
+      const nowMs = Date.now()
+      this.snapshot = {
+        ...this.snapshot,
+        recentCompletions: this.snapshot.recentCompletions.map((c) => {
+          if (c.readAt !== null) return c
+          const matchId = target.id ? c.id === target.id : true
+          const matchBot = target.botId ? c.botId === target.botId : true
+          return matchId && matchBot ? { ...c, readAt: nowMs } : c
+        })
+      }
+      this.render()
+    }
+    try {
+      await orca.plugin.request('fleet.markCompletionRead', target)
+    } catch {
+      // worker patch will reconcile
+    }
+  }
+
+  private async markAllCompletionsRead(): Promise<void> {
+    if (this.snapshot?.recentCompletions) {
+      const nowMs = Date.now()
+      this.snapshot = {
+        ...this.snapshot,
+        recentCompletions: this.snapshot.recentCompletions.map((c) =>
+          c.readAt === null ? { ...c, readAt: nowMs } : c
+        )
+      }
+      // Keep tray open per spec so user sees rows & dock pill transition to cool gray
+      this.render()
+    }
+    try {
+      await orca.plugin.request('fleet.markAllCompletionsRead', undefined)
+    } catch {
+      // worker patch will reconcile
+    }
+  }
+
+  private async dismissCompletion(id: string): Promise<void> {
+    if (this.snapshot?.recentCompletions) {
+      const next = this.snapshot.recentCompletions.filter((c) => c.id !== id)
+      this.snapshot = { ...this.snapshot, recentCompletions: next }
+      const remainingSettled = this.getSettledCompletions(this.snapshot)
+      if (this.popover?.kind === 'receipt-tray' && remainingSettled.length === 0) {
+        this.popover = null
+      }
+      this.render()
+    }
+    try {
+      await orca.plugin.request('fleet.dismissCompletion', { id })
+    } catch {
+      // worker patch will reconcile
+    }
+  }
+
+  private async clearCompletions(): Promise<void> {
+    if (this.snapshot) {
+      this.snapshot = { ...this.snapshot, recentCompletions: [] }
+    }
+    this.expandedReceiptBotIds.clear()
+    if (this.popover?.kind === 'receipt-tray') {
+      this.popover = null
+    }
+    this.render()
+    try {
+      await orca.plugin.request('fleet.clearCompletions', undefined)
+    } catch {
+      // worker patch will reconcile
+    }
+  }
+
+  private async focusCompletion(id: string): Promise<void> {
+    if (this.popover?.kind === 'receipt-tray') {
+      this.popover = null
+    }
+    if (this.snapshot?.recentCompletions) {
+      const nowMs = Date.now()
+      const targetItem = this.snapshot.recentCompletions.find((c) => c.id === id)
+      this.snapshot = {
+        ...this.snapshot,
+        recentCompletions: this.snapshot.recentCompletions.map((c) =>
+          c.readAt === null && (c.id === id || (targetItem && c.botId === targetItem.botId))
+            ? { ...c, readAt: nowMs }
+            : c
+        )
+      }
+      this.render()
+    }
+    try {
+      const res = await orca.plugin.request('fleet.focusCompletion', { id })
+      if (!res.ok) {
+        const { msg } = this.getMsg()
+        this.showUndoToast(msg.toastFocusFailed)
+      }
+    } catch {
+      const { msg } = this.getMsg()
+      this.showUndoToast(msg.toastFocusFailed)
+    }
+  }
+
   private async moveBot(botId: string, targetGroupId: string): Promise<void> {
     this.popover = null
     const { locale, msg } = this.getMsg()
@@ -1631,6 +1763,10 @@ class BotFleetApp {
       return
     }
 
+    const settledCompletions = this.getSettledCompletions(snap)
+    if (this.popover?.kind === 'receipt-tray' && settledCompletions.length === 0) {
+      this.popover = null
+    }
     const showBanner = snap.autoBannerVisible && !this.organizeMode && this.lens === 'overview'
     const layout = computeTopologyLayout({
       width: this.width,
@@ -1644,8 +1780,16 @@ class BotFleetApp {
       filterNeedsYouOnly: this.filterNeedsYouOnly,
       organizeMode: this.organizeMode,
       showAutoBanner: showBanner,
+      settledCompletionCount:
+        this.lens === 'overview' && !this.organizeMode && !this.filterNeedsYouOnly
+          ? settledCompletions.length
+          : 0,
       locale
     })
+    const hasBottomDock = Boolean(layout.bottomDockRect && settledCompletions.length > 0)
+    this.root.classList.toggle('has-receipt-dock', hasBottomDock)
+    const shouldAnimateDockEntry = hasBottomDock && !this.receiptDockWasVisible
+    this.receiptDockWasVisible = hasBottomDock
 
     // Sync clamped pages back
     this.activePage = layout.activePage
@@ -1658,7 +1802,9 @@ class BotFleetApp {
       frag.appendChild(this.buildOrganizeDock(snap, locale, msg))
     }
 
-    frag.appendChild(this.buildStage(snap, layout, locale, msg))
+    frag.appendChild(
+      this.buildStage(snap, layout, locale, msg, settledCompletions, shouldAnimateDockEntry)
+    )
 
     if (showBanner) {
       frag.appendChild(this.buildAutoBanner(snap, msg))
@@ -2155,7 +2301,9 @@ class BotFleetApp {
     snap: FleetSnapshot,
     layout: LayoutResult,
     locale: LocaleCode,
-    msg: UiMessages
+    msg: UiMessages,
+    settledCompletions: readonly FleetRecentCompletion[],
+    animateDockEntry: boolean
   ): HTMLElement {
     const stage = el('section', 'bf-stage')
     if (this.inLensTransition) stage.classList.add('is-lens-transition')
@@ -2234,20 +2382,44 @@ class BotFleetApp {
       nodesLayer.appendChild(this.buildLeafCard(layout.leafNodes[leafIdx], leafIdx, msg))
     }
 
-    // Standby Capsule (0 active bots)
+    // Standby Capsule (0 active bots; merges seamlessly with completed receipts when present!)
     if (layout.standbyCapsuleRect) {
-      const text =
-        layout.lens === 'group'
-          ? msg.standbyEmptyGroup
-          : this.filterNeedsYouOnly
-            ? msg.standbyNoNeedsYou
-            : msg.standbyAllIdle(snap.summary.totalBots)
-      const cap = el('div', 'bf-standby', text)
-      cap.style.left = `${layout.standbyCapsuleRect.x}px`
-      cap.style.top = `${layout.standbyCapsuleRect.y}px`
-      cap.style.width = `${layout.standbyCapsuleRect.w}px`
-      cap.style.height = `${layout.standbyCapsuleRect.h}px`
-      nodesLayer.appendChild(cap)
+      const canMergeReceipts =
+        layout.lens === 'overview' &&
+        !this.filterNeedsYouOnly &&
+        !this.organizeMode &&
+        settledCompletions.length > 0
+      if (canMergeReceipts) {
+        nodesLayer.appendChild(
+          this.buildMergedStandbyCapsule(snap, layout.standbyCapsuleRect, settledCompletions, msg)
+        )
+      } else {
+        const text =
+          layout.lens === 'group'
+            ? msg.standbyEmptyGroup
+            : this.filterNeedsYouOnly
+              ? msg.standbyNoNeedsYou
+              : msg.standbyAllIdle(snap.summary.totalBots)
+        const cap = el('div', 'bf-standby', text)
+        cap.style.left = `${layout.standbyCapsuleRect.x}px`
+        cap.style.top = `${layout.standbyCapsuleRect.y}px`
+        cap.style.width = `${layout.standbyCapsuleRect.w}px`
+        cap.style.height = `${layout.standbyCapsuleRect.h}px`
+        nodesLayer.appendChild(cap)
+      }
+    }
+
+    // Bottom Settled Receipt Dock Pill (0 items -> hidden 0px; Overview active bots + settled receipts)
+    if (layout.bottomDockRect && settledCompletions.length > 0) {
+      nodesLayer.appendChild(
+        this.buildReceiptDockPill(
+          snap,
+          layout.bottomDockRect,
+          settledCompletions,
+          animateDockEntry,
+          msg
+        )
+      )
     }
 
     // Drill-Down Idle Mini-Portrait Collectible Matrix
@@ -2283,12 +2455,191 @@ class BotFleetApp {
       nodesLayer.appendChild(box)
 
       for (const idleItem of layout.idleBots) {
-        nodesLayer.appendChild(this.buildIdleTile(idleItem, msg))
+        nodesLayer.appendChild(this.buildIdleTile(idleItem, snap, msg))
       }
     }
 
     stage.appendChild(nodesLayer)
     return stage
+  }
+
+  private toggleReceiptTray(anchorX: number, anchorY: number, triggerEl: HTMLElement): void {
+    if (this.popover?.kind === 'receipt-tray') {
+      this.popover = null
+      this.popoverNeedsFocus = false
+      this.render()
+      this.restoreOverlayFocus()
+      return
+    }
+    this.captureOverlayFocus(triggerEl, '[data-receipt-dock="1"]')
+    this.popoverNeedsFocus = true
+    this.popover = {
+      kind: 'receipt-tray',
+      anchorX,
+      anchorY
+    }
+    this.render()
+  }
+
+  private buildReceiptAvatarStack(
+    snap: FleetSnapshot,
+    coalesced: readonly CoalescedBotCompletions[],
+    maxCount: number
+  ): HTMLElement {
+    const stack = el('span', 'bf-receipt-av-stack')
+    stack.setAttribute('aria-hidden', 'true')
+    for (const grp of coalesced.slice(0, maxCount)) {
+      const bot = snap.bots.find((b) => b.id === grp.botId)
+      const av = el('span', 'bf-receipt-mini-av')
+      if (bot) {
+        av.dataset.avatarBot = bot.id
+        this.populateAvatarSlot(av, bot)
+      } else {
+        av.textContent = computeInitials(grp.botName)
+        av.style.background = pickColor(grp.botId)
+      }
+      stack.appendChild(av)
+    }
+    return stack
+  }
+
+  private buildMergedStandbyCapsule(
+    snap: FleetSnapshot,
+    rect: { x: number; y: number; w: number; h: number },
+    settled: readonly FleetRecentCompletion[],
+    msg: UiMessages
+  ): HTMLElement {
+    const coalesced = coalesceCompletionsByBot(settled)
+    const total = settled.length
+    const unread = settled.filter((c) => c.readAt === null).length
+    const isUnread = unread > 0
+    const isOpen = this.popover?.kind === 'receipt-tray'
+    const isTerminal = this.theme === 'terminal'
+    const isCvd = this.theme === 'cvd'
+    const arrow = isOpen ? '▾' : '▴'
+
+    const btn = el(
+      'button',
+      `bf-standby bf-standby--receipts${isUnread ? ' is-unread' : ' is-read'}${isOpen ? ' is-open' : ''}`
+    )
+    btn.type = 'button'
+    btn.dataset.receiptDock = '1'
+    btn.setAttribute('aria-expanded', String(isOpen))
+    btn.setAttribute('aria-controls', 'bf-receipt-tray')
+    btn.setAttribute('aria-label', msg.receiptDockAriaLabel(total, unread))
+    btn.style.left = `${rect.x}px`
+    btn.style.top = `${rect.y}px`
+    btn.style.width = `${rect.w}px`
+    btn.style.height = `${rect.h}px`
+
+    if (isTerminal) {
+      const label = isUnread
+        ? `[✓ ${total} DONE · ${unread} NEW ${arrow}]`
+        : `[✓ ${total} DONE ${arrow}]`
+      btn.appendChild(el('span', 'bf-receipt-dock-text bf-tabular-nums', label))
+    } else {
+      btn.appendChild(this.buildReceiptAvatarStack(snap, coalesced, 2))
+      const checkEl = el('span', 'bf-receipt-dock-check', '✓')
+      checkEl.setAttribute('aria-hidden', 'true')
+      btn.appendChild(checkEl)
+      if (isCvd && isUnread) {
+        btn.appendChild(el('span', 'bf-receipt-cvd-new', msg.receiptNewBadge))
+      }
+      const text = isUnread
+        ? msg.receiptStandbyMergedUnread(total, unread)
+        : msg.receiptStandbyMergedRead(total)
+      btn.appendChild(el('span', 'bf-receipt-dock-text bf-tabular-nums', text))
+      btn.appendChild(el('span', 'bf-receipt-dock-cta', `${msg.receiptDockViewLabel} ${arrow}`))
+    }
+
+    btn.addEventListener('click', (e) => {
+      e.stopPropagation()
+      // Anchor upward from top of standby capsule (account for topbar offset)
+      this.toggleReceiptTray(rect.x + rect.w / 2, rect.y + 36, btn)
+    })
+    return btn
+  }
+
+  private buildReceiptDockPill(
+    snap: FleetSnapshot,
+    rect: { x: number; y: number; w: number; h: number },
+    settled: readonly FleetRecentCompletion[],
+    animateEntry: boolean,
+    msg: UiMessages
+  ): HTMLElement {
+    const coalesced = coalesceCompletionsByBot(settled)
+    const total = settled.length
+    const unread = settled.filter((c) => c.readAt === null).length
+    const isUnread = unread > 0
+    const isOpen = this.popover?.kind === 'receipt-tray'
+    const isWide = this.width >= 420
+    const isTerminal = this.theme === 'terminal'
+    const isCvd = this.theme === 'cvd'
+    const arrow = isOpen ? '▾' : '▴'
+
+    const btn = el(
+      'button',
+      `bf-receipt-dock${isUnread ? ' is-unread' : ' is-read'}${isOpen ? ' is-open' : ''}${animateEntry ? ' is-entering' : ''}`
+    )
+    btn.type = 'button'
+    btn.dataset.receiptDock = '1'
+    btn.setAttribute('aria-expanded', String(isOpen))
+    btn.setAttribute('aria-controls', 'bf-receipt-tray')
+    btn.setAttribute('aria-label', msg.receiptDockAriaLabel(total, unread))
+    btn.style.left = `${rect.x}px`
+    btn.style.top = `${rect.y}px`
+    btn.style.width = `${rect.w}px`
+    btn.style.height = `${rect.h}px`
+
+    if (isTerminal) {
+      const label = isUnread
+        ? `[✓ ${total} DONE · ${unread} NEW ${arrow}]`
+        : `[✓ ${total} DONE ${arrow}]`
+      btn.appendChild(el('span', 'bf-receipt-dock-text bf-tabular-nums', label))
+    } else {
+      btn.appendChild(this.buildReceiptAvatarStack(snap, coalesced, isWide ? 3 : 2))
+      const checkEl = el('span', 'bf-receipt-dock-check', '✓')
+      checkEl.setAttribute('aria-hidden', 'true')
+      btn.appendChild(checkEl)
+      if (isCvd && isUnread) {
+        btn.appendChild(el('span', 'bf-receipt-cvd-new', msg.receiptNewBadge))
+      }
+
+      if (isWide) {
+        const latestGroup = coalesced[0]
+        const latestItem = latestGroup?.latest
+        const leadText =
+          total === 1 && latestGroup
+            ? msg.receiptDockWideLeadSingle(latestGroup.botName)
+            : msg.receiptDockWideLeadMulti(latestGroup?.botName ?? '', total)
+        const summaryText = latestItem?.summary || msg.receiptFallbackSummary
+        const relTime = latestItem ? formatRelativeTime(latestItem.completedAt, Date.now(), msg) : ''
+        const wideBody = el('span', 'bf-receipt-dock-text bf-tabular-nums')
+        wideBody.appendChild(el('span', 'bf-receipt-dock-lead', leadText))
+        wideBody.appendChild(el('span', 'bf-receipt-dock-sep', ' · '))
+        wideBody.appendChild(
+          el(
+            'span',
+            'bf-receipt-dock-summary',
+            `${msg.receiptDockLatestPrefix}${summaryText}${relTime ? ` (${relTime})` : ''}`
+          )
+        )
+        btn.appendChild(wideBody)
+        btn.appendChild(el('span', 'bf-receipt-dock-cta', `${msg.receiptDockViewLabel} ${arrow}`))
+      } else {
+        const narrowText = isUnread
+          ? msg.receiptDockNarrowUnread(total, unread)
+          : msg.receiptDockNarrowRead(total)
+        btn.appendChild(el('span', 'bf-receipt-dock-text bf-tabular-nums', narrowText))
+        btn.appendChild(el('span', 'bf-receipt-dock-caret', arrow))
+      }
+    }
+
+    btn.addEventListener('click', (e) => {
+      e.stopPropagation()
+      this.toggleReceiptTray(rect.x + rect.w / 2, rect.y + 36, btn)
+    })
+    return btn
   }
 
   private appendGroupBus(
@@ -2875,9 +3226,10 @@ class BotFleetApp {
     return card
   }
 
-  private buildIdleTile(item: BotLayoutNode, msg: UiMessages): HTMLElement {
+  private buildIdleTile(item: BotLayoutNode, snap: FleetSnapshot, msg: UiMessages): HTMLElement {
     const { bot, rect } = item
-    const tile = el('div', 'bf-idle-tile')
+    const hasUnreadReceipt = this.hasUnreadCompletion(snap, bot.id)
+    const tile = el('div', `bf-idle-tile${hasUnreadReceipt ? ' has-unread-receipt' : ''}`)
     tile.dataset.botId = bot.id
     tile.style.left = `${rect.x}px`
     tile.style.top = `${rect.y}px`
@@ -2895,6 +3247,9 @@ class BotFleetApp {
     hitBtn.title = bot.specialty ? `${bot.name} — ${bot.specialty}` : bot.name
     hitBtn.addEventListener('click', (e) => {
       if (hasActiveTextSelection()) return
+      if (hasUnreadReceipt) {
+        void this.markCompletionRead({ botId: bot.id })
+      }
       if (e.metaKey || e.ctrlKey) {
         void this.focusBot(bot, tile)
         return
@@ -2906,6 +3261,9 @@ class BotFleetApp {
       if (e.target !== hitBtn) return
       if (e.key === 'Enter' || e.key === ' ') {
         e.preventDefault()
+        if (hasUnreadReceipt) {
+          void this.markCompletionRead({ botId: bot.id })
+        }
         if (e.metaKey || e.ctrlKey) {
           void this.focusBot(bot, tile)
         } else if (!this.organizeMode) {
@@ -2916,6 +3274,16 @@ class BotFleetApp {
     chrome.appendChild(hitBtn)
 
     const portraitFrame = this.buildPortraitFrame(bot)
+    if (hasUnreadReceipt) {
+      const dot = el(
+        'span',
+        'bf-idle-unread-dot',
+        this.theme === 'cvd' ? '✓' : ''
+      )
+      dot.title = msg.idleUnreadDotTooltip
+      dot.setAttribute('aria-hidden', 'true')
+      portraitFrame.appendChild(dot)
+    }
     portraitFrame.appendChild(this.buildQuickChatButton(bot, tile, msg))
     chrome.appendChild(portraitFrame)
 
@@ -3451,7 +3819,237 @@ class BotFleetApp {
       return box
     }
 
+    if (pop.kind === 'receipt-tray') {
+      const settled = this.getSettledCompletions(snap)
+      if (settled.length === 0) return null
+      return this.buildReceiptTrayPopover(box, snap, settled, msg)
+    }
+
     return null
+  }
+
+  private buildReceiptTrayPopover(
+    box: HTMLElement,
+    snap: FleetSnapshot,
+    settled: readonly FleetRecentCompletion[],
+    msg: UiMessages
+  ): HTMLElement {
+    const coalesced = coalesceCompletionsByBot(settled)
+    const unreadTotal = settled.filter((c) => c.readAt === null).length
+    const trayW = Math.min(this.width - 16, this.width >= 420 ? 360 : this.width - 16)
+    const maxTrayH = Math.min(340, Math.max(180, Math.floor(this.height * 0.6)))
+    const pop = this.popover!
+    const left = Math.max(8, Math.min(this.width - trayW - 8, Math.round(pop.anchorX - trayW / 2)))
+    // Open upward above the dock/standby capsule
+    const bottomOffset = Math.max(42, this.height - pop.anchorY + 6)
+
+    box.id = 'bf-receipt-tray'
+    box.classList.add('bf-popover--stack', 'bf-receipt-tray')
+    box.setAttribute('aria-label', msg.receiptTrayAriaLabel)
+    box.style.left = `${left}px`
+    box.style.top = 'auto'
+    box.style.bottom = `${Math.min(this.height - 64, bottomOffset)}px`
+    box.style.width = `${trayW}px`
+    box.style.maxWidth = `${this.width - 16}px`
+    box.style.maxHeight = `${maxTrayH}px`
+
+    // Sticky tray header
+    const header = el('div', 'bf-receipt-tray-header')
+    header.appendChild(el('span', 'bf-receipt-tray-title bf-tabular-nums', msg.receiptTrayTitle(settled.length)))
+
+    const headerActions = el('div', 'bf-receipt-tray-actions')
+    if (unreadTotal > 0) {
+      const markAllBtn = el('button', 'bf-receipt-mark-all-btn', msg.receiptMarkAllRead)
+      markAllBtn.type = 'button'
+      markAllBtn.addEventListener('click', (e) => {
+        e.stopPropagation()
+        void this.markAllCompletionsRead()
+      })
+      headerActions.appendChild(markAllBtn)
+    }
+    const clearBtn = el('button', 'bf-receipt-clear-btn')
+    clearBtn.type = 'button'
+    clearBtn.title = msg.receiptClearAllAriaLabel
+    clearBtn.setAttribute('aria-label', msg.receiptClearAllAriaLabel)
+    clearBtn.appendChild(createTrashSvg('bf-receipt-clear-icon'))
+    clearBtn.addEventListener('click', (e) => {
+      e.stopPropagation()
+      void this.clearCompletions()
+    })
+    headerActions.appendChild(clearBtn)
+    header.appendChild(headerActions)
+    box.appendChild(header)
+
+    const listEl = el('div', 'bf-receipt-tray-list')
+    const unreadGroups = coalesced.filter((g) => g.hasUnread)
+    const readGroups = coalesced.filter((g) => !g.hasUnread)
+    const showSectionHeaders = unreadGroups.length > 0 && readGroups.length > 0
+    const nowMs = Date.now()
+
+    const renderGroup = (grp: CoalescedBotCompletions): void => {
+      listEl.appendChild(this.buildReceiptRow(snap, grp.latest, grp.older.length, false, nowMs, msg))
+      if (grp.older.length > 0 && this.expandedReceiptBotIds.has(grp.botId)) {
+        for (const olderItem of grp.older) {
+          listEl.appendChild(this.buildReceiptRow(snap, olderItem, 0, true, nowMs, msg))
+        }
+      }
+    }
+
+    if (unreadGroups.length > 0) {
+      if (showSectionHeaders) {
+        const unreadItemCount = unreadGroups.reduce((sum, g) => sum + g.totalCount, 0)
+        listEl.appendChild(
+          el('div', 'bf-receipt-section-divider bf-tabular-nums', msg.receiptSectionUnread(unreadItemCount))
+        )
+      }
+      for (const grp of unreadGroups) renderGroup(grp)
+    }
+
+    if (readGroups.length > 0) {
+      if (showSectionHeaders) {
+        const readItemCount = readGroups.reduce((sum, g) => sum + g.totalCount, 0)
+        listEl.appendChild(
+          el('div', 'bf-receipt-section-divider bf-tabular-nums', msg.receiptSectionRead(readItemCount))
+        )
+      }
+      for (const grp of readGroups) renderGroup(grp)
+    }
+
+    box.appendChild(listEl)
+    return box
+  }
+
+  private buildReceiptRow(
+    snap: FleetSnapshot,
+    item: FleetRecentCompletion,
+    olderCount: number,
+    isChild: boolean,
+    nowMs: number,
+    msg: UiMessages
+  ): HTMLElement {
+    const isUnread = item.readAt === null
+    const isCvd = this.theme === 'cvd'
+    const bot = snap.bots.find((b) => b.id === item.botId)
+    const row = el(
+      'div',
+      `bf-receipt-row${isUnread ? ' is-unread' : ' is-read'}${isChild ? ' is-child' : ''}`
+    )
+    row.dataset.completionId = item.id
+
+    // Main clickable area (sibling of action controls -> ARIA 1.2 compliant, zero nested buttons)
+    const mainBtn = el('button', 'bf-menu-item bf-receipt-main')
+    mainBtn.type = 'button'
+
+    const leftWrap = el('span', 'bf-receipt-row-left')
+    const avWrap = el('span', 'bf-receipt-av-wrap')
+    if (this.theme !== 'terminal') {
+      const av = el('span', 'bf-receipt-row-av')
+      if (bot) {
+        av.dataset.avatarBot = bot.id
+        this.populateAvatarSlot(av, bot)
+      } else {
+        av.textContent = computeInitials(item.botName)
+        av.style.background = pickColor(item.botId)
+      }
+      avWrap.appendChild(av)
+    }
+    const statusDot = el(
+      'span',
+      `bf-receipt-status-dot${isUnread ? ' is-unread' : ' is-read'}`,
+      isCvd || this.theme === 'terminal' ? '✓' : ''
+    )
+    statusDot.setAttribute('aria-hidden', 'true')
+    avWrap.appendChild(statusDot)
+    leftWrap.appendChild(avWrap)
+    mainBtn.appendChild(leftWrap)
+
+    const bodyCol = el('span', 'bf-receipt-row-body')
+    const line1 = el('span', 'bf-receipt-row-top')
+    const nameWrap = el('span', 'bf-receipt-row-name-wrap')
+    nameWrap.appendChild(el('span', 'bf-receipt-row-name', item.botName))
+    if (isCvd && isUnread) {
+      nameWrap.appendChild(el('span', 'bf-receipt-cvd-new', msg.receiptNewBadge))
+    }
+    line1.appendChild(nameWrap)
+    const rel = formatRelativeTime(item.completedAt, nowMs, msg)
+    if (rel) {
+      line1.appendChild(el('span', 'bf-receipt-row-time bf-tabular-nums', rel))
+    }
+    bodyCol.appendChild(line1)
+
+    const summaryText = item.summary || msg.receiptFallbackSummary
+    const summaryEl = el('span', 'bf-receipt-row-summary', summaryText)
+    summaryEl.title = summaryText
+    bodyCol.appendChild(summaryEl)
+    mainBtn.appendChild(bodyCol)
+
+    mainBtn.addEventListener('click', () => {
+      if (hasActiveTextSelection()) return
+      void this.focusCompletion(item.id)
+    })
+    row.appendChild(mainBtn)
+
+    // Inline PR chip & +k coalesce expander & right hover/focus actions (all sibling buttons!)
+    if (item.prLink || olderCount > 0) {
+      const subBar = el('div', 'bf-receipt-row-chips')
+      if (item.prLink) {
+        const prUrl = item.prLink.url
+        const prBtn = el('button', 'bf-pr-chip bf-receipt-pr-chip', `${item.prLink.label} ↗`)
+        prBtn.type = 'button'
+        prBtn.addEventListener('click', (e) => {
+          e.stopPropagation()
+          void this.markCompletionRead({ id: item.id })
+          this.openExternalPr(prUrl)
+        })
+        subBar.appendChild(prBtn)
+      }
+      if (olderCount > 0) {
+        const expanded = this.expandedReceiptBotIds.has(item.botId)
+        const expBtn = el('button', 'bf-receipt-coalesce-btn bf-tabular-nums', expanded ? '−' : `+${olderCount}`)
+        expBtn.type = 'button'
+        expBtn.setAttribute('aria-expanded', String(expanded))
+        expBtn.title = expanded
+          ? msg.receiptCollapseMoreTooltip
+          : msg.receiptExpandMoreTooltip(olderCount)
+        expBtn.addEventListener('click', (e) => {
+          e.stopPropagation()
+          if (expanded) {
+            this.expandedReceiptBotIds.delete(item.botId)
+          } else {
+            this.expandedReceiptBotIds.add(item.botId)
+          }
+          this.render()
+        })
+        subBar.appendChild(expBtn)
+      }
+      row.appendChild(subBar)
+    }
+
+    const actions = el('div', 'bf-receipt-row-actions')
+    if (bot) {
+      const detailBtn = el('button', 'bf-receipt-act-btn', msg.receiptDetailTooltip)
+      detailBtn.type = 'button'
+      detailBtn.title = msg.receiptDetailTooltip
+      detailBtn.addEventListener('click', (e) => {
+        e.stopPropagation()
+        this.popover = null
+        this.render()
+        this.openBotDetail(bot, null)
+      })
+      actions.appendChild(detailBtn)
+    }
+    const dismissBtn = el('button', 'bf-receipt-act-btn bf-receipt-dismiss-btn', '×')
+    dismissBtn.type = 'button'
+    dismissBtn.title = msg.receiptDismissAriaLabel(item.botName)
+    dismissBtn.setAttribute('aria-label', msg.receiptDismissAriaLabel(item.botName))
+    dismissBtn.addEventListener('click', (e) => {
+      e.stopPropagation()
+      void this.dismissCompletion(item.id)
+    })
+    actions.appendChild(dismissBtn)
+    row.appendChild(actions)
+
+    return row
   }
 
   private buildInlineNameForm(
