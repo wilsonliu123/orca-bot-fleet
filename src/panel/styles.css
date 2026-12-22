@@ -5790,6 +5790,11 @@ html.bf-chromium-refract[data-bf-theme="glass-dark"] .bf-hub-refract {
   mask-composite: exclude;
 }
 
+/* Keep total live backdrop-filter strictly <= 3 on Chromium whenever any Tier 3 overlay opens */
+html.bf-chromium-refract .bf-shell:has(.bf-theme-menu, .bf-search-overlay, .bf-popover, .bf-detail-overlay.is-open) .bf-hub-refract {
+  display: none;
+}
+
 /* D. Tier 3 High-Clarity Reading Overlays (mutually exclusive slot #3: <= 3 total concurrent blur!) */
 html[data-bf-theme="glass-light"] .bf-detail-overlay.is-open.is-content-ready .bf-detail-face--back,
 html[data-bf-theme="glass-light"] .bf-search-overlay,
@@ -6122,12 +6127,12 @@ html[data-bf-theme="glass-dark"] .bf-summary-pill {
 }
 
 /* Light glass topbar segmented control & button contrast polish */
-html[data-bf-theme="glass-light"] .bf-seg,
+html[data-bf-theme="glass-light"] .bf-mode-seg,
 html[data-bf-theme="glass-light"] .bf-btn {
   background: rgba(255, 255, 255, 0.56);
 }
 
-html[data-bf-theme="glass-light"] .bf-seg-btn.is-active {
+html[data-bf-theme="glass-light"] .bf-mode-tab.is-active {
   background: rgba(255, 255, 255, 0.92);
   color: #081226;
 }

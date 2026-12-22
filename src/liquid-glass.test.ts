@@ -317,10 +317,21 @@ describe('v2 Apple Liquid Glass: 5-theme menu, legacy migration, optical CSS gua
     assert.ok(css.includes('var(--mx, 50%) var(--my, 50%)'))
 
     // 6. Chromium edge-only refract strictly scoped to html.bf-chromium-refract .bf-hub-refract
+    //    and auto-disabled when any Tier 3 overlay is open (guarantees <= 3 concurrent backdrop-filter layers)
     assert.match(
       css,
       /html\.bf-chromium-refract\[data-bf-theme="glass-light"\]\s+\.bf-hub-refract,\s*html\.bf-chromium-refract\[data-bf-theme="glass-dark"\]\s+\.bf-hub-refract\s*\{[^}]*backdrop-filter:\s*url\(#lg-edge-refract\)/
     )
+    assert.match(
+      css,
+      /html\.bf-chromium-refract\s+\.bf-shell:has\(\.bf-theme-menu,\s*\.bf-search-overlay,\s*\.bf-popover,\s*\.bf-detail-overlay\.is-open\)\s+\.bf-hub-refract\s*\{[^}]*display:\s*none;/
+    )
+
+    // 6b. glass-light topbar segmented control uses live .bf-mode-seg / .bf-mode-tab.is-active selectors
+    assert.ok(css.includes('html[data-bf-theme="glass-light"] .bf-mode-seg,'))
+    assert.ok(css.includes('html[data-bf-theme="glass-light"] .bf-mode-tab.is-active {'))
+    assert.equal(css.includes('html[data-bf-theme="glass-light"] .bf-seg,'), false)
+    assert.equal(css.includes('html[data-bf-theme="glass-light"] .bf-seg-btn.is-active'), false)
 
     // 7. Reduced-transparency solid fallbacks (#eef2f7 / #ffffff & #090e1a / #141f35) + fiber prism hidden
     assert.ok(css.includes('background-color: #eef2f7 !important;'))
