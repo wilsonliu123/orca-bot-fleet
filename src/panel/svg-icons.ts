@@ -401,6 +401,28 @@ export function createTrashSvg(className: string): SVGSVGElement {
   return svg
 }
 
+/**
+ * Crisp 11x11 disclosure chevron SVG (points up by default; rotates via CSS when tray is open).
+ */
+export function createChevronUpSvg(className: string): SVGSVGElement {
+  const svg = svgEl('svg')
+  svg.setAttribute('class', className)
+  svg.setAttribute('width', '11')
+  svg.setAttribute('height', '11')
+  svg.setAttribute('viewBox', '0 0 16 16')
+  svg.setAttribute('fill', 'none')
+  svg.setAttribute('stroke', 'currentColor')
+  svg.setAttribute('stroke-width', '1.85')
+  svg.setAttribute('stroke-linecap', 'round')
+  svg.setAttribute('stroke-linejoin', 'round')
+  svg.setAttribute('aria-hidden', 'true')
+
+  const path = svgEl('path')
+  path.setAttribute('d', 'M3.5 10.25 8 5.75l4.5 4.5')
+  svg.appendChild(path)
+  return svg
+}
+
 const PORT_TONE_RANK: Record<EdgeTone, number> = {
   amber: 0,
   blue: 1,

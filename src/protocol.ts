@@ -18,6 +18,31 @@ export type WorkerRunState = 'working' | 'waiting' | 'blocked' | 'done' | 'faile
 
 export type BotItemStatus = 'needs_you' | 'waiting' | 'planned' | 'in_progress'
 
+export type CompletionOutcome = 'success' | 'failed' | 'unknown'
+
+export type CompletionOrigin = 'bot_home' | 'worker'
+
+export interface FleetRecentCompletion {
+  id: string
+  botId: string
+  botName: string
+  groupId: string
+  completedAt: number
+  summary: string
+  chatId: string | null
+  prLink: WorkerPrLink | null
+  branch: string | null
+  outcome: CompletionOutcome
+  origin?: CompletionOrigin
+  readAt: number | null
+}
+
+export interface FleetRecentCompletionsStoreV1 {
+  version: 1
+  items: FleetRecentCompletion[]
+  dismissedAtByBotId: Record<string, number>
+}
+
 export interface FleetItemWaitInfo {
   text: string
   at: number | null
@@ -79,6 +104,7 @@ export interface FleetBotDetail {
   needsYouItems: FleetNeedsYouItem[]
   plannedItems: FleetDetailItem[]
   peerEdges: FleetPeerEdge[]
+  recentCompletions?: FleetRecentCompletion[]
   generatedAt: number
   error?: string
 }
@@ -181,6 +207,7 @@ export interface FleetSnapshot {
   generatedAt: number
   groups: FleetGroup[]
   bots: FleetBotNode[]
+  recentCompletions?: FleetRecentCompletion[]
   summary: FleetSummaryCounts
   autoBannerVisible: boolean
   expandedGroupId: string | null
@@ -198,6 +225,7 @@ export interface FleetPatch {
   updatedBots: FleetBotNode[]
   removedBotIds: string[]
   groups?: FleetGroup[]
+  recentCompletions?: FleetRecentCompletion[]
   summary: FleetSummaryCounts
   autoBannerVisible?: boolean
   expandedGroupId?: string | null
@@ -230,7 +258,12 @@ export interface GroupActionResult {
 export const GROUPS_STORAGE_KEY = 'fleet.groups.v1'
 export const OWNER_AVATAR_STORAGE_KEY = 'fleet.ownerAvatar.v1'
 export const THEME_STORAGE_KEY = 'fleet.theme.v1'
+export const RECENT_COMPLETIONS_STORAGE_KEY = 'fleet.recentCompletions.v1'
 export const MAX_OWNER_AVATAR_BYTES = 65_536 // 64 KiB
+export const MAX_RECENT_COMPLETIONS = 20
+export const MAX_COMPLETION_SUMMARY_CHARS = 120
+export const RECENT_COMPLETION_UNREAD_TTL_MS = 24 * 60 * 60 * 1000 // 24h
+export const RECENT_COMPLETION_READ_TTL_MS = 2 * 60 * 60 * 1000 // 2h
 export const JUST_FINISHED_TTL_MS = 30_000
 export const JUST_FINISHED_FADE_WINDOW_MS = 1_200
 
@@ -427,6 +460,26 @@ declare module 'orca' {
     'fleet.setTheme': {
       input: { theme: FleetTheme }
       output: { ok: boolean; theme: FleetTheme; error?: string }
+    }
+    'fleet.markCompletionRead': {
+      input: { id?: string; botId?: string }
+      output: { ok: boolean }
+    }
+    'fleet.markAllCompletionsRead': {
+      input: undefined
+      output: { ok: boolean }
+    }
+    'fleet.dismissCompletion': {
+      input: { id: string }
+      output: { ok: boolean }
+    }
+    'fleet.clearCompletions': {
+      input: undefined
+      output: { ok: boolean }
+    }
+    'fleet.focusCompletion': {
+      input: { id: string }
+      output: FocusResult
     }
   }
 

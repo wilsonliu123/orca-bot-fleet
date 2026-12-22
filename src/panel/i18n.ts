@@ -208,6 +208,30 @@ export interface UiMessages {
   liveFilterNeedsYouOff: (total: number) => string
   liveSearchResultsCount: (count: number) => string
   liveNewNeedsYou: (name: string, count: number) => string
+  // Scheme A: Bottom completed receipt dock & popover tray
+  receiptFallbackSummary: string
+  receiptDockNarrowUnread: (total: number, unread: number) => string
+  receiptDockNarrowRead: (total: number) => string
+  receiptDockWideLeadSingle: (botName: string) => string
+  receiptDockWideLeadMulti: (botName: string, total: number) => string
+  receiptDockLatestPrefix: string
+  receiptDockViewLabel: string
+  receiptDockAriaLabel: (total: number, unread: number) => string
+  receiptStandbyMergedUnread: (total: number, unread: number) => string
+  receiptStandbyMergedRead: (total: number) => string
+  receiptTrayTitle: (total: number) => string
+  receiptTrayAriaLabel: string
+  receiptMarkAllRead: string
+  receiptClearAllAriaLabel: string
+  receiptSectionUnread: (count: number) => string
+  receiptSectionRead: (count: number) => string
+  receiptDetailTooltip: string
+  receiptDismissAriaLabel: (botName: string) => string
+  receiptExpandMoreTooltip: (count: number) => string
+  receiptCollapseMoreTooltip: string
+  receiptNewBadge: string
+  detailSectionRecentCompleted: string
+  idleUnreadDotTooltip: string
 }
 
 export const MESSAGES: Record<LocaleCode, UiMessages> = {

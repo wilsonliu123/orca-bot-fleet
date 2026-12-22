@@ -8,6 +8,7 @@ import {
   parseBotChatsPayload,
   parseOrchestrationInboxPayload
 } from './collab.ts'
+import { sanitizeCompletionSummary } from './completions.ts'
 import {
   type BotItemStatus,
   type FleetBotItem,
@@ -240,6 +241,13 @@ export class BoundedCliRunner {
   }
 }
 
+export interface ParsedWorktreePsAgentActivity {
+  status: string | null
+  unread: boolean | null
+  title: string | null
+  sortAt: number
+}
+
 export interface ParsedWorktreePsEntry {
   worktreeId: string
   path: string
@@ -250,6 +258,7 @@ export interface ParsedWorktreePsEntry {
   botHome: boolean
   status: string
   unread: boolean
+  isActive?: boolean
   lastActivityAt: number
   prLink: WorkerPrLink | null
   agents: Array<{
@@ -262,6 +271,8 @@ export interface ParsedWorktreePsEntry {
     paneKey: string | null
     orcaSessionId: string | null
     updatedAt?: number
+    activity?: ParsedWorktreePsAgentActivity | null
+    lastAssistantMessage?: string | null
   }>
 }
 
@@ -355,6 +366,28 @@ export function parseWorktreePsPayload(payload: unknown): ParsedWorktreePsEntry[
             : typeof a.stateStartedAt === 'number' && a.stateStartedAt > 0
               ? a.stateStartedAt
               : wtLastActivityAt
+        const rawActivity =
+          a.activity && typeof a.activity === 'object'
+            ? (a.activity as Record<string, unknown>)
+            : null
+        const activity: ParsedWorktreePsAgentActivity | null = rawActivity
+          ? {
+              status: typeof rawActivity.status === 'string' ? rawActivity.status : null,
+              unread: typeof rawActivity.unread === 'boolean' ? rawActivity.unread : null,
+              title:
+                typeof rawActivity.title === 'string' && rawActivity.title.trim()
+                  ? rawActivity.title.trim()
+                  : null,
+              sortAt:
+                typeof rawActivity.sortAt === 'number' && Number.isFinite(rawActivity.sortAt)
+                  ? rawActivity.sortAt
+                  : 0
+            }
+          : null
+        const sanitizedLastMsg =
+          typeof a.lastAssistantMessage === 'string'
+            ? sanitizeCompletionSummary(a.lastAssistantMessage)
+            : ''
         return {
           state: normalizeWorkerState(a.state, outcome),
           outcome,
@@ -368,7 +401,9 @@ export function parseWorktreePsPayload(payload: unknown): ParsedWorktreePsEntry[
               : null,
           paneKey: typeof a.paneKey === 'string' ? a.paneKey : null,
           orcaSessionId: typeof a.orcaSessionId === 'string' ? a.orcaSessionId : null,
-          updatedAt
+          updatedAt,
+          activity,
+          lastAssistantMessage: sanitizedLastMsg || null
         }
       })
 
@@ -385,6 +420,7 @@ export function parseWorktreePsPayload(payload: unknown): ParsedWorktreePsEntry[
       botHome: Boolean(wt.botHome),
       status: typeof wt.status === 'string' ? wt.status : 'inactive',
       unread: Boolean(wt.unread),
+      isActive: Boolean(wt.isActive),
       lastActivityAt: wtLastActivityAt,
       prLink: extractPrLinkFromWorktree(wt),
       agents
