@@ -4,6 +4,19 @@ All notable changes to `orca-bot-fleet` are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.6.0] - 2026-12-23
+
+### Added
+
+- **3D Flip Card Dual Segmented Tabs (`Tasks | Chats N`)**: Added a dual segmented `Tasks | Chats N` tab bar on the 3D flipped Bot detail back card so users can inspect and jump directly to each Bot's independent Orca Chat windows (Home + Side Chats) on demand via parallel `fleet.botChats` and `fleet.focusBotChat` RPCs (zero background polling, zero new permissions or settings, zero `backdrop-filter`).
+- **Standby Auto-Land, 6-Tier Sorting & Conditional Quick Filter**: Idle Bots with zero active tasks default directly to the `Chats` tab; chat entries are ranked by 6-tier priority with a conditional quick filter (`>= 12` chats) and `6 + 15` pagination.
+- **Auto-Flip Back, Collapsed Closed History & Fallback Handling**: Automatically flips the detail card back after jumping to a chat, collapses closed chat history behind an expandable section with direct reopen (`↺`) and an inline reopen notice, and automatically falls back to Bot Home with a Toast notice if opening a chat fails.
+- **11-Locale Support & Expanded Automated Test Suite**: Localized all new chat tab, filter, reopen, and fallback strings across all 11 built-in Orca UI languages, expanding automated coverage from 140 to **162 unit and integration tests** across **14 suites** (`src/bot-chats.acceptance.test.ts` and `src/bot-chats.unit.test.ts`).
+
+### Fixed
+
+- **Active-Chat Direct Jump ID Mismatch**: Extracted the Orca Chat UUID from `ev.paneKey` instead of the raw underlying CLI `ev.sessionId`, fixing direct-jump targeting for active Bot chats.
+
 ## [0.5.0] - 2026-12-23
 
 ### Added
