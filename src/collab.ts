@@ -693,8 +693,13 @@ export function resolveCollabGraph(options: {
       map.set(key, { edge, order })
       return
     }
-    // Always preserve pending over recent for the same peer+chat edge
-    if (existing.edge.kind !== 'pending' && edge.kind === 'pending') {
+    // Preserve pending over recent, and among recent edges keep the freshest updatedAt
+    if (
+      (existing.edge.kind !== 'pending' && edge.kind === 'pending') ||
+      (existing.edge.kind === 'recent' &&
+        edge.kind === 'recent' &&
+        (edge.updatedAt ?? 0) > (existing.edge.updatedAt ?? 0))
+    ) {
       map.set(key, { edge, order })
     }
   }

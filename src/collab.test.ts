@@ -1011,4 +1011,63 @@ describe('collab: pure cross-bot collaboration graph & pending peer ask detectio
     assert.equal(lead.peerEdges[0].updatedAt, NOW - 15 * 60_000)
     assert.equal(lead.allPeerEdges.length, 3, '3D detail card history allPeerEdges may retain older recent edges')
   })
+
+  it('Fix 3 (out-of-order replies on same Side Chat): upsertEdge keeps the newest recent.updatedAt so a freshly replied older ask is not prematurely expired', () => {
+    const lookup = makeLookup()
+    // Inbox is newest-first:
+    // Q_newer was asked later (45m ago) and replied 40m ago (expired > 30m).
+    // Q_older was asked earlier (50m ago) but received its formal reply only 5m ago (fresh <= 30m)!
+    const messages = parseOrchestrationInboxPayload({
+      ok: true,
+      result: {
+        messages: [
+          {
+            id: 'reply_older_late',
+            type: 'status',
+            from: 'orca_session_id:sess-uiux-active',
+            to: 'orca_session_id:sess-pluginer-home',
+            subject: 'Re: Older Q replied late',
+            handled: true,
+            createdAt: NOW - 5 * 60_000,
+            payload: { requestId: 'q_older' }
+          },
+          {
+            id: 'reply_newer_early',
+            type: 'status',
+            from: 'orca_session_id:sess-uiux-active',
+            to: 'orca_session_id:sess-pluginer-home',
+            subject: 'Re: Newer Q replied early',
+            handled: true,
+            createdAt: NOW - 40 * 60_000,
+            payload: { requestId: 'q_newer' }
+          },
+          {
+            id: 'q_newer',
+            type: 'question',
+            from: 'orca_session_id:sess-pluginer-home',
+            to: 'orca_session_id:sess-uiux-active',
+            subject: 'Newer Q replied early',
+            handled: true,
+            createdAt: NOW - 45 * 60_000
+          },
+          {
+            id: 'q_older',
+            type: 'question',
+            from: 'orca_session_id:sess-pluginer-home',
+            to: 'orca_session_id:sess-uiux-active',
+            subject: 'Older Q replied late',
+            handled: true,
+            createdAt: NOW - 50 * 60_000
+          }
+        ]
+      }
+    })
+
+    const graph = resolveCollabGraph({ messages, sessionLookup: lookup, nowMs: NOW })
+    const pluginer = graph.get('bot-pluginer')
+    assert.ok(pluginer)
+    assert.equal(pluginer.peerEdges.length, 1, 'Edge with a 5m-ago formal reply must remain in peerEdges')
+    assert.equal(pluginer.peerEdges[0].kind, 'recent')
+    assert.equal(pluginer.peerEdges[0].updatedAt, NOW - 5 * 60_000)
+  })
 })
