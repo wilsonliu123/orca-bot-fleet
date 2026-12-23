@@ -270,28 +270,29 @@ html.light:not([data-bf-theme]) {
   --bf-holo-opacity: 0.42;
 
   /* 5-State Seal Family (light: Scheme A WCAG 2.2 AA verified) */
-  --bf-seal-bell-bg: #fff7ed;
-  --bf-seal-bell-fg: #b45309;
+  /* Light mode solid semantic circles with pure-white icon */
+  --bf-seal-bell-bg: #d9580b;
+  --bf-seal-bell-fg: var(--bf-on-accent);
   --bf-seal-bell-rim: #ea580c;
 
-  --bf-seal-gear-bg: #e0f2fe;
-  --bf-seal-gear-fg: #0369a1;
+  --bf-seal-gear-bg: #0284c7;
+  --bf-seal-gear-fg: var(--bf-on-accent);
   --bf-seal-gear-rim: #0284c7;
 
-  --bf-seal-wait-bg: #ede9fe;
-  --bf-seal-wait-fg: #7e22ce;
+  --bf-seal-wait-bg: #7c3aed;
+  --bf-seal-wait-fg: var(--bf-on-accent);
   --bf-seal-wait-rim: #7c3aed;
 
-  --bf-seal-done-bg: #d1fae5;
-  --bf-seal-done-fg: #047857;
+  --bf-seal-done-bg: #059669;
+  --bf-seal-done-fg: var(--bf-on-accent);
   --bf-seal-done-rim: #059669;
   --bf-seal-sparkle: #f59e0b;
 
   --bf-seal-planned-bg: #f1f5f9;
   --bf-seal-planned-fg: #475569;
 
-  --bf-seal-error-bg: #fff1f2;
-  --bf-seal-error-fg: #be123c;
+  --bf-seal-error-bg: #e11d48;
+  --bf-seal-error-fg: var(--bf-on-accent);
   --bf-seal-error-rim: #e11d48;
 
   --bf-worker-working-border: rgba(2, 132, 199, 0.42);
@@ -466,12 +467,14 @@ input {
   align-items: center;
   gap: 6px;
   height: 22px;
-  padding: 0 7px;
+  padding: 0 8px;
   border-radius: 999px;
   border: 1px solid var(--bf-border);
   background: var(--bf-bg);
   font-size: 11px;
-  font-family: var(--bf-font-mono);
+  font-family: var(--bf-font-sans);
+  font-variant-numeric: tabular-nums;
+  font-feature-settings: "tnum" 1;
   font-weight: 600;
   white-space: nowrap;
 }
@@ -604,22 +607,41 @@ input {
   overflow: visible;
 }
 
+.bf-svg .bf-edge-group {
+  transition: opacity 150ms cubic-bezier(0.23, 1, 0.32, 1);
+}
+
+/* P1.8: Hover / Focus full-chain path highlight (never conflicts with Collab Spotlight) */
+.bf-stage.is-chain-hover:not(.is-spotlight-active) .bf-svg .bf-edge-group {
+  opacity: 0.42;
+}
+
+.bf-stage.is-chain-hover:not(.is-spotlight-active) .bf-svg .bf-edge-group.is-chain-lit {
+  opacity: 1;
+}
+
 .bf-edge {
   fill: none;
   stroke-linecap: round;
+  stroke-linejoin: round;
 }
 
 .bf-edge--idle {
   stroke: var(--bf-idle-edge);
-  stroke-width: 1.15;
+  stroke-width: 1;
 }
 
-/* Style 1: Fiber-Optic Dual-Track + Comet Tail + Metallic Port Rings (60fps, 0 SMIL, 0 SVG filter) */
+/* Plan A: Architectural Shared-Trunk Rounded Bus (60fps, 0 SMIL, 0 SVG blur, 0 port spheres) */
 .bf-fiber-base {
   fill: none;
-  stroke-width: 5;
+  stroke-width: 3.5;
   stroke-linecap: round;
-  opacity: 0.12;
+  stroke-linejoin: round;
+  opacity: 0.14;
+}
+
+.bf-edge-group--stem .bf-fiber-base {
+  display: none;
 }
 
 .bf-fiber-base--blue {
@@ -633,60 +655,84 @@ input {
 
 .bf-fiber-base--waiting {
   stroke: var(--bf-waiting);
-  stroke-width: 4;
-  opacity: 0.11;
+  stroke-width: 3.2;
+  opacity: 0.12;
 }
 
 .bf-fiber-base--emerald {
   stroke: var(--bf-emerald);
-  stroke-width: 4;
-  opacity: 0.1;
+  stroke-width: 3.2;
+  opacity: 0.11;
 }
 
 .bf-fiber-base--planned {
   stroke: var(--bf-planned);
-  stroke-width: 3.5;
+  stroke-width: 3;
   opacity: 0.08;
 }
 
 .bf-fiber-base--error {
   stroke: var(--bf-error);
-  stroke-width: 4;
+  stroke-width: 3.2;
   opacity: 0.14;
 }
 
 .bf-fiber-core {
   fill: none;
-  stroke-width: 1.5;
+  stroke-width: 1.75;
   stroke-linecap: round;
-  opacity: 0.62;
+  stroke-linejoin: round;
+  opacity: 0.88;
+}
+
+.bf-edge-group--stem .bf-fiber-core {
+  stroke-width: 1.5;
 }
 
 .bf-fiber-core--dotted {
   stroke-dasharray: 3 6;
-  opacity: 0.78;
+  opacity: 0.82;
 }
 
 .bf-fiber-core--dashed {
   stroke-dasharray: 4 4;
-  opacity: 0.6;
+  opacity: 0.68;
 }
 
-/* Specular 0.6px prism hairline (hidden by default; shown exclusively under Liquid Glass) */
+/* Restrained 0.5px specular prism hairline (hidden by default; shown exclusively under glass-dark) */
 .bf-fiber-prism {
   display: none;
   fill: none;
-  stroke: rgba(255, 255, 255, 0.62);
-  stroke-width: 0.6;
+  stroke: rgba(255, 255, 255, 0.55);
+  stroke-width: 0.5;
   stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+/* Follow Light: crisp base-free, prism-free 1.75px core */
+html.light[data-bf-theme="follow"] .bf-fiber-base,
+html.light:not([data-bf-theme]) .bf-fiber-base {
+  display: none;
+}
+
+html.light[data-bf-theme="follow"] .bf-fiber-prism,
+html.light:not([data-bf-theme]) .bf-fiber-prism {
+  display: none;
+}
+
+html.light[data-bf-theme="follow"] .bf-fiber-core,
+html.light:not([data-bf-theme]) .bf-fiber-core {
+  stroke-width: 1.75;
+  opacity: 0.92;
 }
 
 .bf-fiber-comet {
   fill: none;
-  stroke-width: 2.3;
+  stroke-width: 2.1;
   stroke-linecap: round;
-  stroke-dasharray: 14 58;
-  opacity: 0.94;
+  stroke-linejoin: round;
+  stroke-dasharray: 10 68;
+  opacity: 0.96;
 }
 
 .bf-fiber-comet--blue {
@@ -698,16 +744,16 @@ input {
 }
 
 .bf-fiber-comet--down {
-  animation: bf-comet-down 1.55s linear infinite;
+  animation: bf-comet-down 1.8s linear infinite;
 }
 
 .bf-fiber-comet--up {
-  animation: bf-comet-up 1.95s linear infinite;
+  animation: bf-comet-up 1.8s linear infinite;
 }
 
 @keyframes bf-comet-down {
   from {
-    stroke-dashoffset: 72;
+    stroke-dashoffset: 78;
   }
   to {
     stroke-dashoffset: 0;
@@ -719,68 +765,70 @@ input {
     stroke-dashoffset: 0;
   }
   to {
-    stroke-dashoffset: 72;
+    stroke-dashoffset: 78;
   }
 }
 
-/* Metallic Port Rings biting card edges */
-.bf-port-halo {
+/* Tier 3 -> Tier 4 minimal leaf anchor stem micro-pin (r=1.4px) */
+.bf-stem-pin {
   stroke: none;
-  opacity: 0.2;
+  opacity: 0.9;
 }
 
-.bf-port-halo--blue {
+.bf-stem-pin--blue {
   fill: var(--bf-blue);
 }
 
-.bf-port-halo--amber {
+.bf-stem-pin--amber {
   fill: var(--bf-amber);
 }
 
-.bf-port-halo--waiting {
+.bf-stem-pin--waiting {
   fill: var(--bf-waiting);
 }
 
-.bf-port-halo--emerald {
+.bf-stem-pin--emerald {
   fill: var(--bf-emerald);
 }
 
-.bf-port-halo--planned {
+.bf-stem-pin--planned {
   fill: var(--bf-planned);
-  opacity: 0.14;
 }
 
-.bf-port-halo--error {
+.bf-stem-pin--error {
   fill: var(--bf-error);
 }
 
-.bf-port-ring {
-  fill: var(--bf-card);
-  stroke-width: 1.4;
+/* CVD AAA directional endpoint triangle (hidden outside cvd theme) */
+.bf-cvd-arrow {
+  display: none;
+  stroke: #000000;
+  stroke-width: 0.8;
+  stroke-linejoin: round;
 }
 
-.bf-port-ring--blue {
-  stroke: var(--bf-blue);
+.bf-cvd-arrow--blue {
+  fill: var(--bf-blue);
 }
 
-.bf-port-ring--amber {
-  stroke: var(--bf-amber);
+.bf-cvd-arrow--amber {
+  fill: var(--bf-amber);
 }
 
-.bf-port-ring--waiting {
-  stroke: var(--bf-waiting);
+.bf-cvd-arrow--waiting {
+  fill: var(--bf-waiting);
 }
 
-.bf-port-ring--emerald {
-  stroke: var(--bf-emerald);
+.bf-cvd-arrow--emerald {
+  fill: var(--bf-emerald);
 }
 
-.bf-port-ring--planned {
-  stroke: var(--bf-planned);
+.bf-cvd-arrow--planned {
+  fill: var(--bf-planned);
 }
 
-.bf-port-ring--error {
-  stroke: var(--bf-error);
+.bf-cvd-arrow--error {
+  fill: var(--bf-error);
 }
 
 .bf-nodes {
@@ -836,7 +884,8 @@ input {
   flex: 0 0 auto;
   padding: 0;
   border-radius: 50%;
-  border: 1.5px solid var(--bf-border);
+  border: none;
+  box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.1);
   background: var(--bf-you-default-bg);
   color: var(--bf-you-default-fg);
   display: inline-flex;
@@ -844,7 +893,7 @@ input {
   justify-content: center;
   overflow: hidden;
   cursor: pointer;
-  transition: border-color 140ms ease;
+  transition: box-shadow 140ms ease;
 }
 
 .bf-shell.is-wide .bf-you-avatar-btn {
@@ -853,7 +902,7 @@ input {
 }
 
 .bf-you-avatar-btn:hover {
-  border-color: var(--bf-blue-border);
+  box-shadow: inset 0 0 0 1.5px var(--bf-blue-border);
 }
 
 .bf-you-avatar-img {
@@ -894,15 +943,26 @@ input {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 5px;
-  padding: 0 2px;
+  gap: 7px;
+  padding: 0 4px 0 2px;
   cursor: pointer;
   white-space: nowrap;
+}
+
+.bf-hub-divider {
+  width: 1px;
+  height: 12px;
+  flex: 0 0 1px;
+  background: var(--bf-border);
+  opacity: 0.78;
 }
 
 .bf-hub-sub {
   font-size: 11px;
   font-weight: 500;
+  font-family: var(--bf-font-sans);
+  font-variant-numeric: tabular-nums;
+  font-feature-settings: "tnum" 1;
   color: var(--bf-muted);
 }
 
@@ -951,88 +1011,30 @@ input {
 }
 
 .bf-group-card.is-wide {
-  padding: 6px 9px;
+  padding: 6px 10px;
+}
+
+.bf-group-card--idle.is-wide {
+  max-height: 50px;
+  padding: 5px 10px;
 }
 
 .bf-group-card.is-active-bus {
   border-width: 1.5px;
 }
 
-/* Optical bus lugs: concentric with SVG fiber port rings (x = rect.x + rect.w/2) */
-.bf-group-card::before,
-.bf-group-card::after {
-  content: '';
-  position: absolute;
-  left: 50%;
-  transform: translateX(-50%);
-  width: 10px;
-  height: 2px;
-  background: var(--bf-lug-color);
-  opacity: 0.72;
-  pointer-events: none;
-  transition: background-color 140ms ease, opacity 140ms ease;
-}
-
-.bf-group-card::before {
-  top: -3px;
-  border-radius: 0 0 2px 2px;
-}
-
-.bf-group-card::after {
-  bottom: -3px;
-  border-radius: 2px 2px 0 0;
-}
-
-.bf-group-card.is-active-bus::before,
-.bf-group-card.is-active-bus::after {
-  width: 16px;
-  height: 3px;
-  opacity: 1;
-}
-
-.bf-group-card.is-active-bus::before {
-  top: -3.5px;
-  border-radius: 0 0 3px 3px;
-}
-
-.bf-group-card.is-active-bus::after {
-  bottom: -3.5px;
-  border-radius: 3px 3px 0 0;
-}
-
-.bf-group-card--planned::before,
-.bf-group-card--planned::after {
-  width: 12px;
-  height: 2px;
-  opacity: 0.85;
-  background: repeating-linear-gradient(
-    90deg,
-    var(--bf-planned-border) 0px,
-    var(--bf-planned-border) 3px,
-    transparent 3px,
-    transparent 5px
-  );
-}
-
-.bf-group-card--idle::after {
-  display: none;
-}
-
-.bf-group-card--new::before,
-.bf-group-card--new::after {
-  display: none;
-}
-
-/* Top 2px status micro-rail (active states only) */
+/* Inset top-edge cap glow (22px x 2px, active states only — zero protruding lugs!) */
 .bf-group-rail {
   position: absolute;
   top: 0;
-  left: 8px;
-  right: 8px;
+  left: 50%;
+  transform: translateX(-50%);
+  width: 22px;
   height: 2px;
   border-radius: 0 0 2px 2px;
   background: linear-gradient(90deg, transparent, var(--bf-lug-color), transparent);
   pointer-events: none;
+  z-index: 5;
 }
 
 .bf-group-card:hover {
@@ -1098,14 +1100,6 @@ input {
   transform: scale(1.02);
 }
 
-.bf-group-card.is-drag-over::before,
-.bf-group-card.is-drag-over::after {
-  width: 16px;
-  height: 3px;
-  opacity: 1;
-  background: var(--bf-blue);
-}
-
 .bf-group-card--new {
   border: 1.5px dashed var(--bf-border);
   align-items: center;
@@ -1126,9 +1120,10 @@ input {
 .bf-group-name {
   flex: 1 1 auto;
   min-width: 0;
-  font-size: 11px;
+  font-size: 11.5px;
   font-weight: 600;
-  line-height: 1.25;
+  line-height: 1.35;
+  line-break: strict;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -1139,16 +1134,17 @@ input {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  min-width: 18px;
+  min-width: 14px;
   height: 16px;
-  padding: 0 5px;
-  border-radius: 999px;
-  background: var(--bf-group-count-bg);
-  color: var(--bf-group-count-fg);
-  font-size: 10.5px;
-  font-weight: 700;
-  font-family: var(--bf-font-mono);
+  padding: 0 2px;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--bf-muted);
+  font-size: 11px;
+  font-weight: 600;
+  font-family: var(--bf-font-sans);
   font-variant-numeric: tabular-nums;
+  font-feature-settings: "tnum" 1;
   line-height: 1;
 }
 
@@ -1222,7 +1218,9 @@ input {
   width: 100%;
   font-size: 11px;
   color: var(--bf-muted);
-  font-family: var(--bf-font-mono);
+  font-family: var(--bf-font-sans);
+  font-variant-numeric: tabular-nums;
+  font-feature-settings: "tnum" 1;
 }
 
 .bf-group-meta-spacer {
@@ -1239,16 +1237,16 @@ input {
 
 .bf-group-status-pill {
   gap: 6px;
-  padding: 1px 5px;
-  border-radius: 999px;
-  background: var(--bf-hover);
+  padding: 0;
+  border-radius: 0;
+  background: transparent;
 }
 
 .bf-group-card.is-compact .bf-group-count {
-  min-width: 15px;
+  min-width: 14px;
   height: 15px;
-  padding: 0 4px;
-  font-size: 10px;
+  padding: 0 2px;
+  font-size: 10.5px;
 }
 
 .bf-group-card.is-compact .bf-group-dots {
@@ -1260,8 +1258,8 @@ input {
   align-items: center;
   gap: 3.5px;
   font-size: 11px;
-  font-weight: 700;
-  line-height: 1;
+  font-weight: 600;
+  line-height: 1.2;
   white-space: nowrap;
 }
 
@@ -1461,6 +1459,7 @@ input {
 
 /* Layer 3: Clipped card chrome & metallic double frame (ZERO backdrop-filter on cards!) */
 .bf-card-chrome {
+  --bf-cap-color: transparent;
   position: relative;
   width: 100%;
   height: 100%;
@@ -1474,6 +1473,20 @@ input {
   transition: border-color 150ms ease, box-shadow 180ms ease;
 }
 
+/* Inset top-edge cap glow (22px x 2px, active Bot cards — zero protruding port rings!) */
+.bf-card-cap-glow {
+  position: absolute;
+  top: 0;
+  left: 50%;
+  transform: translateX(-50%);
+  width: 22px;
+  height: 2px;
+  border-radius: 0 0 2px 2px;
+  background: linear-gradient(90deg, transparent, var(--bf-cap-color), transparent);
+  pointer-events: none;
+  z-index: 5;
+}
+
 .bf-idle-tile .bf-card-chrome {
   border-radius: 10px;
   border-color: var(--bf-border-subtle);
@@ -1485,18 +1498,21 @@ input {
 
 .bf-bot-card--needs_you .bf-card-chrome,
 .bf-bot-card--running_needs_you .bf-card-chrome {
+  --bf-cap-color: var(--bf-amber);
   border-color: var(--bf-amber-border);
   background: var(--bf-card-amber-surface);
   box-shadow: inset 0 1px 0 var(--bf-card-amber-hi), var(--bf-amber-glow);
 }
 
 .bf-bot-card--running .bf-card-chrome {
+  --bf-cap-color: var(--bf-blue);
   border-color: var(--bf-blue-border);
   background: var(--bf-card-blue-surface);
   box-shadow: inset 0 1px 0 var(--bf-card-blue-hi), var(--bf-blue-glow);
 }
 
 .bf-bot-card--waiting .bf-card-chrome {
+  --bf-cap-color: var(--bf-waiting);
   border-color: var(--bf-waiting-border);
   background: var(--bf-card-waiting-surface);
   box-shadow: inset 0 1px 0 var(--bf-card-waiting-hi);
@@ -1509,12 +1525,14 @@ input {
 }
 
 .bf-bot-card--error .bf-card-chrome {
+  --bf-cap-color: var(--bf-error);
   border-color: var(--bf-error-border);
   background: var(--bf-card-error-surface);
   box-shadow: none;
 }
 
 .bf-bot-card--just_finished .bf-card-chrome {
+  --bf-cap-color: var(--bf-emerald);
   border-color: var(--bf-emerald-border);
   background: var(--bf-card-emerald-surface);
   box-shadow: inset 0 1px 0 var(--bf-card-emerald-hi);
@@ -1572,24 +1590,25 @@ input {
   opacity: var(--bf-holo-opacity);
 }
 
-/* Upper near-full-bleed hero portrait frame */
+/* Upper full-bleed seamless hero portrait frame (P0.5) */
 .bf-portrait-frame {
   position: relative;
-  margin: 3px 3px 0;
+  margin: 0;
   flex: 1 1 auto;
   min-height: 0;
-  border-radius: 9px 9px 4px 4px;
+  border-radius: 0;
   overflow: hidden;
   display: flex;
   align-items: center;
   justify-content: center;
   background: var(--bf-bg);
+  box-shadow: inset 0 0 0 1px rgba(15, 36, 72, 0.06);
   pointer-events: none;
 }
 
 .bf-idle-tile .bf-portrait-frame {
-  margin: 3px 3px 0;
-  border-radius: 7px 7px 3px 3px;
+  margin: 0;
+  border-radius: 0;
 }
 
 .bf-portrait-frame::after {
@@ -1598,26 +1617,51 @@ input {
   left: 0;
   right: 0;
   bottom: 0;
-  height: 12px;
+  height: 26px;
   pointer-events: none;
-  background: linear-gradient(to bottom, transparent 0%, var(--bf-portrait-fade-idle) 100%);
+  background: linear-gradient(
+    to bottom,
+    transparent 0%,
+    color-mix(in srgb, var(--bf-portrait-fade-idle) 52%, transparent) 56%,
+    var(--bf-portrait-fade-idle) 100%
+  );
 }
 
 .bf-bot-card--needs_you .bf-portrait-frame::after,
 .bf-bot-card--running_needs_you .bf-portrait-frame::after {
-  background: linear-gradient(to bottom, transparent 0%, var(--bf-portrait-fade-amber) 100%);
+  background: linear-gradient(
+    to bottom,
+    transparent 0%,
+    color-mix(in srgb, var(--bf-portrait-fade-amber) 52%, transparent) 56%,
+    var(--bf-portrait-fade-amber) 100%
+  );
 }
 
 .bf-bot-card--running .bf-portrait-frame::after {
-  background: linear-gradient(to bottom, transparent 0%, var(--bf-portrait-fade-blue) 100%);
+  background: linear-gradient(
+    to bottom,
+    transparent 0%,
+    color-mix(in srgb, var(--bf-portrait-fade-blue) 52%, transparent) 56%,
+    var(--bf-portrait-fade-blue) 100%
+  );
 }
 
 .bf-bot-card--just_finished .bf-portrait-frame::after {
-  background: linear-gradient(to bottom, transparent 0%, var(--bf-portrait-fade-emerald) 100%);
+  background: linear-gradient(
+    to bottom,
+    transparent 0%,
+    color-mix(in srgb, var(--bf-portrait-fade-emerald) 52%, transparent) 56%,
+    var(--bf-portrait-fade-emerald) 100%
+  );
 }
 
 .bf-bot-card--waiting .bf-portrait-frame::after {
-  background: linear-gradient(to bottom, transparent 0%, var(--bf-portrait-fade-waiting) 100%);
+  background: linear-gradient(
+    to bottom,
+    transparent 0%,
+    color-mix(in srgb, var(--bf-portrait-fade-waiting) 52%, transparent) 56%,
+    var(--bf-portrait-fade-waiting) 100%
+  );
 }
 
 .bf-portrait-slot {
@@ -1674,10 +1718,12 @@ input {
 
 .bf-bot-name {
   width: 100%;
-  padding: 0 4px;
+  padding: 0 5px;
   text-align: center;
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 600;
+  line-height: 1.35;
+  line-break: strict;
   color: var(--bf-fg);
   white-space: nowrap;
   overflow: hidden;
@@ -1699,14 +1745,17 @@ input {
   display: inline-flex;
   align-items: center;
   gap: 3px;
-  padding: 0 5px;
+  padding: 0 6px;
   height: 16px;
   max-width: 100%;
   border-radius: 999px;
-  font-size: 11px;
+  border: none;
+  font-size: 10.5px;
   line-height: 16px;
-  font-family: var(--bf-font-mono);
-  font-weight: 700;
+  font-family: var(--bf-font-sans);
+  font-variant-numeric: tabular-nums;
+  font-feature-settings: "tnum" 1;
+  font-weight: 600;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -1716,13 +1765,11 @@ input {
 .bf-badge--amber {
   background: var(--bf-amber-bg);
   color: var(--bf-amber-fg);
-  border: 1px solid var(--bf-amber-border);
 }
 
 .bf-badge--blue {
   background: var(--bf-blue-bg);
   color: var(--bf-blue-fg);
-  border: 1px solid var(--bf-blue-border);
 }
 
 .bf-badge--composite .bf-dot--blue {
@@ -1738,10 +1785,9 @@ input {
 
 .bf-badge--waiting {
   display: block;
-  line-height: 14px;
+  line-height: 16px;
   background: var(--bf-waiting-bg);
   color: var(--bf-waiting-fg);
-  border: 1px solid var(--bf-waiting-border);
 }
 
 .bf-badge--planned {
@@ -1753,7 +1799,6 @@ input {
 .bf-badge--error {
   background: var(--bf-error-bg);
   color: var(--bf-error-fg);
-  border: 1px solid var(--bf-error-border);
 }
 
 /* Top-left frosted menu button (physically isolated from top-right raised seal; ZERO backdrop-filter inside card!) */
@@ -1815,18 +1860,18 @@ input {
   flex: 0 0 auto;
 }
 
-/* Top-right Raised 5-State Symmetric Seal Family (20x20px, top:-4px right:-4px + 1.5px card-bg cutout stroke) */
+/* Top-right Raised 5-State Symmetric Seal Family (18x18px pure solid semantic circle + 2px canvas cutout ring) */
 .bf-seal {
   position: absolute;
   top: -4px;
   right: -4px;
   z-index: 6;
-  height: 20px;
-  min-width: 20px;
+  height: 18px;
+  min-width: 18px;
   padding: 0 3px;
   border-radius: 999px;
-  border: 1px solid transparent;
-  box-shadow: 0 0 0 1.5px var(--bf-card), 0 2px 6px rgba(0, 0, 0, 0.24);
+  border: none;
+  box-shadow: 0 0 0 2px var(--bf-bg), 0 2px 5px rgba(15, 36, 72, 0.2);
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -1836,14 +1881,17 @@ input {
 }
 
 .bf-seal--capsule {
-  min-width: 28px;
-  right: -6px;
+  min-width: 26px;
+  right: -5px;
   padding: 0 5px;
 }
 
 .bf-bot-card.is-compact .bf-seal,
-.bf-bot-card.is-compact .bf-seal--capsule {
-  right: -2px;
+.bf-bot-card.is-compact .bf-seal--capsule,
+.bf-shell:not(.is-wide) .bf-bot-card .bf-seal,
+.bf-shell:not(.is-wide) .bf-bot-card .bf-seal--capsule {
+  top: -4px;
+  right: 0;
 }
 
 .bf-seal--bell {
@@ -1895,9 +1943,11 @@ input {
 }
 
 .bf-seal-count {
-  font-size: 11px;
-  font-family: var(--bf-font-mono);
-  font-weight: 800;
+  font-size: 10.5px;
+  font-family: var(--bf-font-sans);
+  font-variant-numeric: tabular-nums;
+  font-feature-settings: "tnum" 1;
+  font-weight: 700;
   line-height: 1;
 }
 
@@ -2094,7 +2144,7 @@ input {
   }
 }
 
-/* Tier 4 Worker Leaf Chips: 5-state dedicated micro-motion (zero raised seals, transform/opacity ONLY) */
+/* Tier 4 Worker Leaf Chips: light subordinate attachment layer with inset 2.5px pill accent bar (P0.6) */
 .bf-leaf {
   position: absolute;
   overflow: hidden;
@@ -2103,8 +2153,8 @@ input {
   justify-content: center;
   z-index: 5;
   gap: 3px;
-  padding: 5px 7px;
-  border-radius: 8px;
+  padding: 5px 8px 5px 11px;
+  border-radius: 9px;
   border: 1px solid var(--bf-border);
   background: var(--bf-card);
   color: var(--bf-fg);
@@ -2125,13 +2175,11 @@ input {
 .bf-leaf--state-blocked {
   border: 1.5px solid var(--bf-amber-border);
   background: var(--bf-worker-blocked-bg);
-  padding-left: 9px;
 }
 
 .bf-leaf--state-waiting {
   border: 1px solid var(--bf-waiting-border);
   background: var(--bf-worker-waiting-bg);
-  padding-left: 9px;
 }
 
 .bf-leaf--state-done {
@@ -2142,17 +2190,27 @@ input {
 .bf-leaf--state-failed {
   border: 1.5px solid var(--bf-error-border);
   background: var(--bf-error-bg);
-  padding-left: 9px;
 }
 
-/* Left 3px state bar (blocked pulse / waiting breathe / failed static) */
+/* Inset rounded 2.5px left accent pill (P0.6) */
 .bf-leaf-bar {
   position: absolute;
-  left: 0;
-  top: 0;
-  bottom: 0;
-  width: 3px;
+  left: 4px;
+  top: 6px;
+  bottom: 6px;
+  width: 2.5px;
+  border-radius: 999px;
   pointer-events: none;
+}
+
+.bf-leaf-bar--working {
+  background: var(--bf-blue);
+  opacity: 0.72;
+}
+
+.bf-leaf-bar--done {
+  background: var(--bf-emerald);
+  opacity: 0.72;
 }
 
 .bf-leaf-bar--blocked {
@@ -2271,7 +2329,25 @@ input {
 
 .bf-leaf-icon {
   flex: 0 0 auto;
-  margin-top: 1px;
+  margin-top: 2px;
+}
+
+/* P0.6: Static 6px semantic dot on running leaf (no second spinning gear!) */
+.bf-leaf-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  flex: 0 0 6px;
+  margin-top: 4.5px;
+}
+
+.bf-leaf-dot--working {
+  background: var(--bf-blue);
+}
+
+/* Narrow sidebar (<420px): hide redundant working dot beside left blue bar to recover ~11px text width */
+.bf-shell:not(.is-wide) .bf-leaf-dot--working {
+  display: none;
 }
 
 .bf-leaf-icon--gear {
@@ -2333,7 +2409,7 @@ input {
 .bf-leaf-title {
   font-size: 11px;
   font-weight: 600;
-  line-height: 1.25;
+  line-height: 1.38;
   line-break: strict;
   text-wrap: balance;
   display: -webkit-box;
@@ -2890,23 +2966,24 @@ input {
 
 .bf-quick-chat-btn {
   position: absolute;
-  right: 3px;
-  bottom: 3px;
+  right: 5px;
+  bottom: 5px;
   z-index: 5;
-  width: 24px;
-  height: 24px;
+  width: 22px;
+  height: 22px;
   padding: 0;
-  border: 1px solid var(--bf-border);
-  border-radius: 7px;
+  border: 1px solid rgba(255, 255, 255, 0.52);
+  border-radius: 999px;
   background: var(--bf-frosted-btn-bg);
   color: var(--bf-frosted-btn-fg);
+  box-shadow: 0 1px 4px rgba(15, 36, 72, 0.14);
   display: inline-flex;
   align-items: center;
   justify-content: center;
   cursor: pointer;
   pointer-events: auto;
   opacity: 0.55;
-  transition: opacity 120ms ease, border-color 120ms ease, background-color 120ms ease;
+  transition: opacity 140ms ease, border-color 120ms ease, background-color 120ms ease;
 }
 
 /* >= 28x28px hit target via expanded pseudo-element */
@@ -2917,9 +2994,25 @@ input {
 }
 
 .bf-quick-chat-svg {
-  width: 13px;
-  height: 13px;
+  width: 12px;
+  height: 12px;
   flex: 0 0 auto;
+}
+
+/* Desktop fine-pointer hover: hidden by default, smoothly surfaces on card hover / focus (P0.5) */
+@media (hover: hover) and (pointer: fine) {
+  .bf-bot-card .bf-quick-chat-btn,
+  .bf-idle-tile .bf-quick-chat-btn {
+    opacity: 0;
+  }
+
+  .bf-bot-card:hover .bf-quick-chat-btn,
+  .bf-bot-card:focus-within .bf-quick-chat-btn,
+  .bf-idle-tile:hover .bf-quick-chat-btn,
+  .bf-idle-tile:focus-within .bf-quick-chat-btn,
+  .bf-quick-chat-btn:focus-visible {
+    opacity: 0.94;
+  }
 }
 
 .bf-bot-card:hover .bf-quick-chat-btn,
@@ -2938,7 +3031,7 @@ input {
 
 @media (hover: none) {
   .bf-quick-chat-btn {
-    opacity: 0.72;
+    opacity: 0.62;
   }
 }
 
@@ -5422,13 +5515,13 @@ input {
 
 html[data-bf-theme="glass-light"] {
   color-scheme: light;
-  --bf-bg: #e6eef9;
+  --bf-bg: #eef3fa;
   --bf-fg: #081226;
   --bf-muted: #2f405c;
-  --bf-card: rgba(255, 255, 255, 0.56);
-  --bf-card-elev: rgba(252, 254, 255, 0.74);
-  --bf-border: rgba(15, 36, 72, 0.18);
-  --bf-border-subtle: rgba(15, 36, 72, 0.11);
+  --bf-card: rgba(255, 255, 255, 0.58);
+  --bf-card-elev: rgba(252, 254, 255, 0.78);
+  --bf-border: rgba(15, 36, 72, 0.12);
+  --bf-border-subtle: rgba(15, 36, 72, 0.08);
   --bf-hover: rgba(15, 36, 72, 0.06);
   --bf-radius-card: 14px;
   --bf-focus-ring: #1d4ed8;
@@ -5438,35 +5531,35 @@ html[data-bf-theme="glass-light"] {
   /* Scheme A 6-state semantic tokens (WCAG 2.2 AA verified on glass-light) */
   --bf-blue: #0284c7;
   --bf-blue-fg: #025c8f;
-  --bf-blue-bg: rgba(2, 132, 199, 0.14);
-  --bf-blue-border: rgba(2, 132, 199, 0.58);
-  --bf-blue-glow: 0 4px 16px rgba(2, 132, 199, 0.14);
+  --bf-blue-bg: rgba(2, 132, 199, 0.11);
+  --bf-blue-border: rgba(2, 132, 199, 0.42);
+  --bf-blue-glow: 0 4px 16px rgba(2, 132, 199, 0.12);
 
   --bf-amber: #d9580b;
   --bf-amber-fg: #944006;
-  --bf-amber-bg: rgba(217, 88, 11, 0.14);
-  --bf-amber-border: rgba(217, 88, 11, 0.6);
-  --bf-amber-glow: 0 4px 16px rgba(217, 88, 11, 0.15);
+  --bf-amber-bg: rgba(217, 88, 11, 0.12);
+  --bf-amber-border: rgba(217, 88, 11, 0.48);
+  --bf-amber-glow: 0 4px 16px rgba(217, 88, 11, 0.14);
 
   --bf-waiting: #7c3aed;
   --bf-waiting-fg: #5e21c4;
-  --bf-waiting-bg: rgba(124, 58, 237, 0.13);
-  --bf-waiting-border: rgba(124, 58, 237, 0.54);
+  --bf-waiting-bg: rgba(124, 58, 237, 0.11);
+  --bf-waiting-border: rgba(124, 58, 237, 0.44);
 
   --bf-emerald: #047857;
   --bf-emerald-fg: #036045;
-  --bf-emerald-bg: rgba(4, 120, 87, 0.13);
-  --bf-emerald-border: rgba(4, 120, 87, 0.52);
+  --bf-emerald-bg: rgba(4, 120, 87, 0.11);
+  --bf-emerald-border: rgba(4, 120, 87, 0.44);
 
   --bf-planned: #64748b;
   --bf-planned-fg: #3b4b63;
-  --bf-planned-bg: rgba(100, 116, 139, 0.13);
-  --bf-planned-border: rgba(59, 75, 99, 0.42);
+  --bf-planned-bg: rgba(100, 116, 139, 0.11);
+  --bf-planned-border: rgba(59, 75, 99, 0.36);
 
   --bf-error: #e11d48;
   --bf-error-fg: #b00f36;
-  --bf-error-bg: rgba(225, 29, 72, 0.13);
-  --bf-error-border: rgba(225, 29, 72, 0.58);
+  --bf-error-bg: rgba(225, 29, 72, 0.11);
+  --bf-error-border: rgba(225, 29, 72, 0.48);
 
   /* Tier 1 Hub anchor & portrait fades */
   --bf-hub-inner-hi: rgba(255, 255, 255, 0.96);
@@ -5477,52 +5570,52 @@ html[data-bf-theme="glass-light"] {
   --bf-card-emerald-hi: rgba(255, 255, 255, 0.92);
   --bf-card-waiting-hi: rgba(255, 255, 255, 0.92);
   --bf-card-idle-hi: rgba(255, 255, 255, 0.9);
-  --bf-portrait-fade-amber: rgba(255, 244, 232, 0.78);
-  --bf-portrait-fade-blue: rgba(235, 247, 255, 0.78);
-  --bf-portrait-fade-emerald: rgba(232, 252, 243, 0.78);
-  --bf-portrait-fade-waiting: rgba(244, 240, 255, 0.78);
-  --bf-portrait-fade-idle: rgba(242, 247, 255, 0.74);
+  --bf-portrait-fade-amber: rgba(255, 245, 235, 0.9);
+  --bf-portrait-fade-blue: rgba(235, 247, 255, 0.9);
+  --bf-portrait-fade-emerald: rgba(232, 252, 243, 0.9);
+  --bf-portrait-fade-waiting: rgba(244, 240, 255, 0.9);
+  --bf-portrait-fade-idle: rgba(244, 248, 255, 0.88);
 
-  /* 5-State Seal Family (glass-light WCAG 2.2 AA) */
-  --bf-seal-bell-bg: rgba(255, 245, 234, 0.92);
-  --bf-seal-bell-fg: #944006;
+  /* 5-State Seal Family: pure solid semantic circles with white icons + 2px canvas cutout (P0.5) */
+  --bf-seal-bell-bg: #d9580b;
+  --bf-seal-bell-fg: var(--bf-on-accent);
   --bf-seal-bell-rim: #d9580b;
 
-  --bf-seal-gear-bg: rgba(234, 247, 255, 0.92);
-  --bf-seal-gear-fg: #025c8f;
+  --bf-seal-gear-bg: #0284c7;
+  --bf-seal-gear-fg: var(--bf-on-accent);
   --bf-seal-gear-rim: #0284c7;
 
-  --bf-seal-wait-bg: rgba(242, 237, 255, 0.92);
-  --bf-seal-wait-fg: #5e21c4;
+  --bf-seal-wait-bg: #7c3aed;
+  --bf-seal-wait-fg: var(--bf-on-accent);
   --bf-seal-wait-rim: #7c3aed;
 
-  --bf-seal-done-bg: rgba(227, 249, 239, 0.92);
-  --bf-seal-done-fg: #036045;
+  --bf-seal-done-bg: #047857;
+  --bf-seal-done-fg: var(--bf-on-accent);
   --bf-seal-done-rim: #047857;
   --bf-seal-sparkle: #d97706;
 
   --bf-seal-planned-bg: rgba(241, 245, 252, 0.9);
   --bf-seal-planned-fg: #3b4b63;
 
-  --bf-seal-error-bg: rgba(255, 238, 242, 0.92);
-  --bf-seal-error-fg: #b00f36;
+  --bf-seal-error-bg: #e11d48;
+  --bf-seal-error-fg: var(--bf-on-accent);
   --bf-seal-error-rim: #e11d48;
 
-  /* Deep-sea fiber cores for high contrast under bright white prism hairline */
-  --bf-fiber-blue-a: #0284c7;
-  --bf-fiber-blue-b: #025c8f;
-  --bf-fiber-amber-a: #ea580c;
-  --bf-fiber-amber-b: #944006;
-  --bf-fiber-waiting-a: #7c3aed;
-  --bf-fiber-waiting-b: #5e21c4;
-  --bf-fiber-emerald-a: #059669;
-  --bf-fiber-emerald-b: #036045;
-  --bf-fiber-planned-a: #64748b;
-  --bf-fiber-planned-b: #3b4b63;
-  --bf-fiber-error-a: #e11d48;
-  --bf-fiber-error-b: #b00f36;
+  /* Crisp semantic gradient cores (Plan A light-mode line purity) */
+  --bf-fiber-blue-a: #38bdf8;
+  --bf-fiber-blue-b: #0284c7;
+  --bf-fiber-amber-a: #fb923c;
+  --bf-fiber-amber-b: #d9580b;
+  --bf-fiber-waiting-a: #a78bfa;
+  --bf-fiber-waiting-b: #7c3aed;
+  --bf-fiber-emerald-a: #34d399;
+  --bf-fiber-emerald-b: #047857;
+  --bf-fiber-planned-a: #94a3b8;
+  --bf-fiber-planned-b: #475569;
+  --bf-fiber-error-a: #fb7185;
+  --bf-fiber-error-b: #e11d48;
 
-  /* Collab & Squad palette (verified >= 3.3:1 on #e6eef9) */
+  /* Collab & Squad palette (verified >= 3.3:1 on #eef3fa) */
   --bf-squad-0: #0284c7;
   --bf-squad-0-bg: rgba(2, 132, 199, 0.14);
   --bf-squad-1: #7c3aed;
@@ -5532,22 +5625,22 @@ html[data-bf-theme="glass-light"] {
   --bf-squad-3: #d9580b;
   --bf-squad-3-bg: rgba(217, 88, 11, 0.14);
 
-  --bf-worker-working-border: rgba(2, 132, 199, 0.45);
-  --bf-worker-working-bg: rgba(224, 242, 254, 0.62);
-  --bf-worker-blocked-bg: rgba(255, 240, 224, 0.68);
-  --bf-worker-waiting-bg: rgba(237, 233, 254, 0.64);
-  --bf-worker-done-bg: rgba(227, 249, 239, 0.66);
+  --bf-worker-working-border: rgba(2, 132, 199, 0.22);
+  --bf-worker-working-bg: rgba(255, 255, 255, 0.64);
+  --bf-worker-blocked-bg: rgba(255, 245, 236, 0.72);
+  --bf-worker-waiting-bg: rgba(244, 241, 255, 0.7);
+  --bf-worker-done-bg: rgba(235, 252, 244, 0.7);
 
-  --bf-idle-edge: rgba(59, 75, 99, 0.34);
+  --bf-idle-edge: rgba(59, 75, 99, 0.28);
   --bf-danger-fg: #b00f36;
-  --bf-dot-grid: rgba(15, 40, 80, 0.06);
-  --bf-dot-grid-org: rgba(2, 132, 199, 0.16);
+  --bf-dot-grid: rgba(15, 36, 72, 0.045);
+  --bf-dot-grid-org: rgba(2, 132, 199, 0.14);
   --bf-cta-hover-bg: #025c8f;
   --bf-cta-hover-fg: #ffffff;
-  --bf-frosted-btn-bg: rgba(255, 255, 255, 0.78);
+  --bf-frosted-btn-bg: rgba(255, 255, 255, 0.82);
   --bf-frosted-btn-fg: #081226;
   --bf-group-count-fg: #2f405c;
-  --bf-group-count-bg: rgba(255, 255, 255, 0.66);
+  --bf-group-count-bg: transparent;
   --bf-glare-color: rgba(255, 255, 255, 0.68);
   --bf-holo-a: rgba(56, 189, 248, 0.18);
   --bf-holo-b: rgba(167, 139, 250, 0.16);
@@ -5555,19 +5648,15 @@ html[data-bf-theme="glass-light"] {
   --bf-holo-blend: overlay;
   --bf-holo-opacity: 0.48;
 
-  /* 360° dual-diagonal micro-chromatic prism rim & pointer sheen tokens */
-  --bf-lg-prism-rim: conic-gradient(
-    from 215deg,
-    rgba(255, 255, 255, 0.96) 0deg,
-    rgba(124, 200, 255, 0.68) 42deg,
-    rgba(255, 255, 255, 0.24) 105deg,
-    rgba(183, 162, 255, 0.62) 178deg,
-    rgba(255, 255, 255, 0.92) 222deg,
-    rgba(108, 229, 200, 0.56) 288deg,
-    rgba(255, 255, 255, 0.96) 360deg
+  /* Unidirectional pure-white optical specular highlight rim (P0.3: zero cyan/mint tint!) */
+  --bf-lg-prism-rim: linear-gradient(
+    160deg,
+    rgba(255, 255, 255, 0.96) 0%,
+    rgba(255, 255, 255, 0.28) 48%,
+    rgba(15, 36, 72, 0.08) 100%
   );
   --bf-lg-sheen-inner: rgba(255, 255, 255, 0.52);
-  --bf-lg-sheen-mid: rgba(124, 200, 255, 0.18);
+  --bf-lg-sheen-mid: rgba(124, 200, 255, 0.14);
 }
 
 html[data-bf-theme="glass-dark"] {
@@ -5702,15 +5791,16 @@ html[data-bf-theme="glass-dark"] {
   --bf-lg-sheen-mid: rgba(125, 211, 252, 0.11);
 }
 
-/* A. Luminance-bounded sculpted liquid light-field canvases (ZERO background animation!) */
+/* A. Luminance-bounded sculpted liquid light-field canvases (P0.2: zero diagonal stripes, clean 2-field light canvas) */
 html[data-bf-theme="glass-light"] .bf-shell {
-  background-color: #e6eef9;
+  background-color: #eef3fa;
   background-image:
-    repeating-linear-gradient(128deg, rgba(15, 40, 80, 0.032) 0 1px, transparent 1px 28px),
-    radial-gradient(circle 220px at 14% 12%, rgba(124, 200, 255, 0.42), transparent 72%),
-    radial-gradient(circle 210px at 88% 18%, rgba(183, 162, 255, 0.36), transparent 72%),
-    radial-gradient(circle 230px at 78% 78%, rgba(108, 229, 200, 0.32), transparent 66%),
-    radial-gradient(circle 180px at 22% 72%, rgba(255, 208, 168, 0.24), transparent 64%);
+    radial-gradient(circle 420px at 14% 12%, rgba(124, 200, 255, 0.24), transparent 72%),
+    radial-gradient(circle 400px at 88% 84%, rgba(183, 162, 255, 0.16), transparent 72%);
+}
+
+html[data-bf-theme="glass-light"] .bf-stage {
+  background-size: 20px 20px;
 }
 
 html[data-bf-theme="glass-dark"] .bf-shell {
@@ -6137,22 +6227,51 @@ html[data-bf-theme="glass-light"] .bf-mode-tab.is-active {
   color: #081226;
 }
 
-/* Fiber-optic specular prism refraction connectors (both light & dark liquid glass) */
-html[data-bf-theme="glass-light"] .bf-fiber-core,
-html[data-bf-theme="glass-dark"] .bf-fiber-core {
-  stroke-width: 1.8;
-  opacity: 0.84;
+/* Plan A Liquid Glass connectors: glass-light pure 1.75px core (no base/prism), glass-dark subtle 3.5px base + 0.5px prism */
+html[data-bf-theme="glass-light"] .bf-fiber-base {
+  display: none;
 }
 
 html[data-bf-theme="glass-light"] .bf-fiber-prism {
-  display: block;
-  stroke: rgba(255, 255, 255, 0.42);
-  stroke-width: 0.45;
+  display: none;
+}
+
+html[data-bf-theme="glass-light"] .bf-fiber-core {
+  stroke-width: 1.75;
+  opacity: 0.92;
+}
+
+html[data-bf-theme="glass-dark"] .bf-fiber-base {
+  stroke-width: 3.5;
+  opacity: 0.14;
+}
+
+html[data-bf-theme="glass-dark"] .bf-fiber-core {
+  stroke-width: 1.75;
+  opacity: 0.88;
 }
 
 html[data-bf-theme="glass-dark"] .bf-fiber-prism {
   display: block;
-  stroke: rgba(255, 255, 255, 0.72);
+  stroke: rgba(255, 255, 255, 0.55);
+  stroke-width: 0.5;
+}
+
+/* Keep Tier 3->4 leaf stems strictly 1.5px across all non-CVD themes (beats theme .bf-fiber-core 1.75px) */
+html:not([data-bf-theme="cvd"]) .bf-edge-group--stem .bf-fiber-core {
+  stroke-width: 1.5;
+}
+
+html[data-bf-theme="glass-dark"] .bf-portrait-frame {
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.1);
+}
+
+html[data-bf-theme="glass-dark"] .bf-portrait-img {
+  filter: brightness(0.93) contrast(1.03);
+}
+
+html[data-bf-theme="glass-dark"] .bf-you-avatar-btn {
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.16);
 }
 
 /* Reduced motion: disable pointer-tracking liquid sheen in both liquid glass modes */
@@ -6431,26 +6550,19 @@ html[data-bf-theme="terminal"] .bf-group-card {
   box-shadow: none;
 }
 
-html[data-bf-theme="terminal"] .bf-group-card::before,
-html[data-bf-theme="terminal"] .bf-group-card::after {
-  width: 12px;
-  height: 2px;
+html[data-bf-theme="terminal"] .bf-group-rail,
+html[data-bf-theme="terminal"] .bf-card-cap-glow {
   border-radius: 0;
+  background: var(--bf-lug-color, var(--bf-cap-color));
 }
 
-html[data-bf-theme="terminal"] .bf-group-card.is-active-bus::before {
-  top: -3px;
-}
-
-html[data-bf-theme="terminal"] .bf-group-card.is-active-bus::after {
-  bottom: -3px;
-}
-
-html[data-bf-theme="terminal"] .bf-group-rail {
-  left: 0;
-  right: 0;
-  border-radius: 0;
-  background: var(--bf-lug-color);
+html[data-bf-theme="terminal"] .bf-group-count,
+html[data-bf-theme="terminal"] .bf-group-meta,
+html[data-bf-theme="terminal"] .bf-badge,
+html[data-bf-theme="terminal"] .bf-seal-count,
+html[data-bf-theme="terminal"] .bf-summary-pill,
+html[data-bf-theme="terminal"] .bf-receipt-dock {
+  font-family: var(--bf-font-mono);
 }
 
 html[data-bf-theme="terminal"] .bf-group-count,
@@ -6471,6 +6583,15 @@ html[data-bf-theme="terminal"] .bf-summary-pill {
 
 html[data-bf-theme="terminal"] .bf-portrait-frame {
   border-radius: 3px 3px 2px 2px;
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.1);
+}
+
+html[data-bf-theme="terminal"] .bf-portrait-img {
+  filter: brightness(0.93) contrast(1.03);
+}
+
+html[data-bf-theme="terminal"] .bf-leaf-scan-track {
+  display: none;
 }
 
 /* Terminal pulse conductors: crisp 1.5px vector lines, square packet comet */
@@ -6657,15 +6778,25 @@ html[data-bf-theme="cvd"] .bf-group-card {
   box-shadow: none;
 }
 
-html[data-bf-theme="cvd"] .bf-group-rail {
-  left: 4px;
-  right: 4px;
+html[data-bf-theme="cvd"] .bf-group-rail,
+html[data-bf-theme="cvd"] .bf-card-cap-glow {
   border-radius: 0;
-  background: var(--bf-lug-color);
+  background: var(--bf-lug-color, var(--bf-cap-color));
 }
 
 html[data-bf-theme="cvd"] .bf-group-count {
+  padding: 0 4px;
+  background: var(--bf-group-count-bg);
+  color: var(--bf-group-count-fg);
   border: 1px solid #8b9bb4;
+}
+
+html[data-bf-theme="cvd"] .bf-badge {
+  border: 1px solid currentColor;
+}
+
+html[data-bf-theme="cvd"] .bf-portrait-frame {
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.1);
 }
 
 html[data-bf-theme="cvd"] .bf-group-card--needs_you,
@@ -6685,14 +6816,6 @@ html[data-bf-theme="cvd"] .bf-group-card--needs_you.is-wide,
 html[data-bf-theme="cvd"] .bf-group-card--running_needs_you.is-wide,
 html[data-bf-theme="cvd"] .bf-group-card--error.is-wide {
   padding-left: 11px;
-}
-
-html[data-bf-theme="cvd"] .bf-group-card.is-active-bus::before {
-  top: -5px;
-}
-
-html[data-bf-theme="cvd"] .bf-group-card.is-active-bus::after {
-  bottom: -5px;
 }
 
 html[data-bf-theme="cvd"] .bf-group-card--running {
@@ -6860,11 +6983,21 @@ html[data-bf-theme="cvd"] .bf-seal--error .bf-error-cross {
   display: block;
 }
 
-/* High-contrast CVD line-style encoded connectors (2.2px + #000 isolation under-stroke) */
-html[data-bf-theme="cvd"] .bf-fiber-base {
+/* High-contrast CVD line-style encoded connectors (4.4px #000 isolation under-stroke + 2.2px Okabe-Ito core + endpoint arrows) */
+html[data-bf-theme="cvd"] .bf-fiber-base,
+html[data-bf-theme="cvd"] .bf-edge-group--stem .bf-fiber-base {
+  display: block;
   stroke: #000000 !important;
-  stroke-width: 4.8;
+  stroke-width: 4.4;
   opacity: 1 !important;
+}
+
+html[data-bf-theme="cvd"] .bf-cvd-arrow {
+  display: block;
+}
+
+html[data-bf-theme="cvd"] .bf-stem-pin {
+  display: none;
 }
 
 html[data-bf-theme="cvd"] .bf-fiber-core {
@@ -6956,6 +7089,9 @@ html.light:not([data-bf-theme]) {
   background: var(--bf-receipt-read-bg);
   color: var(--bf-receipt-read-fg);
   font-size: 11px;
+  font-family: var(--bf-font-sans);
+  font-variant-numeric: tabular-nums;
+  font-feature-settings: "tnum" 1;
   line-height: 1;
   white-space: nowrap;
   overflow: hidden;
@@ -8355,6 +8491,23 @@ html[data-bf-theme="cvd"] .bf-collab-arc-knockout--spotlight {
 html[data-bf-theme="cvd"] .bf-collab-arc-line {
   opacity: 0.95;
   stroke-width: 1.75;
+}
+
+html[data-bf-theme="cvd"] .bf-collab-arc--slot-0 .bf-collab-arc-line,
+html[data-bf-theme="cvd"] .bf-collab-arc--amber .bf-collab-arc-line {
+  stroke-dasharray: 6 3;
+}
+
+html[data-bf-theme="cvd"] .bf-collab-arc--slot-1 .bf-collab-arc-line {
+  stroke-dasharray: 2 3;
+}
+
+html[data-bf-theme="cvd"] .bf-collab-arc--slot-2 .bf-collab-arc-line {
+  stroke-dasharray: 8 3 2 3;
+}
+
+html[data-bf-theme="cvd"] .bf-collab-arc--slot-3 .bf-collab-arc-line {
+  stroke-dasharray: 10 4;
 }
 
 html[data-bf-theme="cvd"] .bf-collab-arc-group.is-card-hover .bf-collab-arc-line {

@@ -513,23 +513,22 @@ export function createChevronUpSvg(className: string): SVGSVGElement {
   return svg
 }
 
-const PORT_TONE_RANK: Record<EdgeTone, number> = {
-  amber: 0,
-  blue: 1,
+const SVG_Z_ORDER_RANK: Record<EdgeTone, number> = {
+  idle: 0,
+  planned: 1,
   waiting: 2,
-  error: 3,
-  emerald: 4,
-  planned: 5,
-  idle: 6
+  emerald: 3,
+  error: 4,
+  blue: 5,
+  amber: 6
 }
 
 /**
- * Style 1 Fiber-Optic Dual-Track Edge Renderer:
- * - Zero SMIL motion tags and zero animated SVG blur/shadow filters!
- * - Active edges render 3 lightweight paths: base rail + gradient core + capped comet tail (<=12).
- * - Waiting edges render static soft indigo-violet base rail + dotted 3 6 line.
- * - Idle edges render a single 1.15px static line with 0 animation.
- * - Non-idle endpoints snap metallic port rings (r=2.2 + halo) cleanly onto card borders.
+ * Plan A Architectural Shared-Trunk Rounded Bus SVG Renderer:
+ * - Zero SMIL motion tags, zero SVG blur filters, zero endpoint solder spheres (.bf-port-halo/.bf-port-ring).
+ * - Enforces strict Z-Order: all idle paths render first, then active branches overwrite the shared trunk cleanly.
+ * - Tier 3->4 leaf stems render as minimal 1.5px vertical lines with a delicate r=1.4px bottom micro-pin.
+ * - Includes CSS-gated .bf-cvd-arrow directional endpoint triangles revealed exclusively in CVD AAA mode.
  */
 export function createFiberEdgesSvg(
   edges: readonly EdgeLayout[],
@@ -571,36 +570,45 @@ export function createFiberEdgesSvg(
   }
   svg.appendChild(defs)
 
-  const portMap = new Map<string, { x: number; y: number; tone: EdgeTone }>()
-  const recordPort = (x: number, y: number, tone: EdgeTone) => {
-    if (tone === 'idle') return
-    const key = `${Math.round(x)},${Math.round(y)}`
-    const existing = portMap.get(key)
-    if (!existing || PORT_TONE_RANK[tone] < PORT_TONE_RANK[existing.tone]) {
-      portMap.set(key, { x, y, tone })
-    }
-  }
+  const orderedEdges = edges
+    .map((edge, idx) => ({ edge, idx }))
+    .sort((a, b) => {
+      const diff = SVG_Z_ORDER_RANK[a.edge.tone] - SVG_Z_ORDER_RANK[b.edge.tone]
+      return diff !== 0 ? diff : a.idx - b.idx
+    })
+    .map(({ edge }) => edge)
 
-  for (const edge of edges) {
+  for (let zIdx = 0; zIdx < orderedEdges.length; zIdx += 1) {
+    const edge = orderedEdges[zIdx]
+    const isStem = edge.tier === 'bot-leaf'
+    const grp = svgEl('g')
+    const grpClasses = ['bf-edge-group', `bf-edge-group--${edge.tone}`]
+    if (isStem) grpClasses.push('bf-edge-group--stem')
+    grp.setAttribute('class', grpClasses.join(' '))
+    grp.setAttribute('data-edge-id', edge.id)
+    grp.setAttribute('data-z-index', String(zIdx))
+    if (edge.tier) grp.setAttribute('data-edge-tier', edge.tier)
+    if (edge.groupId) grp.setAttribute('data-edge-group', edge.groupId)
+    if (edge.botId) grp.setAttribute('data-edge-bot', edge.botId)
+    if (edge.leafId) grp.setAttribute('data-edge-leaf', edge.leafId)
+
     if (edge.tone === 'idle') {
       const idlePath = svgEl('path')
       idlePath.setAttribute('class', 'bf-edge bf-edge--idle')
       idlePath.setAttribute('d', edge.d)
       if (edge.opacity !== undefined) idlePath.setAttribute('opacity', String(edge.opacity))
-      svg.appendChild(idlePath)
+      grp.appendChild(idlePath)
+      svg.appendChild(grp)
       continue
     }
 
-    recordPort(edge.x1, edge.y1, edge.tone)
-    recordPort(edge.x2, edge.y2, edge.tone)
-
     const isActiveFlow = edge.tone === 'blue' || edge.tone === 'amber'
 
-    // Layer 1: Wide soft base rail (static)
+    // Layer 1: Soft base rail (disabled in glass-light/follow-light & non-CVD stems; 4.4px #000 outline in CVD)
     const basePath = svgEl('path')
     basePath.setAttribute('class', `bf-fiber-base bf-fiber-base--${edge.tone}`)
     basePath.setAttribute('d', edge.d)
-    svg.appendChild(basePath)
+    grp.appendChild(basePath)
 
     // Layer 2: Crisp gradient core filament
     const corePath = svgEl('path')
@@ -610,43 +618,69 @@ export function createFiberEdgesSvg(
     corePath.setAttribute('class', coreClasses.join(' '))
     corePath.setAttribute('d', edge.d)
     corePath.setAttribute('stroke', `url(#bf-grad-${edge.tone})`)
-    svg.appendChild(corePath)
+    grp.appendChild(corePath)
 
-    // Layer 2b: Specular 0.6px prism hairline (revealed exclusively under Liquid Glass theme via CSS)
-    const prismPath = svgEl('path')
-    prismPath.setAttribute('class', `bf-fiber-prism bf-fiber-prism--${edge.tone}`)
-    prismPath.setAttribute('d', edge.d)
-    svg.appendChild(prismPath)
+    // Layer 2b: Restrained 0.5px specular prism hairline (revealed exclusively under glass-dark via CSS)
+    if (!isStem) {
+      const prismPath = svgEl('path')
+      prismPath.setAttribute('class', `bf-fiber-prism bf-fiber-prism--${edge.tone}`)
+      prismPath.setAttribute('d', edge.d)
+      grp.appendChild(prismPath)
+    }
 
-    // Layer 3: Capped round-cap comet tail (<=12 animated edges total)
+    // Layer 3: Capped round-cap slender comet pulse (<=12 animated edges total)
     if (isActiveFlow && edge.animated) {
       const cometPath = svgEl('path')
       const flowCls = edge.direction === 'up' ? 'bf-fiber-comet--up' : 'bf-fiber-comet--down'
       cometPath.setAttribute('class', `bf-fiber-comet bf-fiber-comet--${edge.tone} ${flowCls}`)
       cometPath.setAttribute('d', edge.d)
-      svg.appendChild(cometPath)
+      grp.appendChild(cometPath)
     }
-  }
 
-  if (portMap.size > 0) {
-    const portsGroup = svgEl('g')
-    portsGroup.setAttribute('class', 'bf-ports')
-    for (const port of portMap.values()) {
-      const halo = svgEl('circle')
-      halo.setAttribute('class', `bf-port-halo bf-port-halo--${port.tone}`)
-      halo.setAttribute('cx', String(port.x))
-      halo.setAttribute('cy', String(port.y))
-      halo.setAttribute('r', '4.2')
-      portsGroup.appendChild(halo)
-
-      const ring = svgEl('circle')
-      ring.setAttribute('class', `bf-port-ring bf-port-ring--${port.tone}`)
-      ring.setAttribute('cx', String(port.x))
-      ring.setAttribute('cy', String(port.y))
-      ring.setAttribute('r', '2.2')
-      portsGroup.appendChild(ring)
+    // Tier 3->4 leaf stem micro-pin (r=1.4px solid needle at leaf top edge)
+    if (isStem) {
+      const pin = svgEl('circle')
+      pin.setAttribute('class', `bf-stem-pin bf-stem-pin--${edge.tone}`)
+      pin.setAttribute('cx', String(edge.x2))
+      pin.setAttribute('cy', String(Math.round((edge.y2 - 2) * 10) / 10))
+      pin.setAttribute('r', '1.4')
+      grp.appendChild(pin)
     }
-    svg.appendChild(portsGroup)
+
+    // CVD AAA endpoint directional triangle (hidden outside cvd theme via CSS)
+    const arrow = svgEl('polygon')
+    arrow.setAttribute('class', `bf-cvd-arrow bf-cvd-arrow--${edge.tone}`)
+    if (edge.direction === 'up') {
+      if (isStem) {
+        // Place upward stem arrow safely above Leaf top edge (clear of botBottom+4..24 under-card collab arcs)
+        const tipX = edge.x2
+        const tipY = Math.round((edge.y2 - 8.5) * 10) / 10
+        const baseY = Math.round((edge.y2 - 3.3) * 10) / 10
+        arrow.setAttribute(
+          'points',
+          `${tipX},${tipY} ${Math.round((tipX - 3.2) * 10) / 10},${baseY} ${Math.round((tipX + 3.2) * 10) / 10},${baseY}`
+        )
+      } else {
+        const tipX = edge.x1
+        const tipY = Math.round((edge.y1 + 2.2) * 10) / 10
+        const baseY = Math.round((tipY + 5.2) * 10) / 10
+        arrow.setAttribute(
+          'points',
+          `${tipX},${tipY} ${Math.round((tipX - 3.2) * 10) / 10},${baseY} ${Math.round((tipX + 3.2) * 10) / 10},${baseY}`
+        )
+      }
+    } else {
+      const tipX = edge.x2
+      const tipY = Math.round((edge.y2 - 2.2) * 10) / 10
+      const baseY = Math.round((tipY - 5.2) * 10) / 10
+      arrow.setAttribute(
+        'points',
+        `${tipX},${tipY} ${Math.round((tipX - 3.2) * 10) / 10},${baseY} ${Math.round((tipX + 3.2) * 10) / 10},${baseY}`
+      )
+    }
+    grp.appendChild(arrow)
+
+    svg.appendChild(grp)
   }
 
   return svg

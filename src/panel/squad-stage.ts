@@ -933,7 +933,7 @@ export function createAmbientCollabArcsSvg(options: {
         dot.setAttribute('class', 'bf-collab-arc-endpoint')
         dot.setAttribute('cx', String(ex))
         dot.setAttribute('cy', String(ey))
-        dot.setAttribute('r', '2.5')
+        dot.setAttribute('r', '1.5')
         g.appendChild(dot)
       }
     }

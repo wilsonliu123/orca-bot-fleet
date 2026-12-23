@@ -2,6 +2,7 @@ import {
   type BotState,
   type FleetBotNode,
   type FleetGroup,
+  type FleetTheme,
   type WorkerRunState,
   getBotStatePriority,
   isBotActiveState
@@ -13,6 +14,7 @@ export type LensMode = 'overview' | 'group'
 export type EdgeTone = 'amber' | 'blue' | 'waiting' | 'emerald' | 'planned' | 'error' | 'idle'
 export type EdgeDirection = 'up' | 'down' | 'static'
 export type EdgeStyle = 'dashed' | 'dotted' | 'solid'
+export type EdgeTier = 'hub-group' | 'group-bot' | 'bot-leaf' | 'idle-bus'
 
 export const MAX_ANIMATED_EDGES = 12
 
@@ -71,6 +73,10 @@ export interface EdgeLayout {
   priority: number
   animated: boolean
   opacity?: number
+  tier?: EdgeTier
+  groupId?: string
+  botId?: string
+  leafId?: string
 }
 
 export interface OverviewCollabArc {
@@ -143,6 +149,7 @@ export interface LayoutInput {
   settledCompletionCount?: number
   squadGraph?: SquadGraph
   locale?: LocaleCode
+  theme?: FleetTheme
 }
 
 export interface LayoutResult {
@@ -424,6 +431,165 @@ export function stateToEdgeVisual(state: BotState): {
   }
 }
 
+interface EdgeMeta {
+  tier?: EdgeTier
+  groupId?: string
+  botId?: string
+  leafId?: string
+  dOverride?: string
+}
+
+function round1(n: number): number {
+  return Math.round(n * 10) / 10
+}
+
+export function getBusCornerRadius(canvasWidth: number, theme?: FleetTheme): number {
+  if (theme === 'terminal') return 2
+  return canvasWidth < 420 ? 6 : 10
+}
+
+/**
+ * Plan A Architectural Rounded Bus Path:
+ * - Preserves `endGap` (default 2px) breathing clearance from both source and target card borders.
+ * - Straight vertical drops (|dx| < 1.5px) emit a crisp two-point line with zero unnecessary elbows.
+ * - Spanned branches drop vertically to shared `busY`, turn with adaptive radius `r = min(maxR, |dx|/2, dy1, dy2)`
+ *   so narrow horizontal/vertical clearances never fold back or self-intersect.
+ */
+export function buildRoundedBusPath(
+  x1: number,
+  y1: number,
+  x2: number,
+  y2: number,
+  busY: number,
+  maxR = 10,
+  endGap = 2
+): string {
+  const rx1 = round1(x1)
+  const rx2 = round1(x2)
+  const sy = round1(y1 + endGap)
+  const ey = round1(y2 - endGap)
+  const dx = rx2 - rx1
+  const dxAbs = Math.abs(dx)
+
+  if (ey <= sy || dxAbs < 1.5) {
+    return `M ${rx1} ${sy} L ${rx2} ${ey}`
+  }
+
+  const by = round1(Math.max(sy, Math.min(ey, busY)))
+  const dy1 = Math.max(0, by - sy)
+  const dy2 = Math.max(0, ey - by)
+  const r = round1(Math.max(0, Math.min(maxR, dxAbs / 2, dy1, dy2)))
+
+  if (r <= 0.2) {
+    return `M ${rx1} ${sy} L ${rx1} ${by} L ${rx2} ${by} L ${rx2} ${ey}`
+  }
+
+  const dir = dx > 0 ? 1 : -1
+  const yTurn1 = round1(by - r)
+  const xTurn1 = round1(rx1 + dir * r)
+  const xTurn2 = round1(rx2 - dir * r)
+  const yTurn2 = round1(by + r)
+  return `M ${rx1} ${sy} L ${rx1} ${yTurn1} Q ${rx1} ${by} ${xTurn1} ${by} L ${xTurn2} ${by} Q ${rx2} ${by} ${rx2} ${yTurn2} L ${rx2} ${ey}`
+}
+
+const SUB_BUS_LANE_DELTAS: readonly number[] = [0, -4, 4]
+
+/**
+ * Assigns slight vertical lane offsets for Tier 1->2 hub-to-group branches when >=2 active groups
+ * sit on the same side (left or right) of YOU, preventing higher-priority active lines from swallowing
+ * inner sibling lines on the shared horizontal bus rail.
+ * - Single active group per side and all idle groups remain at delta 0 (shared bus1Y).
+ * - 2 active groups on same side: outer gets -3px, inner gets +3px.
+ * - 3+ active groups on same side: spread cleanly from outer (-3) to inner (+3).
+ */
+export function assignHubBusLaneDeltas(
+  hubX: number,
+  nodes: readonly { groupId: string; cx: number; active: boolean }[]
+): Map<string, number> {
+  const result = new Map<string, number>()
+  const leftActive: Array<{ groupId: string; dist: number }> = []
+  const rightActive: Array<{ groupId: string; dist: number }> = []
+
+  for (const n of nodes) {
+    result.set(n.groupId, 0)
+    if (!n.active) continue
+    const dx = n.cx - hubX
+    if (Math.abs(dx) < 1.5) continue
+    if (dx < 0) leftActive.push({ groupId: n.groupId, dist: Math.abs(dx) })
+    else rightActive.push({ groupId: n.groupId, dist: Math.abs(dx) })
+  }
+
+  const assignSide = (side: Array<{ groupId: string; dist: number }>) => {
+    if (side.length < 2) return
+    // Outermost first -> upper lane (-3), innermost -> lower lane (+3)
+    side.sort((a, b) => b.dist - a.dist)
+    if (side.length === 2) {
+      result.set(side[0].groupId, -3)
+      result.set(side[1].groupId, 3)
+      return
+    }
+    const span = 6
+    for (let i = 0; i < side.length; i += 1) {
+      const t = side.length > 1 ? i / (side.length - 1) : 0.5
+      result.set(side[i].groupId, round1(-3 + t * span))
+    }
+  }
+
+  assignSide(leftActive)
+  assignSide(rightActive)
+  return result
+}
+
+/**
+ * Assigns vertical lane offsets (0, -4, +4 px) across active groups whose Tier 2->3
+ * horizontal bus intervals overlap, preventing colliding horizontal bus rails.
+ */
+export function assignSubBusLaneDeltas(
+  intervals: readonly { groupId: string; minX: number; maxX: number }[]
+): Map<string, number> {
+  const result = new Map<string, number>()
+  const placed: Array<{ minX: number; maxX: number; delta: number }> = []
+  for (let i = 0; i < intervals.length; i += 1) {
+    const cur = intervals[i]
+    const used = new Set<number>()
+    for (const prev of placed) {
+      if (cur.minX < prev.maxX + 4 && prev.minX < cur.maxX + 4) {
+        used.add(prev.delta)
+      }
+    }
+    const chosen =
+      SUB_BUS_LANE_DELTAS.find((d) => !used.has(d)) ??
+      SUB_BUS_LANE_DELTAS[i % SUB_BUS_LANE_DELTAS.length]
+    result.set(cur.groupId, chosen)
+    placed.push({ minX: cur.minX, maxX: cur.maxX, delta: chosen })
+  }
+  return result
+}
+
+const EDGE_Z_ORDER_RANK: Record<EdgeTone, number> = {
+  idle: 0,
+  planned: 1,
+  waiting: 2,
+  emerald: 3,
+  error: 4,
+  blue: 5,
+  amber: 6
+}
+
+/**
+ * Z-Order: draw all idle lines first, then static active lines, then active flow lines (blue/amber)
+ * on top so active state color cleanly illuminates the shared vertical trunk from YOU.
+ */
+export function sortEdgesForZOrder(edges: readonly EdgeLayout[]): EdgeLayout[] {
+  return edges
+    .map((edge, idx) => ({ edge, idx }))
+    .sort((a, b) => {
+      const rankDiff = EDGE_Z_ORDER_RANK[a.edge.tone] - EDGE_Z_ORDER_RANK[b.edge.tone]
+      return rankDiff !== 0 ? rankDiff : a.idx - b.idx
+    })
+    .map(({ edge }) => edge)
+}
+
 function makeEdge(
   id: string,
   x1: number,
@@ -433,13 +599,16 @@ function makeEdge(
   vis: { tone: EdgeTone; direction: EdgeDirection; style: EdgeStyle },
   priority: number,
   opacity?: number,
-  straight = false
+  straight = false,
+  meta?: EdgeMeta
 ): EdgeLayout {
-  const rx1 = Math.round(x1 * 10) / 10
-  const ry1 = Math.round(y1 * 10) / 10
-  const rx2 = Math.round(x2 * 10) / 10
-  const ry2 = Math.round(y2 * 10) / 10
-  const d = straight ? `M ${rx1} ${ry1} L ${rx2} ${ry2}` : cubicVerticalPath(rx1, ry1, rx2, ry2)
+  const rx1 = round1(x1)
+  const ry1 = round1(y1)
+  const rx2 = round1(x2)
+  const ry2 = round1(y2)
+  const d =
+    meta?.dOverride ??
+    (straight ? `M ${rx1} ${ry1} L ${rx2} ${ry2}` : cubicVerticalPath(rx1, ry1, rx2, ry2))
   return {
     id,
     d,
@@ -452,7 +621,11 @@ function makeEdge(
     style: vis.style,
     priority,
     animated: false,
-    ...(opacity !== undefined ? { opacity } : {})
+    ...(opacity !== undefined ? { opacity } : {}),
+    ...(meta?.tier !== undefined ? { tier: meta.tier } : {}),
+    ...(meta?.groupId !== undefined ? { groupId: meta.groupId } : {}),
+    ...(meta?.botId !== undefined ? { botId: meta.botId } : {}),
+    ...(meta?.leafId !== undefined ? { leafId: meta.leafId } : {})
   }
 }
 
@@ -753,15 +926,35 @@ function computeOverviewLayout(ctx: InternalLayoutCtx): LayoutResult {
       }
     : null
 
-  // Tier 1 -> Tier 2 edges (only for groups within visible viewport x-range when scrollable)
+  // Tier 1 -> Tier 2 shared-trunk rounded bus (same-side >=2 active groups get ±3px micro-lanes)
   const hubCenterX = hubRect.x + hubRect.w / 2
   const hubBottomY = hubRect.y + hubRect.h
+  const busMaxR = getBusCornerRadius(canvasWidth, ctx.theme)
+  const bus1Y = hubBottomY + Math.round(gap1 * 0.46)
+  const visibleHubGroupNodes = groupNodes.filter((gn) => {
+    const cx = gn.rect.x + gn.rect.w / 2
+    return !groupsScrollable || cx <= canvasWidth - padX + 4
+  })
+  const hubBusLaneDeltas = assignHubBusLaneDeltas(
+    hubCenterX,
+    visibleHubGroupNodes.map((gn) => ({
+      groupId: gn.group.id,
+      cx: gn.rect.x + gn.rect.w / 2,
+      active: gn.dominantState !== 'idle'
+    }))
+  )
   const groupNodeById = new Map<string, GroupSummaryNode>()
   for (const gn of groupNodes) {
     groupNodeById.set(gn.group.id, gn)
     const cx = gn.rect.x + gn.rect.w / 2
     if (!groupsScrollable || cx <= canvasWidth - padX + 4) {
       const vis = stateToEdgeVisual(gn.dominantState)
+      const laneDelta = hubBusLaneDeltas.get(gn.group.id) ?? 0
+      // Clamp groupBusY so dy1 >= 4 and dy2 >= 4 always preserve r >= 4px rounded elbows
+      const groupBusY = Math.max(
+        hubBottomY + 6,
+        Math.min(gn.rect.y - 6, bus1Y + laneDelta)
+      )
       edges.push(
         makeEdge(
           `edge-hub-${gn.group.id}`,
@@ -770,7 +963,14 @@ function computeOverviewLayout(ctx: InternalLayoutCtx): LayoutResult {
           cx,
           gn.rect.y,
           vis,
-          20 + getBotStatePriority(gn.dominantState)
+          20 + getBotStatePriority(gn.dominantState),
+          undefined,
+          false,
+          {
+            tier: 'hub-group',
+            groupId: gn.group.id,
+            dOverride: buildRoundedBusPath(hubCenterX, hubBottomY, cx, gn.rect.y, groupBusY, busMaxR, 2)
+          }
         )
       )
     }
@@ -1139,13 +1339,47 @@ function computeOverviewLayout(ctx: InternalLayoutCtx): LayoutResult {
       const botNode: BotLayoutNode = { bot, rect, compact: botW < 84 }
       activeBots.push(botNode)
       botNodeById.set(bot.id, botNode)
+    }
 
-      // Edge from parent group -> bot
+    // Tier 2 -> Tier 3 adaptive sub-bus with multi-active-group laneDelta (0, -4, +4)
+    const subBusIntervalsByGroup = new Map<string, { groupId: string; minX: number; maxX: number }>()
+    for (const botNode of activeBots) {
+      const { bot, rect } = botNode
+      const parentGroup = groupNodeById.get(bot.groupId)
+      const srcX = parentGroup
+        ? Math.min(canvasWidth - padX - 8, Math.max(padX + 8, parentGroup.rect.x + parentGroup.rect.w / 2))
+        : hubCenterX
+      const dstX = rect.x + rect.w / 2
+      const prev = subBusIntervalsByGroup.get(bot.groupId)
+      if (prev) {
+        prev.minX = Math.min(prev.minX, srcX, dstX)
+        prev.maxX = Math.max(prev.maxX, srcX, dstX)
+      } else {
+        subBusIntervalsByGroup.set(bot.groupId, {
+          groupId: bot.groupId,
+          minX: Math.min(srcX, dstX),
+          maxX: Math.max(srcX, dstX)
+        })
+      }
+    }
+    const subBusLaneDeltas = assignSubBusLaneDeltas(Array.from(subBusIntervalsByGroup.values()))
+    const subBusBaseY = groupY + groupH + Math.round(gap2 * 0.48)
+    const subBusMaxR =
+      ctx.theme === 'terminal'
+        ? 2
+        : canvasWidth < 420
+          ? 6
+          : Math.min(10, Math.max(8, Math.round(gap2 * 0.28)))
+
+    for (const botNode of activeBots) {
+      const { bot, rect } = botNode
       const parentGroup = groupNodeById.get(bot.groupId)
       const srcX = parentGroup
         ? Math.min(canvasWidth - padX - 8, Math.max(padX + 8, parentGroup.rect.x + parentGroup.rect.w / 2))
         : hubCenterX
       const srcY = parentGroup ? parentGroup.rect.y + parentGroup.rect.h : groupY + groupH
+      const laneDelta = subBusLaneDeltas.get(bot.groupId) ?? 0
+      const bus2Y = Math.max(srcY + 6, Math.min(rect.y - 6, subBusBaseY + laneDelta))
       const vis = stateToEdgeVisual(bot.state)
       edges.push(
         makeEdge(
@@ -1155,11 +1389,19 @@ function computeOverviewLayout(ctx: InternalLayoutCtx): LayoutResult {
           rect.x + rect.w / 2,
           rect.y,
           vis,
-          getBotStatePriority(bot.state)
+          getBotStatePriority(bot.state),
+          undefined,
+          false,
+          {
+            tier: 'group-bot',
+            groupId: bot.groupId,
+            botId: bot.id,
+            dOverride: buildRoundedBusPath(srcX, srcY, rect.x + rect.w / 2, rect.y, bus2Y, subBusMaxR, 2)
+          }
         )
       )
 
-      // Tier 4 leaf chip
+      // Tier 4 leaf chip + minimal straight anchor stem (2px breathing clearance top & bottom)
       if (hasAnyLeaves) {
         const leaf = buildPrimaryLeafForBot(bot, rect, safeLeafY, safeLeafH)
         if (leaf) {
@@ -1174,15 +1416,33 @@ function computeOverviewLayout(ctx: InternalLayoutCtx): LayoutResult {
                   : leaf.state === 'done'
                     ? { tone: 'emerald' as const, direction: 'static' as const, style: 'solid' as const }
                     : { tone: 'waiting' as const, direction: 'static' as const, style: 'dotted' as const }
+          const stemX = rect.x + rect.w / 2
           edges.push(
             makeEdge(
               `edge-bot-leaf-${leaf.id}`,
-              rect.x + rect.w / 2,
+              stemX,
               rect.y + rect.h,
               leaf.rect.x + leaf.rect.w / 2,
               leaf.rect.y,
               leafEdgeVis,
-              10 + (leafEdgeVis.tone === 'amber' ? 0 : 1)
+              10 + (leafEdgeVis.tone === 'amber' ? 0 : 1),
+              undefined,
+              true,
+              {
+                tier: 'bot-leaf',
+                groupId: bot.groupId,
+                botId: bot.id,
+                leafId: leaf.id,
+                dOverride: buildRoundedBusPath(
+                  stemX,
+                  rect.y + rect.h,
+                  leaf.rect.x + leaf.rect.w / 2,
+                  leaf.rect.y,
+                  (rect.y + rect.h + leaf.rect.y) / 2,
+                  0,
+                  2
+                )
+              }
             )
           )
         }
@@ -1544,7 +1804,7 @@ function computeOverviewLayout(ctx: InternalLayoutCtx): LayoutResult {
     bottomDockReserve,
     bottomDockRect,
     collabRail,
-    edges: applyEdgeAnimationCap(edges)
+    edges: applyEdgeAnimationCap(sortEdgesForZOrder(edges))
   }
 }
 
@@ -1614,6 +1874,8 @@ function computeGroupDrillDownLayout(ctx: InternalLayoutCtx): LayoutResult {
     const rowTotalW = pageActive.length * botW + Math.max(0, pageActive.length - 1) * botGapX
     const startX = Math.round(padX + (rowUsableW - rowTotalW) / 2)
 
+    const busMaxR = getBusCornerRadius(canvasWidth, ctx.theme)
+    const drillBusY = hubBottomY + Math.round(gapTop * 0.46)
     for (let i = 0; i < pageActive.length; i += 1) {
       const bot = pageActive[i]
       const rect: Rect = { x: startX + i * (botW + botGapX), y: activeY, w: botW, h: botH }
@@ -1628,7 +1890,23 @@ function computeGroupDrillDownLayout(ctx: InternalLayoutCtx): LayoutResult {
           rect.x + rect.w / 2,
           rect.y,
           vis,
-          getBotStatePriority(bot.state)
+          getBotStatePriority(bot.state),
+          undefined,
+          false,
+          {
+            tier: 'group-bot',
+            groupId: group.id,
+            botId: bot.id,
+            dOverride: buildRoundedBusPath(
+              hubCenterX,
+              hubBottomY,
+              rect.x + rect.w / 2,
+              rect.y,
+              drillBusY,
+              busMaxR,
+              2
+            )
+          }
         )
       )
 
@@ -1646,15 +1924,33 @@ function computeGroupDrillDownLayout(ctx: InternalLayoutCtx): LayoutResult {
                   : leaf.state === 'done'
                     ? { tone: 'emerald' as const, direction: 'static' as const, style: 'solid' as const }
                     : { tone: 'waiting' as const, direction: 'static' as const, style: 'dotted' as const }
+          const stemX = rect.x + rect.w / 2
           edges.push(
             makeEdge(
               `edge-gbot-leaf-${leaf.id}`,
-              rect.x + rect.w / 2,
+              stemX,
               rect.y + rect.h,
               leaf.rect.x + leaf.rect.w / 2,
               leaf.rect.y,
               leafEdgeVis,
-              10 + (leafEdgeVis.tone === 'amber' ? 0 : 1)
+              10 + (leafEdgeVis.tone === 'amber' ? 0 : 1),
+              undefined,
+              true,
+              {
+                tier: 'bot-leaf',
+                groupId: group.id,
+                botId: bot.id,
+                leafId: leaf.id,
+                dOverride: buildRoundedBusPath(
+                  stemX,
+                  rect.y + rect.h,
+                  leaf.rect.x + leaf.rect.w / 2,
+                  leaf.rect.y,
+                  (rect.y + rect.h + leaf.rect.y) / 2,
+                  0,
+                  2
+                )
+              }
             )
           )
           upperBottomY = Math.max(upperBottomY, leaf.rect.y + leaf.rect.h)
@@ -1751,36 +2047,61 @@ function computeGroupDrillDownLayout(ctx: InternalLayoutCtx): LayoutResult {
     }
 
     // Edge rule:
-    // - If ALL members are idle AND <= idleCols (single clean row), draw thin static Bézier curves directly from Group Hub to each card!
+    // - If ALL members are idle AND <= idleCols (single clean row), draw thin static rounded bus paths from Group Hub to each card!
     // - Otherwise, draw ONLY 1 static low-opacity vertical bus line into the idle matrix (zero spiderweb!).
+    const idleBusMaxR = getBusCornerRadius(canvasWidth, ctx.theme)
     if (pageActive.length === 0 && visibleIdle.length <= idleCols) {
+      const idleBusY = hubBottomY + Math.round(busGap * 0.46)
       for (const ib of idleBots) {
+        const cx = ib.rect.x + ib.rect.w / 2
         edges.push(
           makeEdge(
             `edge-ghub-idle-${ib.bot.id}`,
             hubCenterX,
             hubBottomY,
-            ib.rect.x + ib.rect.w / 2,
+            cx,
             idleSectionRect.y,
             { tone: 'idle', direction: 'static', style: 'solid' },
             99,
-            0.45
+            0.45,
+            false,
+            {
+              tier: 'hub-group',
+              groupId: group.id,
+              botId: ib.bot.id,
+              dOverride: buildRoundedBusPath(
+                hubCenterX,
+                hubBottomY,
+                cx,
+                idleSectionRect.y,
+                idleBusY,
+                idleBusMaxR,
+                2
+              )
+            }
           )
         )
       }
     } else {
       // Anchor bus line cleanly from Group Hub bottom straight through center spine to idle matrix (no floating mid-air stub)
+      const cx = Math.round(hubCenterX)
+      const sy = Math.round(hubBottomY)
       edges.push(
         makeEdge(
           `edge-idle-bus-${group.id}`,
-          Math.round(hubCenterX),
-          Math.round(hubBottomY),
-          Math.round(hubCenterX),
+          cx,
+          sy,
+          cx,
           idleSectionRect.y,
           { tone: 'idle', direction: 'static', style: 'solid' },
           99,
           0.32,
-          true
+          true,
+          {
+            tier: 'idle-bus',
+            groupId: group.id,
+            dOverride: buildRoundedBusPath(cx, sy, cx, idleSectionRect.y, (sy + idleSectionRect.y) / 2, 0, 2)
+          }
         )
       )
     }
@@ -1821,6 +2142,6 @@ function computeGroupDrillDownLayout(ctx: InternalLayoutCtx): LayoutResult {
     bottomDockReserve: 0,
     bottomDockRect: null,
     collabRail: createEmptyCollabRail(),
-    edges: applyEdgeAnimationCap(edges)
+    edges: applyEdgeAnimationCap(sortEdgesForZOrder(edges))
   }
 }

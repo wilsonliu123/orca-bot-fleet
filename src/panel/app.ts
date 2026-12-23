@@ -2070,7 +2070,8 @@ class BotFleetApp {
           ? settledCompletions.length
           : 0,
       squadGraph: this.latestSquadGraph,
-      locale
+      locale,
+      theme: this.theme
     })
     const hasBottomDock = Boolean(layout.bottomDockRect && settledCompletions.length > 0)
     this.root.classList.toggle('has-receipt-dock', hasBottomDock)
@@ -2506,7 +2507,10 @@ class BotFleetApp {
     bodyBtn.type = 'button'
     bodyBtn.title = this.filterNeedsYouOnly ? msg.hubTooltipShowAll : msg.hubTooltipFilterNy
     bodyBtn.setAttribute('aria-pressed', String(this.filterNeedsYouOnly))
-    bodyBtn.appendChild(el('span', '', layout.hubLabel))
+    bodyBtn.appendChild(el('span', 'bf-hub-label', layout.hubLabel))
+    const hubDivider = el('span', 'bf-hub-divider')
+    hubDivider.setAttribute('aria-hidden', 'true')
+    bodyBtn.appendChild(hubDivider)
     bodyBtn.appendChild(el('span', 'bf-hub-sub', layout.hubSublabel))
     bodyBtn.addEventListener('click', () => {
       this.filterNeedsYouOnly = !this.filterNeedsYouOnly
@@ -2544,8 +2548,9 @@ class BotFleetApp {
     if (this.inLensTransition) stage.classList.add('is-lens-transition')
     stage.style.height = `${layout.canvasHeight}px`
 
-    // Style 1 Fiber-Optic SVG edge layer (0 SMIL motion, <=12 capped comet tails)
-    stage.appendChild(createFiberEdgesSvg(layout.edges, layout.canvasWidth, layout.canvasHeight))
+    // Style 1 Architectural Rounded Bus SVG edge layer (0 SMIL motion, <=12 capped comet tails)
+    const edgesSvg = createFiberEdgesSvg(layout.edges, layout.canvasWidth, layout.canvasHeight)
+    stage.appendChild(edgesSvg)
 
     // Scheme A: Persistent Under-Card Collab Arc Rail SVG layer (z-index: 4, static ambient dashed arcs)
     if (layout.lens === 'overview' && layout.collabRail.arcs.length > 0) {
@@ -2650,6 +2655,9 @@ class BotFleetApp {
     for (let leafIdx = 0; leafIdx < layout.leafNodes.length; leafIdx += 1) {
       nodesLayer.appendChild(this.buildLeafCard(layout.leafNodes[leafIdx], leafIdx, msg))
     }
+
+    // P1.8: Hover / Focus full-chain path highlight (YOU -> Group -> Bot -> Leaf), non-conflicting with Collab Spotlight
+    this.attachTopologyChainHover(stage, edgesSvg, nodesLayer, layout)
 
     // Standby Capsule (0 active bots; merges seamlessly with completed receipts when present!)
     if (layout.standbyCapsuleRect) {
@@ -3014,9 +3022,6 @@ class BotFleetApp {
         runStat.appendChild(el('span', 'bf-dot bf-dot--blue'))
         runStat.appendChild(document.createTextNode(String(gn.runningCount)))
       } else {
-        if (!gn.compact) {
-          runStat.appendChild(el('span', 'bf-dot bf-dot--blue'))
-        }
         runStat.appendChild(document.createTextNode(msg.badgeRunningCount(gn.runningCount)))
       }
       dots.appendChild(runStat)
@@ -3148,8 +3153,6 @@ class BotFleetApp {
       if (statusDots.childNodes.length > 0) {
         statusDots.classList.add('bf-group-status-pill')
         meta.appendChild(statusDots)
-      } else {
-        meta.appendChild(el('span', 'bf-group-meta-spacer'))
       }
       if (gn.memberStates.length > 0) {
         meta.appendChild(this.buildGroupMicroRail(gn.memberStates))
@@ -3416,6 +3419,11 @@ class BotFleetApp {
 
     // Layer 3: Clipped card chrome
     const chrome = el('div', 'bf-card-chrome')
+    if (bot.state !== 'idle' && bot.state !== 'planned') {
+      const capGlow = el('span', 'bf-card-cap-glow')
+      capGlow.setAttribute('aria-hidden', 'true')
+      chrome.appendChild(capGlow)
+    }
     chrome.appendChild(el('div', 'bf-card-glare'))
     chrome.appendChild(el('div', 'bf-card-holo'))
 
@@ -3741,11 +3749,13 @@ class BotFleetApp {
               : 'waiting'
 
     const card = el('div', `bf-leaf bf-leaf--${leaf.kind} bf-leaf--state-${visualState}`)
+    card.dataset.leafId = leaf.id
     card.dataset.leafBotId = leaf.botId
     card.dataset.leafState = visualState
-    card.style.left = `${leaf.rect.x}px`
+    const insetX = leaf.rect.w > 60 ? 2 : 0
+    card.style.left = `${leaf.rect.x + insetX}px`
     card.style.top = `${leaf.rect.y}px`
-    card.style.width = `${leaf.rect.w}px`
+    card.style.width = `${Math.max(40, leaf.rect.w - insetX * 2)}px`
     card.style.height = `${leaf.rect.h}px`
     card.style.setProperty('--stagger-index', String(leafIndex))
 
@@ -3778,10 +3788,8 @@ class BotFleetApp {
     })
     card.appendChild(hitBtn)
 
-    // Left 3px accent bar for blocked / waiting / failed states
-    if (visualState === 'blocked' || visualState === 'waiting' || visualState === 'failed') {
-      card.appendChild(el('span', `bf-leaf-bar bf-leaf-bar--${visualState}`))
-    }
+    // Inset rounded left 2.5px semantic accent bar (replaces heavy full-bleed strip)
+    card.appendChild(el('span', `bf-leaf-bar bf-leaf-bar--${visualState}`))
 
     // Bottom 2px soft scan bar for working state (staggered phase via --stagger-index)
     if (visualState === 'working') {
@@ -3797,7 +3805,9 @@ class BotFleetApp {
 
     const topRow = el('div', 'bf-leaf-row')
     if (visualState === 'working') {
-      topRow.appendChild(createGearSvg('bf-leaf-icon bf-leaf-icon--gear'))
+      const dot = el('span', 'bf-leaf-dot bf-leaf-dot--working')
+      dot.setAttribute('aria-hidden', 'true')
+      topRow.appendChild(dot)
     } else if (visualState === 'waiting') {
       topRow.appendChild(createHourglassSvg('bf-leaf-icon bf-leaf-icon--hourglass', false))
     } else if (visualState === 'done') {
@@ -3853,6 +3863,143 @@ class BotFleetApp {
     }
 
     return card
+  }
+
+  private attachTopologyChainHover(
+    stageEl: HTMLElement,
+    edgesSvg: SVGSVGElement,
+    nodesLayer: HTMLElement,
+    layout: LayoutResult
+  ): void {
+    const botGroupById = new Map<string, string>()
+    for (const item of layout.activeBots) {
+      botGroupById.set(item.bot.id, item.bot.groupId)
+    }
+    for (const item of layout.idleBots) {
+      botGroupById.set(item.bot.id, item.bot.groupId)
+    }
+
+    const edgeGroups = Array.from(edgesSvg.querySelectorAll<Element>('.bf-edge-group'))
+    if (edgeGroups.length === 0) return
+    const edgeIndexByEl = new Map<Element, number>()
+    edgeGroups.forEach((eg, idx) => edgeIndexByEl.set(eg, idx))
+
+    let activeChainKey: string | null = null
+    let movedGroups: Element[] = []
+
+    const restoreMovedEdges = () => {
+      if (movedGroups.length === 0) return
+      // Re-insert only moved groups from highest original index downward so untouched siblings keep transitions & animation phase
+      const toRestore = [...movedGroups].sort(
+        (a, b) => (edgeIndexByEl.get(b) ?? 0) - (edgeIndexByEl.get(a) ?? 0)
+      )
+      for (const eg of toRestore) {
+        const origIdx = edgeIndexByEl.get(eg)
+        if (origIdx === undefined) continue
+        const anchor = edgeGroups[origIdx + 1] ?? null
+        edgesSvg.insertBefore(eg, anchor)
+      }
+      movedGroups = []
+    }
+
+    const clearChain = () => {
+      if (activeChainKey === null) return
+      activeChainKey = null
+      stageEl.classList.remove('is-chain-hover')
+      for (const eg of edgeGroups) eg.classList.remove('is-chain-lit')
+      restoreMovedEdges()
+    }
+
+    const applyChain = (target: EventTarget | null) => {
+      if (this.organizeMode || this.draggingBotId !== null || !(target instanceof Element)) {
+        clearChain()
+        return
+      }
+      // Do not hijack when hovering under-card collab badges / offpage chips / overflow pill
+      if (target.closest('.bf-collab-badge, .bf-collab-offpage-chip, .bf-collab-overflow-pill')) {
+        clearChain()
+        return
+      }
+      const leafEl = target.closest<HTMLElement>('.bf-leaf[data-leaf-bot-id]')
+      const botEl = target.closest<HTMLElement>('.bf-bot-card[data-bot-id]')
+      const grpEl = target.closest<HTMLElement>('.bf-group-card[data-group-id]')
+
+      let key: string | null = null
+      let matchGroupId: string | null = null
+      let matchBotId: string | null = null
+      let matchLeafId: string | null = null
+
+      if (leafEl) {
+        matchBotId = leafEl.dataset.leafBotId ?? null
+        matchLeafId = leafEl.dataset.leafId ?? null
+        matchGroupId = matchBotId ? (botGroupById.get(matchBotId) ?? null) : null
+        key = `leaf:${matchLeafId ?? matchBotId ?? ''}`
+      } else if (botEl) {
+        matchBotId = botEl.dataset.botId ?? null
+        matchGroupId = matchBotId ? (botGroupById.get(matchBotId) ?? null) : null
+        key = `bot:${matchBotId ?? ''}`
+      } else if (grpEl) {
+        matchGroupId = grpEl.dataset.groupId ?? null
+        key = `grp:${matchGroupId ?? ''}`
+      }
+
+      if (!key) {
+        clearChain()
+        return
+      }
+      if (key === activeChainKey) return
+      activeChainKey = key
+      stageEl.classList.add('is-chain-hover')
+
+      // Restore only previously moved groups, then elevate only lit groups that sit behind an unlit group
+      restoreMovedEdges()
+      const litIndices: number[] = []
+      let lastUnlitIdx = -1
+      for (let i = 0; i < edgeGroups.length; i += 1) {
+        const eg = edgeGroups[i]
+        const tier = eg.getAttribute('data-edge-tier')
+        const egGroup = eg.getAttribute('data-edge-group')
+        const egBot = eg.getAttribute('data-edge-bot')
+        const egLeaf = eg.getAttribute('data-edge-leaf')
+
+        let lit = false
+        if (leafEl) {
+          lit =
+            (tier === 'hub-group' && egGroup === matchGroupId) ||
+            (tier === 'group-bot' && egBot === matchBotId) ||
+            (tier === 'bot-leaf' && (matchLeafId ? egLeaf === matchLeafId : egBot === matchBotId))
+        } else if (botEl) {
+          lit =
+            (tier === 'hub-group' && egGroup === matchGroupId) ||
+            egBot === matchBotId
+        } else if (grpEl) {
+          lit = egGroup === matchGroupId
+        }
+        eg.classList.toggle('is-chain-lit', lit)
+        if (lit) litIndices.push(i)
+        else lastUnlitIdx = i
+      }
+
+      for (const idx of litIndices) {
+        if (idx < lastUnlitIdx) {
+          const eg = edgeGroups[idx]
+          edgesSvg.appendChild(eg)
+          movedGroups.push(eg)
+        }
+      }
+    }
+
+    nodesLayer.addEventListener('pointerover', (e) => applyChain(e.target))
+    nodesLayer.addEventListener('pointerleave', () => clearChain())
+    nodesLayer.addEventListener('focusin', (e) => applyChain(e.target))
+    nodesLayer.addEventListener('focusout', (e) => {
+      const next = e.relatedTarget
+      if (next instanceof Element && nodesLayer.contains(next)) {
+        applyChain(next)
+      } else {
+        clearChain()
+      }
+    })
   }
 
   private openBotContextMenu(
