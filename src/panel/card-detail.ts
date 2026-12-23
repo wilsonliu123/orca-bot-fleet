@@ -1024,10 +1024,11 @@ export class CardDetailController {
           }
           const prevScrollTop = this.bodyEl?.scrollTop ?? 0
           const prevTab = this.state.activeTab
+          const isInitialDetail = this.currentDetail === null
           this.currentDetail = detail
           const plan = computeDetailSectionPlan(detail, bot)
           const autoLandTab: DetailTabKey =
-            !this.state.userPickedTab && plan.isEmptyStandby ? 'chats' : prevTab
+            isInitialDetail && !this.state.userPickedTab && plan.isEmptyStandby ? 'chats' : prevTab
           this.state = {
             ...this.state,
             activeTab: autoLandTab,
@@ -1928,9 +1929,16 @@ export class CardDetailController {
         return
       }
     } catch {
+      if (this.state.botId !== bot.id || this.state.phase === 'closed' || this.state.phase === 'closing') {
+        return
+      }
       this.state = { ...this.state, openingChatId: null }
     }
 
+    if (this.chatsListHostEl && !this.chatsListHostEl.contains(rowEl)) {
+      this.renderChatsListInto(this.chatsListHostEl, bot)
+      return
+    }
     rowEl.removeAttribute('aria-busy')
     rowEl.classList.remove('is-opening')
     if (arrowEl) arrowEl.textContent = prevArrow

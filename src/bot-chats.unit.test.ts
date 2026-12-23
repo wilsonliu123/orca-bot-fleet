@@ -430,4 +430,139 @@ describe('bot-chats supplementary unit tests: fallbackToHome, filter/Esc, expand
       g.HTMLElement = prev.el
     }
   })
+
+  it('PR review fixes: silent patch active->standby never hijacks Tasks tab, and detached-row focus failure clears live row busy state', async () => {
+    const g = globalThis as Record<string, unknown>
+    const prev = { doc: g.document, win: g.window, raf: g.requestAnimationFrame, craf: g.cancelAnimationFrame, el: g.HTMLElement }
+    g.HTMLElement = FakeEl
+    g.requestAnimationFrame = (cb: () => void) => { cb(); return 1 }
+    g.cancelAnimationFrame = () => {}
+    g.window = { getSelection: () => ({ toString: () => '' }) }
+    g.document = {
+      createElement: (t: string) => new FakeEl(t),
+      createElementNS: (_ns: string, t: string) => new FakeEl(t),
+      createDocumentFragment: () => new FakeEl('#FRAGMENT'),
+      createTextNode: (txt: string) => Object.assign(new FakeEl('#TEXT'), { textContent: txt }),
+      get activeElement() { return g.__fakeActiveElement ?? null }
+    }
+
+    try {
+      let detailState: FleetBotDetail = makeDetail({
+        state: 'running',
+        inProgressItems: [
+          { uid: 'ip-1', number: 1, title: 'Active task', question: null, chatId: 'c-1', prLink: null }
+        ]
+      })
+      let bot = makeBot({ state: 'running', inProgressCount: 1 })
+      const host = new FakeEl('div')
+      const origin = new FakeEl('div')
+
+      let resolveFocus!: (res: FocusResult) => void
+      let resolveHistory!: (res: FleetBotChatsResponse) => void
+      const openChats = [
+        {
+          id: 'open-1',
+          title: '主對話',
+          summary: '待命中',
+          isFallbackTitle: true,
+          state: 'idle' as const,
+          home: true,
+          closed: false,
+          source: 'home' as const,
+          lastActivityAt: 1_735_000_000_000
+        }
+      ]
+
+      const ctrl = new CardDetailController(host as unknown as HTMLElement, {
+        getViewportSize: () => ({ width: 380, height: 520 }),
+        getShellRect: () => ({ left: 0, top: 0, width: 380, height: 520, right: 380, bottom: 520 }) as DOMRect,
+        getLocaleAndMsg: () => ({ locale: 'en', msg: getMessages('en') }),
+        getBotById: (id) => (id === bot.id ? bot : undefined),
+        getGroupById: () => ({ id: 'grp-project', name: 'Projects', order: 1, isCustom: false }),
+        getSquadGraph: () => buildSquadGraph([bot]),
+        fetchBotDetail: async () => detailState,
+        fetchBotChats: (_botId, includeClosed) => {
+          if (includeClosed) {
+            return new Promise<FleetBotChatsResponse>((resolve) => {
+              resolveHistory = resolve
+            })
+          }
+          return Promise.resolve({
+            ok: true,
+            botId: bot.id,
+            openChats,
+            closedChats: [],
+            openTotal: 1,
+            closedTotal: 0,
+            fetchedAt: 1_735_000_000_000
+          })
+        },
+        populateAvatarSlot: () => {},
+        onFocusBot: () => {},
+        onFocusBotChat: () =>
+          new Promise<FocusResult>((resolve) => {
+            resolveFocus = resolve
+          }),
+        onFocusWorker: () => {},
+        onFocusNeedsYou: () => {},
+        onFocusPeerCollab: () => {},
+        onOpenSquadView: () => {},
+        findOriginCardElement: () => origin as unknown as HTMLElement,
+        prefersReducedMotion: () => true
+      })
+
+      ctrl.open(bot, origin as unknown as HTMLElement)
+      await new Promise((r) => setTimeout(r, 20))
+      assert.equal(ctrl.getState().activeTab, 'tasks')
+
+      // Silent patch transitions bot from running -> empty standby: MUST NOT hijack user off Tasks tab!
+      bot = makeBot({ state: 'idle', inProgressCount: 0 })
+      detailState = makeDetail({ state: 'idle', inProgressItems: [] })
+      ctrl.onBotPatched(bot)
+      await new Promise((r) => setTimeout(r, 20))
+      assert.equal(ctrl.getState().activeTab, 'tasks', 'Silent patch must not hijack active Tasks tab')
+
+      // Switch to Chats tab; verify English fallback title localization ('主對話' -> 'Home', no duplicate source tag)
+      const chatsTab = host.walk((e) => e.getAttribute('role') === 'tab')[1]
+      chatsTab.dispatch('click')
+      const initialRow = host.querySelector('.bf-chat-row')!
+      assert.equal(initialRow.querySelector('.bf-chat-title')?.textContent, 'Home')
+      assert.equal(initialRow.querySelector('.bf-chat-source'), null)
+
+      // Start clicking row (in-flight focus), then trigger history re-render that replaces row DOM node
+      initialRow.dispatch('click')
+      const histToggle = host.querySelector('.bf-chat-history-toggle')!
+      histToggle.dispatch('click')
+      resolveHistory({
+        ok: true,
+        botId: bot.id,
+        openChats,
+        closedChats: [],
+        openTotal: 1,
+        closedTotal: 0,
+        fetchedAt: 1_735_000_000_000
+      })
+      await new Promise((r) => setTimeout(r, 15))
+      const liveRowBeforeFail = host.querySelector('.bf-chat-row')!
+      assert.notEqual(liveRowBeforeFail, initialRow)
+      assert.equal(liveRowBeforeFail.getAttribute('aria-busy'), 'true')
+
+      // Focus fails -> detached-row guard re-renders live row and clears aria-busy & '…'
+      resolveFocus({ ok: false, method: 'none', error: 'fail' })
+      await new Promise((r) => setTimeout(r, 15))
+      const liveRowAfterFail = host.querySelector('.bf-chat-row')!
+      assert.equal(liveRowAfterFail.getAttribute('aria-busy'), null)
+      assert.equal(liveRowAfterFail.classList.contains('is-opening'), false)
+      assert.equal(liveRowAfterFail.querySelector('.bf-chat-arrow')?.textContent, '↗')
+
+      ctrl.close()
+      await new Promise((r) => setTimeout(r, 160))
+    } finally {
+      g.document = prev.doc
+      g.window = prev.win
+      g.requestAnimationFrame = prev.raf
+      g.cancelAnimationFrame = prev.craf
+      g.HTMLElement = prev.el
+    }
+  })
 })
