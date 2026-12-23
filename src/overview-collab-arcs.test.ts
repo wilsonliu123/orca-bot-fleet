@@ -1406,4 +1406,401 @@ describe('overview-collab-arcs: Fix A1/A2 data pipeline, Scheme A under-card arc
       'Wide 840x540: rightmost off-page chip must NOT overlap +N collab overflowPillRect'
     )
   })
+
+  it('Shared-worktree cross-bot worker ownership: attributes active parentPaneKey worker to UT Developer (running), keeps sipx agent waiting (0 stolen workers), and renders Overview collab arc', async () => {
+    const tmpBots = fs.mkdtempSync(path.join(os.tmpdir(), 'bf-shared-wt-'))
+    try {
+      for (const [dir, name] of [
+        ['sipx-agent', 'sipx agent'],
+        ['ut-developer', 'UT Developer']
+      ] as const) {
+        const d = path.join(tmpBots, dir)
+        fs.mkdirSync(d, { recursive: true })
+        fs.writeFileSync(path.join(d, 'bot.json'), JSON.stringify({ name, agent: 'antigravity' }))
+        fs.writeFileSync(path.join(d, 'SOUL.md'), `# ${name}\n`)
+      }
+
+      const sipxPath = fs.realpathSync(path.join(tmpBots, 'sipx-agent'))
+      const utPath = fs.realpathSync(path.join(tmpBots, 'ut-developer'))
+      const sharedWtPath = '/tmp/ai3-sipx/fix-issue-98-consult-cancel'
+      let clock = NOW
+      const fake = createFakeOrcaForInbox()
+      let engine: FleetEngine | null = null
+
+      try {
+        engine = new FleetEngine(fake.orca, {
+        botsRoot: tmpBots,
+        enableWatchers: false,
+        now: () => clock,
+        cliExecFn: async (args) => {
+          if (args[0] === 'worktree' && args[1] === 'ps') {
+            return {
+              ok: true,
+              result: {
+                worktrees: [
+                  {
+                    worktreeId: 'folder:sipx',
+                    path: sipxPath,
+                    displayName: 'sipx agent',
+                    bot: 'sipx agent',
+                    botHome: true,
+                    status: 'done',
+                    lastActivityAt: clock - 10 * 60_000,
+                    agents: [
+                      {
+                        state: 'done',
+                        orcaSessionId: '99487fed-4d8b-41fc-88b3-b3f380221fcb',
+                        paneKey: 'structured-agent-session-99487fed-4d8b-41fc-88b3-b3f380221fcb:2c7c',
+                        updatedAt: clock - 10 * 60_000
+                      }
+                    ]
+                  },
+                  {
+                    worktreeId: 'folder:ut',
+                    path: utPath,
+                    displayName: 'UT Developer',
+                    bot: 'UT Developer',
+                    botHome: true,
+                    status: 'done',
+                    lastActivityAt: clock - 8 * 60_000,
+                    agents: [
+                      {
+                        state: 'done',
+                        orcaSessionId: '7a21bb5b-b9e8-4666-af7d-d871f204f4e5',
+                        paneKey: 'structured-agent-session-7a21bb5b-b9e8-4666-af7d-d871f204f4e5:533c',
+                        updatedAt: clock - 8 * 60_000
+                      }
+                    ]
+                  },
+                  {
+                    // Worktree was originally created by sipx agent (bot: "sipx agent"),
+                    // but the active working agent was dispatched by UT Developer's Side Chat!
+                    worktreeId: `repo::${sharedWtPath}`,
+                    path: sharedWtPath,
+                    displayName: 'fix-issue-98-consult-cancel',
+                    repo: 'ai3-sipx',
+                    branch: 'wilsonliu/fix-issue-98-consult-cancel',
+                    bot: 'sipx agent',
+                    botHome: false,
+                    status: 'working',
+                    lastActivityAt: clock - 5_000,
+                    agents: [
+                      {
+                        state: 'done',
+                        orcaSessionId: 'c854593b-7a21-4479-a66f-a07dbcbe542a',
+                        paneKey: 'structured-agent-session-c854593b-7a21-4479-a66f-a07dbcbe542a:52c8',
+                        parentPaneKey: 'structured-agent-session-99487fed-4d8b-41fc-88b3-b3f380221fcb:2c7c',
+                        taskTitle: 'Issue #98 Phase 2：外科修復',
+                        updatedAt: clock - 12 * 60_000
+                      },
+                      {
+                        state: 'working',
+                        orcaSessionId: '2a5f88a8-049b-4e08-a65d-62398a27f2a3',
+                        paneKey: 'structured-agent-session-2a5f88a8-049b-4e08-a65d-62398a27f2a3:5f78',
+                        parentPaneKey: 'structured-agent-session-7a21bb5b-b9e8-4666-af7d-d871f204f4e5:533c',
+                        taskTitle: '[ai3-sipx] Issue #98 UT 補齊',
+                        updatedAt: clock - 5_000
+                      }
+                    ]
+                  }
+                ]
+              }
+            }
+          }
+          if (args[0] === 'orchestration' && args[1] === 'worker-list') {
+            return {
+              ok: true,
+              result: {
+                workers: [
+                  {
+                    dispatchId: 'ctx_ut_live',
+                    taskId: 'task_ut_live',
+                    state: 'ready',
+                    outcome: 'in_progress',
+                    liveness: 'live',
+                    agent: 'antigravity',
+                    terminal: 'structworker_ut-live-999',
+                    workspace: `repo::${sharedWtPath}`
+                  }
+                ]
+              }
+            }
+          }
+          if (args[0] === 'orchestration' && args[1] === 'inbox') {
+            return {
+              ok: true,
+              result: {
+                messages: [
+                  {
+                    id: 'msg_ut_ended',
+                    type: 'status',
+                    from: 'orca_session_id:7a21bb5b-b9e8-4666-af7d-d871f204f4e5',
+                    to: 'run:run_e0605fc8af3e',
+                    subject: 'Re: [ai3-sipx] Issue #98 UT 補齊',
+                    body: "UT Developer ended its turn without answering your question, so do it yourself or tell your owner that UT Developer couldn't take it.",
+                    handled: true
+                  },
+                  {
+                    id: 'msg_ut_ask',
+                    type: 'question',
+                    from: 'orca_session_id:99487fed-4d8b-41fc-88b3-b3f380221fcb',
+                    to: 'orca_session_id:7a21bb5b-b9e8-4666-af7d-d871f204f4e5',
+                    subject: '[ai3-sipx] Issue #98 UT 補齊',
+                    handled: true
+                  }
+                ]
+              }
+            }
+          }
+          if (args[0] === 'bot' && args[1] === 'item' && args[2] === 'list') {
+            const botArgIdx = args.indexOf('--bot')
+            const botName = botArgIdx >= 0 ? args[botArgIdx + 1] : ''
+            if (botName === 'UT Developer') {
+              return {
+                ok: true,
+                result: {
+                  items: [
+                    {
+                      uid: 'item-904',
+                      number: 904,
+                      status: 'in-progress',
+                      title: 'Issue #98 UT 補齊',
+                      updatedAt: clock - 8 * 60_000
+                    }
+                  ]
+                }
+              }
+            }
+            return { ok: true, result: { items: [] } }
+          }
+          return { ok: true, result: {} }
+        }
+      })
+
+      await engine.start()
+      await fake.request('fleet.connect', { visible: true })
+      await new Promise((r) => setTimeout(r, 80))
+
+      const snap = engine.buildSnapshot()
+      const sipxBot = snap.bots.find((b) => b.name === 'sipx agent')!
+      const utBot = snap.bots.find((b) => b.name === 'UT Developer')!
+
+      assert.equal(utBot.state, 'running', 'UT Developer must be running on Overview via its parentPaneKey live worker')
+      assert.equal(utBot.runningWorkerCount, 1)
+      assert.equal(utBot.workers.length, 1)
+      assert.equal(utBot.workers[0].taskTitle, '[ai3-sipx] Issue #98 UT 補齊')
+
+      assert.equal(sipxBot.runningWorkerCount, 0, 'sipx agent must NOT steal UT Developer live worker on shared worktree')
+      assert.equal(sipxBot.workers.length, 0)
+      assert.equal(sipxBot.state, 'waiting', 'sipx agent must remain waiting for UT Developer')
+      assert.equal(sipxBot.peerEdges.length, 1)
+      assert.equal(sipxBot.peerEdges[0].kind, 'pending')
+      assert.equal(sipxBot.peerEdges[0].peerBotId, utBot.id)
+
+      // Overview layout must show BOTH sipx agent & UT Developer in Tier 3 and draw the live collab arc between them!
+      const layout = computeTopologyLayout({
+        width: 840,
+        height: 540,
+        lens: 'overview',
+        selectedGroupId: null,
+        groups: snap.groups,
+        bots: snap.bots,
+        activePage: 0,
+        idlePage: 0,
+        filterNeedsYouOnly: false,
+        organizeMode: false,
+        showAutoBanner: false
+      })
+      const activeIds = new Set(layout.activeBots.map((n) => n.bot.id))
+      assert.equal(activeIds.has(sipxBot.id), true, 'sipx agent must be visible on Overview')
+      assert.equal(activeIds.has(utBot.id), true, 'UT Developer must be visible on Overview')
+      assert.equal(layout.collabRail.arcs.length, 1, 'Overview must render live under-card collab arc sipx -> UT Developer')
+      assert.equal(layout.collabRail.arcs[0].leadBotId, sipxBot.id)
+      assert.equal(layout.collabRail.arcs[0].helperBotId, utBot.id)
+
+      // Also verify buildWorkerOwnerLookup maps structworker_ut-live-999 on shared worktree to UT Developer (not sipx agent)
+      const botIdByPath = new Map([
+        [sipxPath, sipxBot.id],
+        [utPath, utBot.id]
+      ])
+      const botIdByNameLower = new Map([
+        ['sipx agent', sipxBot.id],
+        ['ut developer', utBot.id]
+      ])
+      const botNameById = new Map([
+        [sipxBot.id, 'sipx agent'],
+        [utBot.id, 'UT Developer']
+      ])
+      const sharedWts = [
+        {
+          path: sipxPath,
+          botName: 'sipx agent',
+          botHome: true,
+          lastActivityAt: clock - 10 * 60_000,
+          agents: [{ orcaSessionId: '99487fed-4d8b-41fc-88b3-b3f380221fcb', state: 'done' as const, updatedAt: clock - 10 * 60_000 }]
+        },
+        {
+          path: utPath,
+          botName: 'UT Developer',
+          botHome: true,
+          lastActivityAt: clock - 8 * 60_000,
+          agents: [{ orcaSessionId: '7a21bb5b-b9e8-4666-af7d-d871f204f4e5', state: 'done' as const, updatedAt: clock - 8 * 60_000 }]
+        },
+        {
+          path: sharedWtPath,
+          botName: 'sipx agent',
+          botHome: false,
+          lastActivityAt: clock - 5_000,
+          agents: [
+            {
+              orcaSessionId: '2a5f88a8-049b-4e08-a65d-62398a27f2a3',
+              parentPaneKey: 'structured-agent-session-7a21bb5b-b9e8-4666-af7d-d871f204f4e5:533c',
+              state: 'working' as const,
+              updatedAt: clock - 5_000
+            }
+          ]
+        }
+      ]
+      const workerLookup = buildWorkerOwnerLookup(
+        [
+          {
+            terminal: 'structworker_ut-live-999',
+            workspacePath: sharedWtPath,
+            state: 'ready',
+            outcome: 'in_progress',
+            liveness: 'live'
+          }
+        ],
+        sharedWts,
+        botIdByPath,
+        botIdByNameLower,
+        botNameById
+      )
+      assert.equal(
+        workerLookup.get('structworker_ut-live-999')?.botId,
+        utBot.id,
+        'buildWorkerOwnerLookup must attribute shared-worktree structworker to parentPaneKey owner (UT Developer)'
+      )
+      } finally {
+        engine?.dispose()
+      }
+    } finally {
+      fs.rmSync(tmpBots, { recursive: true, force: true })
+    }
+  })
+
+  it('Fix 3 integration: FleetEngine naturally expires >30m recent satellite on heartbeat without restarting plugin or extra CLI', async () => {
+    const tmpBots = fs.mkdtempSync(path.join(os.tmpdir(), 'bf-recent-ttl-'))
+    let engine: FleetEngine | null = null
+    try {
+      for (const [dir, name] of [
+        ['lead', 'Lead Bot'],
+        ['helper', 'Helper Bot']
+      ] as const) {
+        const d = path.join(tmpBots, dir)
+        fs.mkdirSync(d, { recursive: true })
+        fs.writeFileSync(path.join(d, 'bot.json'), JSON.stringify({ name, agent: 'codex' }))
+        fs.writeFileSync(path.join(d, 'SOUL.md'), `# ${name}\n`)
+      }
+
+      const leadPath = fs.realpathSync(path.join(tmpBots, 'lead'))
+      const helperPath = fs.realpathSync(path.join(tmpBots, 'helper'))
+      let clock = NOW
+      let cliCount = 0
+      const fake = createFakeOrcaForInbox()
+
+      engine = new FleetEngine(fake.orca, {
+        botsRoot: tmpBots,
+        enableWatchers: false,
+        now: () => clock,
+        cliExecFn: async (args) => {
+          cliCount += 1
+          if (args[0] === 'worktree' && args[1] === 'ps') {
+            return {
+              ok: true,
+              result: {
+                worktrees: [
+                  {
+                    worktreeId: 'folder:lead',
+                    path: leadPath,
+                    displayName: 'Lead Bot',
+                    bot: 'Lead Bot',
+                    botHome: true,
+                    status: 'done',
+                    lastActivityAt: NOW - 15 * 60_000,
+                    agents: [{ state: 'done', orcaSessionId: 'sess-l', updatedAt: NOW - 15 * 60_000 }]
+                  },
+                  {
+                    worktreeId: 'folder:helper',
+                    path: helperPath,
+                    displayName: 'Helper Bot',
+                    bot: 'Helper Bot',
+                    botHome: true,
+                    status: 'done',
+                    lastActivityAt: NOW - 15 * 60_000,
+                    agents: [{ state: 'done', orcaSessionId: 'sess-h', updatedAt: NOW - 15 * 60_000 }]
+                  }
+                ]
+              }
+            }
+          }
+          if (args[0] === 'orchestration' && args[1] === 'worker-list') {
+            return { ok: true, result: { workers: [] } }
+          }
+          if (args[0] === 'orchestration' && args[1] === 'inbox') {
+            return {
+              ok: true,
+              result: {
+                messages: [
+                  {
+                    id: 'rep_1',
+                    type: 'status',
+                    from: 'orca_session_id:sess-h',
+                    to: 'orca_session_id:sess-l',
+                    subject: 'Re: Done 15m ago',
+                    handled: true,
+                    payload: { requestId: 'ask_1' }
+                  },
+                  {
+                    id: 'ask_1',
+                    type: 'question',
+                    from: 'orca_session_id:sess-l',
+                    to: 'orca_session_id:sess-h',
+                    subject: 'Done 15m ago',
+                    handled: true
+                  }
+                ]
+              }
+            }
+          }
+          if (args[0] === 'bot' && args[1] === 'item' && args[2] === 'list') {
+            return { ok: true, result: { items: [] } }
+          }
+          return { ok: true, result: {} }
+        }
+      })
+
+      await engine.start()
+      await fake.request('fleet.connect', { visible: true })
+      await new Promise((r) => setTimeout(r, 80))
+
+      // Initially 15m old -> visible in peerEdges
+      const snap1 = engine.buildSnapshot()
+      const lead1 = snap1.bots.find((b) => b.name === 'Lead Bot')!
+      assert.equal(lead1.peerEdges.length, 1)
+      assert.equal(lead1.peerEdges[0].kind, 'recent')
+
+      // Advance clock by 20m (total age 35m > 30m TTL) and send fleet.ping -> expires with 0 extra CLI!
+      const cliBeforePing = cliCount
+      clock = NOW + 20 * 60_000
+      await fake.request('fleet.ping', { visible: true })
+      const snap2 = engine.buildSnapshot()
+      const lead2 = snap2.bots.find((b) => b.name === 'Lead Bot')!
+      assert.equal(lead2.peerEdges.length, 0, 'Recent satellite >30m must automatically expire on heartbeat')
+      assert.equal(cliCount, cliBeforePing, 'Heartbeat recent TTL expiry must invoke 0 extra CLI calls')
+    } finally {
+      engine?.dispose()
+      fs.rmSync(tmpBots, { recursive: true, force: true })
+    }
+  })
 })

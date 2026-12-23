@@ -12,7 +12,9 @@ import {
   deriveWaitingLabel,
   extractMentionedBotFromWaitText,
   matchPeerCollabChatId,
-  resolveCollabGraph
+  resolveCollabGraph,
+  resolveWorktreeWorkerOwnerBot,
+  selectPrimaryWorktreeAgent
 } from './collab.ts'
 import {
   type RecordCompletionInput,
@@ -1341,16 +1343,40 @@ export class FleetEngine {
       }
     }
 
+    // Build hot-path session lookup FIRST so shared-worktree worker attribution strictly
+    // prioritizes runtime parentPaneKey -> Bot session over static worktree.botName!
+    const botNameById = new Map<string, string>()
+    for (const [id, rec] of this.botsById) {
+      botNameById.set(id, rec.meta.name)
+    }
+    const nextSessionLookup = buildSessionLookupFromWorktreePs(
+      worktrees,
+      this.botIdByPath,
+      this.botIdByNameLower,
+      botNameById
+    )
+
     const workingWorkerBotNames = new Set<string>()
     for (const wt of worktrees) {
-      if (wt.botHome || !wt.botName) continue
+      if (wt.botHome) continue
+      const primaryAgent = selectPrimaryWorktreeAgent(wt.agents)
+      const owner = resolveWorktreeWorkerOwnerBot({
+        worktree: wt,
+        primaryAgent,
+        sessionLookup: nextSessionLookup,
+        allWorktrees: worktrees,
+        botIdByPath: this.botIdByPath,
+        botIdByNameLower: this.botIdByNameLower,
+        botNameById
+      })
+      if (!owner) continue
       const ow = orchByPath.get(wt.path)
       const isActiveWorker =
         wt.status === 'working' ||
         wt.agents.some((a) => a.state === 'working') ||
         (ow !== undefined && ow.outcome === 'in_progress' && ow.liveness === 'live')
       if (isActiveWorker) {
-        workingWorkerBotNames.add(wt.botName.toLowerCase())
+        workingWorkerBotNames.add(owner.botName.toLowerCase())
       }
     }
 
@@ -1479,16 +1505,22 @@ export class FleetEngine {
         continue
       }
 
-      // Worker worktree: only track ones tied to a known Bot and currently active or with live/retained worker
-      if (!wt.botName) continue
-      const ownerBotId = this.botIdByNameLower.get(wt.botName.toLowerCase())
-      if (!ownerBotId) continue
+      // Worker worktree: resolve true runtime owner (parentPaneKey -> Bot session strictly beats static wt.botName)
+      const primaryAgent = selectPrimaryWorktreeAgent(wt.agents)
+      const owner = resolveWorktreeWorkerOwnerBot({
+        worktree: wt,
+        primaryAgent,
+        sessionLookup: nextSessionLookup,
+        allWorktrees: worktrees,
+        botIdByPath: this.botIdByPath,
+        botIdByNameLower: this.botIdByNameLower,
+        botNameById
+      })
+      if (!owner) continue
+      const ownerBotId = owner.botId
+      const ownerBotName = owner.botName
 
       const orch = orchByPath.get(wt.path)
-      const primaryAgent =
-        wt.agents.find((a) => a.state === 'working') ??
-        wt.agents.find((a) => a.state === 'blocked' || a.state === 'waiting') ??
-        wt.agents[0]
 
       const cliState: WorkerRunState =
         wt.status === 'working' || primaryAgent?.state === 'working'
@@ -1508,6 +1540,9 @@ export class FleetEngine {
 
       const ownerBot = this.botsById.get(ownerBotId)
       const existing = this.workersByPath.get(wt.path)
+      const prevOwnerBotId = existing?.botName
+        ? this.botIdByNameLower.get(existing.botName.toLowerCase())
+        : undefined
       const retainJustFinishedDoneWorker =
         existing !== undefined &&
         cliState === 'done' &&
@@ -1529,6 +1564,7 @@ export class FleetEngine {
         this.workersByPath.delete(wt.path)
         if (existing.workspaceListId) this.workerPathByWorkspaceListId.delete(existing.workspaceListId)
         if (existing.worktreeId) this.workerPathByWorktreeId.delete(existing.worktreeId)
+        if (prevOwnerBotId) touchedBotIds.add(prevOwnerBotId)
         touchedBotIds.add(ownerBotId)
         continue
       }
@@ -1544,7 +1580,7 @@ export class FleetEngine {
         name: wt.displayName,
         repo: wt.repo ?? hostRow?.project ?? existing?.repo ?? null,
         branch: wt.branch ?? hostRow?.branch ?? existing?.branch ?? null,
-        botName: wt.botName,
+        botName: ownerBotName,
         agent: orch?.agent ?? primaryAgent?.agentType ?? existing?.agent ?? null,
         state:
           existing && existing.lastFastEventTs > cliStartedAt ? existing.state : cliState,
@@ -1564,6 +1600,9 @@ export class FleetEngine {
       this.workersByPath.set(wt.path, nextWorker)
       if (workspaceListId) this.workerPathByWorkspaceListId.set(workspaceListId, wt.path)
       this.workerPathByWorktreeId.set(wt.worktreeId, wt.path)
+      if (prevOwnerBotId && prevOwnerBotId !== ownerBotId) {
+        touchedBotIds.add(prevOwnerBotId)
+      }
       touchedBotIds.add(ownerBotId)
     }
 
@@ -1580,23 +1619,14 @@ export class FleetEngine {
       }
     }
 
-    // Rebuild hot-path session lookup from worktree ps (0 per-bot bot chats calls!)
-    const botNameById = new Map<string, string>()
-    for (const [id, rec] of this.botsById) {
-      botNameById.set(id, rec.meta.name)
-    }
-    this.sessionLookup = buildSessionLookupFromWorktreePs(
-      worktrees,
-      this.botIdByPath,
-      this.botIdByNameLower,
-      botNameById
-    )
+    this.sessionLookup = nextSessionLookup
     this.workerOwnerLookup = buildWorkerOwnerLookup(
       orchWorkers,
       worktrees,
       this.botIdByPath,
       this.botIdByNameLower,
-      botNameById
+      botNameById,
+      nextSessionLookup
     )
     const collabTouched = this.recomputeCollabGraph()
     for (const botId of collabTouched) {
@@ -2391,6 +2421,13 @@ export class FleetEngine {
             includeIdleWalStale: true,
             respectIdleCooldown: false
           })
+        }
+        if (this.hasActivePanels() && this.latestInboxMessages.length > 0 && this.collabByBotId.size > 0) {
+          // Pure in-memory TTL expiry pass (0 CLI calls) so >30m recent satellites & short-debounce asks retire naturally on heartbeat
+          const collabTouched = this.recomputeCollabGraph()
+          for (const botId of collabTouched) {
+            this.markBotDirty(botId)
+          }
         }
         return { ok: true as const, activePanels: this.getActivePanelCount() }
       })

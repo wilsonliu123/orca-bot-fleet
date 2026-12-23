@@ -624,4 +624,48 @@ describe('squad-stage: solar orbit geometry (k=1..8), Split-Ring arcs, Orbital P
       ;(globalThis as Record<string, unknown>).requestAnimationFrame = prevRaf
     }
   })
+
+  it('Fix 3: expires recent gray-line satellites after 30m TTL in buildSquadGraph and clears Topbar recentCollabEdgeCount', () => {
+    const NOW = 1_800_000_000_000
+    const helper15m = makeBot('h-15m', 'Fresh Helper', { state: 'idle', runningWorkerCount: 0 })
+    const helper35m = makeBot('h-35m', 'Release 发布师', { state: 'idle', runningWorkerCount: 0 })
+    const helper16h = makeBot('h-16h', 'Evaluator', { state: 'idle', runningWorkerCount: 0 })
+
+    const edge15m = {
+      ...makeEdge('h-15m', 'Fresh Helper', 'outbound', 'recent', 'Done 15m ago', 'c-15'),
+      updatedAt: NOW - 15 * 60_000
+    } as FleetPeerEdge
+    const edge35m = {
+      ...makeEdge('h-35m', 'Release 发布师', 'outbound', 'recent', 'Done 35m ago', 'c-35'),
+      updatedAt: NOW - 35 * 60_000
+    } as FleetPeerEdge
+    const edge16h = {
+      ...makeEdge('h-16h', 'Evaluator', 'outbound', 'recent', 'Done 16h ago', 'c-16h'),
+      updatedAt: NOW - 16 * 60 * 60_000
+    } as FleetPeerEdge
+
+    const lead = makeBot('lead-ttl', 'sipx agent', {
+      state: 'idle',
+      runningWorkerCount: 0,
+      peerEdges: [edge15m, edge35m, edge16h]
+    })
+
+    // At NOW: only 15m recent satellite survives; 35m and 16h satellites exit solar system
+    const graphMixed = (buildSquadGraph as (bots: readonly FleetBotNode[], nowMs?: number) => ReturnType<typeof buildSquadGraph>)(
+      [lead, helper15m, helper35m, helper16h],
+      NOW
+    )
+    assert.equal(graphMixed.squads.length, 1)
+    assert.equal(graphMixed.squads[0].satellites.length, 1)
+    assert.equal(graphMixed.squads[0].satellites[0].helperBot.id, 'h-15m')
+    assert.equal(graphMixed.recentCollabEdgeCount, 1)
+
+    // 20 minutes later (35m after edge15m): ALL recent satellites exit -> squads empty & Topbar recent dot clears!
+    const graphAllExpired = (buildSquadGraph as (bots: readonly FleetBotNode[], nowMs?: number) => ReturnType<typeof buildSquadGraph>)(
+      [lead, helper15m, helper35m, helper16h],
+      NOW + 20 * 60_000
+    )
+    assert.equal(graphAllExpired.squads.length, 0, 'Expired recent satellites must auto-exit solar system')
+    assert.equal(graphAllExpired.recentCollabEdgeCount, 0, 'Topbar recent dot count must drop to 0 once expired')
+  })
 })
