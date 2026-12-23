@@ -26,7 +26,12 @@ A lightweight, zero-dependency **Orca** plugin that renders your local Bots as a
 
 ---
 
-## Highlights (`v0.5.0`)
+## Highlights (`v0.6.0`)
+
+- **3D Flip Card Dual Segmented Tabs (`Tasks | Chats N`) & Direct Chat Jump (`v0.6.0`)**
+  - **On-Demand Home & Side Chat Inspection (Zero Polling)**: Adds dual segmented `Tasks | Chats N` tabs on the 3D flipped Bot detail back card backed by non-blocking parallel `fleet.botChats` and `fleet.focusBotChat` RPCs—requiring zero background polling, zero new permissions or settings, and zero `backdrop-filter`.
+  - **Standby Auto-Land, 6-Tier Sorting & Smart Pagination**: Idle Bots with zero active tasks land directly on the `Chats` tab, ranking open chats in 6-tier priority with a conditional quick filter (`>= 12` chats) and `6 + 15` pagination.
+  - **Ergonomic Jump, Reopen & Reliable Targeting**: Auto-flips the card back after jumping, keeps closed chat history collapsed with direct `↺` reopen and an inline reopen notice, automatically falls back to Bot Home with a Toast notice on open failure, localizes all copy across all 11 built-in Orca UI languages, and extracts the Orca Chat UUID from `ev.paneKey` to eliminate active-chat jump ID mismatches.
 
 - **Architectural Shared-Trunk Rounded Bus & P0/P1 Visual Craft (`v0.5.0`)**
   - **Shared-Trunk Rounded Bus & Zero-Burr Clearance**: Connects `YOU` → groups → active Bots → `1.5px` leaf stems along a clean architectural shared-trunk rounded bus, replacing solder dots and protruding lugs with a crisp `2px` breathing micro-gap and an inset top-edge light band.
@@ -158,12 +163,13 @@ docs/screenshots/         # Sanitized showcase screenshots for README
 src/
   worker.ts               # FleetEngine: 3-layer pipeline, IPC handlers, focus routing, 30s TTL timer
   orca-cli.ts             # BoundedCliRunner (<=3 concurrency, single-flight, --environment local)
+  bot-chats.ts            # On-demand Bot chat discovery, 6-tier priority sorting & paneKey UUID extraction
   collab.ts               # Pure cross-bot collaboration graph & pending peer ask detection
   completions.ts          # Away-completion receipt store, 24h/2h TTL, +k collapsing & unread sync
   grouping.ts             # Deterministic SOUL.md grouping, manual locks, zero-loss group CRUD
   avatars.ts              # Safe local avatar & native Orca mascot loader (jail/size/magic-bytes/SVG)
   protocol.ts             # Shared types, theme & avatar validation, strict JSON helpers
-  *.test.ts               # 140 unit & integration tests (avatars, card-detail, collab, completions, grouping, i18n, layout, liquid-glass, overview-collab-arcs, pipeline, squad-stage, topology-bus-craft)
+  *.test.ts               # 162 unit & integration tests across 14 suites (bot-chats acceptance/unit, avatars, card-detail, collab, completions, grouping, i18n, layout, liquid-glass, overview-collab-arcs, pipeline, squad-stage, topology-bus-craft)
   panel/
     index.html            # Standalone panel entry
     app.ts                # Topology renderer, bus-node group cards, 3D tilt, theme switcher, popovers
