@@ -6257,6 +6257,11 @@ html[data-bf-theme="glass-dark"] .bf-fiber-prism {
   stroke-width: 0.5;
 }
 
+/* Keep Tier 3->4 leaf stems strictly 1.5px across all non-CVD themes (beats theme .bf-fiber-core 1.75px) */
+html:not([data-bf-theme="cvd"]) .bf-edge-group--stem .bf-fiber-core {
+  stroke-width: 1.5;
+}
+
 html[data-bf-theme="glass-dark"] .bf-portrait-frame {
   box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.1);
 }

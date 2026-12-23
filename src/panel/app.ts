@@ -3881,13 +3881,25 @@ class BotFleetApp {
 
     const edgeGroups = Array.from(edgesSvg.querySelectorAll<Element>('.bf-edge-group'))
     if (edgeGroups.length === 0) return
+    const edgeIndexByEl = new Map<Element, number>()
+    edgeGroups.forEach((eg, idx) => edgeIndexByEl.set(eg, idx))
 
     let activeChainKey: string | null = null
+    let movedGroups: Element[] = []
 
-    const restoreEdgeOrder = () => {
-      for (const eg of edgeGroups) {
-        edgesSvg.appendChild(eg)
+    const restoreMovedEdges = () => {
+      if (movedGroups.length === 0) return
+      // Re-insert only moved groups from highest original index downward so untouched siblings keep transitions & animation phase
+      const toRestore = [...movedGroups].sort(
+        (a, b) => (edgeIndexByEl.get(b) ?? 0) - (edgeIndexByEl.get(a) ?? 0)
+      )
+      for (const eg of toRestore) {
+        const origIdx = edgeIndexByEl.get(eg)
+        if (origIdx === undefined) continue
+        const anchor = edgeGroups[origIdx + 1] ?? null
+        edgesSvg.insertBefore(eg, anchor)
       }
+      movedGroups = []
     }
 
     const clearChain = () => {
@@ -3895,7 +3907,7 @@ class BotFleetApp {
       activeChainKey = null
       stageEl.classList.remove('is-chain-hover')
       for (const eg of edgeGroups) eg.classList.remove('is-chain-lit')
-      restoreEdgeOrder()
+      restoreMovedEdges()
     }
 
     const applyChain = (target: EventTarget | null) => {
@@ -3939,11 +3951,12 @@ class BotFleetApp {
       activeChainKey = key
       stageEl.classList.add('is-chain-hover')
 
-      // Restore base Z-Order first, then elevate lit chain groups to top of SVG DOM
-      // so dimmed sibling edges never paint on top of the active hovered branch.
-      restoreEdgeOrder()
-      const litGroups: Element[] = []
-      for (const eg of edgeGroups) {
+      // Restore only previously moved groups, then elevate only lit groups that sit behind an unlit group
+      restoreMovedEdges()
+      const litIndices: number[] = []
+      let lastUnlitIdx = -1
+      for (let i = 0; i < edgeGroups.length; i += 1) {
+        const eg = edgeGroups[i]
         const tier = eg.getAttribute('data-edge-tier')
         const egGroup = eg.getAttribute('data-edge-group')
         const egBot = eg.getAttribute('data-edge-bot')
@@ -3963,10 +3976,16 @@ class BotFleetApp {
           lit = egGroup === matchGroupId
         }
         eg.classList.toggle('is-chain-lit', lit)
-        if (lit) litGroups.push(eg)
+        if (lit) litIndices.push(i)
+        else lastUnlitIdx = i
       }
-      for (const lg of litGroups) {
-        edgesSvg.appendChild(lg)
+
+      for (const idx of litIndices) {
+        if (idx < lastUnlitIdx) {
+          const eg = edgeGroups[idx]
+          edgesSvg.appendChild(eg)
+          movedGroups.push(eg)
+        }
       }
     }
 

@@ -493,10 +493,16 @@ describe('Plan A Architectural Rounded Bus + P0/P1 Craft Upgrade', () => {
       assert.equal(grp.getAttribute('data-z-index'), '0')
     })
 
-    // Distinct CVD collab arc dash patterns in CSS
+    // Distinct CVD collab arc dash patterns & PR review stem 1.5px / minimal DOM restore guardrails
     const srcDir = path.dirname(new URL(import.meta.url).pathname)
     const css = fs.readFileSync(path.join(srcDir, 'panel/styles.css'), 'utf8')
+    const appSrc = fs.readFileSync(path.join(srcDir, 'panel/app.ts'), 'utf8')
     assert.match(css, /html\[data-bf-theme="cvd"\]\s+\.bf-collab-arc--slot-1\s+\.bf-collab-arc-line\s*\{[^}]*stroke-dasharray:\s*2 3/)
     assert.match(css, /html\[data-bf-theme="terminal"\]\s+\.bf-leaf-scan-track\s*\{[^}]*display:\s*none/)
+    assert.match(
+      css,
+      /html:not\(\[data-bf-theme="cvd"\]\)\s+\.bf-edge-group--stem\s+\.bf-fiber-core\s*\{[^}]*stroke-width:\s*1\.5/
+    )
+    assert.ok(appSrc.includes('edgesSvg.insertBefore(eg, anchor)'), 'Chain hover restore must only re-insert moved groups via insertBefore')
   })
 })
