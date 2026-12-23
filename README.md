@@ -26,11 +26,11 @@ A lightweight, zero-dependency **Orca** plugin that renders your local Bots as a
 
 ---
 
-## Highlights (`v0.4.1`)
+## Highlights (`v0.4.2`)
 
 - **Overview Cross-Bot Collaboration Arc Rail & Data Reliability**
   - **Under-Card Collaboration Arc Rail (Scheme A)**: Renders a persistent bottom-edge dashed collaboration arc rail directly beneath Tier 3 active Bot cards in Overview, complete with hover Spotlight highlighting, off-page relay tags for collaborations spanning pages or groups, direct collab-thread jumps, and a subtle Topbar cool-gray indicator dot for recent collaborations.
-  - **Accurate Edge Settlement & Runtime Attribution**: Raises orchestration inbox fetch limits from `40` to `150` with a message age cap, settles older pending asks when a newer answered exchange lands in the same conversation (preserving the newest timestamp on out-of-order replies), recognizes active child workers and replyless exits via runtime `parentPaneKey`, and prioritizes `parentPaneKey` for shared-worktree worker attribution.
+  - **Accurate Edge Settlement, Anti-Resurrection & Runtime Attribution**: Raises orchestration inbox fetch limits from `40` to `150` with a message age cap, separates a 15-second handoff stillness debounce window across the send-to-wake gap, parses snake-case timestamps with a bounded FIFO settled-thread table to prevent Home Chat reuse from resurrecting closed threads, eliminates 0–25s expiration tail latency with a single authoritative expiry timer, settles older pending asks when a newer answered exchange lands in the same conversation, and prioritizes runtime `parentPaneKey` for child-worker and shared-worktree attribution.
 
 - **v2 Apple Liquid Glass (Light / Dark) & Unified 5-Theme Menu**
   - **True Optical Dual-Mode Liquid Glass**: Introduces `Liquid Glass · Light` (`glass-light`) and `Liquid Glass · Dark` (`glass-dark`) optical themes with specular highlights, soft fiber-prism accents, a `<= 3` Chromium refract guard, and automatic `prefers-reduced-transparency` / `prefers-reduced-motion` accessibility degradation.
@@ -158,7 +158,7 @@ src/
   grouping.ts             # Deterministic SOUL.md grouping, manual locks, zero-loss group CRUD
   avatars.ts              # Safe local avatar & native Orca mascot loader (jail/size/magic-bytes/SVG)
   protocol.ts             # Shared types, theme & avatar validation, strict JSON helpers
-  *.test.ts               # 126 unit & integration tests (avatars, card-detail, collab, completions, grouping, i18n, layout, liquid-glass, overview-collab-arcs, pipeline, squad-stage)
+  *.test.ts               # 135 unit & integration tests (avatars, card-detail, collab, completions, grouping, i18n, layout, liquid-glass, overview-collab-arcs, pipeline, squad-stage)
   panel/
     index.html            # Standalone panel entry
     app.ts                # Topology renderer, bus-node group cards, 3D tilt, theme switcher, popovers
