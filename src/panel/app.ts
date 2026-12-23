@@ -10,6 +10,7 @@ import {
   type FleetSnapshot,
   type FleetTheme,
   type FleetWorkerNode,
+  type FocusResult,
   JUST_FINISHED_FADE_WINDOW_MS,
   JUST_FINISHED_TTL_MS,
   isSafeExternalUrl,
@@ -631,8 +632,11 @@ class BotFleetApp {
       getGroupById: (groupId) => this.snapshot?.groups.find((g) => g.id === groupId),
       getSquadGraph: () => this.latestSquadGraph,
       fetchBotDetail: (botId) => orca.plugin.request('fleet.botDetail', { botId }),
+      fetchBotChats: (botId, includeClosed) =>
+        orca.plugin.request('fleet.botChats', { botId, includeClosed }),
       populateAvatarSlot: (slot, bot) => this.populateAvatarSlot(slot, bot),
       onFocusBot: (bot) => void this.focusBot(bot),
+      onFocusBotChat: (botId, chatId) => this.focusBotChat(botId, chatId),
       onFocusWorker: (botId, workerId) => void this.focusWorker(botId, workerId),
       onFocusNeedsYou: (botId, itemUid, chatId) => void this.focusNeedsYou(botId, itemUid, chatId),
       onFocusPeerCollab: (helperBotId, targetChatId, topicShort) =>
@@ -1699,6 +1703,24 @@ class BotFleetApp {
     } catch {
       const { msg } = this.getMsg()
       this.showUndoToast(msg.toastFocusFailed)
+    }
+  }
+
+  private async focusBotChat(botId: string, chatId: string): Promise<FocusResult> {
+    try {
+      const res = await orca.plugin.request('fleet.focusBotChat', { botId, chatId })
+      if (!res.ok) {
+        const { msg } = this.getMsg()
+        this.showUndoToast(msg.toastFocusFailed)
+      } else if (res.fallbackToHome) {
+        const { msg } = this.getMsg()
+        this.showUndoToast(msg.toastFocusChatFallbackHome)
+      }
+      return res
+    } catch {
+      const { msg } = this.getMsg()
+      this.showUndoToast(msg.toastFocusFailed)
+      return { ok: false, method: 'none', error: 'Focus request failed' }
     }
   }
 

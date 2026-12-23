@@ -4,6 +4,13 @@ import path from 'node:path'
 import type { Disposable, OrcaWorkerApi, PluginEvents } from 'orca/worker'
 import { AvatarLoader, type LocalBotMetadata, getDefaultBotsRoot, scanLocalBots } from './avatars.ts'
 import {
+  type LiveChatStateHint,
+  buildBotChatItems,
+  extractOrcaChatIdFromPaneKey,
+  getBotChatStateRank,
+  normalizeBotChatOpenTarget
+} from './bot-chats.ts'
+import {
   type BotCollabSummary,
   type ParsedInboxMessage,
   type SessionLookupEntry,
@@ -54,8 +61,10 @@ import {
 } from './orca-cli.ts'
 import {
   type AvatarPayload,
+  type BotChatState,
   type BotState,
   type CompletionOrigin,
+  type FleetBotChatsResponse,
   type FleetBotDetail,
   type FleetBotItem,
   type FleetBotNode,
@@ -110,6 +119,7 @@ interface InternalBotRecord {
   hostState: 'working' | 'permission' | 'done' | 'active' | 'inactive'
   agentState: WorkerRunState | null
   activeChatSessionId: string | null
+  liveChatStates: Map<string, LiveChatStateHint>
   unread: boolean
   lastActivityAt: number
   justFinishedAt: number | null
@@ -641,6 +651,7 @@ export class FleetEngine {
           hostState: 'inactive',
           agentState: null,
           activeChatSessionId: null,
+          liveChatStates: new Map(),
           unread: false,
           lastActivityAt: 0,
           justFinishedAt: null,
@@ -1113,12 +1124,15 @@ export class FleetEngine {
           this.collabByBotId.get(bot.meta.id)
         )
         const prevChatSessionId = bot.activeChatSessionId
+        const paneChatId = extractOrcaChatIdFromPaneKey(ev.paneKey)
         bot.lastFastEventTs = Math.max(bot.lastFastEventTs, eventTs)
         bot.agentState = nextState
         if (nextState === 'done') {
           bot.activeChatSessionId = null
-        } else if (ev.sessionId) {
-          bot.activeChatSessionId = ev.sessionId
+        } else if (paneChatId) {
+          bot.activeChatSessionId = paneChatId
+        } else {
+          bot.activeChatSessionId = null
         }
         bot.hostState =
           nextState === 'working'
@@ -1132,6 +1146,19 @@ export class FleetEngine {
 
         const wasRunning =
           prevDerived.state === 'running' || prevDerived.state === 'running_needs_you'
+        if (paneChatId) {
+          const liveState: BotChatState =
+            nextState === 'blocked'
+              ? 'blocked'
+              : nextState === 'working'
+                ? 'working'
+                : nextState === 'waiting'
+                  ? 'waiting'
+                  : nextState === 'done' && wasRunning
+                    ? 'unread'
+                    : 'idle'
+          bot.liveChatStates.set(paneChatId, { state: liveState, updatedAt: eventTs })
+        }
         if (nextState === 'working') {
           if (bot.justFinishedAt !== null) {
             bot.justFinishedAt = null
@@ -1156,7 +1183,7 @@ export class FleetEngine {
             groupId: assignment?.groupId ?? 'grp-uncategorized',
             completedAt: eventTs,
             summary,
-            chatId: ev.sessionId ?? prevChatSessionId ?? primaryItem?.chatId ?? null,
+            chatId: paneChatId ?? prevChatSessionId ?? primaryItem?.chatId ?? null,
             prLink: latestWorker?.prLink ?? primaryItem?.prLink ?? null,
             branch: latestWorker?.branch ?? null,
             outcome: normalizeCompletionOutcome(ev.mainAgent?.outcome ?? 'success'),
@@ -1430,7 +1457,45 @@ export class FleetEngine {
                 : failedAgent || wt.status === 'error' || wt.status === 'failed'
                   ? 'failed'
                   : 'done'
-          bot.activeChatSessionId = activeAgent?.orcaSessionId ?? null
+          bot.activeChatSessionId =
+            activeAgent?.orcaSessionId?.trim() ||
+            extractOrcaChatIdFromPaneKey(activeAgent?.paneKey) ||
+            null
+          const nextLiveStates = new Map<string, LiveChatStateHint>()
+          for (const [cid, hint] of bot.liveChatStates) {
+            if ((hint.updatedAt ?? 0) > cliStartedAt) {
+              nextLiveStates.set(cid, hint)
+            }
+          }
+          for (const agent of wt.agents) {
+            const cid = agent.orcaSessionId?.trim() || extractOrcaChatIdFromPaneKey(agent.paneKey)
+            if (!cid) continue
+            const prev = nextLiveStates.get(cid)
+            if (prev && (prev.updatedAt ?? 0) > cliStartedAt) continue
+            const mappedState: BotChatState =
+              agent.state === 'blocked'
+                ? 'blocked'
+                : agent.state === 'working'
+                  ? 'working'
+                  : agent.state === 'waiting'
+                    ? 'waiting'
+                    : agent.activity?.unread === true
+                      ? 'unread'
+                      : 'idle'
+            const agentTs = Math.max(
+              agent.updatedAt ?? 0,
+              agent.activity?.sortAt ?? 0,
+              wt.lastActivityAt
+            )
+            if (
+              !prev ||
+              getBotChatStateRank(mappedState) > getBotChatStateRank(prev.state) ||
+              (mappedState === prev.state && agentTs > (prev.updatedAt ?? 0))
+            ) {
+              nextLiveStates.set(cid, { state: mappedState, updatedAt: agentTs })
+            }
+          }
+          bot.liveChatStates = nextLiveStates
           if (wt.status === 'working' || wt.status === 'permission' || wt.status === 'done' || wt.status === 'active' || wt.status === 'inactive') {
             bot.hostState = wt.status
           }
@@ -2453,6 +2518,125 @@ export class FleetEngine {
     return this.focusBotHome(helperBotId)
   }
 
+  private async getBotChats(botId: string, includeClosed = false): Promise<FleetBotChatsResponse> {
+    const fetchedAt = this.now()
+    const bot = this.botsById.get(botId)
+    if (!bot) {
+      return {
+        ok: false,
+        botId,
+        openChats: [],
+        closedChats: [],
+        openTotal: 0,
+        closedTotal: 0,
+        fetchedAt,
+        error: 'Bot not found'
+      }
+    }
+
+    try {
+      const rawChats = await fetchBotChatsLocal(this.cliRunner, bot.meta.name, includeClosed)
+      const liveByChatId = new Map<string, LiveChatStateHint>(bot.liveChatStates)
+
+      const promoteLive = (rawId: string | null | undefined, state: BotChatState) => {
+        if (!rawId) return
+        const norm = normalizeBotChatOpenTarget(rawId).replace(/^chat:/, '')
+        if (!norm) return
+        const existing = liveByChatId.get(norm)
+        if (!existing || getBotChatStateRank(state) > getBotChatStateRank(existing.state)) {
+          liveByChatId.set(norm, { state, updatedAt: fetchedAt })
+        }
+      }
+
+      for (const item of bot.needsYouItems) {
+        promoteLive(item.chatId, 'blocked')
+      }
+      for (const item of bot.waitingItems) {
+        promoteLive(item.chatId, 'waiting')
+      }
+
+      const collabChatIds = new Set<string>()
+      const collab = this.collabByBotId.get(botId)
+      if (collab) {
+        for (const edge of collab.allPeerEdges) {
+          if (!edge.targetChatId) continue
+          const norm = normalizeBotChatOpenTarget(edge.targetChatId).replace(/^chat:/, '')
+          if (norm) collabChatIds.add(norm)
+        }
+      }
+
+      const { openChats, closedChats } = buildBotChatItems({
+        chats: rawChats,
+        liveByChatId,
+        collabChatIds
+      })
+
+      return {
+        ok: true,
+        botId,
+        openChats,
+        closedChats,
+        openTotal: openChats.length,
+        closedTotal: closedChats.length,
+        fetchedAt
+      }
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err)
+      this.orca.log(`orca-bot-fleet: getBotChats failed (${bot.meta.name}): ${message}`)
+      return {
+        ok: false,
+        botId,
+        openChats: [],
+        closedChats: [],
+        openTotal: 0,
+        closedTotal: 0,
+        fetchedAt,
+        error: message
+      }
+    }
+  }
+
+  private async focusBotChat(botId: string, chatId: string): Promise<FocusResult> {
+    const bot = this.botsById.get(botId)
+    if (!bot) return { ok: false, method: 'none', error: 'Bot not found' }
+
+    const target = normalizeBotChatOpenTarget(chatId)
+    const bareId = target.replace(/^chat:/, '')
+    if (target) {
+      try {
+        const opened = await openBotChatFocusLocal(this.cliRunner, bot.meta.name, target)
+        if (opened) {
+          const prevLive = bot.liveChatStates.get(bareId)
+          if (prevLive?.state === 'unread') {
+            bot.liveChatStates.set(bareId, { state: 'idle', updatedAt: this.now() })
+          }
+          return { ok: true, method: 'bot.chats.open' }
+        }
+      } catch (err) {
+        this.orca.log(
+          `orca-bot-fleet: focusBotChat bot.chats.open fallback (${bot.meta.name}): ${err instanceof Error ? err.message : String(err)}`
+        )
+      }
+    }
+
+    if (!bot.workspaceListId) {
+      await this.syncHostWorkspaces()
+    }
+    if (bot.workspaceListId && this.orca.host.has('workspace.open')) {
+      try {
+        await this.orca.host.call('workspace.open', { workspaceId: bot.workspaceListId })
+        return { ok: true, method: 'workspace.open', fallbackToHome: true }
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err)
+        this.orca.log(
+          `orca-bot-fleet: focusBotChat workspace.open failed (${bot.meta.name}): ${msg}`
+        )
+        return { ok: false, method: 'workspace.open', error: msg }
+      }
+    }
+    return { ok: false, method: 'none', error: 'Target chat and Bot Home workspace unavailable' }
+  }
+
   private registerRpcHandlers(): void {
     this.disposables.push(
       this.orca.panels.handle('fleet.connect', async (input, ctx) => {
@@ -2548,6 +2732,18 @@ export class FleetEngine {
     this.disposables.push(
       this.orca.panels.handle('fleet.botDetail', (input): FleetBotDetail =>
         this.buildBotDetail(input.botId)
+      )
+    )
+
+    this.disposables.push(
+      this.orca.panels.handle('fleet.botChats', (input) =>
+        this.getBotChats(input.botId, Boolean(input?.includeClosed))
+      )
+    )
+
+    this.disposables.push(
+      this.orca.panels.handle('fleet.focusBotChat', (input) =>
+        this.focusBotChat(input.botId, input.chatId)
       )
     )
 
