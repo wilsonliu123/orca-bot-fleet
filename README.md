@@ -26,11 +26,11 @@ A lightweight, zero-dependency **Orca** plugin that renders your local Bots as a
 
 ---
 
-## Highlights (`v0.4.0`)
+## Highlights (`v0.4.1`)
 
 - **Overview Cross-Bot Collaboration Arc Rail & Data Reliability**
   - **Under-Card Collaboration Arc Rail (Scheme A)**: Renders a persistent bottom-edge dashed collaboration arc rail directly beneath Tier 3 active Bot cards in Overview, complete with hover Spotlight highlighting, off-page relay tags for collaborations spanning pages or groups, direct collab-thread jumps, and a subtle Topbar cool-gray indicator dot for recent collaborations.
-  - **Complete Cross-Bot Capture**: Raises orchestration inbox fetch limits from `40` to `150` with a message age cap to prevent stale thread resurrection, and performs worker direct-connection owner reverse lookup so active cross-bot handoffs are never missed.
+  - **Accurate Edge Settlement & Runtime Attribution**: Raises orchestration inbox fetch limits from `40` to `150` with a message age cap, settles older pending asks when a newer answered exchange lands in the same conversation (preserving the newest timestamp on out-of-order replies), recognizes active child workers and replyless exits via runtime `parentPaneKey`, and prioritizes `parentPaneKey` for shared-worktree worker attribution.
 
 - **v2 Apple Liquid Glass (Light / Dark) & Unified 5-Theme Menu**
   - **True Optical Dual-Mode Liquid Glass**: Introduces `Liquid Glass · Light` (`glass-light`) and `Liquid Glass · Dark` (`glass-dark`) optical themes with specular highlights, soft fiber-prism accents, a `<= 3` Chromium refract guard, and automatic `prefers-reduced-transparency` / `prefers-reduced-motion` accessibility degradation.
@@ -49,7 +49,7 @@ A lightweight, zero-dependency **Orca** plugin that renders your local Bots as a
   - Click any Bot card to smoothly 3D-flip (`280ms`) into a centered detail card with **`Needs you` pinned first** (`needs_you → working → waiting → collab → planned`), a dynamic Stat Strip (`Working` / `Waiting` or `Planned` / `Needs you`), active tasks, waiting peers, collaborator links, selectable/copyable text (guarded against accidental clicks via `window.getSelection()`), and one-click actions (`Squad ✦` / `Open Home Chat ↗`). `Cmd/Ctrl+Click` or the subtle `0.55`-opacity quick-chat corner button jumps directly to Home Chat.
   - Three-layer anti-clipping card architecture with rAF-throttled 3D tilt, native Orca mascot & safe local avatar loading (symlink, realpath jail, 1 MiB cap, magic-bytes, and SVG checks), plus full `prefers-reduced-motion` degradation.
 - **Solar System Squad Stage, Narrow Compact List Mode & Collaboration Spotlight**
-  - Switch between `Fleet` and `Squad` in the topbar to visualize many-to-many Lead ↔ Helper cross-bot collaborations orbiting each Lead Bot, complete with Split-Ring shared helper arcs, dynamic `orbitRadius`-clamped satellite labels, a compact **Orbit / List** toggle for narrow sidebars (`≤ 360px`), Orbital Pivot FLIP transitions, hover spotlight beams, and direct collab-thread jumps.
+  - Switch between `Fleet` and `Squad` in the topbar to visualize many-to-many Lead ↔ Helper cross-bot collaborations orbiting each Lead Bot, complete with Split-Ring shared helper arcs, 30-minute auto-expiry for completed cool-gray satellites, dynamic `orbitRadius`-clamped satellite labels, a compact **Orbit / List** toggle for narrow sidebars (`≤ 360px`), Orbital Pivot FLIP transitions, hover spotlight beams, and direct collab-thread jumps.
 - **5-Theme Visual System (v2 Apple Liquid Glass, Scheme A AA & Color-Safe AAA)**
   - Switch themes instantly from the topbar (`Follow Orca`, `Liquid Glass · Light`, `Liquid Glass · Dark`, `Terminal`, `Color-Safe AAA`), persisted privately in `storage:own` (`fleet.theme.v1`, with legacy `glass` auto-migrated to `glass-dark`).
   - Scheme A WCAG 2.2 AA (`≥ 4.5:1`) verified light palette, full WCAG AAA (`≥ 7.0:1`) non-color triple encoding in Color-Safe mode, reduced ambient motion (decorative loops settle after 1–2 entrance plays or trigger on hover/focus), 0 SMIL, 0 `feGaussianBlur`, 0 `drop-shadow`, bounded `<= 3` Chromium refract guards, and `prefers-reduced-transparency` degradation preserving state borders.
@@ -158,7 +158,7 @@ src/
   grouping.ts             # Deterministic SOUL.md grouping, manual locks, zero-loss group CRUD
   avatars.ts              # Safe local avatar & native Orca mascot loader (jail/size/magic-bytes/SVG)
   protocol.ts             # Shared types, theme & avatar validation, strict JSON helpers
-  *.test.ts               # 116 unit & integration tests (avatars, card-detail, collab, completions, grouping, i18n, layout, liquid-glass, overview-collab-arcs, pipeline, squad-stage)
+  *.test.ts               # 126 unit & integration tests (avatars, card-detail, collab, completions, grouping, i18n, layout, liquid-glass, overview-collab-arcs, pipeline, squad-stage)
   panel/
     index.html            # Standalone panel entry
     app.ts                # Topology renderer, bus-node group cards, 3D tilt, theme switcher, popovers

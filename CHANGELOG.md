@@ -4,6 +4,16 @@ All notable changes to `orca-bot-fleet` are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.4.1] - 2026-12-23
+
+### Fixed
+
+- **Same-Conversation Pending Edge Settlement**: Settled older unanswered peer questions when a newer answered exchange arrives in the same conversation, while preserving the newest `recent.updatedAt` timestamp across out-of-order replies in `upsertEdge`.
+- **Child-Worker Active Detection & Replyless Exit Convergence**: Recognized active dispatched child workers via runtime `parentPaneKey` and converged collaboration edges cleanly when a child worker terminates without sending a reply.
+- **Solar System 30-Minute Satellite Auto-Expiry**: Automatically retired completed cool-gray recent satellites in the Solar System Squad stage after 30 minutes.
+- **Shared-Worktree Worker Attribution**: Prioritized runtime `parentPaneKey` over shared-worktree path matching so workers running in shared worktrees are accurately attributed to their parent Bot.
+- **Expanded Automated Regression Coverage**: Expanded the test suite from 116 to **126 unit and integration tests** across **11 suites** (`src/collab.test.ts`, `src/overview-collab-arcs.test.ts`, and `src/squad-stage.test.ts`).
+
 ## [0.4.0] - 2026-12-22
 
 ### Added
