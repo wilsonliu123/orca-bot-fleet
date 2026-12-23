@@ -273,10 +273,10 @@ describe('v2 Apple Liquid Glass: 5-theme menu, legacy migration, optical CSS gua
       assert.ok(darkBlock[1].includes(token), `glass-dark missing Scheme A token ${token}`)
     }
 
-    // 3. Luminance-bounded sculpted light-field canvases (zero background animation)
-    assert.match(css, /html\[data-bf-theme="glass-light"\]\s+\.bf-shell\s*\{[^}]*#e6eef9/)
+    // 3. Luminance-bounded sculpted light-field canvases (zero background animation, de-noised #eef3fa light canvas)
+    assert.match(css, /html\[data-bf-theme="glass-light"\]\s+\.bf-shell\s*\{[^}]*#eef3fa/)
     assert.match(css, /html\[data-bf-theme="glass-dark"\]\s+\.bf-shell\s*\{[^}]*#050914/)
-    assert.ok(css.includes('repeating-linear-gradient(128deg, rgba(15, 40, 80, 0.032)'))
+    assert.equal(css.includes('repeating-linear-gradient(128deg, rgba(15, 40, 80, 0.032)'), false)
 
     // 4. Hard backdrop-filter <= 3 guardrail: ZERO blur() on Tier 2 elements or scrim or flight-phase back face
     const forbiddenBlurRe =
