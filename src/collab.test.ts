@@ -16,6 +16,7 @@ import {
   shortenPeerBotName,
   shortenTopic
 } from './collab.ts'
+import { parseWorktreePsPayload } from './orca-cli.ts'
 import type { FleetBotItem } from './protocol.ts'
 
 describe('collab: pure cross-bot collaboration graph & pending peer ask detection', () => {
@@ -413,5 +414,660 @@ describe('collab: pure cross-bot collaboration graph & pending peer ask detectio
     assert.ok(truncatedTopic.endsWith('…'))
     assert.equal(matchPeerCollabChatId(chats, 'missing-id', truncatedTopic), 'chat-review-2')
     assert.equal(matchPeerCollabChatId(chats, null, 'completely-unrelated'), 'chat-newer-other')
+  })
+
+  it('Fix 1 (original-sipxer 3-question reproduction): newer formal reply settles older unreplied asks on same Side Chat and never overwrites recent back to pending', () => {
+    const botIdByPath = new Map([
+      ['/bots/sipx', 'bot-sipx'],
+      ['/bots/orig', 'bot-orig']
+    ])
+    const botIdByNameLower = new Map([
+      ['sipx agent', 'bot-sipx'],
+      ['original-sipxer', 'bot-orig']
+    ])
+    const botNameById = new Map([
+      ['bot-sipx', 'sipx agent'],
+      ['bot-orig', 'original-sipxer']
+    ])
+
+    const lookup = buildSessionLookupFromWorktreePs(
+      [
+        {
+          path: '/bots/sipx',
+          botName: 'sipx agent',
+          botHome: true,
+          lastActivityAt: NOW - 10 * 60_000,
+          agents: [{ orcaSessionId: 'sess-sipx-home', state: 'done', updatedAt: NOW - 10 * 60_000 }]
+        },
+        {
+          path: '/bots/orig',
+          botName: 'original-sipxer',
+          botHome: true,
+          lastActivityAt: NOW - 17 * 60_000,
+          agents: [
+            {
+              orcaSessionId: 'fea35687-212e-4ae4-8c8b-62f1af4863a6',
+              state: 'done',
+              updatedAt: NOW - 17 * 60_000
+            }
+          ]
+        }
+      ],
+      botIdByPath,
+      botIdByNameLower,
+      botNameById
+    )
+
+    // Exact newest-first inbox order from live original-sipxer trace:
+    // Q3 has formal status reply with payload.requestId; Q2 & Q1 only got ended-without-answering status (no requestId)
+    const messages = parseOrchestrationInboxPayload({
+      ok: true,
+      result: {
+        messages: [
+          {
+            id: 'msg_ended_q2',
+            type: 'status',
+            from: 'orca_session_id:fea35687-212e-4ae4-8c8b-62f1af4863a6',
+            to: 'run:run_e0605fc8af3e',
+            subject: 'Re: [ai3-sipx] 續查：Issue #98 Clean-Room 規格查詢',
+            body: "original-sipxer ended its turn without answering your question, so do it yourself or tell your owner that original-sipxer couldn't take it.",
+            handled: true
+          },
+          {
+            id: 'msg_reply_q3',
+            type: 'status',
+            from: 'orca_session_id:fea35687-212e-4ae4-8c8b-62f1af4863a6',
+            to: 'run:run_e0605fc8af3e',
+            subject: 'Re: [ai3-sipx] 補充 3 點：Issue #98 核對',
+            body: '已完成全部 3 點核對與結案報告。',
+            handled: true,
+            payload: { requestId: 'msg_q3' }
+          },
+          {
+            id: 'msg_q3',
+            type: 'question',
+            from: 'orca_session_id:sess-sipx-home',
+            to: 'orca_session_id:fea35687-212e-4ae4-8c8b-62f1af4863a6',
+            subject: '[ai3-sipx] 補充 3 點：Issue #98 核對',
+            handled: true
+          },
+          {
+            id: 'msg_q2',
+            type: 'question',
+            from: 'orca_session_id:sess-sipx-home',
+            to: 'orca_session_id:fea35687-212e-4ae4-8c8b-62f1af4863a6',
+            subject: '[ai3-sipx] 續查：Issue #98 Clean-Room 規格查詢',
+            handled: true
+          },
+          {
+            id: 'msg_ended_q1',
+            type: 'status',
+            from: 'orca_session_id:fea35687-212e-4ae4-8c8b-62f1af4863a6',
+            to: 'run:run_e0605fc8af3e',
+            subject: 'Re: [ai3-sipx] Issue #98 Clean-Room 規格查詢',
+            body: "original-sipxer ended its turn without answering your question, so do it yourself or tell your owner that original-sipxer couldn't take it.",
+            handled: true
+          },
+          {
+            id: 'msg_q1',
+            type: 'question',
+            from: 'orca_session_id:sess-sipx-home',
+            to: 'orca_session_id:fea35687-212e-4ae4-8c8b-62f1af4863a6',
+            subject: '[ai3-sipx] Issue #98 Clean-Room 規格查詢',
+            handled: true
+          }
+        ]
+      }
+    })
+
+    const graph = resolveCollabGraph({ messages, sessionLookup: lookup, nowMs: NOW })
+    const sipx = graph.get('bot-sipx')
+    assert.ok(sipx)
+    assert.equal(sipx.outboundPendingCount, 0, 'Older unreplied questions must not flip newer settled reply back to pending')
+    assert.equal(sipx.waitingLabel, null)
+    assert.equal(sipx.peerEdges.length, 1)
+    assert.equal(sipx.peerEdges[0].kind, 'recent')
+    assert.equal(sipx.peerEdges[0].updatedAt, NOW - 17 * 60_000)
+
+    // Also verify pure Fix 1 settledPeerChats even when target is fresh (30s ago) and older Q has NO ended-turn notice
+    const freshLookup = buildSessionLookupFromWorktreePs(
+      [
+        {
+          path: '/bots/sipx',
+          botName: 'sipx agent',
+          botHome: true,
+          lastActivityAt: NOW - 30_000,
+          agents: [{ orcaSessionId: 'sess-sipx-home', state: 'done', updatedAt: NOW - 30_000 }]
+        },
+        {
+          path: '/bots/orig',
+          botName: 'original-sipxer',
+          botHome: true,
+          lastActivityAt: NOW - 30_000,
+          agents: [{ orcaSessionId: 'fea35687-212e-4ae4-8c8b-62f1af4863a6', state: 'done', updatedAt: NOW - 30_000 }]
+        }
+      ],
+      botIdByPath,
+      botIdByNameLower,
+      botNameById
+    )
+    const pureFix1Msgs = parseOrchestrationInboxPayload({
+      ok: true,
+      result: {
+        messages: [
+          {
+            id: 'reply_newer',
+            type: 'status',
+            from: 'orca_session_id:fea35687-212e-4ae4-8c8b-62f1af4863a6',
+            to: 'orca_session_id:sess-sipx-home',
+            subject: 'Re: Newer Q',
+            handled: true,
+            payload: { requestId: 'q_newer' }
+          },
+          {
+            id: 'q_newer',
+            type: 'question',
+            from: 'orca_session_id:sess-sipx-home',
+            to: 'orca_session_id:fea35687-212e-4ae4-8c8b-62f1af4863a6',
+            subject: 'Newer Q',
+            handled: true
+          },
+          {
+            id: 'q_older_no_notice',
+            type: 'question',
+            from: 'orca_session_id:sess-sipx-home',
+            to: 'orca_session_id:fea35687-212e-4ae4-8c8b-62f1af4863a6',
+            subject: 'Older Q without ended notice',
+            handled: true
+          }
+        ]
+      }
+    })
+    const pureGraph = resolveCollabGraph({ messages: pureFix1Msgs, sessionLookup: freshLookup, nowMs: NOW })
+    assert.equal(pureGraph.get('bot-sipx')?.outboundPendingCount, 0)
+    assert.equal(pureGraph.get('bot-sipx')?.peerEdges[0]?.kind, 'recent')
+  })
+
+  it('Fix 1 reverse check: newer unreplied follow-up question after an older formal reply on same Side Chat stays pending', () => {
+    const lookup = makeLookup()
+    const messages = parseOrchestrationInboxPayload({
+      ok: true,
+      result: {
+        messages: [
+          {
+            id: 'msg_followup_new',
+            type: 'question',
+            from: 'orca_session_id:sess-pluginer-home',
+            to: 'orca_session_id:sess-uiux-active',
+            subject: 'Follow-up question after earlier reply',
+            handled: true
+          },
+          {
+            id: 'msg_reply_old',
+            type: 'status',
+            from: 'orca_session_id:sess-uiux-active',
+            to: 'orca_session_id:sess-pluginer-home',
+            subject: 'Re: Initial review',
+            handled: true,
+            payload: { requestId: 'msg_old_ask' }
+          },
+          {
+            id: 'msg_old_ask',
+            type: 'question',
+            from: 'orca_session_id:sess-pluginer-home',
+            to: 'orca_session_id:sess-uiux-active',
+            subject: 'Initial review',
+            handled: true
+          }
+        ]
+      }
+    })
+
+    const graph = resolveCollabGraph({ messages, sessionLookup: lookup, nowMs: NOW })
+    const pluginer = graph.get('bot-pluginer')
+    assert.ok(pluginer)
+    assert.equal(pluginer.outboundPendingCount, 1, 'Newer follow-up question must remain pending')
+    assert.equal(pluginer.peerEdges[0].kind, 'pending')
+    assert.equal(pluginer.peerEdges[0].topicShort, 'Follow-up question after earlier reply')
+  })
+
+  it('Fix 2 (UT Developer child-worker protection): keeps pending when Side Chat is done with ended-turn notice but has active parentPaneKey child worker, then converges once child worker finishes', () => {
+    const botIdByPath = new Map([
+      ['/bots/sipx', 'bot-sipx'],
+      ['/bots/ut', 'bot-ut']
+    ])
+    const botIdByNameLower = new Map([
+      ['sipx agent', 'bot-sipx'],
+      ['ut developer', 'bot-ut']
+    ])
+    const botNameById = new Map([
+      ['bot-sipx', 'sipx agent'],
+      ['bot-ut', 'UT Developer']
+    ])
+
+    const makeWorktreePs = (childState: 'working' | 'done') =>
+      parseWorktreePsPayload({
+        ok: true,
+        result: {
+          worktrees: [
+            {
+              worktreeId: 'folder:sipx',
+              path: '/bots/sipx',
+              displayName: 'sipx agent',
+              bot: 'sipx agent',
+              botHome: true,
+              status: 'done',
+              lastActivityAt: NOW - 10 * 60_000,
+              agents: [
+                {
+                  orcaSessionId: '99487fed-4d8b-41fc-88b3-b3f380221fcb',
+                  paneKey: 'structured-agent-session-99487fed-4d8b-41fc-88b3-b3f380221fcb:2c7c',
+                  state: 'done',
+                  updatedAt: NOW - 10 * 60_000
+                }
+              ]
+            },
+            {
+              worktreeId: 'folder:ut',
+              path: '/bots/ut',
+              displayName: 'UT Developer',
+              bot: 'UT Developer',
+              botHome: true,
+              status: 'done',
+              lastActivityAt: NOW - 10 * 60_000,
+              agents: [
+                {
+                  orcaSessionId: '7a21bb5b-b9e8-4666-af7d-d871f204f4e5',
+                  paneKey: 'structured-agent-session-7a21bb5b-b9e8-4666-af7d-d871f204f4e5:533c',
+                  state: 'done',
+                  updatedAt: NOW - 10 * 60_000
+                }
+              ]
+            },
+            {
+              worktreeId: 'repo::/worktrees/fix-issue-98',
+              path: '/worktrees/fix-issue-98',
+              displayName: 'fix-issue-98-consult-cancel',
+              bot: 'sipx agent',
+              botHome: false,
+              status: childState,
+              lastActivityAt: NOW - 5_000,
+              agents: [
+                {
+                  orcaSessionId: '2a5f88a8-049b-4e08-a65d-62398a27f2a3',
+                  paneKey: 'structured-agent-session-2a5f88a8-049b-4e08-a65d-62398a27f2a3:5f78',
+                  parentPaneKey: 'structured-agent-session-7a21bb5b-b9e8-4666-af7d-d871f204f4e5:533c',
+                  state: childState,
+                  updatedAt: NOW - 5_000
+                }
+              ]
+            }
+          ]
+        }
+      })
+
+    const messages = parseOrchestrationInboxPayload({
+      ok: true,
+      result: {
+        messages: [
+          {
+            id: 'msg_ut_ended',
+            type: 'status',
+            from: 'orca_session_id:7a21bb5b-b9e8-4666-af7d-d871f204f4e5',
+            to: 'run:run_e0605fc8af3e',
+            subject: 'Re: [ai3-sipx] Issue #98：同分支隔離單元測試補齊',
+            body: "UT Developer ended its turn without answering your question, so do it yourself or tell your owner that UT Developer couldn't take it.",
+            handled: true
+          },
+          {
+            id: 'msg_ut_ask',
+            type: 'question',
+            from: 'orca_session_id:99487fed-4d8b-41fc-88b3-b3f380221fcb',
+            to: 'orca_session_id:7a21bb5b-b9e8-4666-af7d-d871f204f4e5',
+            subject: '[ai3-sipx] Issue #98：同分支隔離單元測試補齊',
+            handled: true
+          }
+        ]
+      }
+    })
+
+    // Phase 1: Child worker is working -> MUST stay pending!
+    const workingLookup = buildSessionLookupFromWorktreePs(
+      makeWorktreePs('working'),
+      botIdByPath,
+      botIdByNameLower,
+      botNameById
+    )
+    const graphActive = resolveCollabGraph({ messages, sessionLookup: workingLookup, nowMs: NOW })
+    const sipxActive = graphActive.get('bot-sipx')
+    assert.ok(sipxActive, 'Expected active collab while UT Developer child worker is running')
+    assert.equal(sipxActive.outboundPendingCount, 1)
+    assert.equal(sipxActive.peerEdges[0].kind, 'pending')
+    assert.equal(sipxActive.peerEdges[0].peerBotId, 'bot-ut')
+
+    // Phase 2: Child worker finishes (done) -> MUST converge out of pending!
+    const doneLookup = buildSessionLookupFromWorktreePs(
+      makeWorktreePs('done'),
+      botIdByPath,
+      botIdByNameLower,
+      botNameById
+    )
+    const graphDone = resolveCollabGraph({ messages, sessionLookup: doneLookup, nowMs: NOW })
+    assert.equal(graphDone.get('bot-sipx')?.outboundPendingCount ?? 0, 0)
+  })
+
+  it('Fix 2 (single ended-without-answer ask & no child worker): converges immediately even when target updatedAt was just refreshed', () => {
+    const lookup = makeLookup()
+    // sess-rev-fresh is state: 'done', updatedAt: NOW - 60_000 (1m ago, inside debounce window)
+    const messages = parseOrchestrationInboxPayload({
+      ok: true,
+      result: {
+        messages: [
+          {
+            id: 'msg_status_ended',
+            type: 'status',
+            from: 'orca_session_id:sess-rev-fresh',
+            to: 'run:run_xyz',
+            subject: 'Re：  [orca-bot-fleet]   Single Ask Subject ',
+            body: "PR 审查员 ENDED ITS TURN WITHOUT ANSWERING your question, so do it yourself.",
+            handled: true
+          },
+          {
+            id: 'msg_single_ask',
+            type: 'question',
+            from: 'orca_session_id:sess-pluginer-home',
+            to: 'orca_session_id:sess-rev-fresh',
+            subject: '[orca-bot-fleet] Single Ask Subject',
+            handled: true
+          }
+        ]
+      }
+    })
+
+    const graph = resolveCollabGraph({ messages, sessionLookup: lookup, nowMs: NOW })
+    assert.equal(
+      graph.get('bot-pluginer')?.outboundPendingCount ?? 0,
+      0,
+      'Ended-without-answer ask with no active child worker must not be propped up as pending'
+    )
+
+    // Re-ask guard: a brand-new question with the exact same subject appearing BEFORE (newer than)
+    // an older ended-without-answer status must NOT be killed by the older status!
+    const reaskMessages = parseOrchestrationInboxPayload({
+      ok: true,
+      result: {
+        messages: [
+          {
+            id: 'msg_reask_new',
+            type: 'question',
+            from: 'orca_session_id:sess-pluginer-home',
+            to: 'orca_session_id:sess-rev-fresh',
+            subject: '[orca-bot-fleet] Single Ask Subject',
+            handled: true
+          },
+          {
+            id: 'msg_status_ended_old',
+            type: 'status',
+            from: 'orca_session_id:sess-rev-fresh',
+            to: 'run:run_xyz',
+            subject: 'Re: [orca-bot-fleet] Single Ask Subject',
+            body: 'PR 审查员 ended its turn without answering your question.',
+            handled: true
+          },
+          {
+            id: 'msg_single_ask_old',
+            type: 'question',
+            from: 'orca_session_id:sess-pluginer-home',
+            to: 'orca_session_id:sess-rev-fresh',
+            subject: '[orca-bot-fleet] Single Ask Subject',
+            handled: true
+          }
+        ]
+      }
+    })
+    const reaskGraph = resolveCollabGraph({ messages: reaskMessages, sessionLookup: lookup, nowMs: NOW })
+    assert.equal(
+      reaskGraph.get('bot-pluginer')?.outboundPendingCount,
+      1,
+      'Newer re-ask with same subject must not be killed by older ended-without-answer notice'
+    )
+
+    // Also verify snake_case parent_pane_key is parsed by parseWorktreePsPayload
+    const snakeParsed = parseWorktreePsPayload({
+      ok: true,
+      result: {
+        worktrees: [
+          {
+            worktreeId: 'repo::/tmp/snake',
+            path: '/tmp/snake',
+            displayName: 'snake',
+            bot: 'sipx agent',
+            botHome: false,
+            status: 'working',
+            lastActivityAt: NOW,
+            agents: [
+              {
+                state: 'working',
+                orcaSessionId: 'child-snake',
+                parent_pane_key: 'structured-agent-session-sess-parent:pane1'
+              }
+            ]
+          }
+        ]
+      }
+    })
+    assert.equal(snakeParsed[0].agents[0].parentPaneKey, 'structured-agent-session-sess-parent:pane1')
+  })
+
+  it('Fix 2 (short inactive debounce window): keeps freshly sent 1m ask pending, expires 5m ask when target remains done with no child worker', () => {
+    const botIdByPath = new Map([
+      ['/bots/a', 'bot-a'],
+      ['/bots/b', 'bot-b']
+    ])
+    const botIdByNameLower = new Map([
+      ['bot a', 'bot-a'],
+      ['bot b', 'bot-b']
+    ])
+    const botNameById = new Map([
+      ['bot-a', 'Bot A'],
+      ['bot-b', 'Bot B']
+    ])
+
+    const makeDoneLookup = (targetUpdatedAgoMs: number) =>
+      buildSessionLookupFromWorktreePs(
+        [
+          {
+            path: '/bots/a',
+            botName: 'Bot A',
+            botHome: true,
+            lastActivityAt: NOW - 10_000,
+            agents: [{ orcaSessionId: 'sess-a', state: 'done', updatedAt: NOW - 10_000 }]
+          },
+          {
+            path: '/bots/b',
+            botName: 'Bot B',
+            botHome: true,
+            lastActivityAt: NOW - targetUpdatedAgoMs,
+            agents: [{ orcaSessionId: 'sess-b', state: 'done', updatedAt: NOW - targetUpdatedAgoMs }]
+          }
+        ],
+        botIdByPath,
+        botIdByNameLower,
+        botNameById
+      )
+
+    const freshMsg = parseOrchestrationInboxPayload({
+      ok: true,
+      result: {
+        messages: [
+          {
+            id: 'msg_1m',
+            type: 'question',
+            from: 'orca_session_id:sess-a',
+            to: 'orca_session_id:sess-b',
+            subject: 'Just sent 1m ago',
+            handled: true
+          }
+        ]
+      }
+    })
+
+    // 1 minute ago -> inside 3-minute debounce window -> pending
+    const g1m = resolveCollabGraph({
+      messages: freshMsg,
+      sessionLookup: makeDoneLookup(60_000),
+      nowMs: NOW
+    })
+    assert.equal(g1m.get('bot-a')?.outboundPendingCount, 1)
+
+    // 5 minutes ago -> past 3-minute debounce window, target still done -> dropped
+    const g5m = resolveCollabGraph({
+      messages: freshMsg,
+      sessionLookup: makeDoneLookup(5 * 60_000),
+      nowMs: NOW
+    })
+    assert.equal(
+      g5m.get('bot-a')?.outboundPendingCount ?? 0,
+      0,
+      'Unreplied ask older than 3m debounce window against done target with no child worker must expire'
+    )
+  })
+
+  it('Fix 3 (30m recent TTL in resolveCollabGraph): keeps 15m recent edge in peerEdges, expires 35m and 16h recent edges from peerEdges while preserving detail history in allPeerEdges', () => {
+    const botIdByPath = new Map([
+      ['/bots/lead', 'bot-lead'],
+      ['/bots/fresh', 'bot-fresh'],
+      ['/bots/stale35', 'bot-stale35'],
+      ['/bots/stale16h', 'bot-stale16h']
+    ])
+    const botIdByNameLower = new Map([
+      ['lead', 'bot-lead'],
+      ['fresh helper', 'bot-fresh'],
+      ['release', 'bot-stale35'],
+      ['evaluator', 'bot-stale16h']
+    ])
+    const botNameById = new Map([
+      ['bot-lead', 'Lead'],
+      ['bot-fresh', 'Fresh Helper'],
+      ['bot-stale35', 'Release'],
+      ['bot-stale16h', 'Evaluator']
+    ])
+
+    const lookup = buildSessionLookupFromWorktreePs(
+      [
+        {
+          path: '/bots/lead',
+          botName: 'Lead',
+          botHome: true,
+          lastActivityAt: NOW - 5 * 60_000,
+          agents: [{ orcaSessionId: 'sess-lead', state: 'done', updatedAt: NOW - 5 * 60_000 }]
+        },
+        {
+          path: '/bots/fresh',
+          botName: 'Fresh Helper',
+          botHome: true,
+          lastActivityAt: NOW - 15 * 60_000,
+          agents: [{ orcaSessionId: 'sess-fresh', state: 'done', updatedAt: NOW - 15 * 60_000 }]
+        },
+        {
+          path: '/bots/stale35',
+          botName: 'Release',
+          botHome: true,
+          lastActivityAt: NOW - 35 * 60_000,
+          agents: [{ orcaSessionId: 'sess-35m', state: 'done', updatedAt: NOW - 35 * 60_000 }]
+        },
+        {
+          path: '/bots/stale16h',
+          botName: 'Evaluator',
+          botHome: true,
+          lastActivityAt: NOW - 16 * 60 * 60_000,
+          agents: [{ orcaSessionId: 'sess-16h', state: 'done', updatedAt: NOW - 16 * 60 * 60_000 }]
+        }
+      ],
+      botIdByPath,
+      botIdByNameLower,
+      botNameById
+    )
+
+    const messages = parseOrchestrationInboxPayload({
+      ok: true,
+      result: {
+        messages: [
+          { id: 'r1', type: 'status', from: 'orca_session_id:sess-fresh', to: 'orca_session_id:sess-lead', subject: 'Re: 15m', handled: true, payload: { requestId: 'q1' } },
+          { id: 'q1', type: 'question', from: 'orca_session_id:sess-lead', to: 'orca_session_id:sess-fresh', subject: '15m recent collab', handled: true },
+          { id: 'r2', type: 'status', from: 'orca_session_id:sess-35m', to: 'orca_session_id:sess-lead', subject: 'Re: 35m', handled: true, payload: { requestId: 'q2' } },
+          { id: 'q2', type: 'question', from: 'orca_session_id:sess-lead', to: 'orca_session_id:sess-35m', subject: '35m expired collab', handled: true },
+          { id: 'r3', type: 'status', from: 'orca_session_id:sess-16h', to: 'orca_session_id:sess-lead', subject: 'Re: 16h', handled: true, payload: { requestId: 'q3' } },
+          { id: 'q3', type: 'question', from: 'orca_session_id:sess-lead', to: 'orca_session_id:sess-16h', subject: '16h expired collab', handled: true }
+        ]
+      }
+    })
+
+    const graph = resolveCollabGraph({ messages, sessionLookup: lookup, nowMs: NOW })
+    const lead = graph.get('bot-lead')
+    assert.ok(lead)
+    assert.equal(lead.peerEdges.length, 1, 'Only 15m recent edge may remain in solar-system peerEdges')
+    assert.equal(lead.peerEdges[0].peerBotId, 'bot-fresh')
+    assert.equal(lead.peerEdges[0].updatedAt, NOW - 15 * 60_000)
+    assert.equal(lead.allPeerEdges.length, 3, '3D detail card history allPeerEdges may retain older recent edges')
+  })
+
+  it('Fix 3 (out-of-order replies on same Side Chat): upsertEdge keeps the newest recent.updatedAt so a freshly replied older ask is not prematurely expired', () => {
+    const lookup = makeLookup()
+    // Inbox is newest-first:
+    // Q_newer was asked later (45m ago) and replied 40m ago (expired > 30m).
+    // Q_older was asked earlier (50m ago) but received its formal reply only 5m ago (fresh <= 30m)!
+    const messages = parseOrchestrationInboxPayload({
+      ok: true,
+      result: {
+        messages: [
+          {
+            id: 'reply_older_late',
+            type: 'status',
+            from: 'orca_session_id:sess-uiux-active',
+            to: 'orca_session_id:sess-pluginer-home',
+            subject: 'Re: Older Q replied late',
+            handled: true,
+            createdAt: NOW - 5 * 60_000,
+            payload: { requestId: 'q_older' }
+          },
+          {
+            id: 'reply_newer_early',
+            type: 'status',
+            from: 'orca_session_id:sess-uiux-active',
+            to: 'orca_session_id:sess-pluginer-home',
+            subject: 'Re: Newer Q replied early',
+            handled: true,
+            createdAt: NOW - 40 * 60_000,
+            payload: { requestId: 'q_newer' }
+          },
+          {
+            id: 'q_newer',
+            type: 'question',
+            from: 'orca_session_id:sess-pluginer-home',
+            to: 'orca_session_id:sess-uiux-active',
+            subject: 'Newer Q replied early',
+            handled: true,
+            createdAt: NOW - 45 * 60_000
+          },
+          {
+            id: 'q_older',
+            type: 'question',
+            from: 'orca_session_id:sess-pluginer-home',
+            to: 'orca_session_id:sess-uiux-active',
+            subject: 'Older Q replied late',
+            handled: true,
+            createdAt: NOW - 50 * 60_000
+          }
+        ]
+      }
+    })
+
+    const graph = resolveCollabGraph({ messages, sessionLookup: lookup, nowMs: NOW })
+    const pluginer = graph.get('bot-pluginer')
+    assert.ok(pluginer)
+    assert.equal(pluginer.peerEdges.length, 1, 'Edge with a 5m-ago formal reply must remain in peerEdges')
+    assert.equal(pluginer.peerEdges[0].kind, 'recent')
+    assert.equal(pluginer.peerEdges[0].updatedAt, NOW - 5 * 60_000)
   })
 })

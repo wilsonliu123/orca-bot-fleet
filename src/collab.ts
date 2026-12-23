@@ -1,12 +1,16 @@
 import type { FleetBotItem, FleetPeerEdge, WorkerRunState } from './protocol.ts'
 
 export const DEFAULT_STALE_ASK_MS = 45 * 60 * 1000
+export const DEFAULT_INACTIVE_ASK_GRACE_MS = 3 * 60 * 1000
+export const RECENT_SQUAD_TTL_MS = 30 * 60 * 1000
 export const MAX_PEER_EDGES_PER_BOT = 8
 export const MAX_DETAIL_PEER_EDGES = 16
 export const MAX_TOPIC_SHORT_LEN = 48
 
 const SESSION_PREFIX = 'orca_session_id:'
 const STRUCTWORKER_PREFIX = 'structworker_'
+const STRUCTURED_AGENT_SESSION_PREFIX = 'structured-agent-session-'
+const ENDED_WITHOUT_ANSWER_RE = /ended its turn without answering/i
 
 export interface ParsedInboxMessage {
   id: string
@@ -17,6 +21,8 @@ export interface ParsedInboxMessage {
   handled: boolean
   requestId: string | null
   createdAt: number | null
+  endedWithoutAnswer?: boolean
+  body?: string
 }
 
 export interface ParsedBotChatEntry {
@@ -33,12 +39,16 @@ export interface SessionLookupEntry {
   sessionId: string
   state: WorkerRunState
   updatedAt: number
+  paneKey?: string | null
+  hasActiveChildWorker?: boolean
 }
 
 export interface WorktreeAgentSessionInput {
   orcaSessionId: string | null
   state: WorkerRunState
   updatedAt?: number
+  paneKey?: string | null
+  parentPaneKey?: string | null
 }
 
 export interface WorktreePsSessionInput {
@@ -108,6 +118,9 @@ export function parseOrchestrationInboxPayload(payload: unknown): ParsedInboxMes
       if (Number.isFinite(parsedTs)) createdAt = parsedTs
     }
 
+    const endedWithoutAnswer =
+      typeof rec.body === 'string' && ENDED_WITHOUT_ANSWER_RE.test(rec.body)
+
     out.push({
       id,
       type: typeof rec.type === 'string' ? rec.type.trim() : '',
@@ -116,7 +129,8 @@ export function parseOrchestrationInboxPayload(payload: unknown): ParsedInboxMes
       subject: typeof rec.subject === 'string' ? rec.subject.trim() : '',
       handled: Boolean(rec.handled),
       requestId,
-      createdAt
+      createdAt,
+      ...(endedWithoutAnswer ? { endedWithoutAnswer: true } : {})
     })
   }
   return out
@@ -183,6 +197,219 @@ export function extractMentionedBotFromWaitText(waitText: string | null | undefi
   return candidate.length > 0 ? candidate : null
 }
 
+export function normalizeCollabSubject(raw: string | null | undefined): string {
+  if (!raw || typeof raw !== 'string') return ''
+  return raw
+    .replace(/^(?:re\s*[:：]\s*)+/i, '')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .toLowerCase()
+}
+
+export function isActiveWorkerRunState(state: WorkerRunState): boolean {
+  return state === 'working' || state === 'waiting' || state === 'blocked'
+}
+
+export function isRecentEdgeFreshForSquad(
+  edge: Pick<FleetPeerEdge, 'kind' | 'updatedAt'>,
+  nowMs: number,
+  recentSquadTtlMs = RECENT_SQUAD_TTL_MS
+): boolean {
+  if (edge.kind !== 'recent') return true
+  if (typeof edge.updatedAt !== 'number' || !Number.isFinite(edge.updatedAt) || edge.updatedAt <= 0) {
+    return true
+  }
+  return nowMs - edge.updatedAt <= recentSquadTtlMs
+}
+
+export function extractParentSessionIds(parentPaneKey: string | null | undefined): string[] {
+  if (typeof parentPaneKey !== 'string') return []
+  const trimmed = parentPaneKey.trim()
+  if (!trimmed) return []
+
+  const ids = new Set<string>()
+  ids.add(trimmed)
+
+  const orcaUuid = extractOrcaSessionUuid(trimmed)
+  if (orcaUuid) ids.add(orcaUuid)
+
+  if (trimmed.startsWith(STRUCTURED_AGENT_SESSION_PREFIX)) {
+    const rest = trimmed.slice(STRUCTURED_AGENT_SESSION_PREFIX.length)
+    const colonIdx = rest.indexOf(':')
+    const sessionPart = (colonIdx >= 0 ? rest.slice(0, colonIdx) : rest).trim()
+    if (sessionPart) ids.add(sessionPart)
+  }
+
+  if (trimmed.includes(':')) {
+    for (const part of trimmed.split(':')) {
+      const clean = part.trim()
+      if (!clean) continue
+      if (clean.startsWith(STRUCTURED_AGENT_SESSION_PREFIX)) {
+        const sub = clean.slice(STRUCTURED_AGENT_SESSION_PREFIX.length).trim()
+        if (sub) ids.add(sub)
+      } else {
+        ids.add(clean)
+      }
+    }
+  }
+
+  return [...ids]
+}
+
+export function selectPrimaryWorktreeAgent<T extends WorktreeAgentSessionInput>(
+  agents: readonly T[]
+): T | undefined {
+  let best: T | undefined
+  let bestRank = -1
+  let bestTs = -1
+  for (const agent of agents) {
+    const rank =
+      agent.state === 'working'
+        ? 3
+        : agent.state === 'blocked' || agent.state === 'waiting'
+          ? 2
+          : agent.state === 'failed'
+            ? 1
+            : 0
+    const ts = agent.updatedAt ?? 0
+    if (!best || rank > bestRank || (rank === bestRank && ts > bestTs)) {
+      best = agent
+      bestRank = rank
+      bestTs = ts
+    }
+  }
+  return best
+}
+
+function buildParentPaneChainIndexes(worktrees: readonly WorktreePsSessionInput[]): {
+  parentBySessionId: Map<string, string>
+  parentByPaneKey: Map<string, string>
+} {
+  const parentBySessionId = new Map<string, string>()
+  const parentByPaneKey = new Map<string, string>()
+  for (const wt of worktrees) {
+    for (const agent of wt.agents) {
+      const ppk = agent.parentPaneKey?.trim()
+      if (!ppk) continue
+      const sid = agent.orcaSessionId?.trim()
+      if (sid && !parentBySessionId.has(sid)) {
+        parentBySessionId.set(sid, ppk)
+      }
+      const pk = agent.paneKey?.trim()
+      if (pk && !parentByPaneKey.has(pk)) {
+        parentByPaneKey.set(pk, ppk)
+      }
+    }
+  }
+  return { parentBySessionId, parentByPaneKey }
+}
+
+function resolveSessionEntryFromParentPaneKey(
+  parentPaneKey: string | null | undefined,
+  sessionLookup: ReadonlyMap<string, SessionLookupEntry>,
+  paneKeyLookup: ReadonlyMap<string, SessionLookupEntry>,
+  parentBySessionId: ReadonlyMap<string, string>,
+  parentByPaneKey: ReadonlyMap<string, string>
+): SessionLookupEntry | null {
+  let cur = parentPaneKey?.trim() || null
+  const visited = new Set<string>()
+  while (cur && !visited.has(cur)) {
+    visited.add(cur)
+    const directPane = paneKeyLookup.get(cur)
+    if (directPane) return directPane
+
+    const candidateIds = extractParentSessionIds(cur)
+    for (const cid of candidateIds) {
+      const entry = sessionLookup.get(cid)
+      if (entry) return entry
+    }
+
+    let nextParent: string | null = parentByPaneKey.get(cur) ?? null
+    if (!nextParent) {
+      for (const cid of candidateIds) {
+        const up = parentBySessionId.get(cid)
+        if (up && !visited.has(up)) {
+          nextParent = up
+          break
+        }
+      }
+    }
+    cur = nextParent
+  }
+  return null
+}
+
+/**
+ * Resolves the true owning Bot of a worker worktree with strict priority:
+ * 1. Active/primary agent's runtime `parentPaneKey` chain mapped into `sessionLookup`
+ * 2. Any other active agent's runtime `parentPaneKey` chain mapped into `sessionLookup`
+ * 3. Static worktree creator metadata (`worktree.botName` / `botIdByPath`)
+ */
+export function resolveWorktreeWorkerOwnerBot(options: {
+  worktree: WorktreePsSessionInput
+  primaryAgent?: WorktreeAgentSessionInput | null
+  sessionLookup: ReadonlyMap<string, SessionLookupEntry>
+  allWorktrees?: readonly WorktreePsSessionInput[]
+  botIdByPath: ReadonlyMap<string, string>
+  botIdByNameLower: ReadonlyMap<string, string>
+  botNameById: ReadonlyMap<string, string>
+}): { botId: string; botName: string } | null {
+  const {
+    worktree,
+    sessionLookup,
+    allWorktrees,
+    botIdByPath,
+    botIdByNameLower,
+    botNameById
+  } = options
+  const primaryAgent = options.primaryAgent ?? selectPrimaryWorktreeAgent(worktree.agents)
+
+  if (sessionLookup.size > 0) {
+    const paneKeyLookup = new Map<string, SessionLookupEntry>()
+    for (const entry of sessionLookup.values()) {
+      const pk = entry.paneKey?.trim()
+      if (pk) paneKeyLookup.set(pk, entry)
+    }
+    const { parentBySessionId, parentByPaneKey } = buildParentPaneChainIndexes(
+      allWorktrees ?? [worktree]
+    )
+
+    if (primaryAgent?.parentPaneKey) {
+      const match = resolveSessionEntryFromParentPaneKey(
+        primaryAgent.parentPaneKey,
+        sessionLookup,
+        paneKeyLookup,
+        parentBySessionId,
+        parentByPaneKey
+      )
+      if (match) return { botId: match.botId, botName: match.botName }
+    }
+
+    for (const agent of worktree.agents) {
+      if (agent === primaryAgent || !isActiveWorkerRunState(agent.state) || !agent.parentPaneKey) {
+        continue
+      }
+      const match = resolveSessionEntryFromParentPaneKey(
+        agent.parentPaneKey,
+        sessionLookup,
+        paneKeyLookup,
+        parentBySessionId,
+        parentByPaneKey
+      )
+      if (match) return { botId: match.botId, botName: match.botName }
+    }
+  }
+
+  const staticBotId =
+    (worktree.botName ? botIdByNameLower.get(worktree.botName.toLowerCase()) : undefined) ??
+    botIdByPath.get(worktree.path)
+  if (!staticBotId) return null
+  return {
+    botId: staticBotId,
+    botName: botNameById.get(staticBotId) ?? worktree.botName ?? staticBotId
+  }
+}
+
 function rankSessionState(state: WorkerRunState): number {
   if (state === 'working') return 4
   if (state === 'blocked') return 3
@@ -197,6 +424,49 @@ export function buildSessionLookupFromWorktreePs(
   botIdByNameLower: ReadonlyMap<string, string>,
   botNameById: ReadonlyMap<string, string>
 ): Map<string, SessionLookupEntry> {
+  // Pass 1: Collect active child workers' parentPaneKey references across ALL worktrees (including non-botHome!)
+  const { parentBySessionId, parentByPaneKey } = buildParentPaneChainIndexes(worktrees)
+  const activeParentPaneKeys = new Set<string>()
+  const activeParentSessionIds = new Set<string>()
+  const queue: string[] = []
+
+  for (const wt of worktrees) {
+    for (const agent of wt.agents) {
+      if (!isActiveWorkerRunState(agent.state)) continue
+      const ppk = agent.parentPaneKey?.trim()
+      if (!ppk) continue
+      const ownSid = agent.orcaSessionId?.trim()
+      const ownPk = agent.paneKey?.trim()
+      if ((ownPk && ppk === ownPk) || (ownSid && ppk === ownSid)) continue
+      queue.push(ppk)
+    }
+  }
+
+  const visitedParentKeys = new Set<string>()
+  while (queue.length > 0) {
+    const ppk = queue.shift()!
+    if (visitedParentKeys.has(ppk)) continue
+    visitedParentKeys.add(ppk)
+    activeParentPaneKeys.add(ppk)
+
+    const extractedIds = extractParentSessionIds(ppk)
+    for (const id of extractedIds) {
+      activeParentSessionIds.add(id)
+    }
+
+    const upByPane = parentByPaneKey.get(ppk)
+    if (upByPane && !visitedParentKeys.has(upByPane)) {
+      queue.push(upByPane)
+    }
+    for (const id of extractedIds) {
+      const upBySid = parentBySessionId.get(id)
+      if (upBySid && !visitedParentKeys.has(upBySid)) {
+        queue.push(upBySid)
+      }
+    }
+  }
+
+  // Pass 2: Build Bot Home session lookup
   const lookup = new Map<string, SessionLookupEntry>()
   for (const wt of worktrees) {
     if (!wt.botHome) continue
@@ -209,13 +479,19 @@ export function buildSessionLookupFromWorktreePs(
     for (const agent of wt.agents) {
       const sessionId = agent.orcaSessionId?.trim()
       if (!sessionId) continue
+      const paneKey = agent.paneKey?.trim() || null
       const updatedAt = (agent.updatedAt ?? 0) > 0 ? (agent.updatedAt ?? 0) : wt.lastActivityAt
+      const hasActiveChildWorker =
+        activeParentSessionIds.has(sessionId) ||
+        Boolean(paneKey && activeParentPaneKeys.has(paneKey))
       const next: SessionLookupEntry = {
         botId,
         botName,
         sessionId,
         state: agent.state,
-        updatedAt
+        updatedAt,
+        ...(paneKey ? { paneKey } : {}),
+        ...(hasActiveChildWorker ? { hasActiveChildWorker: true } : {})
       }
       const existing = lookup.get(sessionId)
       if (
@@ -223,7 +499,15 @@ export function buildSessionLookupFromWorktreePs(
         rankSessionState(next.state) > rankSessionState(existing.state) ||
         next.updatedAt > existing.updatedAt
       ) {
+        if (existing?.hasActiveChildWorker && !next.hasActiveChildWorker) {
+          next.hasActiveChildWorker = true
+        }
+        if (existing?.paneKey && !next.paneKey) {
+          next.paneKey = existing.paneKey
+        }
         lookup.set(sessionId, next)
+      } else if (hasActiveChildWorker && !existing.hasActiveChildWorker) {
+        existing.hasActiveChildWorker = true
       }
     }
   }
@@ -262,23 +546,34 @@ export function buildWorkerOwnerLookup(
   worktrees: readonly WorktreePsSessionInput[],
   botIdByPath: ReadonlyMap<string, string>,
   botIdByNameLower: ReadonlyMap<string, string>,
-  botNameById: ReadonlyMap<string, string>
+  botNameById: ReadonlyMap<string, string>,
+  sessionLookup?: ReadonlyMap<string, SessionLookupEntry>
 ): Map<string, SessionLookupEntry> {
+  const resolvedSessionLookup =
+    sessionLookup ??
+    buildSessionLookupFromWorktreePs(worktrees, botIdByPath, botIdByNameLower, botNameById)
+
   const worktreeMetaByPath = new Map<
     string,
-    { botId: string; state: WorkerRunState; updatedAt: number }
+    { botId: string; botName: string; state: WorkerRunState; updatedAt: number }
   >()
   for (const wt of worktrees) {
-    const botId =
-      botIdByPath.get(wt.path) ??
-      (wt.botName ? botIdByNameLower.get(wt.botName.toLowerCase()) : undefined)
-    if (!botId) continue
+    const owner = resolveWorktreeWorkerOwnerBot({
+      worktree: wt,
+      sessionLookup: resolvedSessionLookup,
+      allWorktrees: worktrees,
+      botIdByPath,
+      botIdByNameLower,
+      botNameById
+    })
+    if (!owner) continue
     let maxAgentTs = wt.lastActivityAt
     for (const a of wt.agents) {
       if ((a.updatedAt ?? 0) > maxAgentTs) maxAgentTs = a.updatedAt ?? 0
     }
     worktreeMetaByPath.set(wt.path, {
-      botId,
+      botId: owner.botId,
+      botName: owner.botName,
       state: deriveWorktreeState(wt),
       updatedAt: maxAgentTs
     })
@@ -291,7 +586,7 @@ export function buildWorkerOwnerLookup(
     const wtMeta = worktreeMetaByPath.get(ow.workspacePath)
     const botId = wtMeta?.botId ?? botIdByPath.get(ow.workspacePath)
     if (!botId) continue
-    const botName = botNameById.get(botId) ?? botId
+    const botName = wtMeta?.botName ?? botNameById.get(botId) ?? botId
     const state = normalizeOrchWorkerRunState(ow, wtMeta?.state ?? 'done')
     const updatedAt = wtMeta?.updatedAt ?? 0
 
@@ -325,17 +620,63 @@ export function resolveCollabGraph(options: {
   workerOwnerLookup?: ReadonlyMap<string, SessionLookupEntry>
   nowMs: number
   staleAskMs?: number
+  inactiveAskGraceMs?: number
+  recentSquadTtlMs?: number
 }): Map<string, BotCollabSummary> {
   const { messages, sessionLookup, workerOwnerLookup, nowMs } = options
   const staleAskMs = options.staleAskMs ?? DEFAULT_STALE_ASK_MS
+  const inactiveAskGraceMs = Math.min(
+    options.inactiveAskGraceMs ?? DEFAULT_INACTIVE_ASK_GRACE_MS,
+    staleAskMs
+  )
+  const recentSquadTtlMs = options.recentSquadTtlMs ?? RECENT_SQUAD_TTL_MS
 
-  // Step 1: Collect all replied request IDs from status messages (NEVER rely on !msg.handled!)
+  // Step 1: Collect all replied request IDs and un-replied ended-without-answer system status notices
   const repliedIds = new Set<string>()
-  for (const msg of messages) {
-    if (msg.type === 'status' && msg.requestId) {
+  const replyCreatedAtByRequestId = new Map<string, number>()
+  const endedTurnByChatSubject = new Map<
+    string,
+    { minIndex: number; maxCreatedAt: number | null }
+  >()
+
+  for (let i = 0; i < messages.length; i += 1) {
+    const msg = messages[i]
+    if (msg.type !== 'status') continue
+    if (msg.requestId) {
       repliedIds.add(msg.requestId)
+      if (msg.createdAt !== null) {
+        const prevTs = replyCreatedAtByRequestId.get(msg.requestId)
+        if (prevTs === undefined || msg.createdAt > prevTs) {
+          replyCreatedAtByRequestId.set(msg.requestId, msg.createdAt)
+        }
+      }
+      continue
+    }
+
+    const isEndedWithoutAnswer =
+      Boolean(msg.endedWithoutAnswer) ||
+      (typeof msg.body === 'string' && ENDED_WITHOUT_ANSWER_RE.test(msg.body))
+    if (!isEndedWithoutAnswer) continue
+    const fromSessionUuid = extractOrcaSessionUuid(msg.from)
+    const normSubject = normalizeCollabSubject(msg.subject)
+    if (!fromSessionUuid || !normSubject) continue
+    const noticeKey = `${fromSessionUuid}:${normSubject}`
+    const existingNotice = endedTurnByChatSubject.get(noticeKey)
+    if (!existingNotice) {
+      endedTurnByChatSubject.set(noticeKey, {
+        minIndex: i,
+        maxCreatedAt: msg.createdAt
+      })
+    } else if (
+      msg.createdAt !== null &&
+      (existingNotice.maxCreatedAt === null || msg.createdAt > existingNotice.maxCreatedAt)
+    ) {
+      existingNotice.maxCreatedAt = msg.createdAt
     }
   }
+
+  // Track Side Chats already settled by a newer formal reply (inbox order is newest-first)
+  const settledPeerChats = new Set<string>()
 
   // Per-bot deduplicated edge maps (key = direction:peerBotId:targetChatId)
   const edgesByBot = new Map<string, Map<string, InternalEdgeEntry>>()
@@ -352,8 +693,13 @@ export function resolveCollabGraph(options: {
       map.set(key, { edge, order })
       return
     }
-    // Always preserve pending over recent for the same peer+chat edge
-    if (existing.edge.kind !== 'pending' && edge.kind === 'pending') {
+    // Preserve pending over recent, and among recent edges keep the freshest updatedAt
+    if (
+      (existing.edge.kind !== 'pending' && edge.kind === 'pending') ||
+      (existing.edge.kind === 'recent' &&
+        edge.kind === 'recent' &&
+        (edge.updatedAt ?? 0) > (existing.edge.updatedAt ?? 0))
+    ) {
       map.set(key, { edge, order })
     }
   }
@@ -388,30 +734,71 @@ export function resolveCollabGraph(options: {
     // Strict self-edge guard: never create fake self-collab when a worker messages its own owner Bot
     if (fromEntry.botId === toEntry.botId) continue
 
-    // Step 4: Determine pending vs recent vs pruned stale ask
+    const targetChatId = toResolved.chatId
+    const peerChatKey = targetChatId ? `${fromEntry.botId}:${toEntry.botId}:${targetChatId}` : null
+
+    // Step 4: Determine pending vs recent vs pruned stale/settled ask
     let kind: 'pending' | 'recent'
+    let recentUpdatedAt: number | undefined
     if (repliedIds.has(msg.id)) {
       kind = 'recent'
+      if (peerChatKey) {
+        settledPeerChats.add(peerChatKey)
+      }
+      const replyTs = replyCreatedAtByRequestId.get(msg.id)
+      const msgTs = Math.max(msg.createdAt ?? 0, replyTs ?? 0)
+      if (msgTs > 0) {
+        recentUpdatedAt = msgTs
+      } else if (toEntry.updatedAt > 0) {
+        recentUpdatedAt = toEntry.updatedAt
+      } else if (fromEntry.updatedAt > 0) {
+        recentUpdatedAt = fromEntry.updatedAt
+      }
     } else {
+      // Fix 1: Newer formal reply on the same Side Chat settles older unreplied asks
+      if (peerChatKey && settledPeerChats.has(peerChatKey)) {
+        continue
+      }
+
       const isTargetActive =
-        toEntry.state === 'working' ||
-        toEntry.state === 'waiting' ||
-        toEntry.state === 'blocked'
-      const isTargetFresh =
-        toEntry.updatedAt > 0 && nowMs - toEntry.updatedAt < staleAskMs
+        isActiveWorkerRunState(toEntry.state) || Boolean(toEntry.hasActiveChildWorker)
+
+      // Fix 2: Drop unreplied question matched by "ended its turn without answering" when target & child workers are inactive
+      if (msg.type === 'question' && !isTargetActive && targetChatId) {
+        const normSubject = normalizeCollabSubject(msg.subject)
+        if (normSubject) {
+          const notice = endedTurnByChatSubject.get(`${targetChatId}:${normSubject}`)
+          if (notice) {
+            const noticeAfterQuestion =
+              msg.createdAt !== null && notice.maxCreatedAt !== null
+                ? notice.maxCreatedAt >= msg.createdAt
+                : notice.minIndex < i
+            if (noticeAfterQuestion) {
+              continue
+            }
+          }
+        }
+      }
+
       // Protect against reviving old inbox messages (within limit=150 window) when target Home Chat is reused
       if (msg.createdAt !== null) {
         const msgAgeMs = nowMs - msg.createdAt
         if (msg.type === 'handoff' && msgAgeMs >= staleAskMs) {
           continue
         }
-        if (
-          msg.type === 'question' &&
-          (msgAgeMs >= staleAskMs * 4 || (!isTargetActive && msgAgeMs >= staleAskMs))
-        ) {
+        if (msg.type === 'question' && msgAgeMs >= staleAskMs * 4) {
+          continue
+        }
+        if (!isTargetActive && msgAgeMs >= inactiveAskGraceMs) {
           continue
         }
       }
+
+      // Short debounce window (3m) for inactive target prevents freshly-sent jitter without propping up dead asks for 45m
+      const isTargetFresh =
+        msg.createdAt !== null
+          ? nowMs - msg.createdAt < inactiveAskGraceMs
+          : toEntry.updatedAt > 0 && nowMs - toEntry.updatedAt < inactiveAskGraceMs
       if (isTargetActive || isTargetFresh) {
         kind = 'pending'
       } else {
@@ -421,7 +808,8 @@ export function resolveCollabGraph(options: {
     }
 
     const topicShort = shortenTopic(msg.subject, MAX_TOPIC_SHORT_LEN)
-    const targetChatId = toResolved.chatId
+    const updatedAtField =
+      kind === 'recent' && recentUpdatedAt !== undefined ? { updatedAt: recentUpdatedAt } : {}
 
     upsertEdge(
       fromEntry.botId,
@@ -431,7 +819,8 @@ export function resolveCollabGraph(options: {
         direction: 'outbound',
         kind,
         targetChatId,
-        topicShort
+        topicShort,
+        ...updatedAtField
       },
       i
     )
@@ -443,7 +832,8 @@ export function resolveCollabGraph(options: {
         direction: 'inbound',
         kind,
         targetChatId,
-        topicShort
+        topicShort,
+        ...updatedAtField
       },
       i
     )
@@ -462,6 +852,9 @@ export function resolveCollabGraph(options: {
     })
 
     const allEdges = sorted.map((s) => s.edge)
+    const squadEdges = allEdges.filter((e) =>
+      isRecentEdgeFreshForSquad(e, nowMs, recentSquadTtlMs)
+    )
     const outboundPendingEdges = allEdges.filter(
       (e) => e.direction === 'outbound' && e.kind === 'pending'
     )
@@ -490,7 +883,7 @@ export function resolveCollabGraph(options: {
     result.set(botId, {
       outboundPendingCount: outboundPendingEdges.length,
       inboundPendingCount: inboundPendingEdges.length,
-      peerEdges: allEdges.slice(0, MAX_PEER_EDGES_PER_BOT),
+      peerEdges: squadEdges.slice(0, MAX_PEER_EDGES_PER_BOT),
       allPeerEdges: allEdges.slice(0, MAX_DETAIL_PEER_EDGES),
       waitingLabel,
       primaryWaitingPeerBotId

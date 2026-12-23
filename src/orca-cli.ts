@@ -269,6 +269,7 @@ export interface ParsedWorktreePsEntry {
     displayName: string | null
     conversationName: string | null
     paneKey: string | null
+    parentPaneKey?: string | null
     orcaSessionId: string | null
     updatedAt?: number
     activity?: ParsedWorktreePsAgentActivity | null
@@ -388,6 +389,12 @@ export function parseWorktreePsPayload(payload: unknown): ParsedWorktreePsEntry[
           typeof a.lastAssistantMessage === 'string'
             ? sanitizeCompletionSummary(a.lastAssistantMessage)
             : ''
+        const parentPaneKey =
+          typeof a.parentPaneKey === 'string' && a.parentPaneKey.trim()
+            ? a.parentPaneKey.trim()
+            : typeof a.parent_pane_key === 'string' && a.parent_pane_key.trim()
+              ? a.parent_pane_key.trim()
+              : null
         return {
           state: normalizeWorkerState(a.state, outcome),
           outcome,
@@ -400,6 +407,7 @@ export function parseWorktreePsPayload(payload: unknown): ParsedWorktreePsEntry[
               ? a.conversationName.trim()
               : null,
           paneKey: typeof a.paneKey === 'string' ? a.paneKey : null,
+          parentPaneKey,
           orcaSessionId: typeof a.orcaSessionId === 'string' ? a.orcaSessionId : null,
           updatedAt,
           activity,

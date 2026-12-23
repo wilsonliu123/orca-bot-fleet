@@ -5,7 +5,12 @@ import {
   type FleetTheme,
   getBotStatePriority
 } from '../protocol.ts'
-import { shortenPeerBotName } from '../collab.ts'
+import {
+  RECENT_SQUAD_TTL_MS,
+  isRecentEdgeFreshForSquad,
+  shortenPeerBotName
+} from '../collab.ts'
+export { RECENT_SQUAD_TTL_MS }
 import { hasActiveTextSelection } from './card-detail.ts'
 import type { UiMessages } from './i18n.ts'
 import type { OverviewCollabArc, OverviewCollabRailLayout, Rect } from './layout.ts'
@@ -221,7 +226,11 @@ interface PairEdgeBucket {
   edges: Map<string, FleetPeerEdge>
 }
 
-export function buildSquadGraph(bots: readonly FleetBotNode[]): SquadGraph {
+export function buildSquadGraph(
+  bots: readonly FleetBotNode[],
+  nowMs = Date.now(),
+  recentSquadTtlMs = RECENT_SQUAD_TTL_MS
+): SquadGraph {
   const botById = new Map<string, FleetBotNode>()
   for (const bot of bots) {
     botById.set(bot.id, bot)
@@ -231,6 +240,7 @@ export function buildSquadGraph(bots: readonly FleetBotNode[]): SquadGraph {
   const pairBuckets = new Map<string, PairEdgeBucket>()
   const upsertDirectedEdge = (leadBotId: string, helperBotId: string, edge: FleetPeerEdge) => {
     if (leadBotId === helperBotId) return
+    if (!isRecentEdgeFreshForSquad(edge, nowMs, recentSquadTtlMs)) return
     const leadBot = botById.get(leadBotId)
     const helperBot = botById.get(helperBotId)
     if (!leadBot || !helperBot) return
@@ -249,10 +259,17 @@ export function buildSquadGraph(bots: readonly FleetBotNode[]): SquadGraph {
       direction: 'outbound',
       kind: edge.kind,
       targetChatId: edge.targetChatId,
-      topicShort: edge.topicShort
+      topicShort: edge.topicShort,
+      ...(typeof edge.updatedAt === 'number' ? { updatedAt: edge.updatedAt } : {})
     }
     const existing = bucket.edges.get(edgeKey)
-    if (!existing || (existing.kind !== 'pending' && normalized.kind === 'pending')) {
+    if (
+      !existing ||
+      (existing.kind !== 'pending' && normalized.kind === 'pending') ||
+      (existing.kind === 'recent' &&
+        normalized.kind === 'recent' &&
+        (normalized.updatedAt ?? 0) > (existing.updatedAt ?? 0))
+    ) {
       bucket.edges.set(edgeKey, normalized)
     }
   }

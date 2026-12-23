@@ -16,6 +16,7 @@ import {
   validateFleetTheme,
   validateOwnerAvatarDataUrl
 } from '../protocol.ts'
+import { isRecentEdgeFreshForSquad } from '../collab.ts'
 import {
   type CoalescedBotCompletions,
   coalesceCompletionsByBot,
@@ -984,12 +985,30 @@ class BotFleetApp {
     }
   }
 
+  private hasExpiredRecentSquadEdge(nowMs: number): boolean {
+    for (const squad of this.latestSquadGraph.squads) {
+      for (const sat of squad.satellites) {
+        for (const edge of sat.edges) {
+          if (edge.kind === 'recent' && !isRecentEdgeFreshForSquad(edge, nowMs)) {
+            return true
+          }
+        }
+      }
+    }
+    return false
+  }
+
   private startHeartbeat(): void {
     this.heartbeatTimer = setInterval(() => {
       const visible = document.visibilityState !== 'hidden'
       void orca.plugin.request('fleet.ping', { visible }).catch(() => {})
-      if (visible && this.snapshot && this.lastRenderedLocale !== this.getCurrentLocale()) {
-        this.scheduleRender(true)
+      if (visible && this.snapshot) {
+        if (
+          this.lastRenderedLocale !== this.getCurrentLocale() ||
+          this.hasExpiredRecentSquadEdge(Date.now())
+        ) {
+          this.scheduleRender(true)
+        }
       }
     }, HEARTBEAT_MS)
 
@@ -1993,7 +2012,7 @@ class BotFleetApp {
     }
 
     const snap = this.snapshot
-    this.latestSquadGraph = buildSquadGraph(snap.bots)
+    this.latestSquadGraph = buildSquadGraph(snap.bots, Date.now())
 
     if (this.viewMode === 'squad') {
       const frag = document.createDocumentFragment()

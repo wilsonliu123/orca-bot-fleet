@@ -74,6 +74,7 @@ export interface FleetPeerEdge {
   kind: 'pending' | 'recent'
   targetChatId: string | null
   topicShort: string
+  updatedAt?: number | null
 }
 
 export interface FleetWaitingDetailItem {
