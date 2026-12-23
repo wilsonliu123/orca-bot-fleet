@@ -4,6 +4,23 @@ All notable changes to `orca-bot-fleet` are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.5.0] - 2026-12-23
+
+### Added
+
+- **Architectural Shared-Trunk Rounded Bus Connector System (Plan A)**: Redesigned Overview topology connectors into an architectural shared-trunk rounded bus with clean `1.5px` leaf stems for clear structural hierarchy from `YOU` through groups to active Bots and leaf chips.
+- **Whole-Chain Hover Path Highlighting**: Hovering a node highlights its entire connected topology chain while preserving active SVG transition and animation phase without flicker or resets.
+- **Expanded Automated Visual Craft Coverage**: Expanded the test suite from 135 to **140 unit and integration tests** across **12 suites** (adding `src/topology-bus-craft.test.ts` and updating `src/liquid-glass.test.ts`).
+
+### Changed
+
+- **Zero-Burr 2px Breathing Micro-Gap & Inset Top Light-Bar**: Removed protruding optical bus lugs and connector solder dots in favor of a crisp `2px` breathing clearance and an inset top-edge light band.
+- **Sans-Serif `tabular-nums` Status Typography**: Switched card and bus status counters to crisp sans-serif `tabular-nums` numerals for aligned, high-legibility telemetry across all themes.
+- **Light-Mode Liquid Glass Cool-Mist Denoising & Pure-White Refraction Edge**: Refined `glass-light` surface layering with cool-mist denoising and a pure-white directional refraction rim for stronger clarity and edge definition.
+- **Balanced Group Card Center of Gravity**: Rebalanced internal padding, header alignment, and micro-rail proportions on Tier 2 group cards for calm visual weight across narrow and wide viewports.
+- **Full-Bleed Feathered Portraits & Solid Circular State Seals**: Upgraded Bot character portraits to full-bleed soft-feathered framing paired with crisp solid circular state seals.
+- **Airy Subordinate Leaf Layer (Duplicate Gear Removed)**: Lightened Tier 4 worker/`Needs you` leaf chips into a clean subordinate visual layer and removed the redundant duplicate spinning gear indicator.
+
 ## [0.4.2] - 2026-12-23
 
 ### Fixed

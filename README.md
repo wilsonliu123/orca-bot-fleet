@@ -26,7 +26,12 @@ A lightweight, zero-dependency **Orca** plugin that renders your local Bots as a
 
 ---
 
-## Highlights (`v0.4.2`)
+## Highlights (`v0.5.0`)
+
+- **Architectural Shared-Trunk Rounded Bus & P0/P1 Visual Craft (`v0.5.0`)**
+  - **Shared-Trunk Rounded Bus & Zero-Burr Clearance**: Connects `YOU` → groups → active Bots → `1.5px` leaf stems along a clean architectural shared-trunk rounded bus, replacing solder dots and protruding lugs with a crisp `2px` breathing micro-gap and an inset top-edge light band.
+  - **Whole-Chain Hover Highlighting**: Hovering any node highlights its full upstream/downstream path while preserving live SVG transition and animation phase.
+  - **Refined Surface, Portrait & Leaf Craft**: Uses sans-serif `tabular-nums` status typography, cool-mist denoised `glass-light` surfaces with a pure-white directional refraction edge, center-of-gravity balanced group cards, full-bleed feathered Bot portraits with solid circular state seals, and a lighter subordinate leaf layer with duplicate spinning gears removed.
 
 - **Overview Cross-Bot Collaboration Arc Rail & Data Reliability**
   - **Under-Card Collaboration Arc Rail (Scheme A)**: Renders a persistent bottom-edge dashed collaboration arc rail directly beneath Tier 3 active Bot cards in Overview, complete with hover Spotlight highlighting, off-page relay tags for collaborations spanning pages or groups, direct collab-thread jumps, and a subtle Topbar cool-gray indicator dot for recent collaborations.
@@ -43,7 +48,7 @@ A lightweight, zero-dependency **Orca** plugin that renders your local Bots as a
 
 - **Single-Screen Dual-Lens Topology & Precision Bus Node Group Cards**
   - **Overview Active Lens**: `YOU` → centered Precision Bus Node group row (`max 156px` on wide viewports, `124px` cap when `>= 5` groups scroll, compact `< 120px` mode for `340px` sidebars) → active Bots (`Needs you > Running > Waiting > Just finished > Planned > Error`; responsive `3` cards per row under `380px` and `2` under `300px` with inline paging) → `Needs you`-first / Worker leaf chips with ellipsis-clamped PR chips.
-  - **Precision Bus Nodes**: Concentric top/bottom optical bus lugs docked to fiber-optic port rings, active `2px` top status micro-rail, count chips, inline organize-mode group menu (`⋯`) with monochrome `currentColor` SVG icons, and a pure-CSS member state micro-rail (geometric glyphs `▲ ● ◆ ✓ □ ✕ ○` in Color-Safe AAA mode).
+  - **Precision Bus Nodes**: Zero-burr `2px` breathing clearance with an inset top-edge status light band, center-of-gravity balanced layout, sans-serif `tabular-nums` count chips, inline organize-mode group menu (`⋯`) with monochrome `currentColor` SVG icons, and a pure-CSS member state micro-rail (geometric glyphs `▲ ● ◆ ✓ □ ✕ ○` in Color-Safe AAA mode).
   - **Group Drill-Down & Organize Mode**: Click any group card to inspect its active Bots and standby matrix (`Esc` or breadcrumb to return). Drag-and-drop Bots across groups, lock/unlock manual assignments, create/rename/delete custom groups with undo toast and zero Bot loss, or recompute unlocked Bots from `SOUL.md`.
 - **3D Flippable Hero-Portrait Collectible Cards (`280ms`) & Copyable Details**
   - Click any Bot card to smoothly 3D-flip (`280ms`) into a centered detail card with **`Needs you` pinned first** (`needs_you → working → waiting → collab → planned`), a dynamic Stat Strip (`Working` / `Waiting` or `Planned` / `Needs you`), active tasks, waiting peers, collaborator links, selectable/copyable text (guarded against accidental clicks via `window.getSelection()`), and one-click actions (`Squad ✦` / `Open Home Chat ↗`). `Cmd/Ctrl+Click` or the subtle `0.55`-opacity quick-chat corner button jumps directly to Home Chat.
@@ -158,7 +163,7 @@ src/
   grouping.ts             # Deterministic SOUL.md grouping, manual locks, zero-loss group CRUD
   avatars.ts              # Safe local avatar & native Orca mascot loader (jail/size/magic-bytes/SVG)
   protocol.ts             # Shared types, theme & avatar validation, strict JSON helpers
-  *.test.ts               # 135 unit & integration tests (avatars, card-detail, collab, completions, grouping, i18n, layout, liquid-glass, overview-collab-arcs, pipeline, squad-stage)
+  *.test.ts               # 140 unit & integration tests (avatars, card-detail, collab, completions, grouping, i18n, layout, liquid-glass, overview-collab-arcs, pipeline, squad-stage, topology-bus-craft)
   panel/
     index.html            # Standalone panel entry
     app.ts                # Topology renderer, bus-node group cards, 3D tilt, theme switcher, popovers
