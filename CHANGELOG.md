@@ -4,6 +4,15 @@ All notable changes to `orca-bot-fleet` are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.4.2] - 2026-12-23
+
+### Fixed
+
+- **15-Second Handoff Stillness Debounce Window**: Separated the 15-second handoff stillness grace window and protected steady-state untimestamped handoffs across the send-to-wake gap so active cross-bot handoff edges do not flap prematurely.
+- **Snake-Case Timestamp Parsing & Bounded FIFO Anti-Resurrection Settlement**: Added snake-case timestamp parsing and a bounded FIFO settled-thread table so reusing a Bot Home Chat never resurrects previously settled collaborations.
+- **Single Authoritative Expiry Timer**: Replaced coarse periodic tail sweeps with a single authoritative expiry timer, eliminating 0–25s tail latency on collaboration expiration.
+- **Expanded Automated Regression Coverage**: Expanded the test suite from 126 to **135 unit and integration tests** across **11 suites** (`src/collab.test.ts` and `src/overview-collab-arcs.test.ts`).
+
 ## [0.4.1] - 2026-12-23
 
 ### Fixed
