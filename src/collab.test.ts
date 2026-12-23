@@ -1,9 +1,11 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 import {
+  DEFAULT_INACTIVE_HANDOFF_GRACE_MS,
   DEFAULT_STALE_ASK_MS,
   MAX_PEER_EDGES_PER_BOT,
   MAX_TOPIC_SHORT_LEN,
+  RECENT_SQUAD_TTL_MS,
   type WorktreePsSessionInput,
   buildSessionLookupFromWorktreePs,
   deriveWaitingLabel,
@@ -13,6 +15,7 @@ import {
   parseBotChatsPayload,
   parseOrchestrationInboxPayload,
   resolveCollabGraph,
+  resolveCollabGraphWithMeta,
   shortenPeerBotName,
   shortenTopic
 } from './collab.ts'
@@ -245,7 +248,7 @@ describe('collab: pure cross-bot collaboration graph & pending peer ask detectio
     assert.equal(graph.size, 0, 'All non-bot messages and stale zombie asks must produce 0 edges')
   })
 
-  it('keeps unreplied handoff pending when target session is done but updated within STALE_ASK_MS, and formats multi-peer waitingLabel as "N Bots"', () => {
+  it('keeps unreplied handoff pending when target session is done within handoff grace window, and formats multi-peer waitingLabel as "N Bots"', () => {
     const lookup = makeLookup()
     const messages = parseOrchestrationInboxPayload({
       ok: true,
@@ -255,7 +258,8 @@ describe('collab: pure cross-bot collaboration graph & pending peer ask detectio
             id: 'msg_handoff_rev',
             type: 'handoff',
             from: 'orca_session_id:sess-pluginer-home',
-            to: 'orca_session_id:sess-rev-fresh', // state: done, updated 1 min ago (< 45m)
+            to: 'orca_session_id:sess-rev-fresh', // state: done; sent 10s ago (< 15s handoff grace)
+            createdAt: NOW - 10_000,
             subject: 'Please review PR #2 with a very long title that should be safely truncated to forty eight characters maximum',
             handled: true
           },
@@ -1069,5 +1073,590 @@ describe('collab: pure cross-bot collaboration graph & pending peer ask detectio
     assert.equal(pluginer.peerEdges.length, 1, 'Edge with a 5m-ago formal reply must remain in peerEdges')
     assert.equal(pluginer.peerEdges[0].kind, 'recent')
     assert.equal(pluginer.peerEdges[0].updatedAt, NOW - 5 * 60_000)
+  })
+
+  it('Handoff 15s grace window: expires NO_REPLY handoff after 20s inactive, keeps pending within 10s', () => {
+    const botIdByPath = new Map([
+      ['/bots/a', 'bot-a'],
+      ['/bots/b', 'bot-b']
+    ])
+    const botIdByNameLower = new Map([
+      ['bot a', 'bot-a'],
+      ['bot b', 'bot-b']
+    ])
+    const botNameById = new Map([
+      ['bot-a', 'Bot A'],
+      ['bot-b', 'Bot B']
+    ])
+
+    const makeDoneLookup = (targetUpdatedAgoMs: number) =>
+      buildSessionLookupFromWorktreePs(
+        [
+          {
+            path: '/bots/a',
+            botName: 'Bot A',
+            botHome: true,
+            lastActivityAt: NOW - 5_000,
+            agents: [{ orcaSessionId: 'sess-a', state: 'done', updatedAt: NOW - 5_000 }]
+          },
+          {
+            path: '/bots/b',
+            botName: 'Bot B',
+            botHome: true,
+            lastActivityAt: NOW - targetUpdatedAgoMs,
+            agents: [{ orcaSessionId: 'sess-b', state: 'done', updatedAt: NOW - targetUpdatedAgoMs }]
+          }
+        ],
+        botIdByPath,
+        botIdByNameLower,
+        botNameById
+      )
+
+    const handoffMsgs = parseOrchestrationInboxPayload({
+      ok: true,
+      result: {
+        messages: [
+          {
+            id: 'msg_handoff_noreply',
+            type: 'handoff',
+            from: 'orca_session_id:sess-a',
+            to: 'orca_session_id:sess-b',
+            subject: 'One-way handoff (NO_REPLY)',
+            handled: true
+          }
+        ]
+      }
+    })
+
+    // 10s ago (< 15s) -> still inside short handoff debounce window -> pending
+    const g10s = resolveCollabGraph({
+      messages: handoffMsgs,
+      sessionLookup: makeDoneLookup(10_000),
+      nowMs: NOW
+    })
+    assert.equal(g10s.get('bot-a')?.outboundPendingCount, 1, 'Handoff within 10s (< 15s grace) must remain pending')
+
+    // 20s ago (> 15s, < 3m) -> must converge out of pending
+    const g20s = resolveCollabGraph({
+      messages: handoffMsgs,
+      sessionLookup: makeDoneLookup(20_000),
+      nowMs: NOW
+    })
+    assert.equal(
+      g20s.get('bot-a')?.outboundPendingCount ?? 0,
+      0,
+      'Completed NO_REPLY handoff older than 15s against done target with no child worker must converge'
+    )
+  })
+
+  it('Handoff protection: never kills pending handoff when target is working or has active parentPaneKey child worker (>15s and >3m)', () => {
+    const botIdByPath = new Map([
+      ['/bots/a', 'bot-a'],
+      ['/bots/b', 'bot-b']
+    ])
+    const botIdByNameLower = new Map([
+      ['bot a', 'bot-a'],
+      ['bot b', 'bot-b']
+    ])
+    const botNameById = new Map([
+      ['bot-a', 'Bot A'],
+      ['bot-b', 'Bot B']
+    ])
+
+    const handoffMsgs = parseOrchestrationInboxPayload({
+      ok: true,
+      result: {
+        messages: [
+          {
+            id: 'msg_handoff_active',
+            type: 'handoff',
+            from: 'orca_session_id:sess-a',
+            to: 'orca_session_id:sess-b',
+            subject: 'Long-running handoff task',
+            handled: true
+          }
+        ]
+      }
+    })
+
+    // Case 1: Target itself is working (updated 5m ago, > 15s and > 3m)
+    const workingLookup = buildSessionLookupFromWorktreePs(
+      [
+        {
+          path: '/bots/a',
+          botName: 'Bot A',
+          botHome: true,
+          lastActivityAt: NOW - 5 * 60_000,
+          agents: [{ orcaSessionId: 'sess-a', state: 'done', updatedAt: NOW - 5 * 60_000 }]
+        },
+        {
+          path: '/bots/b',
+          botName: 'Bot B',
+          botHome: true,
+          lastActivityAt: NOW - 5 * 60_000,
+          agents: [{ orcaSessionId: 'sess-b', state: 'working', updatedAt: NOW - 5 * 60_000 }]
+        }
+      ],
+      botIdByPath,
+      botIdByNameLower,
+      botNameById
+    )
+    assert.equal(
+      resolveCollabGraph({ messages: handoffMsgs, sessionLookup: workingLookup, nowMs: NOW }).get('bot-a')
+        ?.outboundPendingCount,
+      1,
+      'Working target must keep handoff pending beyond 15s and 3m'
+    )
+
+    // Case 2: Target is done (updated 5m ago) but owns an active parentPaneKey child worker
+    const childWorkerLookup = buildSessionLookupFromWorktreePs(
+      [
+        {
+          path: '/bots/a',
+          botName: 'Bot A',
+          botHome: true,
+          lastActivityAt: NOW - 5 * 60_000,
+          agents: [{ orcaSessionId: 'sess-a', state: 'done', updatedAt: NOW - 5 * 60_000 }]
+        },
+        {
+          path: '/bots/b',
+          botName: 'Bot B',
+          botHome: true,
+          lastActivityAt: NOW - 5 * 60_000,
+          agents: [
+            {
+              orcaSessionId: 'sess-b',
+              paneKey: 'structured-agent-session-sess-b:p1',
+              state: 'done',
+              updatedAt: NOW - 5 * 60_000
+            }
+          ]
+        },
+        {
+          path: '/worktrees/child-job',
+          botName: 'Bot B',
+          botHome: false,
+          lastActivityAt: NOW - 30_000,
+          agents: [
+            {
+              orcaSessionId: 'sess-child',
+              paneKey: 'structured-agent-session-sess-child:p2',
+              parentPaneKey: 'structured-agent-session-sess-b:p1',
+              state: 'working',
+              updatedAt: NOW - 30_000
+            }
+          ]
+        }
+      ],
+      botIdByPath,
+      botIdByNameLower,
+      botNameById
+    )
+    assert.equal(
+      resolveCollabGraph({ messages: handoffMsgs, sessionLookup: childWorkerLookup, nowMs: NOW }).get('bot-a')
+        ?.outboundPendingCount,
+      1,
+      'Active parentPaneKey child worker must protect handoff from expiring beyond 15s and 3m'
+    )
+  })
+
+  it('parses snake_case created_at and delivered_at (ISO strings and numeric timestamps) alongside camelCase', () => {
+    const isoCreated = new Date(NOW - 120_000).toISOString()
+    const isoDelivered = new Date(NOW - 90_000).toISOString()
+    const numCreated = NOW - 60_000
+    const numDelivered = NOW - 45_000
+
+    const parsed = parseOrchestrationInboxPayload({
+      ok: true,
+      result: {
+        messages: [
+          {
+            id: 'm_snake_created_iso',
+            type: 'handoff',
+            from: 'orca_session_id:a',
+            to: 'orca_session_id:b',
+            subject: 'snake created ISO',
+            handled: true,
+            created_at: isoCreated
+          },
+          {
+            id: 'm_snake_created_num',
+            type: 'handoff',
+            from: 'orca_session_id:a',
+            to: 'orca_session_id:b',
+            subject: 'snake created num',
+            handled: true,
+            created_at: numCreated
+          },
+          {
+            id: 'm_snake_delivered_iso',
+            type: 'handoff',
+            from: 'orca_session_id:a',
+            to: 'orca_session_id:b',
+            subject: 'snake delivered ISO',
+            handled: true,
+            delivered_at: isoDelivered
+          },
+          {
+            id: 'm_snake_delivered_num',
+            type: 'handoff',
+            from: 'orca_session_id:a',
+            to: 'orca_session_id:b',
+            subject: 'snake delivered num',
+            handled: true,
+            delivered_at: numDelivered
+          },
+          {
+            id: 'm_camel_precedence',
+            type: 'handoff',
+            from: 'orca_session_id:a',
+            to: 'orca_session_id:b',
+            subject: 'camel precedence',
+            handled: true,
+            createdAt: NOW - 10_000,
+            delivered_at: isoDelivered
+          }
+        ]
+      }
+    })
+
+    assert.equal(parsed[0].createdAt, NOW - 120_000, 'created_at ISO string must parse to epoch ms')
+    assert.equal(parsed[1].createdAt, numCreated, 'created_at numeric timestamp must parse to epoch ms')
+    assert.equal(parsed[2].createdAt, NOW - 90_000, 'delivered_at ISO string must parse to epoch ms')
+    assert.equal(parsed[3].createdAt, numDelivered, 'delivered_at numeric timestamp must parse to epoch ms')
+    assert.equal(parsed[4].createdAt, NOW - 10_000, 'createdAt must keep precedence over delivered_at')
+  })
+
+  it('Question regression guard: question without ended-turn notice retains 3m debounce window unaffected by handoff 15s window', () => {
+    const botIdByPath = new Map([
+      ['/bots/a', 'bot-a'],
+      ['/bots/b', 'bot-b']
+    ])
+    const botIdByNameLower = new Map([
+      ['bot a', 'bot-a'],
+      ['bot b', 'bot-b']
+    ])
+    const botNameById = new Map([
+      ['bot-a', 'Bot A'],
+      ['bot-b', 'Bot B']
+    ])
+
+    const makeDoneLookup = (targetUpdatedAgoMs: number) =>
+      buildSessionLookupFromWorktreePs(
+        [
+          {
+            path: '/bots/a',
+            botName: 'Bot A',
+            botHome: true,
+            lastActivityAt: NOW - 5_000,
+            agents: [{ orcaSessionId: 'sess-a', state: 'done', updatedAt: NOW - 5_000 }]
+          },
+          {
+            path: '/bots/b',
+            botName: 'Bot B',
+            botHome: true,
+            lastActivityAt: NOW - targetUpdatedAgoMs,
+            agents: [{ orcaSessionId: 'sess-b', state: 'done', updatedAt: NOW - targetUpdatedAgoMs }]
+          }
+        ],
+        botIdByPath,
+        botIdByNameLower,
+        botNameById
+      )
+
+    const qMsgs = parseOrchestrationInboxPayload({
+      ok: true,
+      result: {
+        messages: [
+          {
+            id: 'msg_q_keep_3m',
+            type: 'question',
+            from: 'orca_session_id:sess-a',
+            to: 'orca_session_id:sess-b',
+            subject: 'Normal question without ended-turn notice',
+            handled: true
+          }
+        ]
+      }
+    })
+
+    // 60s ago (> 15s handoff grace, < 3m question grace) -> MUST still be pending
+    assert.equal(
+      resolveCollabGraph({ messages: qMsgs, sessionLookup: makeDoneLookup(60_000), nowMs: NOW }).get('bot-a')
+        ?.outboundPendingCount,
+      1,
+      'Question at 60s must retain 3m debounce window'
+    )
+    // 4m ago (> 3m question grace) -> converges out of pending
+    assert.equal(
+      resolveCollabGraph({ messages: qMsgs, sessionLookup: makeDoneLookup(4 * 60_000), nowMs: NOW }).get('bot-a')
+        ?.outboundPendingCount ?? 0,
+      0,
+      'Question at 4m (> 3m grace) must expire'
+    )
+  })
+
+  it('computes earliest nextGraceExpiryAt, nextExpiryAt, and settledHandoffIds cleanly without premature settlement', () => {
+    assert.equal(DEFAULT_INACTIVE_HANDOFF_GRACE_MS, 15_000)
+
+    const botIdByPath = new Map([
+      ['/bots/a', 'bot-a'],
+      ['/bots/b', 'bot-b'],
+      ['/bots/c', 'bot-c']
+    ])
+    const botIdByNameLower = new Map([
+      ['bot a', 'bot-a'],
+      ['bot b', 'bot-b'],
+      ['bot c', 'bot-c']
+    ])
+    const botNameById = new Map([
+      ['bot-a', 'Bot A'],
+      ['bot-b', 'Bot B'],
+      ['bot-c', 'Bot C']
+    ])
+
+    const lookup = buildSessionLookupFromWorktreePs(
+      [
+        {
+          path: '/bots/a',
+          botName: 'Bot A',
+          botHome: true,
+          lastActivityAt: NOW - 5_000,
+          agents: [{ orcaSessionId: 'sess-a', state: 'done', updatedAt: NOW - 5_000 }]
+        },
+        {
+          path: '/bots/b',
+          botName: 'Bot B',
+          botHome: true,
+          lastActivityAt: NOW - 10_000,
+          agents: [{ orcaSessionId: 'sess-b', state: 'done', updatedAt: NOW - 10_000 }]
+        },
+        {
+          path: '/bots/c',
+          botName: 'Bot C',
+          botHome: true,
+          lastActivityAt: NOW - 60_000,
+          agents: [{ orcaSessionId: 'sess-c', state: 'done', updatedAt: NOW - 60_000 }]
+        }
+      ],
+      botIdByPath,
+      botIdByNameLower,
+      botNameById
+    )
+
+    const messages = parseOrchestrationInboxPayload({
+      ok: true,
+      result: {
+        messages: [
+          {
+            id: 'h_10s',
+            type: 'handoff',
+            from: 'orca_session_id:sess-a',
+            to: 'orca_session_id:sess-b',
+            subject: 'Handoff 10s ago',
+            handled: true
+          },
+          {
+            id: 'q_60s',
+            type: 'question',
+            from: 'orca_session_id:sess-a',
+            to: 'orca_session_id:sess-c',
+            subject: 'Question 60s ago',
+            handled: true
+          }
+        ]
+      }
+    })
+
+    // At NOW: handoff expires at NOW + 5_000 (earliest), question expires at NOW + 120_000; neither settled yet!
+    const r1 = resolveCollabGraphWithMeta({ messages, sessionLookup: lookup, nowMs: NOW })
+    assert.equal(r1.nextGraceExpiryAt, NOW + 5_000)
+    assert.equal(r1.nextExpiryAt, NOW + 5_000)
+    assert.deepEqual(r1.settledHandoffIds, [])
+
+    // At NOW + 5_000: handoff settles into settledHandoffIds, nextGraceExpiryAt moves to question's NOW + 120_000
+    const r2 = resolveCollabGraphWithMeta({ messages, sessionLookup: lookup, nowMs: NOW + 5_000 })
+    assert.deepEqual(r2.settledHandoffIds, ['h_10s'])
+    assert.equal(r2.nextGraceExpiryAt, NOW + 120_000)
+    assert.equal(r2.nextExpiryAt, NOW + 120_000)
+
+    // Recent edge 30m TTL expiry is included in nextExpiryAt (while nextGraceExpiryAt stays null)
+    const recentMsgs = parseOrchestrationInboxPayload({
+      ok: true,
+      result: {
+        messages: [
+          {
+            id: 'rep_recent',
+            type: 'status',
+            from: 'orca_session_id:sess-b',
+            to: 'orca_session_id:sess-a',
+            subject: 'Re: Done',
+            handled: true,
+            created_at: NOW - 15 * 60_000,
+            payload: { requestId: 'q_recent' }
+          },
+          {
+            id: 'q_recent',
+            type: 'question',
+            from: 'orca_session_id:sess-a',
+            to: 'orca_session_id:sess-b',
+            subject: 'Done',
+            handled: true,
+            created_at: NOW - 16 * 60_000
+          }
+        ]
+      }
+    })
+    const rRecent = resolveCollabGraphWithMeta({ messages: recentMsgs, sessionLookup: lookup, nowMs: NOW })
+    assert.equal(rRecent.nextGraceExpiryAt, null)
+    assert.equal(rRecent.nextExpiryAt, NOW - 15 * 60_000 + RECENT_SQUAD_TTL_MS + 1)
+
+    // handoffFirstSeenAt caps continuously working untimestamped handoff at staleAskMs and settles it
+    const workingLookup = buildSessionLookupFromWorktreePs(
+      [
+        {
+          path: '/bots/a',
+          botName: 'Bot A',
+          botHome: true,
+          lastActivityAt: NOW,
+          agents: [{ orcaSessionId: 'sess-a', state: 'done', updatedAt: NOW }]
+        },
+        {
+          path: '/bots/b',
+          botName: 'Bot B',
+          botHome: true,
+          lastActivityAt: NOW,
+          agents: [{ orcaSessionId: 'sess-b', state: 'working', updatedAt: NOW }]
+        }
+      ],
+      botIdByPath,
+      botIdByNameLower,
+      botNameById
+    )
+    const firstSeen = new Map<string, number>([['h_10s', NOW - DEFAULT_STALE_ASK_MS - 1_000]])
+    const rStale = resolveCollabGraphWithMeta({
+      messages: [messages[0]],
+      sessionLookup: workingLookup,
+      nowMs: NOW,
+      handoffFirstSeenAt: firstSeen
+    })
+    assert.equal(rStale.summaries.get('bot-a')?.outboundPendingCount ?? 0, 0)
+    assert.deepEqual(rStale.settledHandoffIds, ['h_10s'])
+  })
+
+  it('protects newly arrived live handoffs via liveHandoffArrivedAt and never permanently settles undelivered (!handled) handoffs', () => {
+    const botIdByPath = new Map([
+      ['/bots/a', 'bot-a'],
+      ['/bots/b', 'bot-b']
+    ])
+    const botIdByNameLower = new Map([
+      ['bot a', 'bot-a'],
+      ['bot b', 'bot-b']
+    ])
+    const botNameById = new Map([
+      ['bot-a', 'Bot A'],
+      ['bot-b', 'Bot B']
+    ])
+
+    // Target has been idle (done) for 10 minutes
+    const idle10mLookup = buildSessionLookupFromWorktreePs(
+      [
+        {
+          path: '/bots/a',
+          botName: 'Bot A',
+          botHome: true,
+          lastActivityAt: NOW - 5_000,
+          agents: [{ orcaSessionId: 'sess-a', state: 'done', updatedAt: NOW - 5_000 }]
+        },
+        {
+          path: '/bots/b',
+          botName: 'Bot B',
+          botHome: true,
+          lastActivityAt: NOW - 10 * 60_000,
+          agents: [{ orcaSessionId: 'sess-b', state: 'done', updatedAt: NOW - 10 * 60_000 }]
+        }
+      ],
+      botIdByPath,
+      botIdByNameLower,
+      botNameById
+    )
+
+    const liveMsg = parseOrchestrationInboxPayload({
+      ok: true,
+      result: {
+        messages: [
+          {
+            id: 'h_live_race',
+            type: 'handoff',
+            from: 'orca_session_id:sess-a',
+            to: 'orca_session_id:sess-b',
+            subject: 'Just sent to 10m-idle target',
+            handled: true
+          }
+        ]
+      }
+    })
+
+    // 1. Steady-state live arrival 1s ago -> anchor uses liveHandoffArrivedAt, stays pending, NOT settled!
+    const liveArrived = new Map([['h_live_race', NOW - 1_000]])
+    const rLive = resolveCollabGraphWithMeta({
+      messages: liveMsg,
+      sessionLookup: idle10mLookup,
+      nowMs: NOW,
+      liveHandoffArrivedAt: liveArrived
+    })
+    assert.equal(rLive.summaries.get('bot-a')?.outboundPendingCount, 1)
+    assert.deepEqual(rLive.settledHandoffIds, [])
+    assert.equal(rLive.nextGraceExpiryAt, NOW + 14_000)
+
+    // 2. After 15s from live arrival while target still idle -> now settles into settledHandoffIds
+    const rLiveExpired = resolveCollabGraphWithMeta({
+      messages: liveMsg,
+      sessionLookup: idle10mLookup,
+      nowMs: NOW + 14_000,
+      liveHandoffArrivedAt: liveArrived
+    })
+    assert.equal(rLiveExpired.summaries.get('bot-a')?.outboundPendingCount ?? 0, 0)
+    assert.deepEqual(rLiveExpired.settledHandoffIds, ['h_live_race'])
+
+    // 3. Undelivered (!handled) handoff: stays pending within effectiveCreatedAt grace,
+    // and even past 15s while still undelivered MUST NOT be written into settledHandoffIds!
+    const undeliveredMsg = parseOrchestrationInboxPayload({
+      ok: true,
+      result: {
+        messages: [
+          {
+            id: 'h_undelivered',
+            type: 'handoff',
+            from: 'orca_session_id:sess-a',
+            to: 'orca_session_id:sess-b',
+            subject: 'Queued before delivery',
+            handled: false
+          }
+        ]
+      }
+    })
+    const firstSeenUndelivered = new Map([['h_undelivered', NOW - 2_000]])
+    const rUndelivFresh = resolveCollabGraphWithMeta({
+      messages: undeliveredMsg,
+      sessionLookup: idle10mLookup,
+      nowMs: NOW,
+      handoffFirstSeenAt: firstSeenUndelivered
+    })
+    assert.equal(rUndelivFresh.summaries.get('bot-a')?.outboundPendingCount, 1)
+    assert.deepEqual(rUndelivFresh.settledHandoffIds, [])
+
+    const rUndelivPastGrace = resolveCollabGraphWithMeta({
+      messages: undeliveredMsg,
+      sessionLookup: idle10mLookup,
+      nowMs: NOW + 20_000,
+      handoffFirstSeenAt: firstSeenUndelivered
+    })
+    assert.equal(rUndelivPastGrace.summaries.get('bot-a')?.outboundPendingCount ?? 0, 0)
+    assert.deepEqual(
+      rUndelivPastGrace.settledHandoffIds,
+      [],
+      'Undelivered (!handled) handoff must never be permanently added to settledHandoffIds'
+    )
   })
 })
