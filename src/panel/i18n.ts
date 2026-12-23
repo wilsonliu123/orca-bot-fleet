@@ -241,6 +241,37 @@ export interface UiMessages {
   collabArcOffpageOutboundTooltip: (peerName: string) => string
   collabArcOffpageInboundTooltip: (leadName: string) => string
   squadTabRecentTooltip: (count: number) => string
+  // Plan A: 3D Flip Card Bot Chats tab & direct jump
+  detailTablistAriaLabel: string
+  detailTabTasks: string
+  detailTabChats: string
+  detailTabChatsCount: (count: number) => string
+  detailChatsFilterPlaceholder: string
+  detailChatsFilterClearAriaLabel: string
+  detailChatsFilterEmpty: string
+  detailChatsShowMore: (remaining: number) => string
+  detailChatsCollapse: string
+  detailChatsSourceHome: string
+  detailChatsSourceCollab: string
+  detailChatsFallbackCollab: string
+  detailChatsFallbackUntitled: string
+  detailChatsOnlyHomeHint: string
+  detailChatsEmptyOpen: string
+  detailChatsHistoryToggle: string
+  detailChatsHistoryToggleCount: (count: number) => string
+  detailChatsHistoryShowMore: (remaining: number) => string
+  detailChatsHistoryHint: string
+  detailChatsHistoryEmpty: string
+  detailChatsReopenAriaLabel: (title: string) => string
+  detailChatsLoadError: string
+  detailChatsOpening: string
+  toastFocusChatFallbackHome: string
+  detailChatsStateBlocked: string
+  detailChatsStateWorking: string
+  detailChatsStateWaiting: string
+  detailChatsStateUnread: string
+  detailChatsStateIdle: string
+  detailChatsStateEnded: string
 }
 
 export const MESSAGES: Record<LocaleCode, UiMessages> = {

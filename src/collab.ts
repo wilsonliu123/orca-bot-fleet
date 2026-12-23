@@ -32,6 +32,9 @@ export interface ParsedBotChatEntry {
   closed: boolean
   home: boolean
   lastActivityAt: number
+  lastAsked?: string | null
+  lastSaid?: string | null
+  reason?: string | null
 }
 
 export interface SessionLookupEntry {
@@ -194,12 +197,29 @@ export function parseBotChatsPayload(payload: unknown): ParsedBotChatEntry[] {
     const rec = raw as Record<string, unknown>
     const id = typeof rec.id === 'string' && rec.id.trim() ? rec.id.trim() : ''
     if (!id) continue
+    const lastAsked =
+      typeof rec.lastAsked === 'string' && rec.lastAsked.trim()
+        ? rec.lastAsked.trim()
+        : typeof rec.last_asked === 'string' && rec.last_asked.trim()
+          ? rec.last_asked.trim()
+          : null
+    const lastSaid =
+      typeof rec.lastSaid === 'string' && rec.lastSaid.trim()
+        ? rec.lastSaid.trim()
+        : typeof rec.last_said === 'string' && rec.last_said.trim()
+          ? rec.last_said.trim()
+          : null
+    const reason =
+      typeof rec.reason === 'string' && rec.reason.trim() ? rec.reason.trim() : null
     out.push({
       id,
       title: typeof rec.title === 'string' && rec.title.trim() ? rec.title.trim() : null,
       closed: Boolean(rec.closed),
       home: Boolean(rec.home),
-      lastActivityAt: typeof rec.lastActivityAt === 'number' ? rec.lastActivityAt : 0
+      lastActivityAt: typeof rec.lastActivityAt === 'number' ? rec.lastActivityAt : 0,
+      ...(lastAsked !== null ? { lastAsked } : {}),
+      ...(lastSaid !== null ? { lastSaid } : {}),
+      ...(reason !== null ? { reason } : {})
     })
   }
   return out

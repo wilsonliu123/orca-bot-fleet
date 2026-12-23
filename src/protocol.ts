@@ -252,6 +252,34 @@ export interface AvatarPayload {
 export interface FocusResult {
   ok: boolean
   method: 'workspace.open' | 'terminal.focus' | 'bot.chats.open' | 'none'
+  fallbackToHome?: boolean
+  error?: string
+}
+
+export type BotChatState = 'blocked' | 'working' | 'waiting' | 'unread' | 'idle' | 'ended'
+
+export type BotChatSource = 'home' | 'collab' | 'side'
+
+export interface FleetBotChatItem {
+  id: string
+  title: string
+  summary: string
+  isFallbackTitle: boolean
+  state: BotChatState
+  home: boolean
+  closed: boolean
+  source: BotChatSource
+  lastActivityAt: number
+}
+
+export interface FleetBotChatsResponse {
+  ok: boolean
+  botId: string
+  openChats: FleetBotChatItem[]
+  closedChats: FleetBotChatItem[]
+  openTotal: number
+  closedTotal: number
+  fetchedAt: number
   error?: string
 }
 
@@ -414,6 +442,14 @@ declare module 'orca' {
     'fleet.botDetail': {
       input: { botId: string }
       output: FleetBotDetail
+    }
+    'fleet.botChats': {
+      input: { botId: string; includeClosed?: boolean }
+      output: FleetBotChatsResponse
+    }
+    'fleet.focusBotChat': {
+      input: { botId: string; chatId: string }
+      output: FocusResult
     }
     'fleet.focusBot': {
       input: { botId: string }

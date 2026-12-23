@@ -1,11 +1,20 @@
 import {
+  type BotChatState,
   type BotState,
+  type FleetBotChatItem,
+  type FleetBotChatsResponse,
   type FleetBotDetail,
   type FleetBotNode,
   type FleetGroup,
   type FleetPeerEdge,
-  type FleetWaitingDetailItem
+  type FleetWaitingDetailItem,
+  type FocusResult
 } from '../protocol.ts'
+import {
+  BOT_CHAT_EXPAND_STEP,
+  BOT_CHAT_INITIAL_LIMIT,
+  selectVisibleBotChats
+} from '../bot-chats.ts'
 import { shortenPeerBotName } from '../collab.ts'
 import {
   type LocaleCode,
@@ -98,23 +107,47 @@ export interface FlipTransform {
   sy: number
 }
 
+export type DetailTabKey = 'tasks' | 'chats'
+
 export interface DetailOverlayState {
   phase: 'closed' | 'opening' | 'open' | 'closing'
   botId: string | null
+  activeTab: DetailTabKey
+  userPickedTab: boolean
   loadState: 'idle' | 'loading' | 'loaded' | 'error'
   skeletonVisible: boolean
   expandedWorking: boolean
   expandedPlanned: boolean
+  chatsLoadState: 'idle' | 'loading' | 'loaded' | 'error'
+  chatsSkeletonVisible: boolean
+  chatsExpandedLimit: number
+  chatsQuery: string
+  closedHistoryExpanded: boolean
+  closedHistoryLoaded: boolean
+  closedHistoryLoading: boolean
+  closedHistoryLimit: number
+  openingChatId: string | null
 }
 
 export function createInitialDetailState(): DetailOverlayState {
   return {
     phase: 'closed',
     botId: null,
+    activeTab: 'tasks',
+    userPickedTab: false,
     loadState: 'idle',
     skeletonVisible: false,
     expandedWorking: false,
-    expandedPlanned: false
+    expandedPlanned: false,
+    chatsLoadState: 'idle',
+    chatsSkeletonVisible: false,
+    chatsExpandedLimit: BOT_CHAT_INITIAL_LIMIT,
+    chatsQuery: '',
+    closedHistoryExpanded: false,
+    closedHistoryLoaded: false,
+    closedHistoryLoading: false,
+    closedHistoryLimit: BOT_CHAT_INITIAL_LIMIT,
+    openingChatId: null
   }
 }
 
@@ -410,8 +443,10 @@ export interface CardDetailCallbacks {
   getGroupById: (groupId: string) => FleetGroup | undefined
   getSquadGraph: () => SquadGraph
   fetchBotDetail: (botId: string) => Promise<FleetBotDetail>
+  fetchBotChats?: (botId: string, includeClosed?: boolean) => Promise<FleetBotChatsResponse>
   populateAvatarSlot: (slot: HTMLElement, bot: FleetBotNode) => void
   onFocusBot: (bot: FleetBotNode) => void
+  onFocusBotChat?: (botId: string, chatId: string) => Promise<FocusResult | void>
   onFocusWorker: (botId: string, workerId: string) => void
   onFocusNeedsYou: (botId: string, itemUid?: string, chatId?: string | null) => void
   onFocusPeerCollab: (helperBotId: string, targetChatId?: string | null, topicShort?: string | null) => void
@@ -428,6 +463,7 @@ export class CardDetailController {
   private readonly cb: CardDetailCallbacks
   private state: DetailOverlayState = createInitialDetailState()
   private currentDetail: FleetBotDetail | null = null
+  private currentChats: FleetBotChatsResponse | null = null
   private originRect: Rect | null = null
   private returnFocusEl: HTMLElement | null = null
   private ghostEl: HTMLElement | null = null
@@ -439,11 +475,16 @@ export class CardDetailController {
   private headerEl: HTMLElement | null = null
   private bodyEl: HTMLElement | null = null
   private footerEl: HTMLElement | null = null
+  private chatsListHostEl: HTMLElement | null = null
 
   private skeletonDelayTimer: ReturnType<typeof setTimeout> | null = null
   private skeletonHoldTimer: ReturnType<typeof setTimeout> | null = null
   private skeletonShownAt = 0
   private fetchSeq = 0
+  private chatsSkeletonDelayTimer: ReturnType<typeof setTimeout> | null = null
+  private chatsSkeletonHoldTimer: ReturnType<typeof setTimeout> | null = null
+  private chatsSkeletonShownAt = 0
+  private chatsFetchSeq = 0
   private closeTimer: ReturnType<typeof setTimeout> | null = null
   private closeHandoverTimer: ReturnType<typeof setTimeout> | null = null
   private openRevealTimer: ReturnType<typeof setTimeout> | null = null
@@ -511,18 +552,22 @@ export class CardDetailController {
     }
 
     this.state = {
+      ...createInitialDetailState(),
       phase: 'opening',
       botId: bot.id,
       loadState: 'loading',
-      skeletonVisible: false,
-      expandedWorking: false,
-      expandedPlanned: false
+      chatsLoadState: this.cb.fetchBotChats ? 'loading' : 'idle'
     }
     this.currentDetail = null
+    this.currentChats = null
+    this.chatsListHostEl = null
 
     this.mountModalDom(bot)
     this.startOpenAnimation()
     this.loadDetailForBot(bot.id, false)
+    if (this.cb.fetchBotChats) {
+      this.loadChatsForBot(bot.id, { includeClosed: false, silent: false })
+    }
   }
 
   /**
@@ -643,6 +688,16 @@ export class CardDetailController {
     if (e.key === 'Escape') {
       e.preventDefault()
       e.stopPropagation()
+      if (this.state.activeTab === 'chats' && this.state.chatsQuery.length > 0) {
+        this.state = { ...this.state, chatsQuery: '' }
+        const bot = this.state.botId ? this.cb.getBotById(this.state.botId) : undefined
+        if (bot) {
+          this.renderBody(bot, this.currentDetail)
+          const input = this.bodyEl?.querySelector<HTMLElement>('.bf-chat-filter-input')
+          ;(input ?? this.backFaceEl)?.focus()
+        }
+        return true
+      }
       this.close()
       return true
     }
@@ -695,6 +750,14 @@ export class CardDetailController {
       clearTimeout(this.skeletonHoldTimer)
       this.skeletonHoldTimer = null
     }
+    if (this.chatsSkeletonDelayTimer) {
+      clearTimeout(this.chatsSkeletonDelayTimer)
+      this.chatsSkeletonDelayTimer = null
+    }
+    if (this.chatsSkeletonHoldTimer) {
+      clearTimeout(this.chatsSkeletonHoldTimer)
+      this.chatsSkeletonHoldTimer = null
+    }
     if (this.closeTimer) {
       clearTimeout(this.closeTimer)
       this.closeTimer = null
@@ -731,8 +794,10 @@ export class CardDetailController {
     this.headerEl = null
     this.bodyEl = null
     this.footerEl = null
+    this.chatsListHostEl = null
     this.state = createInitialDetailState()
     this.currentDetail = null
+    this.currentChats = null
   }
 
   private finishCloseCleanup(): void {
@@ -958,14 +1023,25 @@ export class CardDetailController {
             return
           }
           const prevScrollTop = this.bodyEl?.scrollTop ?? 0
+          const prevTab = this.state.activeTab
           this.currentDetail = detail
-          this.state = { ...this.state, loadState: 'loaded', skeletonVisible: false }
-          this.renderHeader(bot, detail)
-          this.renderBody(bot, detail)
-          this.renderFooter(bot, detail)
-          if (this.bodyEl && silent) {
-            this.bodyEl.scrollTop = prevScrollTop
+          const plan = computeDetailSectionPlan(detail, bot)
+          const autoLandTab: DetailTabKey =
+            !this.state.userPickedTab && plan.isEmptyStandby ? 'chats' : prevTab
+          this.state = {
+            ...this.state,
+            activeTab: autoLandTab,
+            loadState: 'loaded',
+            skeletonVisible: false
           }
+          this.renderHeader(bot, detail)
+          if (!(silent && autoLandTab === 'chats' && prevTab === 'chats')) {
+            this.renderBody(bot, detail)
+            if (this.bodyEl && silent) {
+              this.bodyEl.scrollTop = prevScrollTop
+            }
+          }
+          this.renderFooter(bot, detail)
         }
 
         if (!silent && this.state.skeletonVisible) {
@@ -998,6 +1074,179 @@ export class CardDetailController {
         const bot = this.cb.getBotById(botId)
         if (bot) this.renderBody(bot, this.currentDetail)
       })
+  }
+
+  private loadChatsForBot(
+    botId: string,
+    opts: { includeClosed: boolean; silent: boolean }
+  ): void {
+    const fetcher = this.cb.fetchBotChats
+    if (!fetcher) return
+    const reqId = ++this.chatsFetchSeq
+
+    if (!opts.silent) {
+      this.state = { ...this.state, chatsLoadState: 'loading', chatsSkeletonVisible: false }
+      if (this.chatsSkeletonDelayTimer) clearTimeout(this.chatsSkeletonDelayTimer)
+      this.chatsSkeletonDelayTimer = setTimeout(() => {
+        this.chatsSkeletonDelayTimer = null
+        if (this.chatsFetchSeq === reqId && this.state.chatsLoadState === 'loading') {
+          this.state = { ...this.state, chatsSkeletonVisible: true }
+          this.chatsSkeletonShownAt = Date.now()
+          const bot = this.cb.getBotById(botId)
+          if (bot && this.state.activeTab === 'chats') {
+            this.renderBody(bot, this.currentDetail)
+          }
+        }
+      }, DETAIL_SKELETON_DELAY_MS)
+    }
+
+    void fetcher(botId, opts.includeClosed)
+      .then((res) => {
+        if (
+          this.chatsFetchSeq !== reqId ||
+          this.state.botId !== botId ||
+          this.state.phase === 'closed' ||
+          this.state.phase === 'closing'
+        ) {
+          return
+        }
+        if (this.chatsSkeletonDelayTimer) {
+          clearTimeout(this.chatsSkeletonDelayTimer)
+          this.chatsSkeletonDelayTimer = null
+        }
+
+        const applyChatsResult = () => {
+          if (
+            this.chatsFetchSeq !== reqId ||
+            this.state.botId !== botId ||
+            this.state.phase === 'closed' ||
+            this.state.phase === 'closing'
+          ) {
+            return
+          }
+          const bot = this.cb.getBotById(botId)
+          if (!bot) return
+          if (!res || !res.ok) {
+            this.state = {
+              ...this.state,
+              chatsLoadState: 'error',
+              chatsSkeletonVisible: false,
+              closedHistoryLoading: false
+            }
+            if (this.state.activeTab === 'chats') {
+              this.renderBody(bot, this.currentDetail)
+            }
+            return
+          }
+          const prevScrollTop = this.bodyEl?.scrollTop ?? 0
+          const mergedClosed =
+            opts.includeClosed || res.closedChats.length > 0
+              ? res.closedChats
+              : this.currentChats?.closedChats ?? []
+          const mergedClosedTotal =
+            opts.includeClosed || res.closedChats.length > 0
+              ? res.closedTotal
+              : this.currentChats?.closedTotal ?? 0
+          this.currentChats = {
+            ...res,
+            closedChats: mergedClosed,
+            closedTotal: mergedClosedTotal
+          }
+          this.state = {
+            ...this.state,
+            chatsLoadState: 'loaded',
+            chatsSkeletonVisible: false,
+            closedHistoryLoading: false,
+            closedHistoryLoaded: this.state.closedHistoryLoaded || opts.includeClosed
+          }
+          this.renderHeader(bot, this.currentDetail)
+          if (this.state.activeTab === 'chats') {
+            if (opts.silent && this.chatsListHostEl && this.bodyEl?.contains(this.chatsListHostEl)) {
+              this.renderChatsListInto(this.chatsListHostEl, bot)
+            } else {
+              this.renderBody(bot, this.currentDetail)
+            }
+            if (this.bodyEl && opts.silent) {
+              this.bodyEl.scrollTop = prevScrollTop
+            }
+          }
+        }
+
+        if (!opts.silent && this.state.chatsSkeletonVisible) {
+          const elapsed = Date.now() - this.chatsSkeletonShownAt
+          const remaining = DETAIL_SKELETON_MIN_HOLD_MS - elapsed
+          if (remaining > 0) {
+            this.chatsSkeletonHoldTimer = setTimeout(() => {
+              this.chatsSkeletonHoldTimer = null
+              applyChatsResult()
+            }, remaining)
+            return
+          }
+        }
+        applyChatsResult()
+      })
+      .catch(() => {
+        if (
+          this.chatsFetchSeq !== reqId ||
+          this.state.botId !== botId ||
+          this.state.phase === 'closed' ||
+          this.state.phase === 'closing'
+        ) {
+          return
+        }
+        if (this.chatsSkeletonDelayTimer) {
+          clearTimeout(this.chatsSkeletonDelayTimer)
+          this.chatsSkeletonDelayTimer = null
+        }
+        this.state = {
+          ...this.state,
+          chatsLoadState: 'error',
+          chatsSkeletonVisible: false,
+          closedHistoryLoading: false
+        }
+        const bot = this.cb.getBotById(botId)
+        if (bot && this.state.activeTab === 'chats') {
+          this.renderBody(bot, this.currentDetail)
+        }
+      })
+  }
+
+  private switchTab(bot: FleetBotNode, tab: DetailTabKey, focusTabBtn = false): void {
+    if (this.state.activeTab === tab && this.state.userPickedTab) return
+    this.state = {
+      ...this.state,
+      activeTab: tab,
+      userPickedTab: true
+    }
+    this.renderHeader(bot, this.currentDetail)
+    this.renderBody(bot, this.currentDetail)
+    if (this.bodyEl) {
+      this.bodyEl.scrollTop = 0
+    }
+    if (focusTabBtn) {
+      const tabId = tab === 'tasks' ? 'bf-detail-tab-tasks' : 'bf-detail-tab-chats'
+      const target = this.headerEl?.querySelector<HTMLElement>(`[data-detail-tab="${tab}"]`)
+      if (target) target.focus()
+      else if (this.headerEl) {
+        const byId = this.headerEl.querySelector<HTMLElement>(`#${tabId}`)
+        byId?.focus()
+      }
+    }
+  }
+
+  private getChatsTabPriorityIndicator(): { tone: 'amber' | 'blue' | 'emerald'; cvdGlyph: string } | null {
+    const openChats = this.currentChats?.openChats
+    if (!openChats || openChats.length === 0) return null
+    if (openChats.some((c) => c.state === 'blocked')) {
+      return { tone: 'amber', cvdGlyph: '▲' }
+    }
+    if (openChats.some((c) => c.state === 'working')) {
+      return { tone: 'blue', cvdGlyph: '●' }
+    }
+    if (openChats.some((c) => c.state === 'unread')) {
+      return { tone: 'emerald', cvdGlyph: '■' }
+    }
+    return null
   }
 
   private renderHeader(bot: FleetBotNode, detail: FleetBotDetail | null): void {
@@ -1049,6 +1298,87 @@ export class CardDetailController {
       frag.appendChild(el('p', 'bf-detail-role', roleSummary))
     }
 
+    // Plan A: 28px dual segmented tablist (任務 | 視窗 N) reusing .bf-mode-seg grammar
+    const tablist = el('div', 'bf-mode-seg bf-detail-seg')
+    tablist.setAttribute('role', 'tablist')
+    tablist.setAttribute('aria-label', msg.detailTablistAriaLabel)
+
+    const isTasks = this.state.activeTab === 'tasks'
+    const isChats = this.state.activeTab === 'chats'
+    const isCvd = this.cb.isCvdTheme?.() ?? false
+
+    const tasksTab = el(
+      'button',
+      `bf-mode-tab bf-detail-tab${isTasks ? ' is-active' : ''}`,
+      msg.detailTabTasks
+    )
+    tasksTab.type = 'button'
+    tasksTab.setAttribute('role', 'tab')
+    tasksTab.setAttribute('id', 'bf-detail-tab-tasks')
+    tasksTab.setAttribute('aria-selected', String(isTasks))
+    tasksTab.setAttribute('aria-controls', 'bf-detail-tabpanel-tasks')
+    tasksTab.setAttribute('data-detail-tab', 'tasks')
+    tasksTab.tabIndex = isTasks ? 0 : -1
+    tasksTab.addEventListener('click', () => this.switchTab(bot, 'tasks'))
+
+    const chatsTab = el(
+      'button',
+      `bf-mode-tab bf-detail-tab${isChats ? ' is-active' : ''}`
+    )
+    chatsTab.type = 'button'
+    chatsTab.setAttribute('role', 'tab')
+    chatsTab.setAttribute('id', 'bf-detail-tab-chats')
+    chatsTab.setAttribute('aria-selected', String(isChats))
+    chatsTab.setAttribute('aria-controls', 'bf-detail-tabpanel-chats')
+    chatsTab.setAttribute('data-detail-tab', 'chats')
+    chatsTab.tabIndex = isChats ? 0 : -1
+
+    const chatsLabel =
+      this.currentChats && this.currentChats.ok
+        ? msg.detailTabChatsCount(this.currentChats.openTotal)
+        : msg.detailTabChats
+    chatsTab.appendChild(el('span', 'bf-detail-tab-label', chatsLabel))
+
+    if (isTasks) {
+      const prio = this.getChatsTabPriorityIndicator()
+      if (prio) {
+        if (isCvd) {
+          const cvdMark = el(
+            'span',
+            `bf-detail-tab-cvd bf-detail-tab-cvd--${prio.tone}`,
+            prio.cvdGlyph
+          )
+          cvdMark.setAttribute('aria-hidden', 'true')
+          chatsTab.appendChild(cvdMark)
+        } else {
+          const dot = el('span', `bf-detail-tab-dot bf-detail-tab-dot--${prio.tone}`)
+          dot.setAttribute('aria-hidden', 'true')
+          chatsTab.appendChild(dot)
+        }
+      }
+    }
+    chatsTab.addEventListener('click', () => this.switchTab(bot, 'chats'))
+
+    const onTabKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'ArrowRight' || e.key === 'ArrowLeft') {
+        e.preventDefault()
+        const nextTab: DetailTabKey = this.state.activeTab === 'tasks' ? 'chats' : 'tasks'
+        this.switchTab(bot, nextTab, true)
+      } else if (e.key === 'Home') {
+        e.preventDefault()
+        this.switchTab(bot, 'tasks', true)
+      } else if (e.key === 'End') {
+        e.preventDefault()
+        this.switchTab(bot, 'chats', true)
+      }
+    }
+    tasksTab.addEventListener('keydown', onTabKeyDown)
+    chatsTab.addEventListener('keydown', onTabKeyDown)
+
+    tablist.appendChild(tasksTab)
+    tablist.appendChild(chatsTab)
+    frag.appendChild(tablist)
+
     header.replaceChildren(frag)
   }
 
@@ -1056,6 +1386,21 @@ export class CardDetailController {
     const body = this.bodyEl
     if (!body) return
     const { msg } = this.cb.getLocaleAndMsg()
+
+    body.setAttribute('role', 'tabpanel')
+    if (this.state.activeTab === 'chats') {
+      body.setAttribute('id', 'bf-detail-tabpanel-chats')
+      body.setAttribute('aria-labelledby', 'bf-detail-tab-chats')
+      body.classList.add('is-chats-tab')
+      this.renderChatsBody(bot, msg)
+      return
+    }
+
+    body.setAttribute('id', 'bf-detail-tabpanel-tasks')
+    body.setAttribute('aria-labelledby', 'bf-detail-tab-tasks')
+    body.classList.remove('is-chats-tab')
+    this.chatsListHostEl = null
+
     const frag = document.createDocumentFragment()
 
     // Inline error banner (never blocks Home Chat CTA!)
@@ -1133,6 +1478,462 @@ export class CardDetailController {
     }
 
     body.replaceChildren(frag)
+  }
+
+  private renderChatsBody(bot: FleetBotNode, msg: UiMessages): void {
+    const body = this.bodyEl
+    if (!body) return
+    const frag = document.createDocumentFragment()
+
+    if (this.state.chatsLoadState === 'error') {
+      const errBar = el('div', 'bf-detail-error-bar')
+      errBar.setAttribute('role', 'alert')
+      errBar.appendChild(el('span', '', msg.detailChatsLoadError))
+      const retryBtn = el('button', 'bf-detail-retry-btn', msg.detailRetry)
+      retryBtn.type = 'button'
+      retryBtn.addEventListener('click', () =>
+        this.loadChatsForBot(bot.id, {
+          includeClosed: this.state.closedHistoryExpanded,
+          silent: false
+        })
+      )
+      errBar.appendChild(retryBtn)
+      frag.appendChild(errBar)
+    }
+
+    const chatsData = this.currentChats
+    if (!chatsData) {
+      if (this.state.chatsSkeletonVisible) {
+        const skel = el('div', 'bf-chat-skel-list')
+        skel.setAttribute('aria-busy', 'true')
+        for (let i = 0; i < 3; i += 1) {
+          const rowSkel = el('div', 'bf-chat-skel-row')
+          rowSkel.appendChild(el('span', 'bf-chat-skel-dot'))
+          const lines = el('div', 'bf-chat-skel-lines')
+          lines.appendChild(el('div', 'bf-chat-skel-title'))
+          lines.appendChild(el('div', 'bf-chat-skel-sub'))
+          rowSkel.appendChild(lines)
+          skel.appendChild(rowSkel)
+        }
+        frag.appendChild(skel)
+      }
+      this.chatsListHostEl = null
+      body.replaceChildren(frag)
+      return
+    }
+
+    const selection = selectVisibleBotChats({
+      openChats: chatsData.openChats,
+      query: this.state.chatsQuery,
+      expandedLimit: this.state.chatsExpandedLimit
+    })
+
+    if (selection.showFilterBar) {
+      const filterBar = el('div', 'bf-chat-filter-bar')
+      const input = el('input', 'bf-chat-filter-input')
+      input.type = 'text'
+      input.value = this.state.chatsQuery
+      input.placeholder = msg.detailChatsFilterPlaceholder
+      input.setAttribute('aria-label', msg.detailChatsFilterPlaceholder)
+
+      const clearBtn = el('button', 'bf-chat-filter-clear', '×')
+      clearBtn.type = 'button'
+      clearBtn.setAttribute('aria-label', msg.detailChatsFilterClearAriaLabel)
+      clearBtn.title = msg.detailChatsFilterClearAriaLabel
+      clearBtn.hidden = this.state.chatsQuery.length === 0
+
+      input.addEventListener('input', () => {
+        this.state = { ...this.state, chatsQuery: input.value }
+        clearBtn.hidden = input.value.length === 0
+        if (this.chatsListHostEl) {
+          this.renderChatsListInto(this.chatsListHostEl, bot)
+        }
+      })
+      input.addEventListener('keydown', (e: KeyboardEvent) => {
+        if (e.key === 'ArrowDown') {
+          const firstRow = this.chatsListHostEl?.querySelector<HTMLElement>('.bf-chat-row')
+          if (firstRow) {
+            e.preventDefault()
+            firstRow.focus()
+          }
+        }
+      })
+      clearBtn.addEventListener('click', () => {
+        this.state = { ...this.state, chatsQuery: '' }
+        input.value = ''
+        clearBtn.hidden = true
+        if (this.chatsListHostEl) {
+          this.renderChatsListInto(this.chatsListHostEl, bot)
+        }
+        input.focus()
+      })
+
+      filterBar.appendChild(input)
+      filterBar.appendChild(clearBtn)
+      frag.appendChild(filterBar)
+    }
+
+    const listHost = el('div', 'bf-chat-list-host')
+    this.chatsListHostEl = listHost
+    this.renderChatsListInto(listHost, bot)
+    frag.appendChild(listHost)
+
+    body.replaceChildren(frag)
+  }
+
+  private renderChatsListInto(listHost: HTMLElement, bot: FleetBotNode): void {
+    const chatsData = this.currentChats
+    if (!chatsData) return
+    const { msg } = this.cb.getLocaleAndMsg()
+    const isCvd = this.cb.isCvdTheme?.() ?? false
+    const nowMs = Date.now()
+
+    const selection = selectVisibleBotChats({
+      openChats: chatsData.openChats,
+      query: this.state.chatsQuery,
+      expandedLimit: this.state.chatsExpandedLimit
+    })
+
+    const frag = document.createDocumentFragment()
+
+    if (selection.items.length > 0) {
+      const openList = el('div', 'bf-chat-list')
+      for (const chat of selection.items) {
+        openList.appendChild(this.buildBotChatRow(bot, chat, nowMs, msg, isCvd))
+      }
+      frag.appendChild(openList)
+
+      if (
+        !selection.isFiltered &&
+        chatsData.openChats.length === 1 &&
+        chatsData.openChats[0].home
+      ) {
+        frag.appendChild(el('p', 'bf-chat-solo-hint', msg.detailChatsOnlyHomeHint))
+      }
+    } else {
+      frag.appendChild(
+        el(
+          'div',
+          'bf-detail-empty bf-chat-empty',
+          selection.isFiltered ? msg.detailChatsFilterEmpty : msg.detailChatsEmptyOpen
+        )
+      )
+    }
+
+    if (!selection.isFiltered) {
+      const canCollapse =
+        this.state.chatsExpandedLimit > BOT_CHAT_INITIAL_LIMIT &&
+        chatsData.openChats.length > BOT_CHAT_INITIAL_LIMIT
+      if (selection.remainingOpenCount > 0 || canCollapse) {
+        const moreRow = el('div', 'bf-chat-more-row')
+        if (selection.remainingOpenCount > 0) {
+          const moreBtn = el(
+            'button',
+            'bf-chat-more-btn',
+            msg.detailChatsShowMore(selection.remainingOpenCount)
+          )
+          moreBtn.type = 'button'
+          moreBtn.addEventListener('click', () => {
+            this.state = {
+              ...this.state,
+              chatsExpandedLimit: this.state.chatsExpandedLimit + BOT_CHAT_EXPAND_STEP
+            }
+            this.renderChatsListInto(listHost, bot)
+          })
+          moreRow.appendChild(moreBtn)
+        }
+        if (canCollapse) {
+          const collapseBtn = el('button', 'bf-chat-collapse-btn', msg.detailChatsCollapse)
+          collapseBtn.type = 'button'
+          collapseBtn.addEventListener('click', () => {
+            this.state = {
+              ...this.state,
+              chatsExpandedLimit: BOT_CHAT_INITIAL_LIMIT
+            }
+            this.renderChatsListInto(listHost, bot)
+          })
+          moreRow.appendChild(collapseBtn)
+        }
+        frag.appendChild(moreRow)
+      }
+    }
+
+    // Q2=A: Closed history section — collapsed by default, on-demand includeClosed:true, direct reopen with ↺ (no modal dialog)
+    const historySec = el('div', 'bf-chat-history')
+    const expanded = this.state.closedHistoryExpanded
+    const closedChats = chatsData.closedChats
+    const historyLabel =
+      this.state.closedHistoryLoaded || closedChats.length > 0
+        ? msg.detailChatsHistoryToggleCount(closedChats.length)
+        : msg.detailChatsHistoryToggle
+    const historyToggle = el(
+      'button',
+      `bf-chat-history-toggle${expanded ? ' is-expanded' : ''}`,
+      `${expanded ? '▾' : '▸'} ${historyLabel}`
+    )
+    historyToggle.type = 'button'
+    historyToggle.setAttribute('aria-expanded', String(expanded))
+    historyToggle.addEventListener('click', () => {
+      const nextExpanded = !this.state.closedHistoryExpanded
+      this.state = {
+        ...this.state,
+        closedHistoryExpanded: nextExpanded,
+        closedHistoryLoading:
+          nextExpanded && !this.state.closedHistoryLoaded && Boolean(this.cb.fetchBotChats)
+      }
+      this.renderChatsListInto(listHost, bot)
+      if (nextExpanded && !this.state.closedHistoryLoaded && this.cb.fetchBotChats) {
+        this.loadChatsForBot(bot.id, { includeClosed: true, silent: true })
+      }
+    })
+    historySec.appendChild(historyToggle)
+
+    if (expanded) {
+      historySec.appendChild(el('p', 'bf-chat-history-hint', msg.detailChatsHistoryHint))
+      if (this.state.closedHistoryLoading) {
+        const skel = el('div', 'bf-chat-skel-list bf-chat-skel-list--compact')
+        skel.setAttribute('aria-busy', 'true')
+        for (let i = 0; i < 2; i += 1) {
+          const rowSkel = el('div', 'bf-chat-skel-row')
+          rowSkel.appendChild(el('span', 'bf-chat-skel-dot'))
+          const lines = el('div', 'bf-chat-skel-lines')
+          lines.appendChild(el('div', 'bf-chat-skel-title'))
+          rowSkel.appendChild(lines)
+          skel.appendChild(rowSkel)
+        }
+        historySec.appendChild(skel)
+      } else if (closedChats.length === 0) {
+        historySec.appendChild(el('p', 'bf-chat-history-empty', msg.detailChatsHistoryEmpty))
+      } else {
+        const visibleClosed = closedChats.slice(0, this.state.closedHistoryLimit)
+        const remainingClosed = Math.max(0, closedChats.length - visibleClosed.length)
+        const closedList = el('div', 'bf-chat-list bf-chat-list--closed')
+        for (const chat of visibleClosed) {
+          closedList.appendChild(this.buildBotChatRow(bot, chat, nowMs, msg, isCvd))
+        }
+        historySec.appendChild(closedList)
+
+        const canCollapseClosed =
+          this.state.closedHistoryLimit > BOT_CHAT_INITIAL_LIMIT &&
+          closedChats.length > BOT_CHAT_INITIAL_LIMIT
+        if (remainingClosed > 0 || canCollapseClosed) {
+          const closedMoreRow = el('div', 'bf-chat-more-row bf-chat-history-more-row')
+          if (remainingClosed > 0) {
+            const moreClosedBtn = el(
+              'button',
+              'bf-chat-more-btn bf-chat-history-more-btn',
+              msg.detailChatsHistoryShowMore(remainingClosed)
+            )
+            moreClosedBtn.type = 'button'
+            moreClosedBtn.addEventListener('click', () => {
+              this.state = {
+                ...this.state,
+                closedHistoryLimit: this.state.closedHistoryLimit + BOT_CHAT_EXPAND_STEP
+              }
+              this.renderChatsListInto(listHost, bot)
+            })
+            closedMoreRow.appendChild(moreClosedBtn)
+          }
+          if (canCollapseClosed) {
+            const collapseClosedBtn = el(
+              'button',
+              'bf-chat-collapse-btn bf-chat-history-collapse-btn',
+              msg.detailChatsCollapse
+            )
+            collapseClosedBtn.type = 'button'
+            collapseClosedBtn.addEventListener('click', () => {
+              this.state = {
+                ...this.state,
+                closedHistoryLimit: BOT_CHAT_INITIAL_LIMIT
+              }
+              this.renderChatsListInto(listHost, bot)
+            })
+            closedMoreRow.appendChild(collapseClosedBtn)
+          }
+          historySec.appendChild(closedMoreRow)
+        }
+      }
+    }
+
+    frag.appendChild(historySec)
+    listHost.replaceChildren(frag)
+  }
+
+  private getChatStateCvdGlyph(state: BotChatState): string {
+    switch (state) {
+      case 'blocked':
+        return '▲'
+      case 'working':
+        return '●'
+      case 'waiting':
+        return '◆'
+      case 'unread':
+        return '■'
+      case 'ended':
+        return '◌'
+      case 'idle':
+      default:
+        return '○'
+    }
+  }
+
+  private getChatStateLabel(state: BotChatState, msg: UiMessages): string {
+    switch (state) {
+      case 'blocked':
+        return msg.detailChatsStateBlocked
+      case 'working':
+        return msg.detailChatsStateWorking
+      case 'waiting':
+        return msg.detailChatsStateWaiting
+      case 'unread':
+        return msg.detailChatsStateUnread
+      case 'ended':
+        return msg.detailChatsStateEnded
+      case 'idle':
+      default:
+        return msg.detailChatsStateIdle
+    }
+  }
+
+  private buildBotChatRow(
+    bot: FleetBotNode,
+    chat: FleetBotChatItem,
+    nowMs: number,
+    msg: UiMessages,
+    isCvd: boolean
+  ): HTMLElement {
+    const isOpening = this.state.openingChatId === chat.id
+    const row = el(
+      'button',
+      `bf-chat-row bf-chat-row--${chat.state}${chat.closed ? ' is-closed' : ''}${isOpening ? ' is-opening' : ''}`
+    )
+    row.type = 'button'
+    row.dataset.chatId = chat.id
+    if (isOpening) {
+      row.setAttribute('aria-busy', 'true')
+    }
+
+    // Localize default fallback titles at display layer while preserving src/bot-chats.ts pure-logic contract
+    let displayTitle = chat.title
+    if (chat.isFallbackTitle) {
+      if (chat.title === '主對話') displayTitle = msg.detailChatsSourceHome
+      else if (chat.title === '跨 Bot 協作對話') displayTitle = msg.detailChatsFallbackCollab
+      else if (chat.title === '未命名對話') displayTitle = msg.detailChatsFallbackUntitled
+    }
+
+    const stateLabel = this.getChatStateLabel(chat.state, msg)
+    if (chat.closed) {
+      row.title = msg.detailChatsHistoryHint
+      row.setAttribute('aria-label', `${msg.detailChatsReopenAriaLabel(displayTitle)} (${stateLabel})`)
+    } else {
+      row.setAttribute('aria-label', `${displayTitle} (${stateLabel})`)
+    }
+
+    if (isCvd) {
+      const glyph = el(
+        'span',
+        `bf-chat-cvd-glyph bf-chat-cvd-glyph--${chat.state}`,
+        this.getChatStateCvdGlyph(chat.state)
+      )
+      glyph.setAttribute('aria-hidden', 'true')
+      row.appendChild(glyph)
+    } else {
+      const dot = el('span', `bf-chat-dot bf-chat-dot--${chat.state}`)
+      dot.setAttribute('aria-hidden', 'true')
+      row.appendChild(dot)
+    }
+
+    const mid = el('div', 'bf-chat-mid')
+    mid.appendChild(el('span', 'bf-chat-title', displayTitle))
+
+    const rawSourceTag =
+      chat.source === 'home'
+        ? msg.detailChatsSourceHome
+        : chat.source === 'collab'
+          ? msg.detailChatsSourceCollab
+          : ''
+    const sourceTag =
+      rawSourceTag && displayTitle.trim() !== rawSourceTag.trim() ? rawSourceTag : ''
+    const relTime = formatRelativeTime(chat.lastActivityAt, nowMs, msg)
+    const hasMeta = Boolean(sourceTag || chat.summary || relTime)
+    if (hasMeta) {
+      const meta = el('div', 'bf-chat-meta')
+      if (sourceTag) {
+        meta.appendChild(el('span', `bf-chat-source bf-chat-source--${chat.source}`, sourceTag))
+      }
+      if (chat.summary) {
+        meta.appendChild(el('span', 'bf-chat-summary', chat.summary))
+      }
+      if (relTime) {
+        meta.appendChild(el('span', 'bf-chat-time bf-tabular-nums', relTime))
+      }
+      mid.appendChild(meta)
+    }
+    row.appendChild(mid)
+
+    const arrowGlyph = chat.closed ? '↺' : '↗'
+    const arrow = el('span', 'bf-chat-arrow', isOpening ? '…' : arrowGlyph)
+    arrow.setAttribute('aria-hidden', 'true')
+    row.appendChild(arrow)
+
+    row.addEventListener('click', () => {
+      if (hasActiveTextSelection()) return
+      void this.activateChatRow(bot, chat, row)
+    })
+    row.addEventListener('keydown', (e: KeyboardEvent) => {
+      if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return
+      const rows = Array.from(this.bodyEl?.querySelectorAll<HTMLElement>('.bf-chat-row') ?? [])
+      const idx = rows.indexOf(row)
+      if (idx < 0) return
+      e.preventDefault()
+      const nextIdx =
+        e.key === 'ArrowDown'
+          ? Math.min(rows.length - 1, idx + 1)
+          : Math.max(0, idx - 1)
+      rows[nextIdx]?.focus()
+    })
+
+    return row
+  }
+
+  private async activateChatRow(
+    bot: FleetBotNode,
+    chat: FleetBotChatItem,
+    rowEl: HTMLElement
+  ): Promise<void> {
+    if (this.state.openingChatId !== null) return
+    this.state = { ...this.state, openingChatId: chat.id }
+    rowEl.setAttribute('aria-busy', 'true')
+    rowEl.classList.add('is-opening')
+    const arrowEl = rowEl.querySelector<HTMLElement>('.bf-chat-arrow')
+    const prevArrow = arrowEl?.textContent ?? (chat.closed ? '↺' : '↗')
+    if (arrowEl) arrowEl.textContent = '…'
+
+    try {
+      if (this.cb.onFocusBotChat) {
+        const res = await this.cb.onFocusBotChat(bot.id, chat.id)
+        if (this.state.botId !== bot.id || this.state.phase === 'closed' || this.state.phase === 'closing') {
+          return
+        }
+        this.state = { ...this.state, openingChatId: null }
+        if (res && res.ok) {
+          // Q1=A: auto-flip back & close detail card after successful jump
+          this.close()
+          return
+        }
+      } else {
+        this.state = { ...this.state, openingChatId: null }
+        this.cb.onFocusBot(bot)
+        this.close()
+        return
+      }
+    } catch {
+      this.state = { ...this.state, openingChatId: null }
+    }
+
+    rowEl.removeAttribute('aria-busy')
+    rowEl.classList.remove('is-opening')
+    if (arrowEl) arrowEl.textContent = prevArrow
   }
 
   private buildWorkingSection(

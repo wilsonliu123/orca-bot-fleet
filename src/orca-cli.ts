@@ -2,6 +2,7 @@ import { execFile } from 'node:child_process'
 import fs from 'node:fs'
 import os from 'node:os'
 import { win32 } from 'node:path'
+import { normalizeBotChatOpenTarget } from './bot-chats.ts'
 import {
   type ParsedBotChatEntry,
   type ParsedInboxMessage,
@@ -670,19 +671,16 @@ export async function fetchBotNeedsYouItemsLocal(
 
 export async function fetchBotChatsLocal(
   runner: BoundedCliRunner,
-  botName: string
+  botName: string,
+  includeClosed = true
 ): Promise<ParsedBotChatEntry[]> {
-  // On-demand fallback ONLY (never called on hot path).
-  const payload = await runner.runJson([
-    'bot',
-    'chats',
-    '--bot',
-    botName,
-    '--all',
-    '--environment',
-    'local',
-    '--json'
-  ])
+  // On-demand ONLY (never called on background polling hot path).
+  const args = ['bot', 'chats', '--bot', botName]
+  if (includeClosed) {
+    args.push('--all')
+  }
+  args.push('--environment', 'local', '--json')
+  const payload = await runner.runJson(args)
   return parseBotChatsPayload(payload)
 }
 
@@ -691,7 +689,8 @@ export async function openBotChatFocusLocal(
   botName: string,
   chatId: string
 ): Promise<boolean> {
-  const normalizedChatId = chatId.startsWith('chat:') ? chatId : `chat:${chatId}`
+  const normalizedChatId = normalizeBotChatOpenTarget(chatId)
+  if (!normalizedChatId) return false
   const payload = (await runner.runJson([
     'bot',
     'chats',
