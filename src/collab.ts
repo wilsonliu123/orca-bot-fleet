@@ -2,6 +2,7 @@ import type { FleetBotItem, FleetPeerEdge, WorkerRunState } from './protocol.ts'
 
 export const DEFAULT_STALE_ASK_MS = 45 * 60 * 1000
 export const DEFAULT_INACTIVE_ASK_GRACE_MS = 3 * 60 * 1000
+export const DEFAULT_INACTIVE_HANDOFF_GRACE_MS = 15 * 1000
 export const RECENT_SQUAD_TTL_MS = 30 * 60 * 1000
 export const MAX_PEER_EDGES_PER_BOT = 8
 export const MAX_DETAIL_PEER_EDGES = 16
@@ -76,6 +77,43 @@ export interface BotCollabSummary {
   primaryWaitingPeerBotId: string | null
 }
 
+export interface ResolveCollabGraphOptions {
+  messages: readonly ParsedInboxMessage[]
+  sessionLookup: ReadonlyMap<string, SessionLookupEntry>
+  workerOwnerLookup?: ReadonlyMap<string, SessionLookupEntry>
+  nowMs: number
+  staleAskMs?: number
+  inactiveAskGraceMs?: number
+  inactiveHandoffGraceMs?: number
+  recentSquadTtlMs?: number
+  handoffFirstSeenAt?: ReadonlyMap<string, number>
+  settledHandoffIds?: ReadonlySet<string> | ReadonlyMap<string, number>
+}
+
+export interface ResolveCollabGraphResult {
+  summaries: Map<string, BotCollabSummary>
+  nextGraceExpiryAt: number | null
+  nextExpiryAt: number | null
+  settledHandoffIds: string[]
+}
+
+function parseInboxTimestamp(raw: unknown): number | null {
+  if (typeof raw === 'number' && Number.isFinite(raw) && raw > 0) {
+    return raw
+  }
+  if (typeof raw === 'string') {
+    const trimmed = raw.trim()
+    if (!trimmed) return null
+    if (/^\d+(?:\.\d+)?$/.test(trimmed)) {
+      const numeric = Number(trimmed)
+      if (Number.isFinite(numeric) && numeric > 0) return numeric
+    }
+    const parsedTs = Date.parse(trimmed)
+    if (Number.isFinite(parsedTs) && parsedTs > 0) return parsedTs
+  }
+  return null
+}
+
 export function extractOrcaSessionUuid(address: string | null | undefined): string | null {
   if (typeof address !== 'string') return null
   const trimmed = address.trim()
@@ -109,13 +147,23 @@ export function parseOrchestrationInboxPayload(payload: unknown): ParsedInboxMes
       typeof payloadObj?.requestId === 'string' && payloadObj.requestId.trim()
         ? payloadObj.requestId.trim()
         : null
-    const tsCandidate = rec.createdAt ?? rec.updatedAt ?? rec.at ?? rec.timestamp
+    const tsCandidates = [
+      rec.createdAt,
+      rec.created_at,
+      rec.deliveredAt,
+      rec.delivered_at,
+      rec.updatedAt,
+      rec.updated_at,
+      rec.at,
+      rec.timestamp
+    ]
     let createdAt: number | null = null
-    if (typeof tsCandidate === 'number' && Number.isFinite(tsCandidate)) {
-      createdAt = tsCandidate
-    } else if (typeof tsCandidate === 'string' && tsCandidate.trim()) {
-      const parsedTs = Date.parse(tsCandidate.trim())
-      if (Number.isFinite(parsedTs)) createdAt = parsedTs
+    for (const candidate of tsCandidates) {
+      const parsed = parseInboxTimestamp(candidate)
+      if (parsed !== null) {
+        createdAt = parsed
+        break
+      }
     }
 
     const endedWithoutAnswer =
@@ -614,22 +662,32 @@ interface InternalEdgeEntry {
   order: number
 }
 
-export function resolveCollabGraph(options: {
-  messages: readonly ParsedInboxMessage[]
-  sessionLookup: ReadonlyMap<string, SessionLookupEntry>
-  workerOwnerLookup?: ReadonlyMap<string, SessionLookupEntry>
-  nowMs: number
-  staleAskMs?: number
-  inactiveAskGraceMs?: number
-  recentSquadTtlMs?: number
-}): Map<string, BotCollabSummary> {
+export function resolveCollabGraphWithMeta(
+  options: ResolveCollabGraphOptions
+): ResolveCollabGraphResult {
   const { messages, sessionLookup, workerOwnerLookup, nowMs } = options
   const staleAskMs = options.staleAskMs ?? DEFAULT_STALE_ASK_MS
   const inactiveAskGraceMs = Math.min(
     options.inactiveAskGraceMs ?? DEFAULT_INACTIVE_ASK_GRACE_MS,
     staleAskMs
   )
+  const inactiveHandoffGraceMs = Math.min(
+    options.inactiveHandoffGraceMs ?? DEFAULT_INACTIVE_HANDOFF_GRACE_MS,
+    staleAskMs
+  )
   const recentSquadTtlMs = options.recentSquadTtlMs ?? RECENT_SQUAD_TTL_MS
+  const handoffFirstSeenAt = options.handoffFirstSeenAt
+  const settledHandoffIds = options.settledHandoffIds
+
+  let nextGraceExpiryAt = Infinity
+  let nextExpiryAt = Infinity
+  const newlySettledHandoffIds = new Set<string>()
+
+  const recordExpiry = (expiryAt: number, isGrace: boolean) => {
+    if (!Number.isFinite(expiryAt) || expiryAt <= nowMs) return
+    if (expiryAt < nextExpiryAt) nextExpiryAt = expiryAt
+    if (isGrace && expiryAt < nextGraceExpiryAt) nextGraceExpiryAt = expiryAt
+  }
 
   // Step 1: Collect all replied request IDs and un-replied ended-without-answer system status notices
   const repliedIds = new Set<string>()
@@ -755,8 +813,16 @@ export function resolveCollabGraph(options: {
         recentUpdatedAt = fromEntry.updatedAt
       }
     } else {
+      // Already settled handoff must never resurrect when target Home Chat is reused
+      if (msg.type === 'handoff' && settledHandoffIds?.has(msg.id)) {
+        continue
+      }
+
       // Fix 1: Newer formal reply on the same Side Chat settles older unreplied asks
       if (peerChatKey && settledPeerChats.has(peerChatKey)) {
+        if (msg.type === 'handoff') {
+          newlySettledHandoffIds.add(msg.id)
+        }
         continue
       }
 
@@ -780,31 +846,52 @@ export function resolveCollabGraph(options: {
         }
       }
 
+      const graceMs = msg.type === 'handoff' ? inactiveHandoffGraceMs : inactiveAskGraceMs
+      const effectiveCreatedAt =
+        msg.createdAt ??
+        (msg.type === 'handoff' ? (handoffFirstSeenAt?.get(msg.id) ?? null) : null)
+
       // Protect against reviving old inbox messages (within limit=150 window) when target Home Chat is reused
-      if (msg.createdAt !== null) {
-        const msgAgeMs = nowMs - msg.createdAt
-        if (msg.type === 'handoff' && msgAgeMs >= staleAskMs) {
+      if (effectiveCreatedAt !== null) {
+        const effectiveAgeMs = nowMs - effectiveCreatedAt
+        if (msg.type === 'handoff' && effectiveAgeMs >= staleAskMs) {
+          newlySettledHandoffIds.add(msg.id)
           continue
         }
-        if (msg.type === 'question' && msgAgeMs >= staleAskMs * 4) {
-          continue
-        }
-        if (!isTargetActive && msgAgeMs >= inactiveAskGraceMs) {
+        if (msg.type === 'question' && effectiveAgeMs >= staleAskMs * 4) {
           continue
         }
       }
 
-      // Short debounce window (3m) for inactive target prevents freshly-sent jitter without propping up dead asks for 45m
-      const isTargetFresh =
-        msg.createdAt !== null
-          ? nowMs - msg.createdAt < inactiveAskGraceMs
-          : toEntry.updatedAt > 0 && nowMs - toEntry.updatedAt < inactiveAskGraceMs
-      if (isTargetActive || isTargetFresh) {
-        kind = 'pending'
-      } else {
-        // Stale/abandoned unreplied ask: drop so it never locks sender in waiting
-        continue
+      // Separate inactive debounce windows (15s for one-way handoff, 3m for question) prevent send-to-wake jitter
+      // without propping up completed NO_REPLY handoffs or dead asks.
+      if (!isTargetActive) {
+        const graceAnchor =
+          msg.createdAt !== null
+            ? msg.createdAt
+            : toEntry.updatedAt > 0
+              ? toEntry.updatedAt
+              : null
+        const isTargetFresh = graceAnchor !== null && nowMs - graceAnchor < graceMs
+        if (!isTargetFresh) {
+          if (msg.type === 'handoff') {
+            newlySettledHandoffIds.add(msg.id)
+          }
+          continue
+        }
+        const graceExpiry = graceAnchor! + graceMs
+        const staleExpiry =
+          effectiveCreatedAt !== null
+            ? effectiveCreatedAt + (msg.type === 'handoff' ? staleAskMs : staleAskMs * 4)
+            : Infinity
+        recordExpiry(Math.min(graceExpiry, staleExpiry), true)
+      } else if (effectiveCreatedAt !== null) {
+        const staleExpiry =
+          effectiveCreatedAt + (msg.type === 'handoff' ? staleAskMs : staleAskMs * 4)
+        recordExpiry(staleExpiry, false)
       }
+
+      kind = 'pending'
     }
 
     const topicShort = shortenTopic(msg.subject, MAX_TOPIC_SHORT_LEN)
@@ -880,17 +967,40 @@ export function resolveCollabGraph(options: {
       primaryWaitingPeerBotId = [...uniquePendingPeers.keys()][0]
     }
 
+    const peerEdges = squadEdges.slice(0, MAX_PEER_EDGES_PER_BOT)
+    for (const edge of peerEdges) {
+      if (
+        edge.kind === 'recent' &&
+        typeof edge.updatedAt === 'number' &&
+        Number.isFinite(edge.updatedAt) &&
+        edge.updatedAt > 0
+      ) {
+        recordExpiry(edge.updatedAt + recentSquadTtlMs + 1, false)
+      }
+    }
+
     result.set(botId, {
       outboundPendingCount: outboundPendingEdges.length,
       inboundPendingCount: inboundPendingEdges.length,
-      peerEdges: squadEdges.slice(0, MAX_PEER_EDGES_PER_BOT),
+      peerEdges,
       allPeerEdges: allEdges.slice(0, MAX_DETAIL_PEER_EDGES),
       waitingLabel,
       primaryWaitingPeerBotId
     })
   }
 
-  return result
+  return {
+    summaries: result,
+    nextGraceExpiryAt: Number.isFinite(nextGraceExpiryAt) ? nextGraceExpiryAt : null,
+    nextExpiryAt: Number.isFinite(nextExpiryAt) ? nextExpiryAt : null,
+    settledHandoffIds: [...newlySettledHandoffIds]
+  }
+}
+
+export function resolveCollabGraph(
+  options: ResolveCollabGraphOptions
+): Map<string, BotCollabSummary> {
+  return resolveCollabGraphWithMeta(options).summaries
 }
 
 export function deriveWaitingLabel(

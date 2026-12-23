@@ -12,7 +12,7 @@ import {
   deriveWaitingLabel,
   extractMentionedBotFromWaitText,
   matchPeerCollabChatId,
-  resolveCollabGraph,
+  resolveCollabGraphWithMeta,
   resolveWorktreeWorkerOwnerBot,
   selectPrimaryWorktreeAgent
 } from './collab.ts'
@@ -83,6 +83,9 @@ import {
   validateFleetTheme,
   validateOwnerAvatarDataUrl
 } from './protocol.ts'
+
+const MAX_TRACKED_HANDOFF_IDS = 300
+const MIN_COLLAB_EXPIRY_TIMER_MS = 250
 
 interface WorkspaceHostRow {
   id: string
@@ -277,6 +280,8 @@ export class FleetEngine {
   private workerOwnerLookup = new Map<string, SessionLookupEntry>()
   private latestInboxMessages: ParsedInboxMessage[] = []
   private collabByBotId = new Map<string, BotCollabSummary>()
+  private readonly handoffFirstSeenAt = new Map<string, number>()
+  private readonly settledHandoffIds = new Map<string, number>()
   private idleRotationCursor = 0
 
   private groupsStore: FleetGroupsStoreV1 = reconcileGroupsStore(null, [])
@@ -290,6 +295,7 @@ export class FleetEngine {
   private completionsDirty = false
   private patchTimer: ReturnType<typeof setTimeout> | null = null
   private justFinishedTimer: ReturnType<typeof setTimeout> | null = null
+  private collabExpiryTimer: ReturnType<typeof setTimeout> | null = null
   private completionsExpiryTimer: ReturnType<typeof setTimeout> | null = null
   private completionsPersistTimer: ReturnType<typeof setTimeout> | null = null
   private reconcileTimer: ReturnType<typeof setInterval> | null = null
@@ -349,6 +355,7 @@ export class FleetEngine {
     this.disposed = true
     if (this.patchTimer) clearTimeout(this.patchTimer)
     if (this.justFinishedTimer) clearTimeout(this.justFinishedTimer)
+    if (this.collabExpiryTimer) clearTimeout(this.collabExpiryTimer)
     if (this.completionsExpiryTimer) clearTimeout(this.completionsExpiryTimer)
     if (this.completionsPersistTimer) clearTimeout(this.completionsPersistTimer)
     if (this.reconcileTimer) clearInterval(this.reconcileTimer)
@@ -357,6 +364,7 @@ export class FleetEngine {
     if (this.botsDirDebounceTimer) clearTimeout(this.botsDirDebounceTimer)
     this.patchTimer = null
     this.justFinishedTimer = null
+    this.collabExpiryTimer = null
     this.completionsExpiryTimer = null
     this.completionsPersistTimer = null
     this.reconcileTimer = null
@@ -1646,20 +1654,67 @@ export class FleetEngine {
     }
   }
 
+  private recordBoundedHandoffEntry(map: Map<string, number>, id: string, ts: number): void {
+    if (map.has(id)) return
+    map.set(id, ts)
+    while (map.size > MAX_TRACKED_HANDOFF_IDS) {
+      const oldestKey = map.keys().next().value
+      if (oldestKey === undefined) break
+      map.delete(oldestKey)
+    }
+  }
+
+  private scheduleCollabExpiry(nextExpiryAt: number | null): void {
+    if (this.collabExpiryTimer) {
+      clearTimeout(this.collabExpiryTimer)
+      this.collabExpiryTimer = null
+    }
+    if (this.disposed || nextExpiryAt === null || !Number.isFinite(nextExpiryAt)) return
+
+    const delayMs = Math.min(
+      2_147_000_000,
+      Math.max(MIN_COLLAB_EXPIRY_TIMER_MS, nextExpiryAt - this.now())
+    )
+    this.collabExpiryTimer = setTimeout(() => {
+      this.collabExpiryTimer = null
+      if (this.disposed) return
+      const touched = this.recomputeCollabGraph()
+      for (const botId of touched) {
+        this.markBotDirty(botId)
+      }
+    }, delayMs)
+  }
+
   private recomputeCollabGraph(): Set<string> {
+    const nowMs = this.now()
+    for (const msg of this.latestInboxMessages) {
+      if (msg.type === 'handoff' && msg.createdAt === null) {
+        this.recordBoundedHandoffEntry(this.handoffFirstSeenAt, msg.id, nowMs)
+      }
+    }
+
     const prev = this.collabByBotId
-    const next = resolveCollabGraph({
+    const resolved = resolveCollabGraphWithMeta({
       messages: this.latestInboxMessages,
       sessionLookup: this.sessionLookup,
       workerOwnerLookup: this.workerOwnerLookup,
-      nowMs: this.now()
+      nowMs,
+      handoffFirstSeenAt: this.handoffFirstSeenAt,
+      settledHandoffIds: this.settledHandoffIds
     })
-    this.collabByBotId = next
+
+    for (const settledId of resolved.settledHandoffIds) {
+      this.recordBoundedHandoffEntry(this.settledHandoffIds, settledId, nowMs)
+    }
+
+    this.collabByBotId = resolved.summaries
+    this.scheduleCollabExpiry(resolved.nextExpiryAt)
+
     const changed = new Set<string>()
-    const allIds = new Set<string>([...prev.keys(), ...next.keys()])
+    const allIds = new Set<string>([...prev.keys(), ...resolved.summaries.keys()])
     for (const id of allIds) {
       const a = prev.get(id)
-      const b = next.get(id)
+      const b = resolved.summaries.get(id)
       if (JSON.stringify(a ?? null) !== JSON.stringify(b ?? null)) {
         changed.add(id)
       }
