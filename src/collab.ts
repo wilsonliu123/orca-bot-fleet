@@ -87,6 +87,7 @@ export interface ResolveCollabGraphOptions {
   inactiveHandoffGraceMs?: number
   recentSquadTtlMs?: number
   handoffFirstSeenAt?: ReadonlyMap<string, number>
+  liveHandoffArrivedAt?: ReadonlyMap<string, number>
   settledHandoffIds?: ReadonlySet<string> | ReadonlyMap<string, number>
 }
 
@@ -677,6 +678,7 @@ export function resolveCollabGraphWithMeta(
   )
   const recentSquadTtlMs = options.recentSquadTtlMs ?? RECENT_SQUAD_TTL_MS
   const handoffFirstSeenAt = options.handoffFirstSeenAt
+  const liveHandoffArrivedAt = options.liveHandoffArrivedAt
   const settledHandoffIds = options.settledHandoffIds
 
   let nextGraceExpiryAt = Infinity
@@ -820,7 +822,7 @@ export function resolveCollabGraphWithMeta(
 
       // Fix 1: Newer formal reply on the same Side Chat settles older unreplied asks
       if (peerChatKey && settledPeerChats.has(peerChatKey)) {
-        if (msg.type === 'handoff') {
+        if (msg.type === 'handoff' && msg.handled) {
           newlySettledHandoffIds.add(msg.id)
         }
         continue
@@ -855,7 +857,9 @@ export function resolveCollabGraphWithMeta(
       if (effectiveCreatedAt !== null) {
         const effectiveAgeMs = nowMs - effectiveCreatedAt
         if (msg.type === 'handoff' && effectiveAgeMs >= staleAskMs) {
-          newlySettledHandoffIds.add(msg.id)
+          if (msg.handled) {
+            newlySettledHandoffIds.add(msg.id)
+          }
           continue
         }
         if (msg.type === 'question' && effectiveAgeMs >= staleAskMs * 4) {
@@ -866,15 +870,21 @@ export function resolveCollabGraphWithMeta(
       // Separate inactive debounce windows (15s for one-way handoff, 3m for question) prevent send-to-wake jitter
       // without propping up completed NO_REPLY handoffs or dead asks.
       if (!isTargetActive) {
-        const graceAnchor =
-          msg.createdAt !== null
-            ? msg.createdAt
-            : toEntry.updatedAt > 0
-              ? toEntry.updatedAt
-              : null
+        let graceAnchor: number | null = null
+        if (msg.createdAt !== null) {
+          graceAnchor = msg.createdAt
+        } else if (msg.type === 'handoff') {
+          const liveArrivedAt = liveHandoffArrivedAt?.get(msg.id) ?? 0
+          const undeliveredAnchor = !msg.handled && effectiveCreatedAt !== null ? effectiveCreatedAt : 0
+          const anchorTs = Math.max(toEntry.updatedAt, liveArrivedAt, undeliveredAnchor)
+          graceAnchor = anchorTs > 0 ? anchorTs : null
+        } else {
+          graceAnchor = toEntry.updatedAt > 0 ? toEntry.updatedAt : null
+        }
         const isTargetFresh = graceAnchor !== null && nowMs - graceAnchor < graceMs
         if (!isTargetFresh) {
-          if (msg.type === 'handoff') {
+          // Never permanently settle an undelivered (!msg.handled) handoff before Orca delivers it
+          if (msg.type === 'handoff' && msg.handled) {
             newlySettledHandoffIds.add(msg.id)
           }
           continue

@@ -1543,4 +1543,120 @@ describe('collab: pure cross-bot collaboration graph & pending peer ask detectio
     assert.equal(rStale.summaries.get('bot-a')?.outboundPendingCount ?? 0, 0)
     assert.deepEqual(rStale.settledHandoffIds, ['h_10s'])
   })
+
+  it('protects newly arrived live handoffs via liveHandoffArrivedAt and never permanently settles undelivered (!handled) handoffs', () => {
+    const botIdByPath = new Map([
+      ['/bots/a', 'bot-a'],
+      ['/bots/b', 'bot-b']
+    ])
+    const botIdByNameLower = new Map([
+      ['bot a', 'bot-a'],
+      ['bot b', 'bot-b']
+    ])
+    const botNameById = new Map([
+      ['bot-a', 'Bot A'],
+      ['bot-b', 'Bot B']
+    ])
+
+    // Target has been idle (done) for 10 minutes
+    const idle10mLookup = buildSessionLookupFromWorktreePs(
+      [
+        {
+          path: '/bots/a',
+          botName: 'Bot A',
+          botHome: true,
+          lastActivityAt: NOW - 5_000,
+          agents: [{ orcaSessionId: 'sess-a', state: 'done', updatedAt: NOW - 5_000 }]
+        },
+        {
+          path: '/bots/b',
+          botName: 'Bot B',
+          botHome: true,
+          lastActivityAt: NOW - 10 * 60_000,
+          agents: [{ orcaSessionId: 'sess-b', state: 'done', updatedAt: NOW - 10 * 60_000 }]
+        }
+      ],
+      botIdByPath,
+      botIdByNameLower,
+      botNameById
+    )
+
+    const liveMsg = parseOrchestrationInboxPayload({
+      ok: true,
+      result: {
+        messages: [
+          {
+            id: 'h_live_race',
+            type: 'handoff',
+            from: 'orca_session_id:sess-a',
+            to: 'orca_session_id:sess-b',
+            subject: 'Just sent to 10m-idle target',
+            handled: true
+          }
+        ]
+      }
+    })
+
+    // 1. Steady-state live arrival 1s ago -> anchor uses liveHandoffArrivedAt, stays pending, NOT settled!
+    const liveArrived = new Map([['h_live_race', NOW - 1_000]])
+    const rLive = resolveCollabGraphWithMeta({
+      messages: liveMsg,
+      sessionLookup: idle10mLookup,
+      nowMs: NOW,
+      liveHandoffArrivedAt: liveArrived
+    })
+    assert.equal(rLive.summaries.get('bot-a')?.outboundPendingCount, 1)
+    assert.deepEqual(rLive.settledHandoffIds, [])
+    assert.equal(rLive.nextGraceExpiryAt, NOW + 14_000)
+
+    // 2. After 15s from live arrival while target still idle -> now settles into settledHandoffIds
+    const rLiveExpired = resolveCollabGraphWithMeta({
+      messages: liveMsg,
+      sessionLookup: idle10mLookup,
+      nowMs: NOW + 14_000,
+      liveHandoffArrivedAt: liveArrived
+    })
+    assert.equal(rLiveExpired.summaries.get('bot-a')?.outboundPendingCount ?? 0, 0)
+    assert.deepEqual(rLiveExpired.settledHandoffIds, ['h_live_race'])
+
+    // 3. Undelivered (!handled) handoff: stays pending within effectiveCreatedAt grace,
+    // and even past 15s while still undelivered MUST NOT be written into settledHandoffIds!
+    const undeliveredMsg = parseOrchestrationInboxPayload({
+      ok: true,
+      result: {
+        messages: [
+          {
+            id: 'h_undelivered',
+            type: 'handoff',
+            from: 'orca_session_id:sess-a',
+            to: 'orca_session_id:sess-b',
+            subject: 'Queued before delivery',
+            handled: false
+          }
+        ]
+      }
+    })
+    const firstSeenUndelivered = new Map([['h_undelivered', NOW - 2_000]])
+    const rUndelivFresh = resolveCollabGraphWithMeta({
+      messages: undeliveredMsg,
+      sessionLookup: idle10mLookup,
+      nowMs: NOW,
+      handoffFirstSeenAt: firstSeenUndelivered
+    })
+    assert.equal(rUndelivFresh.summaries.get('bot-a')?.outboundPendingCount, 1)
+    assert.deepEqual(rUndelivFresh.settledHandoffIds, [])
+
+    const rUndelivPastGrace = resolveCollabGraphWithMeta({
+      messages: undeliveredMsg,
+      sessionLookup: idle10mLookup,
+      nowMs: NOW + 20_000,
+      handoffFirstSeenAt: firstSeenUndelivered
+    })
+    assert.equal(rUndelivPastGrace.summaries.get('bot-a')?.outboundPendingCount ?? 0, 0)
+    assert.deepEqual(
+      rUndelivPastGrace.settledHandoffIds,
+      [],
+      'Undelivered (!handled) handoff must never be permanently added to settledHandoffIds'
+    )
+  })
 })

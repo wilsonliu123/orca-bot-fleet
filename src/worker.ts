@@ -281,7 +281,10 @@ export class FleetEngine {
   private latestInboxMessages: ParsedInboxMessage[] = []
   private collabByBotId = new Map<string, BotCollabSummary>()
   private readonly handoffFirstSeenAt = new Map<string, number>()
+  private readonly liveHandoffArrivedAt = new Map<string, number>()
   private readonly settledHandoffIds = new Map<string, number>()
+  private collabBaselineHydrated = false
+  private inboxBaselineLoaded = false
   private idleRotationCursor = 0
 
   private groupsStore: FleetGroupsStoreV1 = reconcileGroupsStore(null, [])
@@ -1290,14 +1293,21 @@ export class FleetEngine {
     if (!this.hasActivePanels() || this.disposed) return
     const cliStartedAt = this.now()
     try {
+      let inboxLoaded = false
       const [worktrees, orchWorkers, inboxMessages] = await Promise.all([
         fetchWorktreePsLocal(this.cliRunner),
         fetchOrchestrationWorkersLocal(this.cliRunner).catch(() => [] as ParsedOrchestrationWorker[]),
-        fetchOrchestrationInboxLocal(this.cliRunner, DEFAULT_INBOX_LIMIT).catch(
-          () => this.latestInboxMessages
-        )
+        fetchOrchestrationInboxLocal(this.cliRunner, DEFAULT_INBOX_LIMIT)
+          .then((msgs) => {
+            inboxLoaded = true
+            return msgs
+          })
+          .catch(() => this.latestInboxMessages)
       ])
       this.cliUnavailable = false
+      if (inboxLoaded) {
+        this.inboxBaselineLoaded = true
+      }
       this.latestInboxMessages = inboxMessages
       this.applyWorktreePsSnapshot(worktrees, orchWorkers, cliStartedAt)
     } catch (err) {
@@ -1647,6 +1657,7 @@ export class FleetEngine {
   }
 
   applyInboxMessages(messages: readonly ParsedInboxMessage[]): void {
+    this.inboxBaselineLoaded = true
     this.latestInboxMessages = [...messages]
     const touched = this.recomputeCollabGraph()
     for (const botId of touched) {
@@ -1689,7 +1700,13 @@ export class FleetEngine {
     const nowMs = this.now()
     for (const msg of this.latestInboxMessages) {
       if (msg.type === 'handoff' && msg.createdAt === null) {
-        this.recordBoundedHandoffEntry(this.handoffFirstSeenAt, msg.id, nowMs)
+        const isFirstObservation = !this.handoffFirstSeenAt.has(msg.id)
+        if (isFirstObservation) {
+          this.recordBoundedHandoffEntry(this.handoffFirstSeenAt, msg.id, nowMs)
+          if (this.collabBaselineHydrated) {
+            this.recordBoundedHandoffEntry(this.liveHandoffArrivedAt, msg.id, nowMs)
+          }
+        }
       }
     }
 
@@ -1700,11 +1717,16 @@ export class FleetEngine {
       workerOwnerLookup: this.workerOwnerLookup,
       nowMs,
       handoffFirstSeenAt: this.handoffFirstSeenAt,
+      liveHandoffArrivedAt: this.liveHandoffArrivedAt,
       settledHandoffIds: this.settledHandoffIds
     })
 
     for (const settledId of resolved.settledHandoffIds) {
       this.recordBoundedHandoffEntry(this.settledHandoffIds, settledId, nowMs)
+    }
+
+    if (!this.collabBaselineHydrated && this.sessionLookup.size > 0 && this.inboxBaselineLoaded) {
+      this.collabBaselineHydrated = true
     }
 
     this.collabByBotId = resolved.summaries

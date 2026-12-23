@@ -2186,4 +2186,199 @@ describe('overview-collab-arcs: Fix A1/A2 data pipeline, Scheme A under-card arc
       fs.rmSync(tmpBots, { recursive: true, force: true })
     }
   })
+
+  it('Steady-state send-to-wake race (createdAt === null): new handoff to 10m-idle target stays pending during wake window, tracks working phase, settles after 15s done, and never resurrects', async () => {
+    const tmpBots = fs.mkdtempSync(path.join(os.tmpdir(), 'bf-handoff-wake-race-'))
+    let engine: FleetEngine | null = null
+    try {
+      for (const [dir, name] of [
+        ['sender', 'Sender Bot'],
+        ['target', 'Target Bot']
+      ] as const) {
+        const d = path.join(tmpBots, dir)
+        fs.mkdirSync(d, { recursive: true })
+        fs.writeFileSync(path.join(d, 'bot.json'), JSON.stringify({ name, agent: 'codex' }))
+        fs.writeFileSync(path.join(d, 'SOUL.md'), `# ${name}\n`)
+      }
+
+      const senderPath = fs.realpathSync(path.join(tmpBots, 'sender'))
+      const targetPath = fs.realpathSync(path.join(tmpBots, 'target'))
+      let clock = NOW
+      let targetState: 'done' | 'working' = 'done'
+      let targetUpdatedAt = NOW - 10 * 60_000 // Target has been idle for 10 minutes
+      let includeNewHandoff = false
+      let newHandoffHandled = false
+      const fake = createFakeOrcaForInbox()
+
+      engine = new FleetEngine(fake.orca, {
+        botsRoot: tmpBots,
+        enableWatchers: false,
+        now: () => clock,
+        cliExecFn: async (args) => {
+          if (args[0] === 'worktree' && args[1] === 'ps') {
+            return {
+              ok: true,
+              result: {
+                worktrees: [
+                  {
+                    worktreeId: 'folder:sender',
+                    path: senderPath,
+                    displayName: 'Sender Bot',
+                    bot: 'Sender Bot',
+                    botHome: true,
+                    status: 'done',
+                    lastActivityAt: clock - 5_000,
+                    agents: [{ state: 'done', orcaSessionId: 'sess-sender-home', updatedAt: clock - 5_000 }]
+                  },
+                  {
+                    worktreeId: 'folder:target',
+                    path: targetPath,
+                    displayName: 'Target Bot',
+                    bot: 'Target Bot',
+                    botHome: true,
+                    status: targetState,
+                    lastActivityAt: targetUpdatedAt,
+                    agents: [
+                      {
+                        state: targetState,
+                        orcaSessionId: 'sess-target-home',
+                        updatedAt: targetUpdatedAt
+                      }
+                    ]
+                  }
+                ]
+              }
+            }
+          }
+          if (args[0] === 'orchestration' && args[1] === 'worker-list') {
+            return { ok: true, result: { workers: [] } }
+          }
+          if (args[0] === 'orchestration' && args[1] === 'inbox') {
+            const messages: Array<Record<string, unknown>> = [
+              {
+                // Baseline old handoff already in inbox at cold start (must settle immediately without 15s grace)
+                id: 'msg_baseline_old',
+                type: 'handoff',
+                from: 'orca_session_id:sess-sender-home',
+                to: 'orca_session_id:sess-target-home',
+                subject: 'Baseline old handoff from 10m ago',
+                handled: true
+              }
+            ]
+            if (includeNewHandoff) {
+              messages.unshift({
+                id: 'msg_live_handoff',
+                type: 'handoff',
+                from: 'orca_session_id:sess-sender-home',
+                to: 'orca_session_id:sess-target-home',
+                subject: 'Fresh steady-state handoff',
+                handled: newHandoffHandled
+              })
+            }
+            return { ok: true, result: { messages } }
+          }
+          if (args[0] === 'bot' && args[1] === 'item' && args[2] === 'list') {
+            return { ok: true, result: { items: [] } }
+          }
+          return { ok: true, result: {} }
+        }
+      })
+
+      // Step 1: Cold-start baseline hydration (target idle 10m -> msg_baseline_old settles immediately, 0 false grace)
+      await engine.start()
+      await fake.request('fleet.connect', { visible: true })
+      await new Promise((r) => setTimeout(r, 80))
+
+      const snap0 = engine.buildSnapshot()
+      const sender0 = snap0.bots.find((b) => b.name === 'Sender Bot')!
+      assert.equal(
+        sender0.peerEdges.filter((e) => e.direction === 'outbound' && e.kind === 'pending').length,
+        0,
+        'Cold-start baseline old handoff against 10m-idle target must settle immediately with 0 false grace'
+      )
+
+      // Step 2: Steady state (T + 5s) -> new untimestamped handoff arrives while worktree ps still shows target done 10m ago!
+      // First observed while handled: true (or false) before target wakes up -> MUST stay pending within 15s and NOT enter settledHandoffIds!
+      clock = NOW + 5_000
+      includeNewHandoff = true
+      newHandoffHandled = true
+      await fake.request('fleet.ping', { visible: true })
+      engine.scheduleWorktreePsRefresh()
+      await new Promise((r) => setTimeout(r, 80))
+
+      const snapWakeRace = engine.buildSnapshot()
+      const senderWakeRace = snapWakeRace.bots.find((b) => b.name === 'Sender Bot')!
+      const pendingWakeRace = senderWakeRace.peerEdges.filter(
+        (e) => e.direction === 'outbound' && e.kind === 'pending'
+      )
+      assert.equal(
+        pendingWakeRace.length,
+        1,
+        'Steady-state new untimestamped handoff must remain pending during 15s send-to-wake window even if target was idle 10m'
+      )
+      assert.equal(pendingWakeRace[0].topicShort, 'Fresh steady-state handoff')
+
+      // Step 3: 2s later (T + 7s) -> target Bot wakes up to working -> MUST stay pending (never blackholed!)
+      clock = NOW + 7_000
+      targetState = 'working'
+      targetUpdatedAt = clock
+      await fake.request('fleet.ping', { visible: true })
+      engine.scheduleWorktreePsRefresh()
+      await new Promise((r) => setTimeout(r, 80))
+
+      const snapWorking = engine.buildSnapshot()
+      const senderWorking = snapWorking.bots.find((b) => b.name === 'Sender Bot')!
+      const pendingWorking = senderWorking.peerEdges.filter(
+        (e) => e.direction === 'outbound' && e.kind === 'pending'
+      )
+      assert.equal(
+        pendingWorking.length,
+        1,
+        'Live handoff must remain pending once target wakes up to working 2s later'
+      )
+      assert.equal(pendingWorking[0].topicShort, 'Fresh steady-state handoff')
+
+      // Step 4: Target finishes task at T + 60s (NO_REPLY, done) -> still pending at T + 70s (< 15s), settles at T + 76s (> 15s)
+      targetState = 'done'
+      targetUpdatedAt = NOW + 60_000
+      clock = NOW + 70_000
+      await fake.request('fleet.ping', { visible: true })
+      engine.scheduleWorktreePsRefresh()
+      await new Promise((r) => setTimeout(r, 80))
+
+      const senderPostDone10s = engine.buildSnapshot().bots.find((b) => b.name === 'Sender Bot')!
+      assert.equal(
+        senderPostDone10s.peerEdges.filter((e) => e.direction === 'outbound' && e.kind === 'pending').length,
+        1,
+        'Finished handoff within 10s after done must remain in short 15s debounce window'
+      )
+
+      clock = NOW + 76_000
+      await fake.request('fleet.ping', { visible: true })
+      const senderSettled = engine.buildSnapshot().bots.find((b) => b.name === 'Sender Bot')!
+      assert.equal(
+        senderSettled.peerEdges.filter((e) => e.direction === 'outbound' && e.kind === 'pending').length,
+        0,
+        'Finished handoff >15s after done must settle cleanly'
+      )
+
+      // Step 5: Hours later, target reuses Home Chat for unrelated work -> msg_live_handoff must NEVER resurrect!
+      clock = NOW + 2 * 60 * 60_000
+      targetState = 'working'
+      targetUpdatedAt = clock
+      await fake.request('fleet.ping', { visible: true })
+      engine.scheduleWorktreePsRefresh()
+      await new Promise((r) => setTimeout(r, 80))
+
+      const senderReuse = engine.buildSnapshot().bots.find((b) => b.name === 'Sender Bot')!
+      assert.equal(
+        senderReuse.peerEdges.filter((e) => e.direction === 'outbound' && e.kind === 'pending').length,
+        0,
+        'Settled live handoff must NEVER resurrect when target Bot reuses Home Chat hours later'
+      )
+    } finally {
+      engine?.dispose()
+      fs.rmSync(tmpBots, { recursive: true, force: true })
+    }
+  })
 })
