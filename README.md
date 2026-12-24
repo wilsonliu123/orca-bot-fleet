@@ -26,7 +26,13 @@ A lightweight, zero-dependency **Orca** plugin that renders your local Bots as a
 
 ---
 
-## Highlights (`v0.8.0`)
+## Highlights (`v0.9.0`)
+
+- **Grounded 3-Zone Command Deck, Waist Standby Shelf & Uncapped Layouts (`v0.9.0`)**
+  - **Three-Zone Viewport-Anchored Skeleton**: Grounds the Overview canvas into a top active topology stage, a collapsible waist Standby Shelf (grouped standby Bots with one-click window/tab launch triggers), and a Receipt Dock that stays permanently anchored to the bottom across all fleet states.
+  - **Explicit Topbar `Needs you` Filter & One-Click Bell Jump**: Adds a dedicated topbar `Needs you` filter pill to isolate pending-decision Bots in one click, paired with direct bell jumps into awaiting items.
+  - **Calm 1–2 Track Collaboration Corridor & Non-Crossing Active Queue**: Streamlines Overview cross-bot collaboration arcs into a low-noise 1–2 track persistent corridor alongside a non-crossing remaining active queue.
+  - **Slim 3D Detail Card (`<= 560px`) & Uncapped Squad Stage**: Vertically centers the 3D detail back card up to `560px` with counters folded into the segmented tab bar and bottom-anchored history sections, and lifts the `336px` height cap on the Squad stage so the summary strip anchors cleanly to the bottom.
 
 - **UI/UX Polish, 5-Theme Optical Craft & Short-Viewport Ergonomics (`v0.8.0`)**
   - **Organize-Mode Standby Click-to-Reassign & Undoable Receipt Clear**: Standby Bot cards in Organize Mode open the group reassignment menu on click (WCAG 2.5.7) with an inline lock badge, and clearing the upward Receipt Tray offers one-click undo across all 11 locales.
@@ -175,7 +181,7 @@ src/
   grouping.ts             # Deterministic SOUL.md grouping, manual locks, zero-loss group CRUD
   avatars.ts              # Safe local avatar & native Orca mascot loader (jail/size/magic-bytes/SVG)
   protocol.ts             # Shared types, theme & avatar validation, strict JSON helpers
-  *.test.ts               # 194 unit & integration tests across 17 suites (uiux-polish-946, orca-cli, bot-chats-close acceptance, bot-chats acceptance/unit, avatars, card-detail, collab, completions, grouping, i18n, layout, liquid-glass, overview-collab-arcs, pipeline, squad-stage, topology-bus-craft)
+  *.test.ts               # 199 unit & integration tests across 18 suites (grounded-command-deck-952, uiux-polish-946, orca-cli, bot-chats-close acceptance, bot-chats acceptance/unit, avatars, card-detail, collab, completions, grouping, i18n, layout, liquid-glass, overview-collab-arcs, pipeline, squad-stage, topology-bus-craft)
   panel/
     index.html            # Standalone panel entry
     app.ts                # Topology renderer, bus-node group cards, 3D tilt, theme switcher, popovers

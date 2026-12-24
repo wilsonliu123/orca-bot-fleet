@@ -4,6 +4,21 @@ All notable changes to `orca-bot-fleet` are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.9.0] - 2026-12-24
+
+### Added
+
+- **Grounded 3-Zone Flex Command Deck & Collapsible Waist Standby Shelf**: Re-architected the Overview viewport into a grounded three-zone flex layout—active topology stage on top, a collapsible grouped Standby Shelf in the waist with one-click window/tab launch triggers, and a permanently bottom-anchored Receipt Dock across every view state (eliminating empty lower-viewport dead space).
+- **Explicit Topbar `Needs you` Filter & One-Click Bell Jump**: Added an explicit topbar `Needs you` filter pill to isolate Bots awaiting owner decisions immediately, paired with one-click bell jumps directly to pending decision items.
+- **Expanded Automated Regression Coverage**: Added `src/grounded-command-deck-952.test.ts` and updated 11-locale copy across all built-in Orca UI languages, expanding automated coverage from 194 to **199 unit and integration tests** across **18 suites** (maintaining `engines.orca: ">=1.4.259"` and the same 4 capabilities, with zero new permissions).
+
+### Changed
+
+- **Low-Noise 1–2 Track Collaboration Corridor & Non-Crossing Remaining Active Queue**: Consolidated Overview under-card collaboration arcs into a calm 1–2 track persistent collaboration corridor paired with a clean non-crossing remaining active queue so dense fleets stay readable without overlapping wires.
+- **Slimmer Vertically-Centered 3D Detail Card (`<= 560px`)**: Tightened and vertically centered the 3D flipped detail back card up to `560px`, integrated task status counters directly into the segmented tab bar, and anchored completed history sections cleanly to the bottom of the card.
+- **Uncapped Solar System Squad Stage**: Removed the `336px` vertical height cap on the Solar System Squad stage so the orbital workspace fills the panel naturally and the active collaboration summary strip sits cleanly anchored at the bottom.
+- **Refreshed 12 Sanitized Showcase Screenshots**: Regenerated all 12 fully sanitized showcase screenshots across `assets/` and `docs/screenshots/` from the live `v0.9.0` UI (100% synthetic demo data, zero personal information).
+
 ## [0.8.0] - 2026-12-24
 
 ### Added
