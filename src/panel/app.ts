@@ -3061,7 +3061,8 @@ class BotFleetApp {
     titleWrap.appendChild(chips)
     header.appendChild(titleWrap)
 
-    if (!isHero) {
+    const canToggleShelf = !isHero && (!isCollapsed || shelfInfo.canExpand)
+    if (canToggleShelf) {
       const toggleBtn = el('button', 'bf-standby-toggle', isCollapsed ? '▴' : '▾')
       toggleBtn.type = 'button'
       toggleBtn.dataset.standbyToggle = '1'
@@ -3078,7 +3079,7 @@ class BotFleetApp {
       header.appendChild(toggleBtn)
     }
 
-    if (isCollapsed) {
+    if (isCollapsed && shelfInfo.canExpand) {
       header.classList.add('is-clickable-bar')
       header.addEventListener('click', (e) => {
         if ((e.target as HTMLElement | null)?.closest('button')) return

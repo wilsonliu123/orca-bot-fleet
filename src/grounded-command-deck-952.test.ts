@@ -446,6 +446,64 @@ describe('Item 952 Scheme A: Grounded 3-Zone Flex Command Deck', () => {
     assert.equal(layShort.overflowActiveBots.length, 0)
     assert.ok(layShort.bottomDockRect, 'Short viewport with receipts must still anchor Zone 3 dock cleanly')
 
+    // Case 4b: Short viewport with explicit user expand at 380x500 (1 receipt) -> canExpand=true, expands cleanly without dead click
+    const layShortExpandable = computeTopologyLayout({
+      width: 380,
+      height: 500,
+      lens: 'overview',
+      selectedGroupId: null,
+      groups: TEST_GROUPS,
+      bots: twoActive,
+      activePage: 0,
+      idlePage: 0,
+      filterNeedsYouOnly: false,
+      organizeMode: false,
+      showAutoBanner: false,
+      settledCompletionCount: 1,
+      standbyCollapsedOverride: false
+    })
+    assert.equal(layShortExpandable.standbyShelf.canExpand, true, '380x500 must report canExpand=true')
+    assert.equal(
+      layShortExpandable.standbyShelf.mode,
+      'expanded-waist',
+      'Explicit expand at 380x500 must expand Standby Shelf instead of dead-clicking'
+    )
+    assert.ok(
+      layShortExpandable.topologyContentHeight + layShortExpandable.standbyShelf.reservedHeight <=
+        layShortExpandable.canvasHeight,
+      'Expanded shelf + topology must stay strictly within canvasHeight'
+    )
+
+    // Case 4c: Ultra-short 340x380 with Receipt + active Worker + Idle Bot -> collapsed bar stays unclipped inside canvasHeight & canExpand=false
+    const layUltraShort = computeTopologyLayout({
+      width: 340,
+      height: 380,
+      lens: 'overview',
+      selectedGroupId: null,
+      groups: TEST_GROUPS,
+      bots: twoActive,
+      activePage: 0,
+      idlePage: 0,
+      filterNeedsYouOnly: false,
+      organizeMode: false,
+      showAutoBanner: false,
+      settledCompletionCount: 2,
+      standbyCollapsedOverride: false
+    })
+    assert.equal(layUltraShort.standbyShelf.mode, 'collapsed-bar')
+    assert.equal(layUltraShort.standbyShelf.canExpand, false, '340x380 with active leaves + dock must report canExpand=false to avoid dead click')
+    assert.ok(
+      layUltraShort.topologyContentHeight + layUltraShort.standbyShelf.reservedHeight <=
+        layUltraShort.canvasHeight,
+      `Collapsed shelf must NOT be clipped by .bf-stage overflow:hidden (${layUltraShort.topologyContentHeight} + ${layUltraShort.standbyShelf.reservedHeight} > ${layUltraShort.canvasHeight})`
+    )
+    for (const b of layUltraShort.activeBots) {
+      assert.ok(b.rect.y + b.rect.h <= layUltraShort.topologyContentHeight)
+    }
+    for (const leaf of layUltraShort.leafNodes) {
+      assert.ok(leaf.rect.y + leaf.rect.h <= layUltraShort.topologyContentHeight)
+    }
+
     // Case 5: Group Drill-Down lens also anchors Zone 3 Receipt Dock when receipts exist
     const layGroup = computeTopologyLayout({
       width: 380,
@@ -636,6 +694,42 @@ describe('Item 952 Scheme A: Grounded 3-Zone Flex Command Deck', () => {
       assert.equal(ctrl.getState().activeTab, 'chats', 'Standby click must immediately land on Chats tab without Tasks flash')
       await new Promise((r) => setTimeout(r, 20))
       assert.equal(host.querySelector('.bf-detail-cta-primary'), null, 'Chats tab footer must omit duplicate primary Home Chat CTA')
+
+      // 3. Non-reduced-motion 3D flip race: fetchBotDetail resolves (10ms) BEFORE transitionend (280ms)
+      //    Focus must land on first .bf-detail-ny-cta (NOT stolen back by .bf-detail-flip-btn!)
+      const animHost = new FakeEl('div')
+      const animCtrl = new CardDetailController(animHost as unknown as HTMLElement, {
+        getViewportSize: () => ({ width: 380, height: 780 }),
+        getShellRect: () => ({ left: 0, top: 0, width: 380, height: 780, right: 380, bottom: 780 }) as DOMRect,
+        getLocaleAndMsg: () => ({ locale: 'zh-TW', msg: getMessages('zh-TW') }),
+        getBotById: () => bot,
+        getGroupById: () => TEST_GROUPS[0],
+        getSquadGraph: () => buildSquadGraph([bot]),
+        fetchBotDetail: async () => makeDetail(),
+        populateAvatarSlot: () => {},
+        onFocusBot: () => {},
+        onFocusWorker: () => {},
+        onFocusNeedsYou: () => {},
+        onFocusPeerCollab: () => {},
+        onOpenSquadView: () => {},
+        findOriginCardElement: () => origin as unknown as HTMLElement,
+        prefersReducedMotion: () => false
+      })
+      animCtrl.open(bot, origin as unknown as HTMLElement, { focusFirstNeedsYouCta: true })
+      // Let fast RPC resolve while phase is still 'opening'
+      await new Promise((r) => setTimeout(r, 25))
+      assert.equal(animCtrl.getState().phase, 'opening')
+      // Simulate 280ms 3D flip transitionend on flipper
+      const flipper = animHost.querySelector('.bf-detail-flipper')!
+      for (const fn of flipper.listeners.get('transitionend') ?? []) {
+        fn({ target: flipper, propertyName: 'transform' })
+      }
+      assert.equal(animCtrl.getState().phase, 'open')
+      const animNyCta = animHost.querySelector('.bf-detail-ny-cta')!
+      const animCloseBtn = animHost.querySelector('.bf-detail-flip-btn')!
+      assert.equal(animNyCta.focused, true, 'First Go Decide CTA must keep focus after 3D flip transitionend')
+      assert.equal(animCloseBtn.focused, false, 'Close button must NOT steal focus from Go Decide CTA')
+      animCtrl.close()
     } finally {
       ;(globalThis as Record<string, unknown>).document = prevDoc
       ;(globalThis as Record<string, unknown>).requestAnimationFrame = prevRaf

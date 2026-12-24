@@ -143,6 +143,7 @@ export interface StandbyShelfLayout {
   reservedHeight: number
   cols: number
   maxVisibleRows: number
+  canExpand: boolean
 }
 
 export interface LayoutInput {
@@ -1076,6 +1077,15 @@ function computeOverviewLayout(ctx: InternalLayoutCtx): LayoutResult {
 
   // Zone 2B: Standby Shelf vertical weight (4 scenarios: 0 active / 1-2 active / 6+ active / short viewport < 460px)
   const showStandbyShelf = !ctx.filterNeedsYouOnly && allIdle.length > 0
+  const hasAnyActiveLeaves = pageBots.some(
+    (b) => getVisibleWorkersForBot(b).length > 0 || b.needsYouItems.length > 0
+  )
+  const minActiveTopologyH =
+    tier3Y + 84 + (hasAnyActiveLeaves ? 46 : 0) + overflowStripReserve
+  const maxExpandableShelfH = canvasHeight - minActiveTopologyH
+  const canExpandStandby =
+    showStandbyShelf && (pageBots.length === 0 || maxExpandableShelfH >= 88)
+
   let standbyShelfMode: StandbyShelfMode = 'hidden'
   let standbyShelfReserved = 0
   let standbyShelfMaxRows = 0
@@ -1088,6 +1098,7 @@ function computeOverviewLayout(ctx: InternalLayoutCtx): LayoutResult {
     } else {
       const autoCollapse =
         allActive.length >= 6 || ctx.totalHeight < 460 || canvasHeight < 420
+      const explicitExpand = ctx.standbyCollapsedOverride === false
       const wantsCollapsed =
         ctx.standbyCollapsedOverride === true ||
         (ctx.standbyCollapsedOverride == null && autoCollapse)
@@ -1095,6 +1106,19 @@ function computeOverviewLayout(ctx: InternalLayoutCtx): LayoutResult {
         standbyShelfMode = 'collapsed-bar'
         standbyShelfMaxRows = 0
         standbyShelfReserved = ctx.totalHeight < 430 ? 26 : 28
+      } else if (explicitExpand) {
+        if (canExpandStandby) {
+          standbyShelfMode = 'expanded-waist'
+          standbyShelfMaxRows = maxExpandableShelfH >= 196 ? 2 : 1
+          standbyShelfReserved = Math.min(
+            maxExpandableShelfH,
+            standbyShelfMaxRows === 2 ? 210 : 108
+          )
+        } else {
+          standbyShelfMode = 'collapsed-bar'
+          standbyShelfMaxRows = 0
+          standbyShelfReserved = ctx.totalHeight < 430 ? 26 : 28
+        }
       } else {
         const estimatedActiveTopology = tier3Y + 118 + 40 + 50 + overflowStripReserve
         const availForShelf = canvasHeight - estimatedActiveTopology
@@ -1111,21 +1135,17 @@ function computeOverviewLayout(ctx: InternalLayoutCtx): LayoutResult {
     }
   }
 
-  // Only reserve shelf space from Zone 2A active topology when the viewport is tall enough to avoid squeezing active cards
+  // Always reserve shelf space for BOTH expanded-waist and collapsed-bar so .bf-stage { overflow: hidden } never clips the collapsed bar
   const effectiveShelfReserve =
-    standbyShelfMode === 'expanded-waist'
+    standbyShelfMode === 'expanded-waist' || standbyShelfMode === 'collapsed-bar'
       ? standbyShelfReserved
-      : standbyShelfMode === 'collapsed-bar'
-        ? canvasHeight >= 360
-          ? standbyShelfReserved
-          : 0
-        : 0
+      : 0
 
   const topologyBudgetH = Math.max(
-    180,
+    150,
     canvasHeight - effectiveShelfReserve - overflowStripReserve
   )
-  const remainingH = Math.max(96, topologyBudgetH - tier3Y - 6)
+  const remainingH = Math.max(84, topologyBudgetH - tier3Y - 6)
 
   const activeBots: BotLayoutNode[] = []
   const leafNodes: LeafLayoutNode[] = []
@@ -1296,9 +1316,16 @@ function computeOverviewLayout(ctx: InternalLayoutCtx): LayoutResult {
         const overflow = safeLeafY + safeLeafH - maxLeafBottom
         const shrinkGap = Math.min(overflow, Math.max(0, leafGap - 8))
         safeLeafY -= shrinkGap
-        const stillOver = safeLeafY + safeLeafH - maxLeafBottom
+        let stillOver = safeLeafY + safeLeafH - maxLeafBottom
         if (stillOver > 0) {
-          safeLeafH = Math.max(34, safeLeafH - stillOver)
+          const shrinkLeaf = Math.min(stillOver, Math.max(0, safeLeafH - 34))
+          safeLeafH -= shrinkLeaf
+          stillOver = safeLeafY + safeLeafH - maxLeafBottom
+        }
+        if (stillOver > 0) {
+          const shrinkBot = Math.min(stillOver, Math.max(0, botH - 76))
+          botH -= shrinkBot
+          safeLeafY -= shrinkBot
         }
       }
     } else if (hasAnyLeaves) {
@@ -1888,7 +1915,7 @@ function computeOverviewLayout(ctx: InternalLayoutCtx): LayoutResult {
       offpageChips.length > 0 ? Math.max(...offpageChips.map((c) => c.rect.y + c.rect.h + 2)) : 0
     const deepestPillBottom = overflowPillRect ? overflowPillRect.y + overflowPillRect.h + 2 : 0
     topologyContentHeight = Math.min(
-      canvasHeight,
+      topologyBudgetH,
       Math.max(
         tier3Bottom + 8,
         deepestLeafBottom + 6,
@@ -1941,7 +1968,8 @@ function computeOverviewLayout(ctx: InternalLayoutCtx): LayoutResult {
       totalIdleCount: showStandbyShelf ? allIdle.length : 0,
       reservedHeight: standbyShelfReserved,
       cols: idleCols,
-      maxVisibleRows: standbyShelfMaxRows
+      maxVisibleRows: standbyShelfMaxRows,
+      canExpand: canExpandStandby
     },
     bottomDockReserve: ctx.bottomDockReserve,
     bottomDockRect: ctx.bottomDockRect,
@@ -2289,7 +2317,8 @@ function computeGroupDrillDownLayout(ctx: InternalLayoutCtx): LayoutResult {
       totalIdleCount: 0,
       reservedHeight: 0,
       cols: idleCols,
-      maxVisibleRows: 0
+      maxVisibleRows: 0,
+      canExpand: false
     },
     bottomDockReserve: ctx.bottomDockReserve,
     bottomDockRect: ctx.bottomDockRect,

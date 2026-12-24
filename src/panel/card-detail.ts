@@ -1458,7 +1458,11 @@ export class CardDetailController {
             }
             this.renderFooter(liveBot, this.currentDetail)
             this.syncBodyScrollFade()
-            if (this.pendingFocusFirstNeedsYouCta && this.backFaceEl) {
+            if (
+              this.pendingFocusFirstNeedsYouCta &&
+              this.state.phase === 'open' &&
+              this.backFaceEl
+            ) {
               const firstNyCta = this.backFaceEl.querySelector<HTMLElement>('.bf-detail-ny-cta')
               if (firstNyCta) {
                 this.pendingFocusFirstNeedsYouCta = false
@@ -1660,6 +1664,7 @@ export class CardDetailController {
 
   private switchTab(bot: FleetBotNode, tab: DetailTabKey, focusTabBtn = false): void {
     if (this.state.activeTab === tab && this.state.userPickedTab) return
+    this.pendingFocusFirstNeedsYouCta = false
     this.clearSelectionDeferral()
     this.clearFeedback()
     this.state = {
