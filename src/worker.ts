@@ -6,6 +6,7 @@ import { AvatarLoader, type LocalBotMetadata, getDefaultBotsRoot, scanLocalBots 
 import {
   type LiveChatStateHint,
   buildBotChatItems,
+  classifyBotChatCloseRefusal,
   extractOrcaChatIdFromPaneKey,
   getBotChatStateRank,
   normalizeBotChatOpenTarget
@@ -52,6 +53,8 @@ import {
   type ParsedBotOpenItems,
   type ParsedOrchestrationWorker,
   type ParsedWorktreePsEntry,
+  closeBotChatsLocal,
+  detectBotChatsCloseSupport,
   fetchBotChatsLocal,
   fetchBotOpenItemsLocal,
   fetchOrchestrationInboxLocal,
@@ -68,6 +71,7 @@ import {
   type FleetBotDetail,
   type FleetBotItem,
   type FleetBotNode,
+  type FleetCloseBotChatsResponse,
   type FleetDetailItem,
   type FleetGroupsStoreV1,
   type FleetNeedsYouItem,
@@ -283,6 +287,7 @@ export class FleetEngine {
   private readonly workersByPath = new Map<string, InternalWorkerRecord>()
   private readonly workerPathByWorkspaceListId = new Map<string, string>()
   private readonly workerPathByWorktreeId = new Map<string, string>()
+  private readonly closingBotChatsInFlight = new Set<string>()
   private readonly hostWorkspacesByPath = new Map<string, WorkspaceHostRow>()
 
   // Cross-bot collaboration state (purely resolved by src/collab.ts)
@@ -2535,7 +2540,10 @@ export class FleetEngine {
     }
 
     try {
-      const rawChats = await fetchBotChatsLocal(this.cliRunner, bot.meta.name, includeClosed)
+      const [rawChats, canCloseChats] = await Promise.all([
+        fetchBotChatsLocal(this.cliRunner, bot.meta.name, includeClosed),
+        detectBotChatsCloseSupport(this.cliRunner).catch(() => false)
+      ])
       const liveByChatId = new Map<string, LiveChatStateHint>(bot.liveChatStates)
 
       const promoteLive = (rawId: string | null | undefined, state: BotChatState) => {
@@ -2574,6 +2582,7 @@ export class FleetEngine {
       return {
         ok: true,
         botId,
+        canCloseChats,
         openChats,
         closedChats,
         openTotal: openChats.length,
@@ -2586,6 +2595,7 @@ export class FleetEngine {
       return {
         ok: false,
         botId,
+        canCloseChats: false,
         openChats: [],
         closedChats: [],
         openTotal: 0,
@@ -2596,7 +2606,95 @@ export class FleetEngine {
     }
   }
 
-  private async focusBotChat(botId: string, chatId: string): Promise<FocusResult> {
+  private async closeBotChats(
+    botId: string,
+    chatIds: readonly string[],
+    includeClosed = false
+  ): Promise<FleetCloseBotChatsResponse> {
+    const bot = this.botsById.get(botId)
+    if (!bot) {
+      return {
+        ok: false,
+        botId,
+        closedIds: [],
+        refused: [],
+        error: 'Bot not found'
+      }
+    }
+
+    if (this.closingBotChatsInFlight.has(botId)) {
+      return {
+        ok: false,
+        botId,
+        closedIds: [],
+        refused: [],
+        error: 'close_in_progress'
+      }
+    }
+
+    this.closingBotChatsInFlight.add(botId)
+    try {
+      const result = await closeBotChatsLocal(this.cliRunner, bot.meta.name, chatIds)
+      const categorizedRefused = result.refused.map((r) => ({
+        id: r.id,
+        reason: r.reason,
+        category: classifyBotChatCloseRefusal(r.reason)
+      }))
+
+      if (!result.ok) {
+        return {
+          ok: false,
+          botId,
+          closedIds: result.closedIds,
+          refused: categorizedRefused,
+          ...(result.error ? { error: result.error } : {})
+        }
+      }
+
+      for (const cid of result.closedIds) {
+        bot.liveChatStates.delete(cid)
+        if (bot.activeChatSessionId === cid) {
+          bot.activeChatSessionId = null
+        }
+      }
+
+      let chats: FleetBotChatsResponse | undefined
+      try {
+        const refreshed = await this.getBotChats(botId, includeClosed)
+        if (refreshed.ok) {
+          chats = refreshed
+        }
+      } catch {
+        chats = undefined
+      }
+
+      return {
+        ok: true,
+        botId,
+        closedIds: result.closedIds,
+        refused: categorizedRefused,
+        chats
+      }
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err)
+      this.orca.log(`orca-bot-fleet: closeBotChats failed (${bot.meta.name}): ${message}`)
+      return {
+        ok: false,
+        botId,
+        closedIds: [],
+        refused: [],
+        error: message
+      }
+    } finally {
+      this.closingBotChatsInFlight.delete(botId)
+    }
+  }
+
+  private async focusBotChat(
+    botId: string,
+    chatId: string,
+    options?: { focus?: boolean }
+  ): Promise<FocusResult> {
     const bot = this.botsById.get(botId)
     if (!bot) return { ok: false, method: 'none', error: 'Bot not found' }
 
@@ -2604,7 +2702,7 @@ export class FleetEngine {
     const bareId = target.replace(/^chat:/, '')
     if (target) {
       try {
-        const opened = await openBotChatFocusLocal(this.cliRunner, bot.meta.name, target)
+        const opened = await openBotChatFocusLocal(this.cliRunner, bot.meta.name, target, options)
         if (opened) {
           const prevLive = bot.liveChatStates.get(bareId)
           if (prevLive?.state === 'unread') {
@@ -2617,6 +2715,10 @@ export class FleetEngine {
           `orca-bot-fleet: focusBotChat bot.chats.open fallback (${bot.meta.name}): ${err instanceof Error ? err.message : String(err)}`
         )
       }
+    }
+
+    if (options?.focus === false) {
+      return { ok: false, method: 'bot.chats.open', error: 'Unable to reopen chat in background' }
     }
 
     if (!bot.workspaceListId) {
@@ -2743,7 +2845,21 @@ export class FleetEngine {
 
     this.disposables.push(
       this.orca.panels.handle('fleet.focusBotChat', (input) =>
-        this.focusBotChat(input.botId, input.chatId)
+        this.focusBotChat(
+          input.botId,
+          input.chatId,
+          input.focus === undefined ? undefined : { focus: input.focus }
+        )
+      )
+    )
+
+    this.disposables.push(
+      this.orca.panels.handle('fleet.closeBotChats', (input) =>
+        this.closeBotChats(
+          input.botId,
+          Array.isArray(input?.chatIds) ? input.chatIds : [],
+          Boolean(input?.includeClosed)
+        )
       )
     )
 

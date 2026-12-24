@@ -31,6 +31,7 @@ export interface ParsedBotChatEntry {
   title: string | null
   closed: boolean
   home: boolean
+  homeOf: string | null
   lastActivityAt: number
   lastAsked?: string | null
   lastSaid?: string | null
@@ -211,11 +212,18 @@ export function parseBotChatsPayload(payload: unknown): ParsedBotChatEntry[] {
           : null
     const reason =
       typeof rec.reason === 'string' && rec.reason.trim() ? rec.reason.trim() : null
+    const homeOf =
+      typeof rec.homeOf === 'string' && rec.homeOf.trim()
+        ? rec.homeOf.trim()
+        : typeof rec.home_of === 'string' && rec.home_of.trim()
+          ? rec.home_of.trim()
+          : null
     out.push({
       id,
       title: typeof rec.title === 'string' && rec.title.trim() ? rec.title.trim() : null,
       closed: Boolean(rec.closed),
       home: Boolean(rec.home),
+      homeOf,
       lastActivityAt: typeof rec.lastActivityAt === 'number' ? rec.lastActivityAt : 0,
       ...(lastAsked !== null ? { lastAsked } : {}),
       ...(lastSaid !== null ? { lastSaid } : {}),

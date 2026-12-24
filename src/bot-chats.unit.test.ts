@@ -409,16 +409,17 @@ describe('bot-chats supplementary unit tests: fallbackToHome, filter/Esc, expand
       histCollapseBtn.dispatch('click')
       assert.equal(host.querySelectorAll('.bf-chat-row').length, 12)
 
-      // Clicking row when focus fails keeps modal open
+      // Clicking row main button when focus fails keeps modal open
       const firstRow = host.querySelector('.bf-chat-row')!
-      firstRow.dispatch('click')
+      const firstMainBtn = firstRow.querySelector('.bf-chat-main')!
+      firstMainBtn.dispatch('click')
       await new Promise((r) => setTimeout(r, 15))
       assert.equal(focusCalls.length, 1)
       assert.equal(ctrl.isOpen(), true)
 
-      // Clicking row when focus succeeds auto-closes detail card (Q1=A)
+      // Clicking row main button when focus succeeds auto-closes detail card (Q1=A)
       focusShouldSucceed = true
-      firstRow.dispatch('click')
+      firstMainBtn.dispatch('click')
       await new Promise((r) => setTimeout(r, 180))
       assert.equal(focusCalls.length, 2)
       assert.equal(ctrl.isOpen(), false)
@@ -529,8 +530,8 @@ describe('bot-chats supplementary unit tests: fallbackToHome, filter/Esc, expand
       assert.equal(initialRow.querySelector('.bf-chat-title')?.textContent, 'Home')
       assert.equal(initialRow.querySelector('.bf-chat-source'), null)
 
-      // Start clicking row (in-flight focus), then trigger history re-render that replaces row DOM node
-      initialRow.dispatch('click')
+      // Start clicking row main button (in-flight focus), then trigger history re-render that replaces row DOM node
+      initialRow.querySelector('.bf-chat-main')!.dispatch('click')
       const histToggle = host.querySelector('.bf-chat-history-toggle')!
       histToggle.dispatch('click')
       resolveHistory({
@@ -563,6 +564,228 @@ describe('bot-chats supplementary unit tests: fallbackToHome, filter/Esc, expand
       g.requestAnimationFrame = prev.raf
       g.cancelAnimationFrame = prev.craf
       g.HTMLElement = prev.el
+    }
+  })
+
+  it('Item 943 supplementary: focus:false skips workspace.open fallback, batch partial reasons expand, >100 cap label, single refusal flash + tooltip & keyboard focus recovery', async () => {
+    const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'orca-fleet-bcu-943-')))
+    const botDir = path.join(root, 'hygiene-bot')
+    fs.mkdirSync(botDir, { recursive: true })
+    fs.writeFileSync(path.join(botDir, 'bot.json'), JSON.stringify({ name: 'Hygiene Bot', agent: 'codex' }))
+
+    let workspaceOpenCount = 0
+    const rpcs = new Map<string, (input: unknown, ctx: unknown) => unknown>()
+    const noop = { dispose() {} }
+    const orca = {
+      api: { major: 1, minor: 10 },
+      grantedCapabilities: ['workspace:read', 'workspace:write', 'agent:read', 'storage:own'],
+      log() {},
+      commands: { register: () => noop },
+      hooks: { on: () => noop },
+      events: { on: () => noop },
+      panels: { handle: (n: string, fn: (i: unknown, c: unknown) => unknown) => { rpcs.set(n, fn); return noop }, post() {} },
+      storage: { get: async () => null, set: async () => {}, delete: async () => {}, keys: async () => [], onDidChange: () => noop },
+      settings: { get: async () => ({}), set: async () => {}, onDidChange: () => noop },
+      secrets: { get: async () => null, set: async () => {}, delete: async () => {} },
+      host: {
+        has: (m: string) => ['workspace.list', 'workspace.open', 'agents.list', 'terminal.focus'].includes(m),
+        call: async (m: string) => {
+          if (m === 'workspace.list') {
+            return {
+              workspaces: [{ id: 'folder:hygiene-bot', kind: 'folder', name: 'Hygiene Bot', path: botDir, branch: null, hostId: 'local' }],
+              truncated: false,
+              statusTruncated: false
+            }
+          }
+          if (m === 'workspace.open') {
+            workspaceOpenCount += 1
+            return { opened: true }
+          }
+          return { agents: [] }
+        }
+      }
+    } as unknown as OrcaWorkerApi
+
+    const engine = new FleetEngine(orca, {
+      botsRoot: root,
+      enableWatchers: false,
+      reconcileIntervalMs: 60_000,
+      cliExecFn: async (args) => {
+        if (args[0] === 'bot' && args[1] === 'chats' && args[2] === 'open') {
+          return { ok: false }
+        }
+        return { ok: true, result: { worktrees: [], workers: [], messages: [], items: [] } }
+      }
+    })
+
+    try {
+      await engine.start()
+      const ctx = { panel: { id: 'p-943', surface: 'panel', contributionId: 'fleet' }, signal: new AbortController().signal }
+      const snap = (await rpcs.get('fleet.connect')!({ visible: true }, ctx)) as { bots: FleetBotNode[] }
+      const bot = snap.bots[0]
+      const res = (await rpcs.get('fleet.focusBotChat')!(
+        { botId: bot.id, chatId: '11111111-2222-4333-8444-555555555555', focus: false },
+        ctx
+      )) as FocusResult
+      assert.equal(res.ok, false)
+      assert.equal(workspaceOpenCount, 0, 'focus:false reopen must never steal focus via workspace.open fallback')
+    } finally {
+      engine.dispose()
+      fs.rmSync(root, { recursive: true, force: true })
+    }
+
+    // Panel UI: >100 cap confirm title, partial batch reasons expand, single refusal flash + other tooltip, keyboard focus recovery
+    const g = globalThis as Record<string, unknown>
+    const prev = { doc: g.document, win: g.window, raf: g.requestAnimationFrame, craf: g.cancelAnimationFrame, el: g.HTMLElement, active: g.__fakeActiveElement }
+    g.HTMLElement = FakeEl
+    g.requestAnimationFrame = (cb: () => void) => { cb(); return 1 }
+    g.cancelAnimationFrame = () => {}
+    g.window = { getSelection: () => ({ toString: () => '' }) }
+    g.document = {
+      createElement: (t: string) => new FakeEl(t),
+      createElementNS: (_ns: string, t: string) => new FakeEl(t),
+      createDocumentFragment: () => new FakeEl('#FRAGMENT'),
+      createTextNode: (txt: string) => Object.assign(new FakeEl('#TEXT'), { textContent: txt }),
+      get activeElement() { return g.__fakeActiveElement ?? null }
+    }
+
+    try {
+      const bot = makeBot()
+      const host = new FakeEl('div')
+      const origin = new FakeEl('div')
+      let openChats = Array.from({ length: 105 }, (_, i) => ({
+        id: `idle-${String(i + 1).padStart(3, '0')}`,
+        title: `閒置視窗 ${i + 1}`,
+        summary: '待整理',
+        isFallbackTitle: false,
+        state: 'idle' as const,
+        home: false,
+        homeOf: null,
+        closed: false,
+        source: 'side' as const,
+        lastActivityAt: 1_735_000_000_000 - i * 1_000
+      }))
+
+      let nextCloseMode: 'partial' | 'refused_other' | 'ok' = 'partial'
+      const ctrl = new CardDetailController(host as unknown as HTMLElement, {
+        getViewportSize: () => ({ width: 380, height: 520 }),
+        getShellRect: () => ({ left: 0, top: 0, width: 380, height: 520, right: 380, bottom: 520 }) as DOMRect,
+        getLocaleAndMsg: () => ({ locale: 'zh-TW', msg: getMessages('zh-TW') }),
+        getBotById: (id) => (id === bot.id ? bot : undefined),
+        getGroupById: () => ({ id: 'grp-project', name: '專案維護', order: 1, isCustom: false }),
+        getSquadGraph: () => buildSquadGraph([bot]),
+        fetchBotDetail: async () => makeDetail(),
+        fetchBotChats: async (botId) => ({
+          ok: true,
+          botId,
+          canCloseChats: true,
+          openChats,
+          closedChats: [],
+          openTotal: openChats.length,
+          closedTotal: 0,
+          fetchedAt: 1_735_000_000_000
+        }),
+        onCloseBotChats: async (botId, chatIds) => {
+          if (nextCloseMode === 'partial') {
+            const closedIds = chatIds.slice(0, chatIds.length - 1)
+            const refusedId = chatIds[chatIds.length - 1]
+            const closedSet = new Set(closedIds)
+            openChats = openChats.filter((c) => !closedSet.has(c.id))
+            return {
+              ok: true,
+              botId,
+              closedIds,
+              refused: [{ id: refusedId, reason: 'pane is focused in workspace', category: 'viewing' }],
+              chats: {
+                ok: true,
+                botId,
+                canCloseChats: true,
+                openChats,
+                closedChats: [],
+                openTotal: openChats.length,
+                closedTotal: 0,
+                fetchedAt: 1_735_000_000_000
+              }
+            }
+          }
+          if (nextCloseMode === 'refused_other') {
+            return {
+              ok: true,
+              botId,
+              closedIds: [],
+              refused: [{ id: chatIds[0], reason: 'custom lock 42', category: 'other' }]
+            }
+          }
+          const closedSet = new Set(chatIds)
+          openChats = openChats.filter((c) => !closedSet.has(c.id))
+          return {
+            ok: true,
+            botId,
+            closedIds: [...chatIds],
+            refused: [],
+            chats: {
+              ok: true,
+              botId,
+              canCloseChats: true,
+              openChats,
+              closedChats: [],
+              openTotal: openChats.length,
+              closedTotal: 0,
+              fetchedAt: 1_735_000_000_000
+            }
+          }
+        },
+        populateAvatarSlot: () => {},
+        onFocusBot: () => {},
+        onFocusBotChat: async () => ({ ok: true, method: 'bot.chats.open' }),
+        onFocusWorker: () => {},
+        onFocusNeedsYou: () => {},
+        onFocusPeerCollab: () => {},
+        onOpenSquadView: () => {},
+        findOriginCardElement: () => origin as unknown as HTMLElement,
+        prefersReducedMotion: () => true
+      })
+
+      ctrl.open(bot, origin as unknown as HTMLElement)
+      await new Promise((r) => setTimeout(r, 25))
+
+      // >100 idle cap confirm title
+      host.querySelector('.bf-chat-cleanup-btn')!.dispatch('click')
+      const confirmText = host.querySelector('.bf-chat-confirm-text')?.textContent ?? ''
+      assert.ok(confirmText.includes('100') && confirmText.includes('105'), `Expected capped confirm label, got: ${confirmText}`)
+
+      // Execute partial batch close -> expand reasons list
+      host.querySelector('.bf-chat-confirm-ok')!.dispatch('click')
+      await new Promise((r) => setTimeout(r, 20))
+      const viewReasonsBtn = host.querySelector('.bf-detail-feedback-action')!
+      assert.ok(viewReasonsBtn)
+      viewReasonsBtn.dispatch('click')
+      assert.ok(host.querySelector('.bf-detail-feedback-reasons'), 'Clicking View reasons must render reasons list')
+
+      // Single close refused with category 'other' -> tooltip preserves raw reason + amber flash
+      nextCloseMode = 'refused_other'
+      host.querySelectorAll('.bf-chat-close-btn')[0].dispatch('click')
+      await new Promise((r) => setTimeout(r, 20))
+      const fb = host.querySelector('.bf-detail-feedback')!
+      assert.equal(fb.title, 'custom lock 42')
+      assert.equal(host.querySelector('.bf-chat-row')?.classList.contains('is-refused-flash'), true)
+
+      // Keyboard-triggered single close (detail === 0) recovers focus to next .bf-chat-main
+      nextCloseMode = 'ok'
+      host.querySelectorAll('.bf-chat-close-btn')[0].dispatch('click', { detail: 0 })
+      await new Promise((r) => setTimeout(r, 20))
+      const firstRemainingMain = host.querySelector('.bf-chat-main')
+      assert.equal(g.__fakeActiveElement, firstRemainingMain, 'Keyboard single close must move focus to next .bf-chat-main')
+
+      ctrl.close()
+      await new Promise((r) => setTimeout(r, 160))
+    } finally {
+      g.document = prev.doc
+      g.window = prev.win
+      g.requestAnimationFrame = prev.raf
+      g.cancelAnimationFrame = prev.craf
+      g.HTMLElement = prev.el
+      g.__fakeActiveElement = prev.active
     }
   })
 })

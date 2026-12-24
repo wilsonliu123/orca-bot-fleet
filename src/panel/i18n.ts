@@ -272,6 +272,27 @@ export interface UiMessages {
   detailChatsStateUnread: string
   detailChatsStateIdle: string
   detailChatsStateEnded: string
+  // Item 943: Bot chats close, batch idle cleanup & Q2=A refusal copy
+  detailChatsOpenCount: (count: number) => string
+  detailChatsCloseAriaLabel: (title: string) => string
+  detailChatsCleanIdle: (count: number) => string
+  detailChatsCleanIdleConfirmTitle: (count: number) => string
+  detailChatsCleanIdleConfirmCapped: (cap: number, total: number) => string
+  detailChatsCleanIdleConfirmAction: string
+  detailChatsCleanIdleCancelAction: string
+  detailChatsClosedSingle: (title: string) => string
+  detailChatsClosedBatch: (count: number) => string
+  detailChatsClosedPartial: (closed: number, refused: number) => string
+  detailChatsCloseAllRefused: (refused: number) => string
+  detailChatsCloseUndo: string
+  detailChatsCloseFailed: string
+  detailChatsViewHistory: string
+  detailChatsViewReasons: string
+  detailChatsRefusalActive: string
+  detailChatsRefusalOpenWork: string
+  detailChatsRefusalViewing: string
+  detailChatsRefusalExternalOrGroup: string
+  detailChatsRefusalOther: string
 }
 
 export const MESSAGES: Record<LocaleCode, UiMessages> = {

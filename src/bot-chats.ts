@@ -1,8 +1,11 @@
 import type {
+  BotChatCloseRefusalCategory,
   BotChatSource,
   BotChatState,
   FleetBotChatItem
 } from './protocol.ts'
+
+export type { BotChatCloseRefusalCategory } from './protocol.ts'
 
 export const BOT_CHAT_INITIAL_LIMIT = 6
 export const BOT_CHAT_HIGH_PRIORITY_CAP = 8
@@ -11,11 +14,22 @@ export const BOT_CHAT_FILTER_THRESHOLD = 12
 export const BOT_CHAT_FILTER_MAX_RESULTS = 20
 export const BOT_CHAT_FALLBACK_TITLE_MAX_CHARS = 40
 export const BOT_CHAT_SUMMARY_MAX_CHARS = 120
+export const BOT_CHAT_BATCH_CLOSE_CAP = 100
 
 const STRUCTURED_SESSION_PANE_RE =
   /^structured-agent-session-([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(?::.*)?$/i
 
 const OPEN_TARGET_PREFIX_RE = /^(?:chat:|orca_session_id:)\s*/i
+const CLOSE_ID_FORBIDDEN_CHAR_RE = /[\s\x00-\x1f\x7f]/
+
+const REFUSAL_VIEWING_RE =
+  /\b(?:viewing|viewer)\b|\bcurrently\s+viewing\b|\bpane\s+is\s+focused\b|\bopen\s+in\s+(?:viewer|pane|tab|window)\b|\bfocused\s+in\b|有人正在看|正在檢視|正在查看|正在瀏覽|正在浏览/i
+const REFUSAL_EXTERNAL_OR_GROUP_RE =
+  /\b(?:external(?:ly)?|slack|telegram|discord|whatsapp|bridge|channel|group(?:\s+chat)?|teammate)\b|外部|群組|群组|頻道|频道|隊友|队友/i
+const REFUSAL_ACTIVE_RE =
+  /\b(?:running|busy|working|streaming)\b|in[\s_-]?progress|waiting(?:\s+for)?\s+repl(?:y|ies)|執行中|执行中|忙碌|等待回覆|等待回复/i
+const REFUSAL_OPEN_WORK_RE =
+  /\b(?:open\s+item|active\s+task|pending|unfinished|open\s+work|child\s+worker|active\s+worker|running\s+worker|unread\s+mail|automation|bound)\b|待辦|待办|未完成|未讀郵件|未读邮件|自動化|自动化|待拍板/i
 
 const ENVELOPE_CLOSED_RE = /─+\s*From:[\s\S]*?─+/gi
 const ENVELOPE_LINE_RE = /─+\s*From:[^\r\n]*/gi
@@ -33,6 +47,7 @@ export interface RawBotChatInput {
   id: string
   title: string | null
   home: boolean
+  homeOf?: string | null
   closed: boolean
   lastActivityAt: number
   lastAsked?: string | null
@@ -192,6 +207,89 @@ export function normalizeBotChatOpenTarget(chatId: string): string {
 }
 
 /**
+ * Strips repeated `chat:` / `orca_session_id:` prefixes and rejects empty, whitespace,
+ * control characters (`\x00-\x1f`, `\x7f`), or flag-injection (`-...`) IDs.
+ */
+export function normalizeBotChatCloseId(rawId: string): string | null {
+  if (typeof rawId !== 'string') return null
+  let clean = rawId.trim()
+  while (OPEN_TARGET_PREFIX_RE.test(clean)) {
+    clean = clean.replace(OPEN_TARGET_PREFIX_RE, '').trim()
+  }
+  if (!clean) return null
+  if (clean.startsWith('-')) return null
+  if (CLOSE_ID_FORBIDDEN_CHAR_RE.test(clean)) return null
+  return clean
+}
+
+function hasNonEmptyHomeOf(homeOf: string | null | undefined): boolean {
+  return typeof homeOf === 'string' && homeOf.trim().length > 0
+}
+
+/**
+ * Single-row close guard: allows ONLY open non-home non-homeOf `idle` or `unread` chats.
+ */
+export function isBotChatClosable(chat: {
+  home: boolean
+  homeOf?: string | null
+  closed: boolean
+  state: string
+}): boolean {
+  if (chat.closed || chat.home || hasNonEmptyHomeOf(chat.homeOf)) return false
+  return chat.state === 'idle' || chat.state === 'unread'
+}
+
+/**
+ * Batch cleanup selector (Red Line #1): strictly selects ONLY open non-home non-homeOf
+ * pure `idle` chats (excludes `unread` and all active states), sorted oldest-first (`null` oldest),
+ * capped at `cap` (max 100), without mutating the input array.
+ */
+export function selectIdleChatsForBatchClose<
+  T extends {
+    id: string
+    home: boolean
+    homeOf?: string | null
+    closed: boolean
+    state: string
+    lastActivityAt: number | null
+  }
+>(chats: readonly T[], cap = BOT_CHAT_BATCH_CLOSE_CAP): T[] {
+  const effectiveCap = Math.max(0, Math.min(BOT_CHAT_BATCH_CLOSE_CAP, Math.floor(cap)))
+  if (effectiveCap === 0) return []
+  const eligible = chats.filter(
+    (c) => !c.closed && !c.home && !hasNonEmptyHomeOf(c.homeOf) && c.state === 'idle'
+  )
+  eligible.sort((a, b) => {
+    const ta =
+      typeof a.lastActivityAt === 'number' && Number.isFinite(a.lastActivityAt)
+        ? a.lastActivityAt
+        : Number.NEGATIVE_INFINITY
+    const tb =
+      typeof b.lastActivityAt === 'number' && Number.isFinite(b.lastActivityAt)
+        ? b.lastActivityAt
+        : Number.NEGATIVE_INFINITY
+    if (ta !== tb) return ta - tb
+    return compareStringAsc(a.id, b.id)
+  })
+  return eligible.slice(0, effectiveCap)
+}
+
+/**
+ * Classifies `orca bot chats close` refusal reasons into Q2=A's 4 high-frequency user-facing
+ * categories, falling back cleanly to `'other'`.
+ */
+export function classifyBotChatCloseRefusal(reason: string): BotChatCloseRefusalCategory {
+  if (typeof reason !== 'string') return 'other'
+  const text = reason.trim()
+  if (!text) return 'other'
+  if (REFUSAL_VIEWING_RE.test(text)) return 'viewing'
+  if (REFUSAL_EXTERNAL_OR_GROUP_RE.test(text)) return 'external_or_group'
+  if (REFUSAL_ACTIVE_RE.test(text)) return 'active'
+  if (REFUSAL_OPEN_WORK_RE.test(text)) return 'open_work'
+  return 'other'
+}
+
+/**
  * Sanitizes raw chat title/summary fields, strips envelope/payload/UUID/machine-ID/Markdown noise,
  * applies the fallback title chain (title -> lastAsked(40) -> lastSaid(40) -> source default),
  * and enforces the anti-echo guard so Line 2 never duplicates Line 1.
@@ -339,6 +437,9 @@ export function buildBotChatItems(input: BuildBotChatItemsInput): BuildBotChatIt
       source
     })
 
+    const homeOf =
+      typeof chat.homeOf === 'string' && chat.homeOf.trim() ? chat.homeOf.trim() : null
+
     const item: FleetBotChatItem = {
       id: chat.id,
       title: sanitized.title,
@@ -346,6 +447,7 @@ export function buildBotChatItems(input: BuildBotChatItemsInput): BuildBotChatIt
       isFallbackTitle: sanitized.isFallbackTitle,
       state,
       home: isHome,
+      homeOf,
       closed: Boolean(chat.closed),
       source,
       lastActivityAt: Number.isFinite(chat.lastActivityAt) ? chat.lastActivityAt : 0

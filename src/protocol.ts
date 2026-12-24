@@ -260,6 +260,19 @@ export type BotChatState = 'blocked' | 'working' | 'waiting' | 'unread' | 'idle'
 
 export type BotChatSource = 'home' | 'collab' | 'side'
 
+export type BotChatCloseRefusalCategory =
+  | 'active'
+  | 'open_work'
+  | 'viewing'
+  | 'external_or_group'
+  | 'other'
+
+export interface BotChatCloseRefusal {
+  id: string
+  reason: string
+  category?: BotChatCloseRefusalCategory
+}
+
 export interface FleetBotChatItem {
   id: string
   title: string
@@ -267,6 +280,7 @@ export interface FleetBotChatItem {
   isFallbackTitle: boolean
   state: BotChatState
   home: boolean
+  homeOf?: string | null
   closed: boolean
   source: BotChatSource
   lastActivityAt: number
@@ -275,11 +289,21 @@ export interface FleetBotChatItem {
 export interface FleetBotChatsResponse {
   ok: boolean
   botId: string
+  canCloseChats?: boolean
   openChats: FleetBotChatItem[]
   closedChats: FleetBotChatItem[]
   openTotal: number
   closedTotal: number
   fetchedAt: number
+  error?: string
+}
+
+export interface FleetCloseBotChatsResponse {
+  ok: boolean
+  botId: string
+  closedIds: string[]
+  refused: BotChatCloseRefusal[]
+  chats?: FleetBotChatsResponse
   error?: string
 }
 
@@ -448,8 +472,12 @@ declare module 'orca' {
       output: FleetBotChatsResponse
     }
     'fleet.focusBotChat': {
-      input: { botId: string; chatId: string }
+      input: { botId: string; chatId: string; focus?: boolean }
       output: FocusResult
+    }
+    'fleet.closeBotChats': {
+      input: { botId: string; chatIds: string[]; includeClosed?: boolean }
+      output: FleetCloseBotChatsResponse
     }
     'fleet.focusBot': {
       input: { botId: string }
