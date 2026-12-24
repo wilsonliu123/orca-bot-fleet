@@ -4,6 +4,20 @@ All notable changes to `orca-bot-fleet` are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.7.0] - 2026-12-24
+
+### Added
+
+- **Single-Chat Close & One-Click Batch Idle Cleanup (`orca bot chats close`)**: Integrated `orca bot chats close` into the 3D flip card `Chats` tab to support closing individual idle side chats and one-click batch cleanup of up to the oldest 100 purely idle chat windows on demand (`--environment local`), with **zero new permissions** (`engines.orca: ">=1.4.259"`, same 4 capabilities) and graceful backward compatibility on older Orca builds.
+- **Strict Protection Guardrails & 4 Plain-Language Protection Reasons**: Batch cleanup strictly excludes unread chats, Home chats, and active/running chats, explaining protected windows with 4 plain-language reason categories localized across all 11 built-in Orca UI languages.
+- **Zero-Blur Bottom Feedback Bar & Lightweight Undo**: Added a bottom feedback bar (zero `backdrop-filter`) with a lightweight undo/reopen button after closing single or batched idle windows, keeping closed-history caches and async refresh state consistent.
+- **Expanded Automated Test Suite**: Expanded automated coverage from 162 to **183 unit and integration tests** across **15 suites** (adding `src/bot-chats-close.acceptance.test.ts` and expanding `src/bot-chats.unit.test.ts`).
+
+### Fixed
+
+- **Global Toast Layer Elevation Above 3D Flip Card**: Elevated global Toast z-index above the 3D flipped detail card so close/undo/fallback notifications are never occluded while inspecting a Bot card.
+- **5-Theme Contrast & WCAG 2.2 AA/AAA Refinements**: Tuned chat close controls, feedback bar, and status badge contrast across all 5 built-in themes (`Follow Orca`, `Liquid Glass · Light`, `Liquid Glass · Dark`, `Terminal`, `Color-Safe AAA`) to meet WCAG 2.2 AA/AAA targets.
+
 ## [0.6.0] - 2026-12-23
 
 ### Added
