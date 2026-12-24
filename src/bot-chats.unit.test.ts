@@ -4,6 +4,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { describe, it } from 'node:test'
 import type { OrcaWorkerApi } from 'orca/worker'
+import { classifyBotChatCloseRefusal } from './bot-chats.ts'
 import { CardDetailController } from './panel/card-detail.ts'
 import { getMessages } from './panel/i18n.ts'
 import { buildSquadGraph } from './panel/squad-stage.ts'
@@ -776,6 +777,201 @@ describe('bot-chats supplementary unit tests: fallbackToHome, filter/Esc, expand
       await new Promise((r) => setTimeout(r, 20))
       const firstRemainingMain = host.querySelector('.bf-chat-main')
       assert.equal(g.__fakeActiveElement, firstRemainingMain, 'Keyboard single close must move focus to next .bf-chat-main')
+
+      ctrl.close()
+      await new Promise((r) => setTimeout(r, 160))
+    } finally {
+      g.document = prev.doc
+      g.window = prev.win
+      g.requestAnimationFrame = prev.raf
+      g.cancelAnimationFrame = prev.craf
+      g.HTMLElement = prev.el
+      g.__fakeActiveElement = prev.active
+    }
+  })
+
+  it('PR review R2 regressions: chatsFetchSeq race, collapsed history cache invalidation on close/reopen, 12-chat filter bar threshold crossing & running worker refusal category', async () => {
+    // 4. running worker refusal must classify as open_work (not shadowed by active)
+    assert.equal(classifyBotChatCloseRefusal('has a running worker'), 'open_work')
+    assert.equal(classifyBotChatCloseRefusal('chat has running workers'), 'open_work')
+    assert.equal(classifyBotChatCloseRefusal('agent is currently running'), 'active')
+    assert.equal(classifyBotChatCloseRefusal('worker is still working on this thread'), 'active')
+
+    const g = globalThis as Record<string, unknown>
+    const prev = { doc: g.document, win: g.window, raf: g.requestAnimationFrame, craf: g.cancelAnimationFrame, el: g.HTMLElement, active: g.__fakeActiveElement }
+    g.HTMLElement = FakeEl
+    g.requestAnimationFrame = (cb: () => void) => { cb(); return 1 }
+    g.cancelAnimationFrame = () => {}
+    g.window = { getSelection: () => ({ toString: () => '' }) }
+    g.document = {
+      createElement: (t: string) => new FakeEl(t),
+      createElementNS: (_ns: string, t: string) => new FakeEl(t),
+      createDocumentFragment: () => new FakeEl('#FRAGMENT'),
+      createTextNode: (txt: string) => Object.assign(new FakeEl('#TEXT'), { textContent: txt }),
+      get activeElement() { return g.__fakeActiveElement ?? null }
+    }
+
+    try {
+      const bot = makeBot()
+      const host = new FakeEl('div')
+      const origin = new FakeEl('div')
+
+      let openChats = Array.from({ length: 12 }, (_, i) => ({
+        id: `open-t-${String(i + 1).padStart(2, '0')}`,
+        title: i === 0 ? '目標視窗一號' : `閒置視窗 ${i + 1}`,
+        summary: '待處理',
+        isFallbackTitle: false,
+        state: 'idle' as const,
+        home: false,
+        homeOf: null,
+        closed: false,
+        source: 'side' as const,
+        lastActivityAt: 1_735_000_000_000 - i * 1_000
+      }))
+      let closedChats: Array<{
+        id: string
+        title: string
+        summary: string
+        isFallbackTitle: boolean
+        state: 'ended'
+        home: boolean
+        homeOf: null
+        closed: boolean
+        source: 'side'
+        lastActivityAt: number
+      }> = []
+
+      let pendingStaleFetchResolve: ((res: FleetBotChatsResponse) => void) | null = null
+      let holdNextHistoryFetch = false
+      const includeClosedFetchLog: boolean[] = []
+
+      const makeResp = (includeClosed: boolean): FleetBotChatsResponse => ({
+        ok: true,
+        botId: bot.id,
+        canCloseChats: true,
+        openChats: [...openChats],
+        closedChats: includeClosed ? [...closedChats] : [],
+        openTotal: openChats.length,
+        closedTotal: includeClosed ? closedChats.length : 0,
+        fetchedAt: 1_735_000_000_000
+      })
+
+      const ctrl = new CardDetailController(host as unknown as HTMLElement, {
+        getViewportSize: () => ({ width: 380, height: 520 }),
+        getShellRect: () => ({ left: 0, top: 0, width: 380, height: 520, right: 380, bottom: 520 }) as DOMRect,
+        getLocaleAndMsg: () => ({ locale: 'zh-TW', msg: getMessages('zh-TW') }),
+        getBotById: (id) => (id === bot.id ? bot : undefined),
+        getGroupById: () => ({ id: 'grp-project', name: '專案維護', order: 1, isCustom: false }),
+        getSquadGraph: () => buildSquadGraph([bot]),
+        fetchBotDetail: async () => makeDetail(),
+        fetchBotChats: (_botId, includeClosed) => {
+          const inc = Boolean(includeClosed)
+          includeClosedFetchLog.push(inc)
+          if (holdNextHistoryFetch && inc) {
+            holdNextHistoryFetch = false
+            return new Promise<FleetBotChatsResponse>((resolve) => {
+              pendingStaleFetchResolve = resolve
+            })
+          }
+          return Promise.resolve(makeResp(inc))
+        },
+        onCloseBotChats: async (botId, chatIds, includeClosed) => {
+          const closedSet = new Set(chatIds)
+          const moved = openChats
+            .filter((c) => closedSet.has(c.id))
+            .map((c) => ({ ...c, closed: true, state: 'ended' as const }))
+          openChats = openChats.filter((c) => !closedSet.has(c.id))
+          closedChats = [...moved, ...closedChats]
+          return {
+            ok: true,
+            botId,
+            closedIds: [...chatIds],
+            refused: [],
+            chats: makeResp(Boolean(includeClosed))
+          }
+        },
+        populateAvatarSlot: () => {},
+        onFocusBot: () => {},
+        onFocusBotChat: async (_botId, chatId, options) => {
+          if (options?.focus === false) {
+            const target = closedChats.find((c) => c.id === chatId)
+            if (target) {
+              closedChats = closedChats.filter((c) => c.id !== chatId)
+              openChats = [{ ...target, closed: false, state: 'idle' }, ...openChats]
+            }
+          }
+          return { ok: true, method: 'bot.chats.open' }
+        },
+        onFocusWorker: () => {},
+        onFocusNeedsYou: () => {},
+        onFocusPeerCollab: () => {},
+        onOpenSquadView: () => {},
+        findOriginCardElement: () => origin as unknown as HTMLElement,
+        prefersReducedMotion: () => true
+      })
+
+      ctrl.open(bot, origin as unknown as HTMLElement)
+      await new Promise((r) => setTimeout(r, 25))
+
+      // 3A. Initially 12 open chats -> filter bar MUST be mounted
+      assert.ok(host.querySelector('.bf-chat-filter-bar'), 'Expected filter bar at 12 open chats')
+      const filterInput = host.querySelector('.bf-chat-filter-input')!
+      filterInput.value = '目標視窗一號'
+      filterInput.dispatch('input')
+      assert.equal(host.querySelector('.bf-chat-cleanup-btn'), null, 'Query hides cleanup button')
+
+      // 1. Trigger slow in-flight history fetch, then immediately close the filtered chat (12 -> 11)
+      const staleSnapshot = makeResp(true)
+      holdNextHistoryFetch = true
+      host.querySelector('.bf-chat-history-toggle')!.dispatch('click')
+      assert.ok(pendingStaleFetchResolve, 'Slow history fetch should be in-flight')
+
+      // Close chat while history fetch is in-flight
+      host.querySelector('.bf-chat-close-btn')!.dispatch('click')
+      await new Promise((r) => setTimeout(r, 20))
+
+      // 3B. Dropping 12 -> 11 must remove .bf-chat-filter-bar, clear chatsQuery, and restore cleanup button!
+      assert.equal(host.querySelector('.bf-chat-filter-bar'), null, 'Filter bar must unmount below 12 chats')
+      assert.equal(ctrl.getState().chatsQuery, '', 'chatsQuery must clear when filter bar unmounts')
+      assert.ok(host.querySelector('.bf-chat-cleanup-btn'), 'Cleanup button must reappear after query clears')
+
+      // Now stale in-flight fetch resolves with old 12 openChats -> chatsFetchSeq MUST drop it so closed chat does NOT resurrect!
+      pendingStaleFetchResolve!(staleSnapshot)
+      await new Promise((r) => setTimeout(r, 20))
+      assert.equal(host.querySelector('.bf-chat-filter-bar'), null, 'Stale fetch must not resurrect closed chat or filter bar')
+      assert.equal(host.getFullText().includes('開啟中 11'), true)
+
+      // 3C. Lightweight reopen (11 -> 12) must re-mount .bf-chat-filter-bar AND invalidate collapsed history cache
+      // Collapse history first
+      host.querySelector('.bf-chat-history-toggle')!.dispatch('click')
+      assert.equal(ctrl.getState().closedHistoryExpanded, false)
+
+      host.querySelector('.bf-detail-feedback-undo')!.dispatch('click')
+      await new Promise((r) => setTimeout(r, 25))
+      assert.ok(host.querySelector('.bf-chat-filter-bar'), 'Crossing upward 11 -> 12 must re-mount filter bar')
+      assert.equal(ctrl.getState().closedHistoryLoaded, false, 'Reopen while history collapsed must invalidate closedHistoryLoaded')
+
+      // 2. Expand history (loads & sets closedHistoryLoaded=true), collapse it, then batch close 12 chats -> click "View history" must re-fetch includeClosed:true!
+      host.querySelector('.bf-chat-history-toggle')!.dispatch('click')
+      await new Promise((r) => setTimeout(r, 20))
+      assert.equal(ctrl.getState().closedHistoryLoaded, true)
+      host.querySelector('.bf-chat-history-toggle')!.dispatch('click')
+      assert.equal(ctrl.getState().closedHistoryExpanded, false)
+
+      const incBeforeBatch = includeClosedFetchLog.filter(Boolean).length
+      host.querySelector('.bf-chat-cleanup-btn')!.dispatch('click')
+      host.querySelector('.bf-chat-confirm-ok')!.dispatch('click')
+      await new Promise((r) => setTimeout(r, 25))
+
+      assert.equal(ctrl.getState().closedHistoryLoaded, false, 'Batch close while history collapsed must invalidate closedHistoryLoaded')
+      const viewHistoryBtn = host.querySelector('.bf-detail-feedback-action')!
+      assert.ok(viewHistoryBtn)
+      viewHistoryBtn.dispatch('click')
+      await new Promise((r) => setTimeout(r, 25))
+
+      const incAfterBatch = includeClosedFetchLog.filter(Boolean).length
+      assert.equal(incAfterBatch, incBeforeBatch + 1, 'Clicking View history after collapsed close must re-fetch includeClosed:true')
+      assert.ok(host.getFullText().includes('目標視窗一號'), 'Newly closed chat must appear in refreshed history')
 
       ctrl.close()
       await new Promise((r) => setTimeout(r, 160))

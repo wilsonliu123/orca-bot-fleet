@@ -15,6 +15,7 @@ import {
 } from '../protocol.ts'
 import {
   BOT_CHAT_EXPAND_STEP,
+  BOT_CHAT_FILTER_THRESHOLD,
   BOT_CHAT_INITIAL_LIMIT,
   classifyBotChatCloseRefusal,
   isBotChatClosable,
@@ -1241,13 +1242,10 @@ export class CardDetailController {
           }
           this.renderHeader(bot, this.currentDetail)
           if (this.state.activeTab === 'chats') {
-            if (opts.silent && this.chatsListHostEl && this.bodyEl?.contains(this.chatsListHostEl)) {
-              this.renderChatsListInto(this.chatsListHostEl, bot)
+            if (opts.silent) {
+              this.refreshChatsViewForThreshold(bot, prevScrollTop)
             } else {
               this.renderBody(bot, this.currentDetail)
-            }
-            if (this.bodyEl && opts.silent) {
-              this.bodyEl.scrollTop = prevScrollTop
             }
           }
         }
@@ -2184,36 +2182,97 @@ export class CardDetailController {
     if (arrowEl) arrowEl.textContent = prevArrow
   }
 
+  private refreshChatsViewForThreshold(bot: FleetBotNode, prevScrollTop?: number): void {
+    const hasFilterBar = Boolean(this.bodyEl?.querySelector('.bf-chat-filter-bar'))
+    const shouldShowFilterBar =
+      (this.currentChats?.openChats.length ?? 0) >= BOT_CHAT_FILTER_THRESHOLD
+    const listAttached = Boolean(this.chatsListHostEl && this.bodyEl?.contains(this.chatsListHostEl))
+
+    if (hasFilterBar !== shouldShowFilterBar || !listAttached) {
+      if (!shouldShowFilterBar && this.state.chatsQuery.length > 0) {
+        this.state = { ...this.state, chatsQuery: '' }
+      }
+      this.renderBody(bot, this.currentDetail)
+    } else if (this.chatsListHostEl) {
+      this.renderChatsListInto(this.chatsListHostEl, bot)
+    }
+
+    if (this.bodyEl && prevScrollTop !== undefined) {
+      this.bodyEl.scrollTop = prevScrollTop
+    }
+  }
+
   private applyPostCloseChatsUpdate(
     bot: FleetBotNode,
     res: FleetCloseBotChatsResponse
   ): void {
+    // Invalidate any in-flight older fetchBotChats so stale results never resurrect closed chats
+    this.chatsFetchSeq += 1
+    if (this.chatsSkeletonDelayTimer) {
+      clearTimeout(this.chatsSkeletonDelayTimer)
+      this.chatsSkeletonDelayTimer = null
+    }
+    if (this.chatsSkeletonHoldTimer) {
+      clearTimeout(this.chatsSkeletonHoldTimer)
+      this.chatsSkeletonHoldTimer = null
+    }
+
+    const prevScrollTop = this.bodyEl?.scrollTop ?? 0
+    const hasClosedAny = res.closedIds.length > 0
+    const hasFreshExpandedHistory = Boolean(res.chats && res.chats.ok && this.state.closedHistoryExpanded)
+
     if (res.chats && res.chats.ok) {
-      const mergedClosed =
-        this.state.closedHistoryExpanded || res.chats.closedChats.length > 0
-          ? res.chats.closedChats
-          : this.currentChats?.closedChats ?? []
-      const mergedClosedTotal =
-        this.state.closedHistoryExpanded || res.chats.closedChats.length > 0
-          ? res.chats.closedTotal
-          : this.currentChats?.closedTotal ?? 0
+      const invalidateCollapsedHistory = hasClosedAny && !hasFreshExpandedHistory
+      const mergedClosed = hasFreshExpandedHistory
+        ? res.chats.closedChats
+        : invalidateCollapsedHistory
+          ? []
+          : res.chats.closedChats.length > 0
+            ? res.chats.closedChats
+            : this.currentChats?.closedChats ?? []
+      const mergedClosedTotal = hasFreshExpandedHistory
+        ? res.chats.closedTotal
+        : invalidateCollapsedHistory
+          ? 0
+          : res.chats.closedChats.length > 0
+            ? res.chats.closedTotal
+            : this.currentChats?.closedTotal ?? 0
       this.currentChats = {
         ...res.chats,
         closedChats: mergedClosed,
         closedTotal: mergedClosedTotal
       }
-    } else if (this.currentChats && res.closedIds.length > 0) {
+      this.state = {
+        ...this.state,
+        chatsLoadState: 'loaded',
+        chatsSkeletonVisible: false,
+        closedHistoryLoading: false,
+        closedHistoryLoaded: hasFreshExpandedHistory
+          ? true
+          : invalidateCollapsedHistory
+            ? false
+            : this.state.closedHistoryLoaded
+      }
+    } else if (this.currentChats && hasClosedAny) {
       const closedSet = new Set(res.closedIds)
       const nextOpen = this.currentChats.openChats.filter((c) => !closedSet.has(c.id))
       this.currentChats = {
         ...this.currentChats,
         openChats: nextOpen,
-        openTotal: nextOpen.length
+        openTotal: nextOpen.length,
+        closedChats: [],
+        closedTotal: 0
+      }
+      this.state = {
+        ...this.state,
+        closedHistoryLoading: false,
+        closedHistoryLoaded: false
       }
     }
+
     this.renderHeader(bot, this.currentDetail)
-    if (this.state.activeTab === 'chats' && this.chatsListHostEl) {
-      this.renderChatsListInto(this.chatsListHostEl, bot)
+    if (this.state.activeTab === 'chats') {
+      this.refreshChatsViewForThreshold(bot, prevScrollTop)
     }
   }
 
@@ -2535,6 +2594,20 @@ export class CardDetailController {
         return
       }
       if (res && res.ok) {
+        if (!this.state.closedHistoryExpanded) {
+          this.state = {
+            ...this.state,
+            closedHistoryLoaded: false,
+            closedHistoryLoading: false
+          }
+          if (this.currentChats) {
+            this.currentChats = {
+              ...this.currentChats,
+              closedChats: [],
+              closedTotal: 0
+            }
+          }
+        }
         if (this.cb.fetchBotChats) {
           this.loadChatsForBot(bot.id, {
             includeClosed: this.state.closedHistoryExpanded,

@@ -27,9 +27,9 @@ const REFUSAL_VIEWING_RE =
 const REFUSAL_EXTERNAL_OR_GROUP_RE =
   /\b(?:external(?:ly)?|slack|telegram|discord|whatsapp|bridge|channel|group(?:\s+chat)?|teammate)\b|外部|群組|群组|頻道|频道|隊友|队友/i
 const REFUSAL_ACTIVE_RE =
-  /\b(?:running|busy|working|streaming)\b|in[\s_-]?progress|waiting(?:\s+for)?\s+repl(?:y|ies)|執行中|执行中|忙碌|等待回覆|等待回复/i
+  /\b(?:running(?!\s+workers?\b)|busy|working|streaming)\b|in[\s_-]?progress|waiting(?:\s+for)?\s+repl(?:y|ies)|執行中|执行中|忙碌|等待回覆|等待回复/i
 const REFUSAL_OPEN_WORK_RE =
-  /\b(?:open\s+item|active\s+task|pending|unfinished|open\s+work|child\s+worker|active\s+worker|running\s+worker|unread\s+mail|automation|bound)\b|待辦|待办|未完成|未讀郵件|未读邮件|自動化|自动化|待拍板/i
+  /\b(?:open\s+item|active\s+task|pending|unfinished|open\s+work|child\s+workers?|active\s+workers?|running\s+workers?|unread\s+mail|automation|bound)\b|待辦|待办|未完成|未讀郵件|未读邮件|自動化|自动化|待拍板/i
 
 const ENVELOPE_CLOSED_RE = /─+\s*From:[\s\S]*?─+/gi
 const ENVELOPE_LINE_RE = /─+\s*From:[^\r\n]*/gi
