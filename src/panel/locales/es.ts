@@ -249,5 +249,14 @@ export const es: UiMessages = {
   detailChatsRefusalOpenWork: 'Aún hay tareas pendientes o workers activos',
   detailChatsRefusalViewing: 'Alguien está viendo este chat ahora',
   detailChatsRefusalExternalOrGroup: 'Los chats externos o de grupo no se pueden cerrar aquí',
-  detailChatsRefusalOther: 'Este chat está protegido y no se puede cerrar'
+  detailChatsRefusalOther: 'Este chat está protegido y no se puede cerrar',
+  standbyShelfTitle: (count) => `Espera (${count})`,
+  standbyShelfFilterAll: 'Todos',
+  standbyShelfCollapseAriaLabel: 'Contraer panel en espera',
+  standbyShelfExpandAriaLabel: 'Expandir panel en espera',
+  filterNeedsYouChipLabel: (count) => `${count} Pend.`,
+  overflowActiveLabel: (count) => `Más activos (${count})`,
+  detailTabTasksCount: (count) => `Tareas ${count}`,
+  bellQuickDecideTooltip: (count) =>
+    count <= 1 ? 'Ir a la decisión pendiente' : `Revisar ${count} decisiones`
 }

@@ -247,5 +247,14 @@ export const ko: UiMessages = {
   detailChatsRefusalOpenWork: '진행 중인 작업이나 워커가 남아 있습니다',
   detailChatsRefusalViewing: '현재 이 대화를 보는 중입니다',
   detailChatsRefusalExternalOrGroup: '외부 채널 또는 그룹 대화는 닫을 수 없습니다',
-  detailChatsRefusalOther: '보호된 대화이므로 현재 닫을 수 없습니다'
+  detailChatsRefusalOther: '보호된 대화이므로 현재 닫을 수 없습니다',
+  standbyShelfTitle: (count) => `대기 (${count})`,
+  standbyShelfFilterAll: '전체',
+  standbyShelfCollapseAriaLabel: '대기 영역 접기',
+  standbyShelfExpandAriaLabel: '대기 영역 펼치기',
+  filterNeedsYouChipLabel: (count) => `${count} 확인 필요`,
+  overflowActiveLabel: (count) => `추가 활성 (${count})`,
+  detailTabTasksCount: (count) => `작업 ${count}`,
+  bellQuickDecideTooltip: (count) =>
+    count <= 1 ? '확인 필요 항목으로 이동' : `확인 필요 ${count}건 보기`
 }

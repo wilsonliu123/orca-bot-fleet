@@ -249,5 +249,14 @@ export const pt: UiMessages = {
   detailChatsRefusalOpenWork: 'Ainda há tarefas pendentes ou workers ativos',
   detailChatsRefusalViewing: 'Alguém está visualizando este chat agora',
   detailChatsRefusalExternalOrGroup: 'Chats externos ou em grupo não podem ser fechados aqui',
-  detailChatsRefusalOther: 'Este chat está protegido contra fechamento no momento'
+  detailChatsRefusalOther: 'Este chat está protegido contra fechamento no momento',
+  standbyShelfTitle: (count) => `Espera (${count})`,
+  standbyShelfFilterAll: 'Todos',
+  standbyShelfCollapseAriaLabel: 'Recolher painel em espera',
+  standbyShelfExpandAriaLabel: 'Expandir painel em espera',
+  filterNeedsYouChipLabel: (count) => `${count} Ação`,
+  overflowActiveLabel: (count) => `Mais ativos (${count})`,
+  detailTabTasksCount: (count) => `Tarefas ${count}`,
+  bellQuickDecideTooltip: (count) =>
+    count <= 1 ? 'Ir para a decisão pendente' : `Revisar ${count} decisões`
 }

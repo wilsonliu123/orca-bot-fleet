@@ -294,6 +294,15 @@ export interface UiMessages {
   detailChatsRefusalViewing: string
   detailChatsRefusalExternalOrGroup: string
   detailChatsRefusalOther: string
+  // Item 952: Grounded 3-Zone Flex Command Deck
+  standbyShelfTitle: (count: number) => string
+  standbyShelfFilterAll: string
+  standbyShelfCollapseAriaLabel: string
+  standbyShelfExpandAriaLabel: string
+  filterNeedsYouChipLabel: (count: number) => string
+  overflowActiveLabel: (count: number) => string
+  detailTabTasksCount: (count: number) => string
+  bellQuickDecideTooltip: (count: number) => string
 }
 
 export const MESSAGES: Record<LocaleCode, UiMessages> = {

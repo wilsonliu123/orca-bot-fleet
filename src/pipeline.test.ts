@@ -2134,11 +2134,16 @@ describe('pipeline: Fast Path <250ms, CLI concurrency <=3, stale guard, 0-CLI wh
   })
 
   it('clamps 2-line task stack popover cleanly at 340px, derives concise sublabels without duplication, and passes CSS guardrails', () => {
-    // 1. Right-edge & bottom-edge clamping at 340x540 (single item vs 10 items)
+    // 1. Narrow (< 380px) symmetric left:8/right:8 margins at 340x540 & standard 280px cap at 420px
     const pRight = computeStackPopoverPosition(255, 320, 340, 540, 2)
-    assert.equal(pRight.width, 280)
+    assert.equal(pRight.left, 8)
+    assert.equal(pRight.width, 324)
     assert.ok(pRight.left >= 8 && pRight.left + pRight.width <= 340 - 8, `Right edge clipped: ${JSON.stringify(pRight)}`)
     assert.ok(pRight.top >= 40 && pRight.top + 146 <= 540 - 12, `Bottom edge clipped: ${JSON.stringify(pRight)}`)
+
+    const pWide = computeStackPopoverPosition(255, 320, 420, 540, 2)
+    assert.equal(pWide.width, 280)
+    assert.ok(pWide.left >= 8 && pWide.left + pWide.width <= 420 - 8, `Wide right edge clipped: ${JSON.stringify(pWide)}`)
 
     const pTall = computeStackPopoverPosition(220, 460, 340, 540, 10)
     assert.equal(pTall.maxHeight, 300)

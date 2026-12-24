@@ -249,5 +249,14 @@ export const fr: UiMessages = {
   detailChatsRefusalOpenWork: 'Des tâches ou workers sont encore actifs',
   detailChatsRefusalViewing: 'Quelqu’un consulte actuellement ce chat',
   detailChatsRefusalExternalOrGroup: 'Les chats externes ou de groupe ne peuvent pas être fermés ici',
-  detailChatsRefusalOther: 'Ce chat est actuellement protégé contre la fermeture'
+  detailChatsRefusalOther: 'Ce chat est actuellement protégé contre la fermeture',
+  standbyShelfTitle: (count) => `Veille (${count})`,
+  standbyShelfFilterAll: 'Tous',
+  standbyShelfCollapseAriaLabel: 'Réduire la zone veille',
+  standbyShelfExpandAriaLabel: 'Développer la zone veille',
+  filterNeedsYouChipLabel: (count) => `${count} Action`,
+  overflowActiveLabel: (count) => `Autres actifs (${count})`,
+  detailTabTasksCount: (count) => `Tâches ${count}`,
+  bellQuickDecideTooltip: (count) =>
+    count <= 1 ? 'Aller à la décision' : `Voir ${count} décisions`
 }

@@ -553,8 +553,12 @@ export function computeSquadOrbitLayout(
   const hitW = 56
   const hitH = satHalfBtn + satBottomExtent
 
-  // R = min(stageWidth * 0.31, 112), bounded so top/bottom satellites + names NEVER clip inside safeH
-  const specRadius = Math.min(safeW * 0.31, 112)
+  // Item 952 C: Adaptive orbit radius expanding smoothly to clamp(88px, min(W, H) * 0.34, 168px)
+  // while keeping >= min(safeW * 0.31, 112) on compact 340x280 stages for guaranteed 0 core overlap.
+  const specRadius = Math.max(
+    Math.min(safeW * 0.31, 112),
+    Math.min(Math.min(safeW, safeH) * 0.34, 168)
+  )
   const maxVertR = Math.max(76, Math.min(centerY - satHalfBtn - 4, safeH - centerY - satBottomExtent - 4))
   const maxHorizR = Math.max(76, Math.floor(safeW / 2) - 40)
   const orbitRadius = Math.round(Math.min(specRadius, maxVertR, maxHorizR) * 10) / 10
@@ -1797,16 +1801,13 @@ export class SquadStageController {
       return wrapper
     }
 
-    // 2. Solar Orbit Stage (strictly 1 squad mounted; 280-336px cohesive height prevents vertical clipping)
+    // 2. Solar Orbit Stage: flex: 1 1 auto (min-height 240px) removes 336px hard cap so .bf-squad-summary anchors flush to bottom
     const switcherH = 38
     const summaryH = 44
-    const availableOrbitH = Math.max(280, height - switcherH - summaryH)
-    const orbitH = Math.min(336, availableOrbitH)
+    const orbitH = Math.max(240, height - switcherH - summaryH)
     const layout = computeSquadOrbitLayout(width, orbitH, activeSquad)
 
     const orbitStage = el('div', `bf-squad-orbit bf-squad-slot--${activeSquad.colorSlot}`)
-    orbitStage.style.height = `${layout.stageHeight}px`
-    orbitStage.style.flex = `0 0 ${layout.stageHeight}px`
     orbitStage.addEventListener('click', (e) => {
       const target = e.target as HTMLElement | null
       if (this.subPopover && target && !target.closest('.bf-squad-popover')) {

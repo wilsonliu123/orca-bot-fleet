@@ -484,22 +484,27 @@ describe('card-detail: dynamic Stat Strip, Planned promotion, FLIP geometry, Esc
     assert.equal(formatRelativeTime(now - 3 * 3600_000, now, getMessages('zh-CN')), '3 小时前')
   })
 
-  it('clamps centered back-card dimensions to min(viewport-28, 304) x min(viewport-28, 468) and computes FLIP invert transform', () => {
+  it('clamps centered back-card dimensions to min(viewport-28, 304) x min(viewport-24, 560) with true vertical centering and uniform FLIP transform', () => {
     const r340 = computeDetailCardRect(340, 540)
     assert.equal(r340.w, 304)
-    assert.equal(r340.h, 468)
+    assert.equal(r340.h, 516)
     assert.equal(r340.x, 18)
-    assert.equal(r340.y, 36)
+    assert.equal(r340.y, 12)
+
+    const r780 = computeDetailCardRect(380, 780)
+    assert.equal(r780.w, 304)
+    assert.equal(r780.h, 560)
+    assert.equal(r780.y, 110)
 
     const rNarrow = computeDetailCardRect(290, 420)
     assert.equal(rNarrow.w, 262)
-    assert.equal(rNarrow.h, 392)
+    assert.equal(rNarrow.h, 396)
 
     const tf = computeFlipTransform({ x: 16, y: 180, w: 76, h: 110 }, r340)
     assert.ok(tf.dx < 0, 'origin on left yields negative dx')
     assert.equal(tf.sx, tf.scale, 'FLIP transform must use strictly uniform scale (sx === scale)')
     assert.equal(tf.sy, tf.scale, 'FLIP transform must use strictly uniform scale (sy === scale)')
-    assert.ok(tf.scale > 0.22 && tf.scale < 0.3, `expected proportional uniform scale, got ${tf.scale}`)
+    assert.ok(tf.scale >= 0.22 && tf.scale < 0.3, `expected proportional uniform scale, got ${tf.scale}`)
 
     // Wide idle tile & circular squad core must ALSO keep sx === sy === scale (zero portrait stretch)
     const tfWideTile = computeFlipTransform({ x: 10, y: 360, w: 96, h: 68 }, r340)

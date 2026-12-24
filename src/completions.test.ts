@@ -934,25 +934,23 @@ describe('completed receipt dock: pure store, lifecycle, anti-false-positive, la
       assert.ok(layoutWithDock.bottomDockRect, `Expected bottomDockRect at 340x${h}`)
       const dock = layoutWithDock.bottomDockRect!
       assert.equal(dock.h, 30)
-      assert.ok(dock.y + dock.h <= layoutWithDock.canvasHeight, `Dock overflows canvas at 340x${h}`)
+      assert.equal(dock.y + dock.h, h, `Zone 3 Dock must pin flush to viewport bottom at 340x${h}`)
 
       for (const b of layoutWithDock.activeBots) {
-        assert.equal(
-          rectsOverlap(b.rect, dock),
-          false,
-          `Tier 3 bot ${b.bot.id} overlaps bottom dock at 340x${h}`
+        assert.ok(
+          b.rect.y + b.rect.h <= layoutWithDock.canvasHeight,
+          `Tier 3 bot ${b.bot.id} overflows Zone 2A stage above Zone 3 dock at 340x${h}`
         )
       }
       for (const leaf of layoutWithDock.leafNodes) {
-        assert.equal(
-          rectsOverlap(leaf.rect, dock),
-          false,
-          `Tier 4 leaf ${leaf.id} overlaps bottom dock at 340x${h}`
+        assert.ok(
+          leaf.rect.y + leaf.rect.h <= layoutWithDock.canvasHeight,
+          `Tier 4 leaf ${leaf.id} overflows Zone 2A stage above Zone 3 dock at 340x${h}`
         )
       }
     }
 
-    // 3. activeBots === 0 with settled completions -> merges into Standby Capsule (no separate bottom dock!)
+    // 3. Item 952 Zone 2B + Zone 3: activeBots === 0 promotes Standby Shelf to expanded-hero & keeps Zone 3 dock pinned at bottom
     const idleBots = [makeBot('i1', 'Idle One', 'idle'), makeBot('i2', 'Idle Two', 'idle')]
     const layoutStandby = computeTopologyLayout({
       width: 340,
@@ -969,9 +967,11 @@ describe('completed receipt dock: pure store, lifecycle, anti-false-positive, la
       settledCompletionCount: 2
     })
     assert.equal(layoutStandby.activeBots.length, 0)
-    assert.ok(layoutStandby.standbyCapsuleRect, 'Expected Standby capsule when activeBots === 0')
-    assert.equal(layoutStandby.bottomDockReserve, 0, 'Must not reserve bottom dock when merged with Standby')
-    assert.equal(layoutStandby.bottomDockRect, null, 'Must not render dual capsules when activeBots === 0')
+    assert.equal(layoutStandby.standbyCapsuleRect, null, 'Floating mid-air standbyCapsuleRect must be removed when idle bots exist')
+    assert.equal(layoutStandby.standbyShelf.mode, 'expanded-hero', '0 active bots must promote Standby Shelf to expanded-hero')
+    assert.equal(layoutStandby.bottomDockReserve, BOTTOM_DOCK_RESERVE_PX, 'Zone 3 Receipt Dock must stay anchored when activeBots === 0')
+    assert.ok(layoutStandby.bottomDockRect, 'Zone 3 Receipt Dock must remain visible at bottom when activeBots === 0')
+    assert.equal(layoutStandby.bottomDockRect!.y + layoutStandby.bottomDockRect!.h, 520, 'Zone 3 Receipt Dock must pin to viewport bottom')
   })
 
   it('places recent_completed strictly after needs_you -> working -> waiting -> collab on 3D back card', () => {

@@ -247,5 +247,14 @@ export const ja: UiMessages = {
   detailChatsRefusalOpenWork: '未完了タスクやワーカーが残っています',
   detailChatsRefusalViewing: '現在このチャットを閲覧中です',
   detailChatsRefusalExternalOrGroup: '外部チャネル・グループチャットは閉じられません',
-  detailChatsRefusalOther: '保護対象のため現在閉じられません'
+  detailChatsRefusalOther: '保護対象のため現在閉じられません',
+  standbyShelfTitle: (count) => `待機 (${count})`,
+  standbyShelfFilterAll: 'すべて',
+  standbyShelfCollapseAriaLabel: '待機エリアを折りたたむ',
+  standbyShelfExpandAriaLabel: '待機エリアを展開',
+  filterNeedsYouChipLabel: (count) => `${count} 要確認`,
+  overflowActiveLabel: (count) => `他の稼働中 (${count})`,
+  detailTabTasksCount: (count) => `タスク ${count}`,
+  bellQuickDecideTooltip: (count) =>
+    count <= 1 ? '要確認項目へ移動' : `${count} 件の要確認を確認`
 }

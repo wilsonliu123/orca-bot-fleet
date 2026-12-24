@@ -249,5 +249,14 @@ export const de: UiMessages = {
   detailChatsRefusalOpenWork: 'Offene Aufgaben oder Worker vorhanden',
   detailChatsRefusalViewing: 'Jemand sieht sich diesen Chat gerade an',
   detailChatsRefusalExternalOrGroup: 'Externe oder Gruppenchats können hier nicht geschlossen werden',
-  detailChatsRefusalOther: 'Chat ist derzeit vor dem Schließen geschützt'
+  detailChatsRefusalOther: 'Chat ist derzeit vor dem Schließen geschützt',
+  standbyShelfTitle: (count) => `Bereit (${count})`,
+  standbyShelfFilterAll: 'Alle',
+  standbyShelfCollapseAriaLabel: 'Bereitschaftsbereich einklappen',
+  standbyShelfExpandAriaLabel: 'Bereitschaftsbereich ausklappen',
+  filterNeedsYouChipLabel: (count) => `${count} Aktion`,
+  overflowActiveLabel: (count) => `Weitere aktiv (${count})`,
+  detailTabTasksCount: (count) => `Aufgaben ${count}`,
+  bellQuickDecideTooltip: (count) =>
+    count <= 1 ? 'Zur Entscheidung springen' : `${count} Entscheidungen prüfen`
 }

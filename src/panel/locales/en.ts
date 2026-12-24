@@ -250,5 +250,14 @@ export const en: UiMessages = {
   detailChatsRefusalOpenWork: 'Chat still has open work or workers',
   detailChatsRefusalViewing: 'Someone is currently viewing this chat',
   detailChatsRefusalExternalOrGroup: 'External or group chats cannot be closed here',
-  detailChatsRefusalOther: 'Chat is currently protected from closing'
+  detailChatsRefusalOther: 'Chat is currently protected from closing',
+  standbyShelfTitle: (count) => `Standby (${count})`,
+  standbyShelfFilterAll: 'All',
+  standbyShelfCollapseAriaLabel: 'Collapse standby shelf',
+  standbyShelfExpandAriaLabel: 'Expand standby shelf',
+  filterNeedsYouChipLabel: (count) => `${count} Needs you`,
+  overflowActiveLabel: (count) => `More active (${count})`,
+  detailTabTasksCount: (count) => `Tasks ${count}`,
+  bellQuickDecideTooltip: (count) =>
+    count <= 1 ? 'Jump to pending decision' : `Review ${count} pending decisions`
 }
