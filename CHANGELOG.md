@@ -4,6 +4,23 @@ All notable changes to `orca-bot-fleet` are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.8.0] - 2026-12-24
+
+### Added
+
+- **Organize-Mode Standby Card Click-to-Reassign & Lock Badge (WCAG 2.5.7)**: Enabled clicking standby Bot cards in Organize Mode to open the group reassignment context menu without requiring drag-and-drop, paired with an inline lock/unlock badge and hidden quick-chat triggers to prevent accidental navigation.
+- **Undoable Receipt-Tray Clear**: Added an undo action after clearing the upward Away-Completion Receipt Tray so accidentally dismissed completion receipts can be restored in one click across all 11 built-in Orca UI locales.
+- **Short-Viewport `30px` Compact Command Bar**: Compressed the `YOU` hub command bar to `30px` on short viewports to reclaim vertical topology breathing room (`>= 28px` freed) without sacrificing legibility or hit targets.
+- **Expanded Automated Regression Coverage**: Added `src/uiux-polish-946.test.ts`, expanding automated coverage from 189 to **194 unit and integration tests** across **17 suites** (maintaining `engines.orca: ">=1.4.259"` and the same 4 capabilities, with zero new permissions).
+
+### Changed
+
+- **3D Detail Card Live Refresh — Focus Preservation, Selection Guard & Viewport/Chats Sync**: Preserved keyboard focus (including the role toggle button) across incoming `fleet.patch` updates, deferred DOM replacement while text is actively selected (clearing stale deferred refreshes cleanly), and synchronized viewport and `Chats` tab refreshes seamlessly.
+- **3D Detail Task Page Information Hierarchy**: Reordered the 3D card Stat Strip to lead with `Needs you` (`Needs you | Working | Waiting/Planned`), hid the Stat Strip when all counters are zero on empty standby Bots, collapsed role descriptions to a single-line toggle when `>= 3` active tasks are present, and added a zero-blur `14px` bottom scroll fade indicator.
+- **5-Theme Optical Consistency & Micro-Interaction Refinements**: Tuned light-theme `Needs you` bell contrast to `#c2410c` (`>= 4.5:1`), preserved solid 6-state semantic surfaces under `prefers-reduced-transparency`, applied crisp `3px` corners in the `Terminal` theme, prevented multi-track collaboration arc hit areas from stealing focus on adjacent targets, and merged compact off-page relay pills cleanly.
+- **Korean `keep-all` Typography & 11-Locale Narrow-Column Overflow Protection**: Applied `word-break: keep-all` for Korean (`:lang(ko)`), reinforced narrow-column text clamping and overflow guards across all 11 built-in Orca UI languages, and tightened keyboard focus loops and `24px` spotlight capsule targets.
+- **Refreshed 12 Sanitized Showcase Screenshots**: Regenerated all 12 sanitized showcase screenshots across `assets/` (`bot-fleet-cover.png`, `bot-fleet-overview-dark.png`, `bot-fleet-features-dark.png`, `bot-fleet-overview-light.png`) and `docs/screenshots/` (8 views) from the live `v0.8.0` UI, updating `orca-plugin.json` light-theme screenshot metadata to match.
+
 ## [0.7.1] - 2026-12-24
 
 ### Fixed

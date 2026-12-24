@@ -26,9 +26,14 @@ A lightweight, zero-dependency **Orca** plugin that renders your local Bots as a
 
 ---
 
-## Highlights (`v0.7.0`)
+## Highlights (`v0.8.0`)
 
-- **3D Flip Card `Chats` Tab — Single Close, Batch Idle Cleanup & Direct Jump (`v0.7.0`)**
+- **UI/UX Polish, 5-Theme Optical Craft & Short-Viewport Ergonomics (`v0.8.0`)**
+  - **Organize-Mode Standby Click-to-Reassign & Undoable Receipt Clear**: Standby Bot cards in Organize Mode open the group reassignment menu on click (WCAG 2.5.7) with an inline lock badge, and clearing the upward Receipt Tray offers one-click undo across all 11 locales.
+  - **Live 3D Card Focus/Selection Preservation & Task-Page Density**: Incoming `fleet.patch` updates preserve keyboard focus and defer cleanly during active text selection while refreshing viewport/Chats state; the 3D Task page prioritizes `Needs you` first (`Needs you | Working | Waiting/Planned`), hides all-zero standby Stat Strips, collapses role copy to a 1-line toggle when `>= 3` active tasks exist, and renders a zero-blur `14px` bottom scroll fade.
+  - **5-Theme Optical Consistency, Short-Viewport `30px` Command Bar & 11-Locale Narrow Guards**: Raises light-theme `Needs you` bell contrast to `#c2410c` (`>= 4.5:1`), preserves solid 6-state semantic fills under `prefers-reduced-transparency`, sharpens `Terminal` corners to `3px`, shields multi-track collaboration hit areas from stealing focus, compresses the `YOU` command bar to `30px` on short viewports, and adds Korean `word-break: keep-all` plus 11-locale narrow-column overflow guards.
+
+- **3D Flip Card `Chats` Tab — Single Close, Batch Idle Cleanup & Direct Jump (`v0.7.0` / `v0.7.1`)**
   - **Single-Chat Close & One-Click Oldest-100 Pure-Idle Cleanup**: Integrates `orca bot chats close` directly into the 3D flip card `Chats` tab so you can close individual idle side chats or clear up to the oldest 100 purely idle chat windows in one click—with **zero new permissions** (`engines.orca: ">=1.4.259"`, same 4 capabilities) and graceful backward compatibility on older Orca versions.
   - **Strict Protection & Plain-Language Reasons**: Strictly excludes unread chats, Bot Home chats, and active/running chats from batch cleanup, surfacing 4 plain-language protection reason categories across all 11 built-in Orca UI languages.
   - **Zero-Blur Bottom Feedback Bar, Lightweight Undo & Elevated Toast**: Displays a zero-`backdrop-filter` bottom feedback bar with a lightweight undo/reopen button after closing windows, elevates global Toasts above the 3D flip card to prevent occlusion, and meets WCAG 2.2 AA/AAA contrast across all 5 themes.
@@ -170,7 +175,7 @@ src/
   grouping.ts             # Deterministic SOUL.md grouping, manual locks, zero-loss group CRUD
   avatars.ts              # Safe local avatar & native Orca mascot loader (jail/size/magic-bytes/SVG)
   protocol.ts             # Shared types, theme & avatar validation, strict JSON helpers
-  *.test.ts               # 189 unit & integration tests across 16 suites (orca-cli, bot-chats-close acceptance, bot-chats acceptance/unit, avatars, card-detail, collab, completions, grouping, i18n, layout, liquid-glass, overview-collab-arcs, pipeline, squad-stage, topology-bus-craft)
+  *.test.ts               # 194 unit & integration tests across 17 suites (uiux-polish-946, orca-cli, bot-chats-close acceptance, bot-chats acceptance/unit, avatars, card-detail, collab, completions, grouping, i18n, layout, liquid-glass, overview-collab-arcs, pipeline, squad-stage, topology-bus-craft)
   panel/
     index.html            # Standalone panel entry
     app.ts                # Topology renderer, bus-node group cards, 3D tilt, theme switcher, popovers
