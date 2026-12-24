@@ -84,6 +84,7 @@ export const zhCN: UiMessages = {
   toastRenamedGroup: (n) => `已更名为「${n}」`,
   toastDeletedGroup: (n) => `已删除「${n}」（Bot 已安全归位）`,
   toastRecomputed: '已重算未锁定 Bot 分组',
+  toastClearedCompletions: (count) => `已清空 ${count} 条近期完成回执`,
   toastUndo: '撤销',
   toastFocusFailed: '暂无法跳转至目标对话工作区',
   errorLoadFailed: '暂无法读取 Bot Fleet 状态',

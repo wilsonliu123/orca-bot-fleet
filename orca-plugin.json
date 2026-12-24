@@ -26,8 +26,8 @@
     },
     {
       "path": "assets/bot-fleet-overview-light.png",
-      "alt": "Three compact sidebar views: Follow Orca light theme, 2-line task stack popover, and Color-Safe AAA high-contrast theme",
-      "caption": "Follow Orca Light theme, viewport-clamped 2-line task popover, and Color-Safe AAA mode",
+      "alt": "Three compact sidebar views: Liquid Glass Light in Traditional Chinese, Follow Orca Light with upward Receipt Tray, and Color-Safe AAA high-contrast theme",
+      "caption": "Liquid Glass Light (zh-TW), Follow Orca Light with Receipt Tray, and Color-Safe AAA mode",
       "theme": "light"
     }
   ],

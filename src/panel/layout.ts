@@ -295,7 +295,16 @@ export const AUTO_BANNER_HEIGHT = 32
 export const BOTTOM_DOCK_RESERVE_PX = 36
 export const BOTTOM_DOCK_HEIGHT = 30
 export const YOU_HUB_HEIGHT = 40
+export const YOU_HUB_COMPACT_HEIGHT = 30
+export const SHORT_VIEWPORT_CANVAS_HEIGHT = 460
 export const MIN_FONT_SIZE_PX = 11
+
+export function shouldMergeOffpageChipIntoBadge(
+  botWidth: number,
+  hasCollabBadge: boolean
+): boolean {
+  return botWidth < 84 && hasCollabBadge
+}
 
 export type CardSealState =
   | { kind: 'bell'; count: number }
@@ -860,8 +869,11 @@ function computeOverviewLayout(ctx: InternalLayoutCtx): LayoutResult {
   })
 
   // Vertical budget proportional to canvasHeight (guarantees zero vertical overflow!)
-  const topPad = Math.max(8, Math.round(canvasHeight * 0.02))
-  const hubH = YOU_HUB_HEIGHT
+  // Scheme A short-viewport adaptation (< 460px canvas): compact 30px YOU strip & tighter group spacing
+  // to reclaim +28-40px vertical space for Tier 3 hero portraits & Tier 4 2-line task leaves.
+  const isShortViewport = canvasHeight < SHORT_VIEWPORT_CANVAS_HEIGHT
+  const topPad = isShortViewport ? 5 : Math.max(8, Math.round(canvasHeight * 0.02))
+  const hubH = isShortViewport ? YOU_HUB_COMPACT_HEIGHT : YOU_HUB_HEIGHT
   const hubW = Math.min(176, Math.max(148, Math.round(usableW * 0.48)))
   const hubRect: Rect = {
     x: Math.round((canvasWidth - hubW) / 2),
@@ -870,12 +882,14 @@ function computeOverviewLayout(ctx: InternalLayoutCtx): LayoutResult {
     h: hubH
   }
 
-  const gap1 = Math.max(20, Math.min(34, Math.round(canvasHeight * 0.058)))
+  const gap1 = isShortViewport
+    ? Math.max(14, Math.min(20, Math.round(canvasHeight * 0.044)))
+    : Math.max(20, Math.min(34, Math.round(canvasHeight * 0.058)))
   const groupY = hubRect.y + hubRect.h + gap1
   const desiredGroupH = usableW >= 640 ? 54 : usableW >= 420 ? 52 : 48
   const groupH =
     canvasHeight < 420
-      ? Math.min(desiredGroupH, Math.max(46, Math.round(canvasHeight * 0.11)))
+      ? Math.min(desiredGroupH, Math.max(44, Math.round(canvasHeight * 0.11)))
       : desiredGroupH
 
   const gapX = usableW >= 640 ? 12 : usableW >= 420 ? 10 : 6
@@ -1009,7 +1023,9 @@ function computeOverviewLayout(ctx: InternalLayoutCtx): LayoutResult {
   const bottomDockReserve =
     pageBots.length > 0 && hasSettledCompletions && !ctx.organizeMode ? BOTTOM_DOCK_RESERVE_PX : 0
 
-  const gap2 = Math.max(24, Math.min(44, Math.round(canvasHeight * 0.08)))
+  const gap2 = isShortViewport
+    ? Math.max(18, Math.min(28, Math.round(canvasHeight * 0.06)))
+    : Math.max(24, Math.min(44, Math.round(canvasHeight * 0.08)))
   const tier3Y = groupY + groupH + gap2
   const remainingH = Math.max(96, canvasHeight - tier3Y - 10 - bottomDockReserve)
 
@@ -1202,8 +1218,17 @@ function computeOverviewLayout(ctx: InternalLayoutCtx): LayoutResult {
       let chosenGap = baseLeafGap
       let resolved = false
 
-      // Try desiredLaneCount down to 1 with standard minLeafGap (38 / 31 / 24)
-      for (let lanes = desiredLaneCount; lanes >= 1; lanes -= 1) {
+      // On ultra-short canvases (< 340px) with leaves + bottom dock, keep hero cards & 2-line leaves legible:
+      // < 300px folds ambient arcs into +N pill; 300..339px caps concurrent lanes to 1.
+      const ultraCrampedCollapse = Boolean(bottomDockRect && canvasHeight < 300)
+      const laneCapForHeight = ultraCrampedCollapse
+        ? 0
+        : canvasHeight < COLLAB_ARC_ULTRA_SHORT_CANVAS_PX
+          ? Math.min(desiredLaneCount, 1)
+          : desiredLaneCount
+
+      // Try laneCapForHeight down to 1 with standard minLeafGap (38 / 31 / 24)
+      for (let lanes = laneCapForHeight; lanes >= 1; lanes -= 1) {
         const reqGap = COLLAB_ARC_MIN_LEAF_GAPS[lanes - 1]
         if (availH >= minHeroH + reqGap + minLeafH) {
           effectiveLaneCount = lanes
@@ -1231,7 +1256,7 @@ function computeOverviewLayout(ctx: InternalLayoutCtx): LayoutResult {
       } else {
         // Ultra-short viewport guardrail (canvasHeight < 340 and botH=84, leafH=34 still tight)
         const spareGap = availH - minHeroH - minLeafH
-        if (spareGap >= 20) {
+        if (!ultraCrampedCollapse && spareGap >= 20) {
           effectiveLaneCount = 1
           downgradedUltraShort = true
           chosenGap = spareGap
@@ -1240,7 +1265,7 @@ function computeOverviewLayout(ctx: InternalLayoutCtx): LayoutResult {
           botH = minHeroH
           safeLeafH = minLeafH
           safeLeafY = tier3Y + botH + chosenGap
-        } else if (spareGap >= 18) {
+        } else if (!ultraCrampedCollapse && spareGap >= 18) {
           effectiveLaneCount = 1
           downgradedUltraShort = true
           chosenGap = spareGap

@@ -930,8 +930,19 @@ export class FleetEngine {
     return { ok: true }
   }
 
-  async clearCompletions(): Promise<{ ok: boolean }> {
+  async clearCompletions(): Promise<{
+    ok: boolean
+    previousStore?: FleetRecentCompletionsStoreV1
+  }> {
     const nowTs = this.now()
+    const previousStore: FleetRecentCompletionsStoreV1 = {
+      version: 1,
+      items: this.completionsStore.items.map((item) => ({
+        ...item,
+        prLink: item.prLink ? { ...item.prLink } : null
+      })),
+      dismissedAtByBotId: { ...this.completionsStore.dismissedAtByBotId }
+    }
     const res = clearAllCompletionsInStore(this.completionsStore, nowTs)
     this.completionsStore = res.store
     if (res.changed) {
@@ -944,8 +955,28 @@ export class FleetEngine {
       await this.persistCompletionsStore()
       this.scheduleCompletionExpiry()
       this.markCompletionsDirty()
+      return { ok: true, previousStore }
     }
     return { ok: true }
+  }
+
+  async restoreCompletionsStore(
+    store: FleetRecentCompletionsStoreV1
+  ): Promise<{ ok: boolean; recentCompletions?: FleetRecentCompletion[] }> {
+    const nowTs = this.now()
+    const reconciled = reconcileRecentCompletionsStore(store, nowTs)
+    this.completionsStore = reconciled
+    for (const bot of this.botsById.values()) {
+      const hasUnread = this.hasUnreadCompletionForBot(bot.meta.id)
+      if (hasUnread && !bot.unread) {
+        bot.unread = true
+        this.markBotDirty(bot.meta.id)
+      }
+    }
+    await this.persistCompletionsStore()
+    this.scheduleCompletionExpiry()
+    this.markCompletionsDirty()
+    return { ok: true, recentCompletions: this.getCompletionsSnapshot() }
   }
 
   async focusCompletion(id: string): Promise<FocusResult> {
@@ -3097,6 +3128,12 @@ export class FleetEngine {
 
     this.disposables.push(
       this.orca.panels.handle('fleet.clearCompletions', () => this.clearCompletions())
+    )
+
+    this.disposables.push(
+      this.orca.panels.handle('fleet.restoreCompletionsStore', (input) =>
+        this.restoreCompletionsStore(input.store)
+      )
     )
 
     this.disposables.push(

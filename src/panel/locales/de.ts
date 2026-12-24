@@ -84,6 +84,7 @@ export const de: UiMessages = {
   toastRenamedGroup: (n) => `In „${n}“ umbenannt`,
   toastDeletedGroup: (n) => `„${n}“ gelöscht (Bots erhalten)`,
   toastRecomputed: 'Entsperrte Bots neu zugeordnet',
+  toastClearedCompletions: (count) => `${count} erledigte Meldung${Number(count) === 1 ? '' : 'en'} geleert`,
   toastUndo: 'Rückgängig',
   toastFocusFailed: 'Ziel-Workspace konnte nicht geöffnet werden',
   errorLoadFailed: 'Bot-Fleet-Status konnte nicht geladen werden',

@@ -84,6 +84,7 @@ export const ja: UiMessages = {
   toastRenamedGroup: (n) => `「${n}」に名前を変更しました`,
   toastDeletedGroup: (n) => `「${n}」を削除しました（Bot は保持）`,
   toastRecomputed: '未ロック Bot の分類を再計算しました',
+  toastClearedCompletions: (count) => `完了通知 ${count} 件を消去しました`,
   toastUndo: '元に戻す',
   toastFocusFailed: '対象のワークスペースを開けませんでした',
   errorLoadFailed: 'Bot Fleet の状態を読み込めませんでした',

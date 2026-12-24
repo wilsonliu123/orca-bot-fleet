@@ -7,6 +7,7 @@ import {
   type FleetNeedsYouItem,
   type FleetPatch,
   type FleetRecentCompletion,
+  type FleetRecentCompletionsStoreV1,
   type FleetSnapshot,
   type FleetTheme,
   type FleetWorkerNode,
@@ -39,10 +40,12 @@ import {
   type LensMode,
   type OverviewCollabRailLayout,
   type OverviewOffpageCollabChip,
+  YOU_HUB_COMPACT_HEIGHT,
   computeTopologyLayout,
   getCardSealState,
   getVisibleWorkersForBot,
-  shouldGroupBellRing
+  shouldGroupBellRing,
+  shouldMergeOffpageChipIntoBadge
 } from './layout.ts'
 import {
   createBellSvg,
@@ -86,6 +89,8 @@ const OWNER_AVATAR_DIM = 128
 interface UndoState {
   message: string
   previousStore?: FleetGroupsStoreV1
+  previousCompletionsStore?: FleetRecentCompletionsStoreV1
+  previousCompletions?: FleetRecentCompletion[]
   timer: ReturnType<typeof setTimeout>
 }
 
@@ -180,13 +185,17 @@ export function executeIdleTileActivation(params: {
   onFocusBot: () => void
   onOpenDetail: () => void
   onMarkRead: () => void
+  onOpenOrganizeMenu?: () => void
 }): void {
   if (params.metaOrCtrl) {
     params.onFocusBot()
     if (params.hasUnreadReceipt) params.onMarkRead()
     return
   }
-  if (params.organizeMode) return
+  if (params.organizeMode) {
+    params.onOpenOrganizeMenu?.()
+    return
+  }
   // Capture originRect & mount 3D FLIP detail BEFORE optimistic markRead triggers a full DOM re-render
   params.onOpenDetail()
   if (params.hasUnreadReceipt) params.onMarkRead()
@@ -579,6 +588,7 @@ class BotFleetApp {
   private popoverNeedsFocus = false
   private readonly expandedReceiptBotIds = new Set<string>()
   private receiptDockWasVisible = false
+  private receiptTrayAnimateNext = false
   private undoState: UndoState | null = null
   private lastFocusedBeforeOverlay: HTMLElement | null = null
   private lastFocusSelectorBeforeOverlay: string | null = null
@@ -1230,6 +1240,9 @@ class BotFleetApp {
         if (this.viewMode === 'squad') {
           this.viewMode = 'fleet'
           this.render()
+          requestAnimationFrame(() =>
+            this.contentHost.querySelector<HTMLElement>('[data-view-mode="squad"]')?.focus()
+          )
           return
         }
         if (this.lens === 'group') {
@@ -1294,7 +1307,7 @@ class BotFleetApp {
 
     // Pointer-tracking liquid sheen (--mx, --my) throttled via rAF on fine-pointer hover devices
     const LG_SHEEN_SELECTOR =
-      '.bf-hub, .bf-bot-card, .bf-idle-tile, .bf-group-card, .bf-leaf, .bf-receipt-dock, .bf-standby--receipts, .bf-theme-menu, .bf-receipt-tray, .bf-detail-face--back'
+      '.bf-hub, .bf-bot-card, .bf-idle-tile, .bf-group-card, .bf-leaf, .bf-receipt-dock, .bf-standby--receipts'
     this.root.addEventListener(
       'pointermove',
       (e) => {
@@ -1420,6 +1433,7 @@ class BotFleetApp {
   }
 
   private exitGroupLens(): void {
+    const prevGroupId = this.selectedGroupId
     this.lens = 'overview'
     this.selectedGroupId = null
     this.activePage = 0
@@ -1427,31 +1441,72 @@ class BotFleetApp {
     this.popover = null
     this.triggerLensFade()
     this.render()
+    if (prevGroupId) {
+      const sel = `[data-group-id="${escapeCssAttrValue(prevGroupId)}"] .bf-group-hit`
+      requestAnimationFrame(() => {
+        this.contentHost.querySelector<HTMLElement>(sel)?.focus()
+      })
+    }
     void orca.plugin.request('fleet.setExpandedGroup', { groupId: null }).catch(() => {})
   }
 
-  private showUndoToast(message: string, previousStore?: FleetGroupsStoreV1): void {
+  private showUndoToast(
+    message: string,
+    previousStore?: FleetGroupsStoreV1,
+    completionsUndo?: {
+      previousCompletionsStore?: FleetRecentCompletionsStoreV1
+      previousCompletions?: FleetRecentCompletion[]
+    }
+  ): void {
     if (this.undoState) clearTimeout(this.undoState.timer)
     const timer = setTimeout(() => {
       this.undoState = null
       this.render()
     }, UNDO_TOAST_MS)
-    this.undoState = { message, previousStore, timer }
+    this.undoState = {
+      message,
+      previousStore,
+      previousCompletionsStore: completionsUndo?.previousCompletionsStore,
+      previousCompletions: completionsUndo?.previousCompletions,
+      timer
+    }
     this.render()
   }
 
   private async runUndo(): Promise<void> {
-    if (!this.undoState?.previousStore) return
-    const prev = this.undoState.previousStore
-    clearTimeout(this.undoState.timer)
+    const current = this.undoState
+    if (!current) return
+    clearTimeout(current.timer)
     this.undoState = null
-    try {
-      const res = await orca.plugin.request('fleet.restoreGroupsStore', { store: prev })
-      if (res.ok) this.snapshot = res.snapshot
-    } catch {
-      // ignore
+    if (current.previousStore) {
+      try {
+        const res = await orca.plugin.request('fleet.restoreGroupsStore', {
+          store: current.previousStore
+        })
+        if (res.ok) this.snapshot = res.snapshot
+      } catch {
+        // ignore
+      }
+      this.render()
+      return
     }
-    this.render()
+    if (current.previousCompletionsStore) {
+      if (this.snapshot && current.previousCompletions) {
+        this.snapshot = { ...this.snapshot, recentCompletions: current.previousCompletions }
+        this.render()
+      }
+      try {
+        const res = await orca.plugin.request('fleet.restoreCompletionsStore', {
+          store: current.previousCompletionsStore
+        })
+        if (res.ok && res.recentCompletions && this.snapshot) {
+          this.snapshot = { ...this.snapshot, recentCompletions: res.recentCompletions }
+        }
+      } catch {
+        // ignore
+      }
+      this.render()
+    }
   }
 
   private requestAvatarLazy(bot: FleetBotNode): void {
@@ -1860,6 +1915,10 @@ class BotFleetApp {
   }
 
   private async clearCompletions(): Promise<void> {
+    const prevItems = this.snapshot?.recentCompletions
+      ? [...this.snapshot.recentCompletions]
+      : []
+    const settledCount = this.snapshot ? this.getSettledCompletions(this.snapshot).length : prevItems.length
     if (this.snapshot) {
       this.snapshot = { ...this.snapshot, recentCompletions: [] }
     }
@@ -1869,7 +1928,14 @@ class BotFleetApp {
     }
     this.render()
     try {
-      await orca.plugin.request('fleet.clearCompletions', undefined)
+      const res = await orca.plugin.request('fleet.clearCompletions', undefined)
+      if (res.ok && res.previousStore && settledCount > 0) {
+        const { msg } = this.getMsg()
+        this.showUndoToast(msg.toastClearedCompletions(settledCount), undefined, {
+          previousCompletionsStore: res.previousStore,
+          previousCompletions: prevItems
+        })
+      }
     } catch {
       // worker patch will reconcile
     }
@@ -2223,6 +2289,7 @@ class BotFleetApp {
       fleetTab.type = 'button'
       fleetTab.setAttribute('role', 'tab')
       fleetTab.setAttribute('aria-selected', String(this.viewMode === 'fleet'))
+      fleetTab.tabIndex = this.viewMode === 'fleet' ? 0 : -1
       fleetTab.dataset.viewMode = 'fleet'
       fleetTab.addEventListener('click', () => {
         if (this.viewMode === 'fleet') return
@@ -2240,6 +2307,7 @@ class BotFleetApp {
       squadTab.type = 'button'
       squadTab.setAttribute('role', 'tab')
       squadTab.setAttribute('aria-selected', String(this.viewMode === 'squad'))
+      squadTab.tabIndex = this.viewMode === 'squad' ? 0 : -1
       squadTab.dataset.viewMode = 'squad'
       squadTab.appendChild(el('span', 'bf-mode-tab-label', msg.modeSquadCollab))
       if (activeEdges > 0) {
@@ -2499,7 +2567,11 @@ class BotFleetApp {
     layout: LayoutResult,
     msg: UiMessages
   ): HTMLElement {
-    const hub = el('div', `bf-hub bf-hub--you${this.filterNeedsYouOnly ? ' is-filter-ny' : ''}`)
+    const isCompactHub = layout.hubRect.h <= YOU_HUB_COMPACT_HEIGHT
+    const hub = el(
+      'div',
+      `bf-hub bf-hub--you${this.filterNeedsYouOnly ? ' is-filter-ny' : ''}${isCompactHub ? ' is-compact' : ''}`
+    )
     hub.style.left = `${layout.hubRect.x}px`
     hub.style.top = `${layout.hubRect.y}px`
     hub.style.width = `${layout.hubRect.w}px`
@@ -2641,7 +2713,16 @@ class BotFleetApp {
 
     // Scheme A: Under-Card Collab Off-Page Dock Chips & Overflow "+N collab" capsule
     if (layout.lens === 'overview') {
+      const activeBotWidthById = new Map<string, number>()
+      for (const item of layout.activeBots) {
+        activeBotWidthById.set(item.bot.id, item.rect.w)
+      }
       for (const chip of layout.collabRail.offpageChips) {
+        const ownerW = activeBotWidthById.get(chip.visibleBotId) ?? 999
+        const ownerHasBadge = this.latestSquadGraph.overviewIndicatorsByBotId.has(chip.visibleBotId)
+        if (shouldMergeOffpageChipIntoBadge(ownerW, ownerHasBadge)) {
+          continue
+        }
         nodesLayer.appendChild(this.buildOffpageCollabChip(chip, msg))
       }
       if (layout.collabRail.overflowCount > 0 && layout.collabRail.overflowPillRect) {
@@ -2785,6 +2866,7 @@ class BotFleetApp {
       return
     }
     this.captureOverlayFocus(triggerEl, '[data-receipt-dock="1"]')
+    this.receiptTrayAnimateNext = true
     this.setExclusivePopover({
       kind: 'receipt-tray',
       anchorX,
@@ -3189,8 +3271,7 @@ class BotFleetApp {
       if (statusDots.childNodes.length > 0) {
         statusDots.classList.add('bf-group-status-pill')
         meta.appendChild(statusDots)
-      }
-      if (gn.memberStates.length > 0) {
+      } else if (gn.memberStates.length > 0) {
         meta.appendChild(this.buildGroupMicroRail(gn.memberStates))
       }
     }
@@ -3343,7 +3424,8 @@ class BotFleetApp {
     snap: FleetSnapshot,
     collabRail: OverviewCollabRailLayout,
     narrowBadge: boolean,
-    msg: UiMessages
+    msg: UiMessages,
+    mergedOffpageChips: readonly OverviewOffpageCollabChip[] = []
   ): HTMLElement {
     const isLead = indicator.activeHelpers.length > 0
     const badge = el(
@@ -3353,11 +3435,27 @@ class BotFleetApp {
     badge.type = 'button'
     badge.dataset.collabBadge = indicator.botId
     const totalActiveHelpers = indicator.activeHelpers.length + indicator.activeHelperOverflow
-    const tooltip = isLead
+    const baseTooltip = isLead
       ? msg.collabBadgeLeadTooltip(totalActiveHelpers)
       : msg.collabBadgeHelperTooltip(indicator.supportedLeads.length)
+    const offpageNote =
+      mergedOffpageChips.length > 0
+        ? mergedOffpageChips
+            .map((chip) =>
+              chip.direction === 'outbound'
+                ? msg.collabArcOffpageOutboundTooltip(chip.peerBotName)
+                : msg.collabArcOffpageInboundTooltip(chip.peerBotName)
+            )
+            .join(' · ')
+        : ''
+    const tooltip = offpageNote ? `${baseTooltip} (${offpageNote})` : baseTooltip
     badge.title = tooltip
     badge.setAttribute('aria-label', tooltip)
+    if (mergedOffpageChips.length > 0) {
+      badge.dataset.mergedOffpageCount = String(
+        mergedOffpageChips.reduce((sum, c) => sum + c.offpagePeerCount, 0)
+      )
+    }
 
     if (isLead) {
       const stack = el('span', 'bf-collab-av-stack')
@@ -3474,7 +3572,16 @@ class BotFleetApp {
         void this.focusBot(bot, card)
         return
       }
-      if (this.organizeMode) return
+      if (this.organizeMode) {
+        this.openBotContextMenu(
+          bot.id,
+          rect.x,
+          rect.y + 36,
+          hitBtn,
+          `[data-bot-id="${escapeCssAttrValue(bot.id)}"] .bf-bot-card-hit`
+        )
+        return
+      }
       this.openBotDetail(bot, card)
     })
     hitBtn.addEventListener('keydown', (e) => {
@@ -3483,7 +3590,15 @@ class BotFleetApp {
         e.preventDefault()
         if (e.metaKey || e.ctrlKey) {
           void this.focusBot(bot, card)
-        } else if (!this.organizeMode) {
+        } else if (this.organizeMode) {
+          this.openBotContextMenu(
+            bot.id,
+            rect.x,
+            rect.y + 36,
+            hitBtn,
+            `[data-bot-id="${escapeCssAttrValue(bot.id)}"] .bf-bot-card-hit`
+          )
+        } else {
           this.openBotDetail(bot, card)
         }
       }
@@ -3526,9 +3641,11 @@ class BotFleetApp {
       chrome.appendChild(this.buildInsetPlannedSeal(sealState.count, msg))
     }
 
-    // Upper near-full-bleed hero portrait + bottom-right quick-chat corner badge (physically isolated)
+    // Upper near-full-bleed hero portrait + bottom-right quick-chat corner badge (hidden in organizeMode)
     const portraitFrame = this.buildPortraitFrame(bot)
-    portraitFrame.appendChild(this.buildQuickChatButton(bot, card, msg))
+    if (!this.organizeMode) {
+      portraitFrame.appendChild(this.buildQuickChatButton(bot, card, msg))
+    }
     chrome.appendChild(portraitFrame)
 
     // Lower nameplate (z-index 2, always sharp above gloss; zero redundant ?N pill!)
@@ -3617,8 +3734,19 @@ class BotFleetApp {
     if (collabIndicator) {
       card.classList.add('has-collab-badge')
       const narrowBadge = this.width < 400 || rect.w < 100
+      const mergedOffpage = shouldMergeOffpageChipIntoBadge(rect.w, true)
+        ? collabRail.offpageChips.filter((c) => c.visibleBotId === bot.id)
+        : []
       card3d.appendChild(
-        this.buildOverviewCollabBadge(collabIndicator, stageEl, snap, collabRail, narrowBadge, msg)
+        this.buildOverviewCollabBadge(
+          collabIndicator,
+          stageEl,
+          snap,
+          collabRail,
+          narrowBadge,
+          msg,
+          mergedOffpage
+        )
       )
     }
 
@@ -3691,6 +3819,15 @@ class BotFleetApp {
     hitBtn.type = 'button'
     hitBtn.setAttribute('aria-label', msg.idleTileAriaLabel(bot.name))
     hitBtn.title = bot.specialty ? `${bot.name} — ${bot.specialty}` : bot.name
+    const openIdleOrganizeMenu = () => {
+      this.openBotContextMenu(
+        bot.id,
+        rect.x,
+        rect.y + 36,
+        hitBtn,
+        `[data-bot-id="${escapeCssAttrValue(bot.id)}"] .bf-idle-tile-hit`
+      )
+    }
     hitBtn.addEventListener('click', (e) => {
       if (hasActiveTextSelection()) return
       executeIdleTileActivation({
@@ -3699,7 +3836,8 @@ class BotFleetApp {
         hasUnreadReceipt,
         onFocusBot: () => void this.focusBot(bot, tile),
         onOpenDetail: () => this.openBotDetail(bot, tile),
-        onMarkRead: () => void this.markCompletionRead({ botId: bot.id })
+        onMarkRead: () => void this.markCompletionRead({ botId: bot.id }),
+        onOpenOrganizeMenu: openIdleOrganizeMenu
       })
     })
     hitBtn.addEventListener('keydown', (e) => {
@@ -3712,14 +3850,30 @@ class BotFleetApp {
           hasUnreadReceipt,
           onFocusBot: () => void this.focusBot(bot, tile),
           onOpenDetail: () => this.openBotDetail(bot, tile),
-          onMarkRead: () => void this.markCompletionRead({ botId: bot.id })
+          onMarkRead: () => void this.markCompletionRead({ botId: bot.id }),
+          onOpenOrganizeMenu: openIdleOrganizeMenu
         })
       }
     })
     chrome.appendChild(hitBtn)
 
+    if (this.organizeMode && bot.groupLocked) {
+      const lockBtn = el('button', 'bf-lock-btn')
+      lockBtn.type = 'button'
+      lockBtn.title = msg.unlockButtonTooltip
+      lockBtn.setAttribute('aria-label', msg.unlockButtonAriaLabel(bot.name))
+      lockBtn.appendChild(createLockSvg('bf-lock-icon'))
+      lockBtn.addEventListener('click', (e) => {
+        e.stopPropagation()
+        void this.unlockBot(bot.id)
+      })
+      chrome.appendChild(lockBtn)
+    }
+
     const portraitFrame = this.buildPortraitFrame(bot)
-    portraitFrame.appendChild(this.buildQuickChatButton(bot, tile, msg))
+    if (!this.organizeMode) {
+      portraitFrame.appendChild(this.buildQuickChatButton(bot, tile, msg))
+    }
     chrome.appendChild(portraitFrame)
 
     const nameplate = el('div', 'bf-nameplate')
@@ -4431,6 +4585,10 @@ class BotFleetApp {
 
     box.id = 'bf-receipt-tray'
     box.classList.add('bf-popover--stack', 'bf-receipt-tray')
+    if (this.receiptTrayAnimateNext) {
+      box.classList.add('is-entering')
+      this.receiptTrayAnimateNext = false
+    }
     box.setAttribute('aria-label', msg.receiptTrayAriaLabel)
     box.style.left = `${left}px`
     box.style.top = 'auto'
@@ -4684,7 +4842,11 @@ class BotFleetApp {
         e.stopPropagation()
         this.popover = null
         this.render()
-        this.openBotDetail(bot, null)
+        const originEl =
+          this.contentHost.querySelector<HTMLElement>(
+            `[data-bot-id="${escapeCssAttrValue(bot.id)}"]`
+          ) ?? this.contentHost.querySelector<HTMLElement>('[data-receipt-dock="1"]')
+        this.openBotDetail(bot, originEl)
       })
       actions.appendChild(detailBtn)
     }
@@ -4734,7 +4896,7 @@ class BotFleetApp {
     const toast = el('div', 'bf-toast')
     toast.setAttribute('role', 'status')
     toast.appendChild(el('span', '', undo.message))
-    if (undo.previousStore) {
+    if (undo.previousStore || undo.previousCompletionsStore) {
       const btn = el('button', 'bf-toast-undo', msg.toastUndo)
       btn.type = 'button'
       btn.addEventListener('click', () => void this.runUndo())

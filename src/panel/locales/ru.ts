@@ -84,6 +84,7 @@ export const ru: UiMessages = {
   toastRenamedGroup: (n) => `Переименовано в «${n}»`,
   toastDeletedGroup: (n) => `Удалено «${n}» (боты сохранены)`,
   toastRecomputed: 'Незакреплённые боты перераспределены',
+  toastClearedCompletions: (count) => `Очищено уведомлений: ${count}`,
   toastUndo: 'Отменить',
   toastFocusFailed: 'Не удалось открыть целевое рабочее пространство',
   errorLoadFailed: 'Не удалось загрузить состояние Bot Fleet',

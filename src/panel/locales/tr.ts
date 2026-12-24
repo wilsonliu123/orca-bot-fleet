@@ -84,6 +84,7 @@ export const tr: UiMessages = {
   toastRenamedGroup: (n) => `"${n}" olarak yeniden adlandırıldı`,
   toastDeletedGroup: (n) => `"${n}" silindi (botlar korundu)`,
   toastRecomputed: 'Kilitsiz botlar yeniden sınıflandırıldı',
+  toastClearedCompletions: (count) => `${count} tamamlanan kayıt temizlendi`,
   toastUndo: 'Geri al',
   toastFocusFailed: 'Hedef çalışma alanı açılamadı',
   errorLoadFailed: 'Bot Fleet durumu yüklenemedi',
