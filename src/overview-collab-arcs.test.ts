@@ -542,8 +542,8 @@ describe('overview-collab-arcs: Fix A1/A2 data pipeline, Scheme A under-card arc
     assert.equal(layoutZero.collabRail.corridorHeight, 0)
     assert.equal(layoutZero.collabRail.laneCount, 0)
 
-    // 2. 1, 2, 3 lanes with Tier 4 Leaves + 30px Bottom Dock at 840px wide
-    for (const laneTarget of [1, 2, 3] as const) {
+    // 2. 1, 2 lanes with Tier 4 Leaves + 30px Zone 3 Bottom Dock at 840px wide (Item 952: 34/40px corridor, max 2 wide)
+    for (const laneTarget of [1, 2] as const) {
       const bots = [
         makeBot('b1', 'Alpha', { groupId: 'grp-sipx' }),
         makeBot('b2', 'Beta', { groupId: 'grp-project' }),
@@ -555,9 +555,6 @@ describe('overview-collab-arcs: Fix A1/A2 data pipeline, Scheme A under-card arc
       }
       if (laneTarget >= 2) {
         bots[1].peerEdges.push(makeEdge('b3', 'Gamma', 'outbound', 'pending', 'Edge 2', 'c-2'))
-      }
-      if (laneTarget >= 3) {
-        bots[0].peerEdges.push(makeEdge('b4', 'Delta', 'outbound', 'pending', 'Edge 3', 'c-3'))
       }
 
       const lay = computeTopologyLayout({
@@ -585,10 +582,10 @@ describe('overview-collab-arcs: Fix A1/A2 data pipeline, Scheme A under-card arc
         leafY - tier3Bottom >= COLLAB_ARC_MIN_LEAF_GAPS[laneTarget - 1],
         `lane=${laneTarget}: leafGap ${leafY - tier3Bottom} < minLeafGap ${COLLAB_ARC_MIN_LEAF_GAPS[laneTarget - 1]}`
       )
-      assert.ok(lay.bottomDockRect, 'Expected bottomDockRect')
+      assert.ok(lay.bottomDockRect, 'Expected Zone 3 bottomDockRect')
       assert.ok(
-        leafBottom <= lay.bottomDockRect!.y - 4,
-        `lane=${laneTarget}: leafBottom ${leafBottom} collided with bottomDockRect.y - 4 (${lay.bottomDockRect!.y - 4})`
+        leafBottom <= lay.canvasHeight - 4,
+        `lane=${laneTarget}: leafBottom ${leafBottom} exceeded Zone 2A stage height ${lay.canvasHeight - 4}`
       )
       for (let i = 0; i < laneTarget; i += 1) {
         const arc = lay.collabRail.arcs[i]
@@ -606,7 +603,7 @@ describe('overview-collab-arcs: Fix A1/A2 data pipeline, Scheme A under-card arc
       assert.equal(expectedHelperAnchor.y, b0Rect.y + b0Rect.h + 4)
     }
 
-    // 3. No Tier 4 Leaves: force laneY <= bottomDockRect.y - 10 (and <= canvasHeight - 12 without dock)
+    // 3. No Tier 4 Leaves: force laneY <= canvasHeight - 10 (strictly above Zone 3 bottom dock)
     const botsNoLeaves = [
       makeBot('nl1', 'NoLeaf A', {
         groupId: 'grp-sipx',
@@ -637,11 +634,11 @@ describe('overview-collab-arcs: Fix A1/A2 data pipeline, Scheme A under-card arc
     assert.equal(layNoLeavesDock.leafNodes.length, 0)
     assert.equal(layNoLeavesDock.collabRail.arcs.length, 1)
     assert.ok(
-      layNoLeavesDock.collabRail.arcs[0].laneY <= layNoLeavesDock.bottomDockRect!.y - 10,
-      'No-leaf laneY must stay <= bottomDockRect.y - 10'
+      layNoLeavesDock.collabRail.arcs[0].laneY <= layNoLeavesDock.canvasHeight - 10,
+      'No-leaf laneY must stay strictly inside Zone 2A stage above Zone 3 bottom dock'
     )
 
-    // 4. Ultra-short viewport (canvasHeight < 340px): auto-downgrade to 1 lane, and collapse to +N when < 18px
+    // 4. Ultra-short viewport (canvasHeight < 340px): auto-downgrade / collapse when cramped
     const tightBots = [
       makeBot('u1', 'Short A', {
         groupId: 'grp-sipx',
@@ -653,10 +650,10 @@ describe('overview-collab-arcs: Fix A1/A2 data pipeline, Scheme A under-card arc
       makeBot('u2', 'Short B', { groupId: 'grp-project' }),
       makeBot('u3', 'Short C', { groupId: 'grp-staff' })
     ]
-    // height=360, banner=false, dock=1 -> canvasHeight=324 (<340), tight enough to downgrade 2 lanes -> 1 lane
+    // height=390, wide=480 (>=460 wide cap=2), banner=false, dock=1 -> canvasHeight=318 (<340), downgrades 2 lanes -> 1 lane
     const layDowngrade = computeTopologyLayout({
-      width: 340,
-      height: 360,
+      width: 480,
+      height: 390,
       lens: 'overview',
       selectedGroupId: null,
       groups: TEST_GROUPS,
@@ -673,9 +670,9 @@ describe('overview-collab-arcs: Fix A1/A2 data pipeline, Scheme A under-card arc
     assert.equal(layDowngrade.collabRail.downgradedUltraShort, true)
     assert.equal(layDowngrade.collabRail.overflowCount, 1)
     const dgLeaf = layDowngrade.leafNodes[0]
-    assert.ok(dgLeaf.rect.y + dgLeaf.rect.h <= layDowngrade.bottomDockRect!.y - 4)
+    assert.ok(dgLeaf.rect.y + dgLeaf.rect.h <= layDowngrade.canvasHeight - 4)
 
-    // height=360 + autoBanner=true (32px) + dock=1 -> canvasHeight=292, spareGap < 18px -> collapse all arcs to +N
+    // height=360 + autoBanner=true (32px) + dock=1 -> canvasHeight=256 (<300), collapses all arcs to +N
     const layCollapse = computeTopologyLayout({
       width: 340,
       height: 360,
@@ -690,15 +687,13 @@ describe('overview-collab-arcs: Fix A1/A2 data pipeline, Scheme A under-card arc
       showAutoBanner: true,
       settledCompletionCount: 1
     })
-    assert.equal(layCollapse.collabRail.arcs.length, 0, 'Cramped ultra-short viewport (<18px) must collapse all arcs')
+    assert.equal(layCollapse.collabRail.arcs.length, 0, 'Cramped ultra-short viewport must collapse all arcs')
     assert.equal(layCollapse.collabRail.collapsedAllToOverflow, true)
     assert.equal(layCollapse.collabRail.overflowCount, 2)
     assert.ok(layCollapse.collabRail.overflowPillRect, 'Collapsed arcs must show +N collab pill')
   })
 
-  it('Dedup, Concurrency Cap (2 narrow / 3 wide), Inner-Short-Outer-Long lane ordering, +N overflow & Off-Page Dock Chips', () => {
-    // Same pair (b1 -> b2) has 2 pending threads -> deduplicated into 1 arc with pendingCount=2 and singleTargetChatId=null
-    // 4 total same-page pairs -> capped to 2 at 340px (wait: 340px capacity=3 cards -> use 380px capacity=4 for 4 same-page cards!)
+  it('Dedup, Concurrency Cap (1 narrow <460 / 2 wide >=460), Inner-Short-Outer-Long lane ordering, +N overflow & Off-Page Dock Chips', () => {
     const bots = [
       makeBot('b1', 'Alpha', {
         groupId: 'grp-sipx',
@@ -726,7 +721,7 @@ describe('overview-collab-arcs: Fix A1/A2 data pipeline, Scheme A under-card arc
       makeBot('b4', 'Delta', { groupId: 'grp-bridge', state: 'running' })
     ]
 
-    // Narrow (< 540px, width=400 -> 4 visible cards, cap=2 arcs)
+    // Narrow (< 460px, width=400 -> 4 visible cards, cap=1 arc, Needs-you prioritized)
     const layNarrow = computeTopologyLayout({
       width: 400,
       height: 540,
@@ -740,10 +735,9 @@ describe('overview-collab-arcs: Fix A1/A2 data pipeline, Scheme A under-card arc
       organizeMode: false,
       showAutoBanner: false
     })
-    assert.equal(layNarrow.collabRail.arcs.length, 2, 'Narrow viewport (<540px) must cap ambient arcs at 2')
-    assert.equal(layNarrow.collabRail.overflowCount, 2, '4 unique pairs - 2 ambient = 2 overflow')
+    assert.equal(layNarrow.collabRail.arcs.length, 1, 'Narrow viewport (<460px) must cap ambient arcs at 1')
+    assert.equal(layNarrow.collabRail.overflowCount, 3, '4 unique pairs - 1 ambient = 3 overflow')
     assert.ok(layNarrow.collabRail.overflowPillRect, 'Expected +N collab overflow pill')
-    // Needs-you pairs (b2->b3 and b3->b4) must be prioritized into the 2 ambient slots!
     assert.ok(
       layNarrow.collabRail.arcs.every(
         (a) => a.leadBotId === 'b3' || a.helperBotId === 'b3'
@@ -751,7 +745,7 @@ describe('overview-collab-arcs: Fix A1/A2 data pipeline, Scheme A under-card arc
       'needs_you/running_needs_you pairs must be prioritized for ambient slots'
     )
 
-    // Wide (>= 540px, width=840 -> 4 visible cards, cap=3 arcs, sorted inner-short to outer-long)
+    // Wide (>= 460px, width=840 -> 4 visible cards, cap=2 arcs, sorted inner-short to outer-long)
     const layWide = computeTopologyLayout({
       width: 840,
       height: 540,
@@ -765,16 +759,16 @@ describe('overview-collab-arcs: Fix A1/A2 data pipeline, Scheme A under-card arc
       organizeMode: false,
       showAutoBanner: false
     })
-    assert.equal(layWide.collabRail.arcs.length, 3, 'Wide viewport (>=540px) must cap ambient arcs at 3')
-    assert.equal(layWide.collabRail.overflowCount, 1)
+    assert.equal(layWide.collabRail.arcs.length, 2, 'Wide viewport (>=460px) must cap ambient arcs at 2')
+    assert.equal(layWide.collabRail.overflowCount, 2)
+    assert.equal(layWide.collabRail.overflowArcs.length, 2, '3rd+ pairs must fold cleanly into overflowArcs')
+    assert.ok(layWide.collabRail.overflowPillRect, 'Wide overflow (>=3rd arc) must render +N collab pill')
     assert.ok(
-      layWide.collabRail.arcs[0].span <= layWide.collabRail.arcs[1].span &&
-        layWide.collabRail.arcs[1].span <= layWide.collabRail.arcs[2].span,
-      'Selected arcs must be assigned inner-short to outer-long (Lane 0 <= Lane 1 <= Lane 2)'
+      layWide.collabRail.arcs[0].span <= layWide.collabRail.arcs[1].span,
+      'Selected arcs must be assigned inner-short to outer-long (Lane 0 <= Lane 1)'
     )
     assert.equal(layWide.collabRail.arcs[0].lane, 0)
     assert.equal(layWide.collabRail.arcs[1].lane, 1)
-    assert.equal(layWide.collabRail.arcs[2].lane, 2)
     // Verify dedup on b1->b2 (2 pending threads -> 1 arc entry, either ambient or overflow)
     const allB1B2 = [...layWide.collabRail.arcs, ...layWide.collabRail.overflowArcs].filter(
       (a) => a.leadBotId === 'b1' && a.helperBotId === 'b2'

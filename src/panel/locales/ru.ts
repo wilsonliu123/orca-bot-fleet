@@ -247,5 +247,14 @@ export const ru: UiMessages = {
   detailChatsRefusalOpenWork: 'Есть незавершённые задачи или активные воркеры',
   detailChatsRefusalViewing: 'Кто-то сейчас просматривает этот чат',
   detailChatsRefusalExternalOrGroup: 'Внешние и групповые чаты нельзя закрыть отсюда',
-  detailChatsRefusalOther: 'Этот чат сейчас защищён от закрытия'
+  detailChatsRefusalOther: 'Этот чат сейчас защищён от закрытия',
+  standbyShelfTitle: (count) => `Ожидание (${count})`,
+  standbyShelfFilterAll: 'Все',
+  standbyShelfCollapseAriaLabel: 'Свернуть панель ожидания',
+  standbyShelfExpandAriaLabel: 'Развернуть панель ожидания',
+  filterNeedsYouChipLabel: (count) => `${count} Важно`,
+  overflowActiveLabel: (count) => `Ещё активны (${count})`,
+  detailTabTasksCount: (count) => `Задачи ${count}`,
+  bellQuickDecideTooltip: (count) =>
+    count <= 1 ? 'Перейти к решению' : `Проверить ${count} решений`
 }

@@ -823,8 +823,9 @@ describe('Item 946 UI/UX Polish — Packages 2, 3 & 4 (Scheme A)', () => {
       })
       busyCtrl.open(busyBot, origin as unknown as HTMLElement)
       await new Promise((r) => setTimeout(r, 15))
-      const statKeys = busyHost.querySelectorAll('.bf-detail-stat').map((el) => el.dataset.statKey)
-      assert.deepEqual(statKeys, ['needs_you', 'working', 'waiting'])
+      assert.equal(busyHost.querySelector('.bf-detail-stats'), null, 'Item 952 replaces redundant 52px Stat Strip with integrated tab counts')
+      const tasksTab = busyHost.querySelector('[data-detail-tab="tasks"]')!
+      assert.ok(tasksTab.querySelector('.bf-detail-tab-ny'), 'Tasks tab must surface ▲M Needs-you badge')
       const roleEl = busyHost.querySelector('.bf-detail-role')!
       assert.equal(roleEl.classList.contains('is-collapsed'), true)
       assert.equal(roleEl.getAttribute('role'), 'button')

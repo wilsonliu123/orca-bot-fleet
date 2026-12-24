@@ -581,15 +581,24 @@ input {
   color: var(--bf-blue-fg);
 }
 
-/* Canvas stage (zero scrollbar!) */
+/* Canvas stage (Zone 2 flexible command deck: Zone 2A topology + Overflow + Zone 2B Standby Shelf) */
 .bf-stage {
   position: relative;
   flex: 1 1 auto;
+  min-height: 0;
   width: 100%;
+  display: flex;
+  flex-direction: column;
   overflow: hidden;
   background-image: radial-gradient(var(--bf-dot-grid) 1px, transparent 1px);
   background-size: 16px 16px;
   transition: opacity 220ms ease;
+}
+
+.bf-topology-layer {
+  position: relative;
+  width: 100%;
+  flex: 0 0 auto;
 }
 
 .bf-shell.is-organize .bf-stage {
@@ -875,21 +884,22 @@ html.light:not([data-bf-theme]) .bf-fiber-core {
 }
 
 .bf-hub--you {
-  padding: 0 10px 0 5px;
-  gap: 6px;
+  padding: 0 9px 0 4px;
+  gap: 5px;
   cursor: default;
+  font-size: 11.5px;
 }
 
 .bf-hub--you.is-compact {
-  padding: 0 8px 0 4px;
-  gap: 5px;
-  font-size: 11.5px;
+  padding: 0 7px 0 3px;
+  gap: 4px;
+  font-size: 11px;
 }
 
 .bf-you-avatar-btn {
   position: relative;
-  width: 28px;
-  height: 28px;
+  width: 20px;
+  height: 20px;
   flex: 0 0 auto;
   padding: 0;
   border-radius: 50%;
@@ -906,14 +916,14 @@ html.light:not([data-bf-theme]) .bf-fiber-core {
 }
 
 .bf-shell.is-wide .bf-you-avatar-btn {
-  width: 30px;
-  height: 30px;
+  width: 22px;
+  height: 22px;
 }
 
 .bf-hub--you.is-compact .bf-you-avatar-btn,
 .bf-shell.is-wide .bf-hub--you.is-compact .bf-you-avatar-btn {
-  width: 22px;
-  height: 22px;
+  width: 18px;
+  height: 18px;
 }
 
 .bf-you-avatar-btn:hover {
@@ -4600,6 +4610,7 @@ html[data-bf-theme="glass-light"] .bf-portrait-frame {
 .bf-squad-orbit {
   position: relative;
   flex: 1 1 auto;
+  min-height: 240px;
   width: 100%;
   overflow: hidden;
   transition: opacity 120ms ease;
@@ -7259,10 +7270,25 @@ html.light:not([data-bf-theme]) {
   }
 }
 
-/* Bottom Settled Receipt Dock Pill (fixed single-line 30px, zero idle animation) */
+/* Zone 3: Permanently bottom-anchored Completed Receipt Dock (outside .bf-stage, flex: 0 0 auto, 0 blur) */
+.bf-receipt-zone {
+  flex: 0 0 auto;
+  width: 100%;
+  padding: 3px 10px 3px;
+  border-top: 1px solid var(--bf-border-subtle);
+  background: var(--bf-bg);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  z-index: 14;
+}
+
 .bf-receipt-dock {
-  position: absolute;
+  position: relative;
+  width: 100%;
+  max-width: 540px;
   height: 30px;
+  flex: 0 0 auto;
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -8279,13 +8305,13 @@ html[data-bf-theme="cvd"] .bf-seg-dot--recent {
 .bf-collab-arc-knockout {
   fill: none;
   stroke: var(--bf-bg);
-  stroke-width: 3.5;
+  stroke-width: 8;
   stroke-linecap: round;
   pointer-events: none;
 }
 
 .bf-collab-arc-knockout--spotlight {
-  stroke-width: 4.5;
+  stroke-width: 9;
 }
 
 .bf-collab-arc-line {
@@ -8294,7 +8320,7 @@ html[data-bf-theme="cvd"] .bf-seg-dot--recent {
   stroke-width: 1.5;
   stroke-dasharray: 4 4;
   stroke-linecap: round;
-  opacity: 0.74;
+  opacity: 0.58;
   pointer-events: none;
   transition: opacity 140ms ease, stroke-width 140ms ease;
 }
@@ -8885,6 +8911,11 @@ html[data-bf-theme="cvd"] .bf-collab-overflow-pill {
   font-size: 11.5px;
   line-height: 1.38;
   outline: none;
+}
+
+.bf-chat-filter-input:focus-visible {
+  outline: 2px solid var(--bf-focus-ring);
+  outline-offset: -2px;
 }
 
 .bf-chat-filter-input::placeholder {
@@ -9602,10 +9633,10 @@ html[data-bf-theme="glass-light"] .bf-chat-confirm-ok:focus-visible {
   border-color: var(--bf-blue-border);
 }
 
-/* Closed history collapsible section */
+/* Closed history collapsible section (grounded to bottom via margin-top: auto when list is short) */
 .bf-chat-history {
-  margin-top: 4px;
-  padding-top: 6px;
+  margin-top: auto;
+  padding-top: 8px;
   border-top: 1px solid var(--bf-border);
   display: flex;
   flex-direction: column;
@@ -10043,5 +10074,617 @@ html[data-bf-theme="cvd"] .bf-detail-feedback-action {
   .bf-receipt-dock,
   .bf-detail-face--back {
     border-width: 1.5px;
+  }
+}
+
+
+/* ==========================================================================
+   Item 952 (Scheme A): Grounded 3-Zone Flex Command Deck, Standby Shelf,
+   Topbar Filter Chip, One-Click Bell, Corner +N Badge, Detail Grounding,
+   & 5-Theme Optical Budget (0 blur on Tier 2 zones)
+   ========================================================================== */
+
+/* Zone 1: Explicit Topbar Needs-you filter toggle chip & >=8px separation from mode switcher */
+.bf-topbar-left {
+  gap: 8px;
+}
+
+.bf-filter-chip {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 24px;
+  padding: 0 8px;
+  border-radius: 999px;
+  border: 1px solid var(--bf-border);
+  background: var(--bf-bg);
+  color: var(--bf-muted);
+  font-size: 11px;
+  font-weight: 600;
+  font-family: var(--bf-font-sans);
+  line-height: 1;
+  white-space: nowrap;
+  cursor: pointer;
+  flex: 0 0 auto;
+  transition: border-color 140ms ease, background-color 140ms ease, color 140ms ease;
+}
+
+.bf-filter-chip:hover {
+  border-color: var(--bf-amber-border);
+  color: var(--bf-fg);
+}
+
+.bf-filter-chip--ny.has-count {
+  border-color: rgba(251, 146, 60, 0.45);
+  background: var(--bf-amber-bg);
+  color: var(--bf-amber-fg);
+}
+
+.bf-filter-chip--ny.is-active {
+  border-color: var(--bf-amber-border);
+  background: var(--bf-seal-bell-bg);
+  color: var(--bf-seal-bell-fg);
+  box-shadow: 0 0 0 1px var(--bf-amber-border);
+}
+
+.bf-filter-chip--ny.is-zero {
+  opacity: 0.68;
+  cursor: default;
+  border-color: var(--bf-border-subtle);
+  color: var(--bf-muted);
+}
+
+.bf-filter-chip--ny.is-zero:hover {
+  border-color: var(--bf-border-subtle);
+  color: var(--bf-muted);
+}
+
+.bf-dot--muted {
+  background: var(--bf-muted);
+  opacity: 0.65;
+}
+
+.bf-summary-run.is-zero,
+.bf-summary-cvd-glyph--muted {
+  color: var(--bf-muted);
+  opacity: 0.7;
+}
+
+.bf-filter-chip-glyph {
+  font-size: 9px;
+  line-height: 1;
+}
+
+.bf-you-body-static {
+  cursor: default;
+  pointer-events: none;
+}
+
+/* Wide viewport (>= 720px): center core view switcher symmetrically in Topbar */
+.bf-shell.is-ultrawide .bf-topbar .bf-mode-seg {
+  position: absolute;
+  left: 50%;
+  transform: translateX(-50%);
+}
+
+/* One-click clickable Bell seal button on active Needs-you cards */
+.bf-seal--bell-btn {
+  pointer-events: auto;
+  cursor: pointer;
+  font-family: inherit;
+  transition: transform 140ms ease, box-shadow 140ms ease;
+}
+
+.bf-seal--bell-btn:hover {
+  transform: scale(1.08);
+}
+
+.bf-seal--bell-btn:focus-visible {
+  outline: 2px solid var(--bf-focus-ring);
+  outline-offset: 2px;
+}
+
+/* Narrow leaf top-right corner +N badge (releases full line-2 width for title) */
+.bf-leaf.has-corner-stack .bf-leaf-row {
+  padding-right: 26px;
+}
+
+.bf-leaf.is-narrow-corner-stack .bf-leaf-row {
+  padding-right: 20px;
+}
+
+.bf-stack-btn--corner {
+  position: absolute;
+  top: 3px;
+  right: 4px;
+  z-index: 4;
+  min-height: 17px;
+  height: 17px;
+  padding: 0 4px;
+  border-radius: 4px;
+  font-size: 10px;
+  line-height: 1;
+}
+
+.bf-stack-btn--corner::after {
+  content: '';
+  position: absolute;
+  inset: -4px -3px;
+}
+
+/* Wire-free Overflow Active Strip (high viewport >= 640px & active > single-row capacity, 0 blur) */
+.bf-overflow-strip {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  min-height: 30px;
+  border-top: 1px solid var(--bf-border-subtle);
+  background: var(--bf-bg);
+  overflow: hidden;
+}
+
+.bf-overflow-strip-label {
+  flex: 0 0 auto;
+  font-size: 10.5px;
+  font-weight: 600;
+  color: var(--bf-muted);
+  white-space: nowrap;
+}
+
+.bf-overflow-strip-chips {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.bf-overflow-strip-chips::-webkit-scrollbar {
+  display: none;
+}
+
+.bf-overflow-chip {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 24px;
+  padding: 0 8px;
+  border-radius: 999px;
+  border: 1px solid var(--bf-border);
+  background: var(--bf-card);
+  color: var(--bf-fg);
+  font-size: 11px;
+  font-weight: 500;
+  font-family: var(--bf-font-sans);
+  cursor: pointer;
+  white-space: nowrap;
+  transition: border-color 140ms ease, background-color 140ms ease;
+}
+
+.bf-overflow-chip-cvd {
+  font-size: 9.5px;
+  font-weight: 700;
+  line-height: 1;
+  color: var(--bf-blue-fg);
+}
+
+.bf-overflow-chip-cvd--needs_you,
+.bf-overflow-chip-cvd--running_needs_you {
+  color: var(--bf-amber-fg);
+}
+
+.bf-overflow-chip-cvd--waiting {
+  color: var(--bf-waiting-fg);
+}
+
+.bf-overflow-chip-cvd--error {
+  color: var(--bf-error-fg);
+}
+
+.bf-overflow-cycle-btn {
+  flex: 0 0 auto;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border-radius: 6px;
+  border: 1px solid var(--bf-border);
+  background: var(--bf-card);
+  color: var(--bf-fg);
+  font-size: 12px;
+  font-weight: 700;
+  line-height: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: border-color 140ms ease, background-color 140ms ease;
+}
+
+.bf-overflow-cycle-btn:hover {
+  border-color: var(--bf-blue-border);
+  background: var(--bf-card-elev);
+}
+
+.bf-overflow-chip:hover {
+  border-color: var(--bf-blue-border);
+  background: var(--bf-card-elev);
+}
+
+.bf-overflow-chip--needs_you,
+.bf-overflow-chip--running_needs_you {
+  border-color: rgba(251, 146, 60, 0.55);
+}
+
+.bf-overflow-chip-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  flex: 0 0 auto;
+  background: var(--bf-blue);
+}
+
+.bf-overflow-chip-dot--needs_you,
+.bf-overflow-chip-dot--running_needs_you {
+  background: var(--bf-amber);
+}
+
+.bf-overflow-chip-dot--waiting {
+  background: var(--bf-waiting);
+}
+
+.bf-overflow-chip-dot--error {
+  background: var(--bf-error);
+}
+
+/* Zone 2B: Waist Collapsible Standby Shelf (margin-top: auto; 0 blur; hero fill when 0 active) */
+.bf-standby-shelf {
+  margin-top: auto;
+  flex: 0 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  border-top: 1px solid var(--bf-border);
+  background: var(--bf-card);
+  overflow: hidden;
+  z-index: 6;
+}
+
+.bf-standby-shelf.is-hero {
+  margin-top: 0;
+  flex: 1 1 auto;
+}
+
+.bf-standby-shelf.is-waist {
+  max-height: 224px;
+}
+
+.bf-standby-shelf.is-collapsed {
+  flex: 0 0 auto;
+}
+
+.bf-standby-shelf-header {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  min-height: 28px;
+  padding: 3px 10px;
+  border-bottom: 1px solid var(--bf-border-subtle);
+}
+
+.bf-standby-shelf.is-collapsed .bf-standby-shelf-header {
+  border-bottom: none;
+  min-height: 26px;
+  padding: 2px 10px;
+}
+
+.bf-standby-shelf-header.is-clickable-bar {
+  cursor: pointer;
+}
+
+.bf-standby-shelf-title-wrap {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  flex: 1 1 auto;
+  overflow: hidden;
+}
+
+.bf-standby-shelf-title {
+  flex: 0 0 auto;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--bf-muted);
+  white-space: nowrap;
+}
+
+.bf-standby-filter-chips {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.bf-standby-filter-chips::-webkit-scrollbar {
+  display: none;
+}
+
+.bf-standby-chip {
+  flex: 0 0 auto;
+  height: 24px;
+  padding: 0 7px;
+  border-radius: 999px;
+  border: 1px solid var(--bf-border-subtle);
+  background: transparent;
+  color: var(--bf-muted);
+  font-size: 10.5px;
+  font-weight: 500;
+  font-family: var(--bf-font-sans);
+  cursor: pointer;
+  white-space: nowrap;
+  transition: border-color 140ms ease, background-color 140ms ease, color 140ms ease;
+}
+
+.bf-standby-chip:hover {
+  border-color: var(--bf-border);
+  color: var(--bf-fg);
+}
+
+.bf-standby-chip.is-active {
+  border-color: var(--bf-blue-border);
+  background: var(--bf-blue-bg);
+  color: var(--bf-blue-fg);
+}
+
+.bf-standby-collapsed-summary {
+  font-size: 10.5px;
+  color: var(--bf-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.bf-standby-toggle {
+  flex: 0 0 auto;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border-radius: 5px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--bf-muted);
+  font-size: 11px;
+  line-height: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: background-color 140ms ease, color 140ms ease, border-color 140ms ease;
+}
+
+.bf-standby-toggle:hover {
+  background: var(--bf-hover);
+  color: var(--bf-fg);
+  border-color: var(--bf-border-subtle);
+}
+
+.bf-standby-grid {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 8px 10px 9px;
+  display: grid;
+  grid-template-columns: repeat(var(--bf-standby-cols, 4), minmax(0, 1fr));
+  gap: 7px;
+  align-content: start;
+}
+
+.bf-standby-tile {
+  position: relative;
+  left: auto !important;
+  top: auto !important;
+  width: 100% !important;
+  height: 76px !important;
+  opacity: 0.9;
+  transition: opacity 140ms ease, transform 140ms ease;
+}
+
+.bf-standby-shelf.is-hero .bf-standby-tile {
+  height: 84px !important;
+  opacity: 0.96;
+}
+
+.bf-standby-tile:hover,
+.bf-standby-tile:focus-within {
+  opacity: 1;
+}
+
+.bf-standby-tile .bf-card-chrome {
+  filter: saturate(0.84);
+}
+
+.bf-standby-tile:hover .bf-card-chrome,
+.bf-standby-tile:focus-within .bf-card-chrome {
+  filter: saturate(1);
+}
+
+/* Zone 3 Upward Receipt Tray height cap */
+.bf-receipt-tray {
+  max-height: min(260px, 42vh);
+}
+
+/* 3D Detail Card: integrated Tasks tab ▲M badge, grounded recent_completed, converged Chats footer */
+.bf-detail-tab-ny {
+  display: inline-flex;
+  align-items: center;
+  margin-left: 4px;
+  padding: 0 5px;
+  height: 15px;
+  border-radius: 999px;
+  background: var(--bf-amber-bg);
+  color: var(--bf-amber-fg);
+  font-size: 10px;
+  font-weight: 700;
+  line-height: 1;
+}
+
+.bf-detail-body {
+  padding: 9px 12px 10px;
+  gap: 8px;
+}
+
+.bf-detail-ny-question,
+.bf-detail-row-title {
+  text-wrap: pretty;
+}
+
+.bf-detail-section--recent {
+  margin-top: auto;
+  padding-top: 8px;
+  border-top: 1px solid var(--bf-border-subtle);
+}
+
+.bf-detail-footer[hidden] {
+  display: none;
+}
+
+/* Korean word-break keep-all for new Item 952 text surfaces */
+:lang(ko) .bf-filter-chip-text,
+:lang(ko) .bf-standby-shelf-title,
+:lang(ko) .bf-standby-chip,
+:lang(ko) .bf-overflow-strip-label,
+:lang(ko) .bf-overflow-chip-name {
+  word-break: keep-all;
+}
+
+/* 5-Theme Alignment for Item 952 Grounded Command Deck (0 backdrop-filter on Tier 2 zones!) */
+html.light[data-bf-theme="follow"] .bf-standby-shelf,
+html.light:not([data-bf-theme]) .bf-standby-shelf {
+  background: #f8fafc;
+}
+
+html.light[data-bf-theme="follow"] .bf-receipt-zone,
+html.light:not([data-bf-theme]) .bf-receipt-zone {
+  background: var(--bf-bg);
+}
+
+html[data-bf-theme="glass-light"] .bf-standby-shelf {
+  background: rgba(255, 255, 255, 0.72);
+  border-top-color: rgba(15, 36, 72, 0.16);
+}
+
+html[data-bf-theme="glass-light"] .bf-receipt-zone,
+html[data-bf-theme="glass-light"] .bf-overflow-strip {
+  background: rgba(238, 243, 250, 0.88);
+  border-top-color: rgba(15, 36, 72, 0.14);
+}
+
+html[data-bf-theme="glass-light"] .bf-filter-chip:not(.has-count):not(.is-active) {
+  background: rgba(255, 255, 255, 0.74);
+  border-color: rgba(15, 36, 72, 0.18);
+  color: #2f405c;
+}
+
+html[data-bf-theme="glass-light"] .bf-filter-chip--ny.has-count {
+  background: rgba(251, 146, 60, 0.18);
+  border-color: rgba(194, 65, 12, 0.45);
+  color: #944006;
+}
+
+html[data-bf-theme="glass-light"] .bf-filter-chip--ny.is-active {
+  background: #c2410c;
+  border-color: #9a3412;
+  color: var(--bf-on-accent);
+}
+
+html[data-bf-theme="glass-dark"] .bf-standby-shelf {
+  background: rgba(18, 28, 48, 0.78);
+  border-top-color: rgba(182, 200, 230, 0.16);
+}
+
+html[data-bf-theme="glass-dark"] .bf-receipt-zone,
+html[data-bf-theme="glass-dark"] .bf-overflow-strip {
+  background: rgba(8, 14, 28, 0.86);
+  border-top-color: rgba(182, 200, 230, 0.14);
+}
+
+html[data-bf-theme="glass-dark"] .bf-filter-chip:not(.has-count):not(.is-active) {
+  background: rgba(18, 28, 48, 0.72);
+  border-color: rgba(182, 200, 230, 0.2);
+  color: #b6c8e6;
+}
+
+html[data-bf-theme="glass-dark"] .bf-filter-chip--ny.has-count {
+  background: rgba(251, 146, 60, 0.22);
+  border-color: rgba(253, 186, 116, 0.6);
+  color: #fdba74;
+}
+
+html[data-bf-theme="glass-dark"] .bf-filter-chip--ny.is-active {
+  background: #9a3412;
+  border-color: #fb923c;
+  color: #ffedd5;
+}
+
+html[data-bf-theme="terminal"] .bf-standby-shelf,
+html[data-bf-theme="terminal"] .bf-receipt-zone,
+html[data-bf-theme="terminal"] .bf-overflow-strip {
+  background: #0a0e0a;
+  border-top: 1px dashed var(--bf-border);
+}
+
+html[data-bf-theme="terminal"] .bf-filter-chip,
+html[data-bf-theme="terminal"] .bf-standby-chip,
+html[data-bf-theme="terminal"] .bf-overflow-chip,
+html[data-bf-theme="terminal"] .bf-stack-btn--corner,
+html[data-bf-theme="terminal"] .bf-standby-tile .bf-card-chrome {
+  border-radius: 0;
+  font-family: var(--bf-font-mono);
+}
+
+html[data-bf-theme="cvd"] .bf-standby-shelf,
+html[data-bf-theme="cvd"] .bf-receipt-zone,
+html[data-bf-theme="cvd"] .bf-overflow-strip {
+  border-top-width: 1.5px;
+}
+
+html[data-bf-theme="cvd"] .bf-filter-chip--ny.is-active {
+  border-width: 2px;
+}
+
+html[data-bf-theme="cvd"] .bf-standby-chip.is-active {
+  border-width: 2px;
+  font-weight: 700;
+}
+
+@media (prefers-reduced-transparency: reduce) {
+  html[data-bf-theme="glass-light"] .bf-standby-shelf,
+  html[data-bf-theme="glass-light"] .bf-receipt-zone,
+  html[data-bf-theme="glass-light"] .bf-overflow-strip {
+    background: #eef2f7 !important;
+  }
+  html[data-bf-theme="glass-dark"] .bf-standby-shelf,
+  html[data-bf-theme="glass-dark"] .bf-receipt-zone,
+  html[data-bf-theme="glass-dark"] .bf-overflow-strip {
+    background: #090e1a !important;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .bf-seal--bell-btn,
+  .bf-standby-tile {
+    transition: none !important;
+  }
+  .bf-seal--bell-btn:hover {
+    transform: none;
   }
 }

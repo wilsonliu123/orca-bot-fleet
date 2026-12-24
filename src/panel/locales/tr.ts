@@ -247,5 +247,14 @@ export const tr: UiMessages = {
   detailChatsRefusalOpenWork: 'Açık görev veya aktif çalışanlar bulunuyor',
   detailChatsRefusalViewing: 'Birisi şu anda bu sohbeti görüntülüyor',
   detailChatsRefusalExternalOrGroup: 'Harici veya grup sohbetleri buradan kapatılamaz',
-  detailChatsRefusalOther: 'Bu sohbet şu anda kapatılmaya karşı korumalı'
+  detailChatsRefusalOther: 'Bu sohbet şu anda kapatılmaya karşı korumalı',
+  standbyShelfTitle: (count) => `Bekleme (${count})`,
+  standbyShelfFilterAll: 'Tümü',
+  standbyShelfCollapseAriaLabel: 'Bekleme rafını daralt',
+  standbyShelfExpandAriaLabel: 'Bekleme rafını genişlet',
+  filterNeedsYouChipLabel: (count) => `${count} Karar`,
+  overflowActiveLabel: (count) => `Diğer aktif (${count})`,
+  detailTabTasksCount: (count) => `Görevler ${count}`,
+  bellQuickDecideTooltip: (count) =>
+    count <= 1 ? 'Bekleyen karara git' : `${count} kararı incele`
 }

@@ -247,5 +247,14 @@ export const zhTW: UiMessages = {
   detailChatsRefusalOpenWork: '尚有未完成待辦、自動化或工作進程',
   detailChatsRefusalViewing: '目前有人正在查看這個視窗',
   detailChatsRefusalExternalOrGroup: '外部通道或群組對話不支援直接關閉',
-  detailChatsRefusalOther: '此視窗目前受保護，無法關閉'
+  detailChatsRefusalOther: '此視窗目前受保護，無法關閉',
+  standbyShelfTitle: (count) => `待機 (${count})`,
+  standbyShelfFilterAll: '全部',
+  standbyShelfCollapseAriaLabel: '收合待機艙',
+  standbyShelfExpandAriaLabel: '展開待機艙',
+  filterNeedsYouChipLabel: (count) => `${count} 待拍板`,
+  overflowActiveLabel: (count) => `其餘活躍 (${count})`,
+  detailTabTasksCount: (count) => `任務 ${count}`,
+  bellQuickDecideTooltip: (count) =>
+    count <= 1 ? '點擊直跳待拍板項目' : `檢視 ${count} 項待拍板`
 }

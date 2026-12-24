@@ -175,11 +175,11 @@ export function computeDetailCardRect(viewportW: number, viewportH: number): Rec
   const safeW = Math.max(240, Math.floor(viewportW))
   const safeH = Math.max(280, Math.floor(viewportH))
   const w = Math.min(Math.max(200, safeW - 28), 304)
-  const h = Math.min(Math.max(240, safeH - 28), 468)
+  const h = Math.min(Math.max(240, safeH - 24), 560)
   const centeredY = Math.round((safeH - h) / 2)
   return {
     x: Math.round((safeW - w) / 2),
-    y: Math.max(14, Math.min(centeredY, 180)),
+    y: Math.max(12, centeredY),
     w,
     h
   }
@@ -707,10 +707,16 @@ export class CardDetailController {
     }
   }
 
+  private pendingFocusFirstNeedsYouCta = false
+
   /**
    * Opens the 3D FLIP detail modal for `bot` from `originEl` with 0ms delay.
    */
-  open(bot: FleetBotNode, originEl: HTMLElement | null): void {
+  open(
+    bot: FleetBotNode,
+    originEl: HTMLElement | null,
+    options?: { initialTab?: DetailTabKey; focusFirstNeedsYouCta?: boolean }
+  ): void {
     this.clearTimers()
     if (this.state.phase !== 'closed') {
       this.forceUnmountImmediate()
@@ -735,10 +741,15 @@ export class CardDetailController {
         document.activeElement instanceof HTMLElement ? document.activeElement : null
     }
 
+    const initialTab: DetailTabKey = options?.initialTab ?? 'tasks'
+    this.pendingFocusFirstNeedsYouCta = Boolean(options?.focusFirstNeedsYouCta)
+
     this.state = {
       ...createInitialDetailState(),
       phase: 'opening',
       botId: bot.id,
+      activeTab: initialTab,
+      userPickedTab: Boolean(options?.initialTab),
       loadState: 'loading',
       chatsLoadState: this.cb.fetchBotChats ? 'loading' : 'idle'
     }
@@ -1173,6 +1184,7 @@ export class CardDetailController {
     this.chatsListHostEl = null
     this.activeFeedback = null
     this.feedbackPaused = false
+    this.pendingFocusFirstNeedsYouCta = false
     this.state = createInitialDetailState()
     this.currentDetail = null
     this.currentChats = null
@@ -1296,8 +1308,7 @@ export class CardDetailController {
         if (this.overlayEl !== overlay || this.state.phase !== 'opening') return
         overlay.classList.add('is-open', 'is-content-ready')
         this.state = { ...this.state, phase: 'open' }
-        const closeBtn = backFace.querySelector<HTMLElement>('.bf-detail-flip-btn')
-        ;(closeBtn ?? backFace).focus()
+        this.focusInitialOpenTarget(backFace)
       })
       return
     }
@@ -1349,8 +1360,7 @@ export class CardDetailController {
         flipper.style.willChange = ''
         if (this.state.phase === 'opening') {
           this.state = { ...this.state, phase: 'open' }
-          const closeBtn = backFace.querySelector<HTMLElement>('.bf-detail-flip-btn')
-          ;(closeBtn ?? backFace).focus()
+          this.focusInitialOpenTarget(backFace)
         }
       }
       const onOpenTransitionEnd: EventListener = (ev) => {
@@ -1448,6 +1458,13 @@ export class CardDetailController {
             }
             this.renderFooter(liveBot, this.currentDetail)
             this.syncBodyScrollFade()
+            if (this.pendingFocusFirstNeedsYouCta && this.backFaceEl) {
+              const firstNyCta = this.backFaceEl.querySelector<HTMLElement>('.bf-detail-ny-cta')
+              if (firstNyCta) {
+                this.pendingFocusFirstNeedsYouCta = false
+                firstNyCta.focus()
+              }
+            }
           }
           if (silent) {
             this.runOrDeferSilentRefresh('detail', renderUpdate)
@@ -1653,6 +1670,7 @@ export class CardDetailController {
     }
     this.renderHeader(bot, this.currentDetail)
     this.renderBody(bot, this.currentDetail)
+    this.renderFooter(bot, this.currentDetail)
     if (this.bodyEl) {
       this.bodyEl.scrollTop = 0
     }
@@ -1766,10 +1784,15 @@ export class CardDetailController {
     const isChats = this.state.activeTab === 'chats'
     const isCvd = this.cb.isCvdTheme?.() ?? false
 
+    const stats = computeDetailStatStrip(detail, bot, msg)
+    const needsYouCount = stats.find((c) => c.key === 'needs_you')?.count ?? 0
+    const workingCount = stats.find((c) => c.key === 'working')?.count ?? 0
+    const secondaryCount = stats.find((c) => c.key === 'waiting' || c.key === 'planned')?.count ?? 0
+    const totalTasksCount = needsYouCount + workingCount + secondaryCount
+
     const tasksTab = el(
       'button',
-      `bf-mode-tab bf-detail-tab${isTasks ? ' is-active' : ''}`,
-      msg.detailTabTasks
+      `bf-mode-tab bf-detail-tab${isTasks ? ' is-active' : ''}`
     )
     tasksTab.type = 'button'
     tasksTab.setAttribute('role', 'tab')
@@ -1778,6 +1801,14 @@ export class CardDetailController {
     tasksTab.setAttribute('aria-controls', 'bf-detail-tabpanel-tasks')
     tasksTab.setAttribute('data-detail-tab', 'tasks')
     tasksTab.tabIndex = isTasks ? 0 : -1
+    const tasksLabel =
+      totalTasksCount > 0 ? msg.detailTabTasksCount(totalTasksCount) : msg.detailTabTasks
+    tasksTab.appendChild(el('span', 'bf-detail-tab-label bf-tabular-nums', tasksLabel))
+    if (needsYouCount > 0) {
+      const nyBadge = el('span', 'bf-detail-tab-ny bf-tabular-nums', `▲${needsYouCount}`)
+      nyBadge.setAttribute('aria-hidden', 'true')
+      tasksTab.appendChild(nyBadge)
+    }
     tasksTab.addEventListener('click', () => this.switchTab(bot, 'tasks'))
 
     const chatsTab = el(
@@ -1874,25 +1905,8 @@ export class CardDetailController {
       frag.appendChild(errBar)
     }
 
-    // Dynamic 3-column Stat Strip ordered by Body urgency: Needs you | Working | Waiting/Planned.
-    // Automatically hidden when isEmptyStandby (all 3 counts === 0) to save 56px and eliminate 0/0/0 noise.
+    // Item 952 B.2: Redundant 52px 3-cell Stat Strip removed (counts integrated into segmented Tasks tab, freeing +56px)
     const plan = detail ? computeDetailSectionPlan(detail, bot) : null
-    const stats = orderDetailStatStripByUrgency(computeDetailStatStrip(detail, bot, msg))
-    const hideEmptyStats = Boolean(plan?.isEmptyStandby && stats.every((cell) => cell.count === 0))
-    if (!hideEmptyStats) {
-      const statStrip = el('div', 'bf-detail-stats')
-      for (const cell of stats) {
-        const box = el(
-          'div',
-          `bf-detail-stat bf-detail-stat--${cell.tone}${cell.highlighted ? ' is-highlighted' : ''}`
-        )
-        box.dataset.statKey = cell.key
-        box.appendChild(el('span', 'bf-detail-stat-num', String(cell.count)))
-        box.appendChild(el('span', 'bf-detail-stat-label', cell.label))
-        statStrip.appendChild(box)
-      }
-      frag.appendChild(statStrip)
-    }
 
     // Anti-flicker skeleton only after 180ms if still loading
     if (!detail || !plan) {
@@ -3604,14 +3618,28 @@ export class CardDetailController {
     return sec
   }
 
+  private focusInitialOpenTarget(backFace: HTMLElement): void {
+    if (this.pendingFocusFirstNeedsYouCta) {
+      const firstNyCta = backFace.querySelector<HTMLElement>('.bf-detail-ny-cta')
+      if (firstNyCta) {
+        this.pendingFocusFirstNeedsYouCta = false
+        firstNyCta.focus()
+        return
+      }
+    }
+    const closeBtn = backFace.querySelector<HTMLElement>('.bf-detail-flip-btn')
+    ;(closeBtn ?? backFace).focus()
+  }
+
   private renderFooter(bot: FleetBotNode, detail: FleetBotDetail | null): void {
     const footer = this.footerEl
     if (!footer) return
     const { msg } = this.cb.getLocaleAndMsg()
     const edges = detail?.peerEdges ?? bot.peerEdges
     const hasActiveCollab = edges.some((e) => e.kind === 'pending') || edges.length > 0
+    const isChatsTab = this.state.activeTab === 'chats'
 
-    footer.className = `bf-detail-footer${hasActiveCollab ? ' has-squad-cta' : ''}`
+    footer.className = `bf-detail-footer${hasActiveCollab ? ' has-squad-cta' : ''}${isChatsTab ? ' is-chats-tab' : ''}`
     const frag = document.createDocumentFragment()
 
     if (hasActiveCollab) {
@@ -3632,13 +3660,17 @@ export class CardDetailController {
       frag.appendChild(squadBtn)
     }
 
-    const homeBtn = el('button', 'bf-detail-cta-primary', msg.detailCtaHomeChat)
-    homeBtn.type = 'button'
-    homeBtn.addEventListener('click', () => {
-      this.cb.onFocusBot(bot)
-    })
-    frag.appendChild(homeBtn)
+    // On Chats tab, row #1 IS Home Chat; omit duplicate primary Home Chat CTA to save vertical space
+    if (!isChatsTab) {
+      const homeBtn = el('button', 'bf-detail-cta-primary', msg.detailCtaHomeChat)
+      homeBtn.type = 'button'
+      homeBtn.addEventListener('click', () => {
+        this.cb.onFocusBot(bot)
+      })
+      frag.appendChild(homeBtn)
+    }
 
+    footer.hidden = isChatsTab && !hasActiveCollab
     footer.replaceChildren(frag)
   }
 }

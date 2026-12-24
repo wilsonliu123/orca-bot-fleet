@@ -134,6 +134,17 @@ export interface OverviewCollabRailLayout {
   collapsedAllToOverflow: boolean
 }
 
+export type StandbyShelfMode = 'hidden' | 'expanded-hero' | 'expanded-waist' | 'collapsed-bar'
+
+export interface StandbyShelfLayout {
+  mode: StandbyShelfMode
+  idleBots: FleetBotNode[]
+  totalIdleCount: number
+  reservedHeight: number
+  cols: number
+  maxVisibleRows: number
+}
+
 export interface LayoutInput {
   width: number
   height: number
@@ -147,6 +158,7 @@ export interface LayoutInput {
   organizeMode: boolean
   showAutoBanner: boolean
   settledCompletionCount?: number
+  standbyCollapsedOverride?: boolean | null
   squadGraph?: SquadGraph
   locale?: LocaleCode
   theme?: FleetTheme
@@ -155,6 +167,7 @@ export interface LayoutInput {
 export interface LayoutResult {
   canvasWidth: number
   canvasHeight: number
+  topologyContentHeight: number
   topbarHeight: number
   dockHeight: number
   bannerHeight: number
@@ -174,6 +187,7 @@ export interface LayoutResult {
   activePage: number
   activePageCount: number
   activeHiddenCount: number
+  overflowActiveBots: FleetBotNode[]
   leafNodes: LeafLayoutNode[]
   idleSectionRect: Rect | null
   idleCols: number
@@ -183,15 +197,16 @@ export interface LayoutResult {
   idlePageCount: number
   idleHiddenCount: number
   standbyCapsuleRect: Rect | null
+  standbyShelf: StandbyShelfLayout
   bottomDockReserve: number
   bottomDockRect: Rect | null
   collabRail: OverviewCollabRailLayout
   edges: EdgeLayout[]
 }
 
-export const COLLAB_ARC_LANE_OFFSETS: readonly [number, number, number] = [16, 23, 30]
-export const COLLAB_ARC_MIN_LEAF_GAPS: readonly [number, number, number] = [24, 31, 38]
-export const COLLAB_ARC_WIDE_BREAKPOINT_PX = 540
+export const COLLAB_ARC_LANE_OFFSETS: readonly [number, number] = [18, 28]
+export const COLLAB_ARC_MIN_LEAF_GAPS: readonly [number, number] = [34, 40]
+export const COLLAB_ARC_WIDE_BREAKPOINT_PX = 460
 export const COLLAB_ARC_ULTRA_SHORT_CANVAS_PX = 340
 
 export function createEmptyCollabRail(): OverviewCollabRailLayout {
@@ -294,9 +309,9 @@ export const ORGANIZE_DOCK_HEIGHT = 34
 export const AUTO_BANNER_HEIGHT = 32
 export const BOTTOM_DOCK_RESERVE_PX = 36
 export const BOTTOM_DOCK_HEIGHT = 30
-export const YOU_HUB_HEIGHT = 40
-export const YOU_HUB_COMPACT_HEIGHT = 30
-export const SHORT_VIEWPORT_CANVAS_HEIGHT = 460
+export const YOU_HUB_HEIGHT = 28
+export const YOU_HUB_COMPACT_HEIGHT = 26
+export const SHORT_VIEWPORT_CANVAS_HEIGHT = 444
 export const MIN_FONT_SIZE_PX = 11
 
 export function shouldMergeOffpageChipIntoBadge(
@@ -766,8 +781,14 @@ export function computeTopologyLayout(input: LayoutInput): LayoutResult {
   const topbarHeight = TOPBAR_HEIGHT
   const dockHeight = input.lens === 'group' && input.organizeMode ? ORGANIZE_DOCK_HEIGHT : 0
   const bannerHeight = input.showAutoBanner ? AUTO_BANNER_HEIGHT : 0
+  const hasSettledCompletions = (input.settledCompletionCount ?? 0) > 0
+  const bottomDockReserve =
+    hasSettledCompletions && !input.organizeMode ? BOTTOM_DOCK_RESERVE_PX : 0
   const canvasWidth = width
-  const canvasHeight = Math.max(260, totalHeight - topbarHeight - dockHeight - bannerHeight)
+  const canvasHeight = Math.max(
+    220,
+    totalHeight - topbarHeight - dockHeight - bannerHeight - bottomDockReserve
+  )
 
   const padX = width >= 440 ? 14 : 10
   const usableW = Math.max(240, canvasWidth - padX * 2)
@@ -776,14 +797,27 @@ export function computeTopologyLayout(input: LayoutInput): LayoutResult {
   const idleAvatarSizePx = getIdleAvatarSizePx(canvasWidth)
   const locale: LocaleCode = input.locale ?? 'zh-TW'
 
+  const bottomDockRect: Rect | null =
+    bottomDockReserve > 0
+      ? {
+          x: padX,
+          y: totalHeight - BOTTOM_DOCK_HEIGHT,
+          w: usableW,
+          h: BOTTOM_DOCK_HEIGHT
+        }
+      : null
+
   if (input.lens === 'group' && input.selectedGroupId) {
     return computeGroupDrillDownLayout({
       ...input,
+      totalHeight,
       canvasWidth,
       canvasHeight,
       topbarHeight,
       dockHeight,
       bannerHeight,
+      bottomDockReserve,
+      bottomDockRect,
       padX,
       usableW,
       fontSizePx,
@@ -795,11 +829,14 @@ export function computeTopologyLayout(input: LayoutInput): LayoutResult {
 
   return computeOverviewLayout({
     ...input,
+    totalHeight,
     canvasWidth,
     canvasHeight,
     topbarHeight,
     dockHeight,
     bannerHeight,
+    bottomDockReserve,
+    bottomDockRect,
     padX,
     usableW,
     fontSizePx,
@@ -810,11 +847,14 @@ export function computeTopologyLayout(input: LayoutInput): LayoutResult {
 }
 
 interface InternalLayoutCtx extends LayoutInput {
+  totalHeight: number
   canvasWidth: number
   canvasHeight: number
   topbarHeight: number
   dockHeight: number
   bannerHeight: number
+  bottomDockReserve: number
+  bottomDockRect: Rect | null
   padX: number
   usableW: number
   fontSizePx: number
@@ -869,10 +909,9 @@ function computeOverviewLayout(ctx: InternalLayoutCtx): LayoutResult {
   })
 
   // Vertical budget proportional to canvasHeight (guarantees zero vertical overflow!)
-  // Scheme A short-viewport adaptation (< 460px canvas): compact 30px YOU strip & tighter group spacing
-  // to reclaim +28-40px vertical space for Tier 3 hero portraits & Tier 4 2-line task leaves.
+  // Item 952 Zone 2A: compact 28px YOU root anchor (26px on short viewports < 480px)
   const isShortViewport = canvasHeight < SHORT_VIEWPORT_CANVAS_HEIGHT
-  const topPad = isShortViewport ? 5 : Math.max(8, Math.round(canvasHeight * 0.02))
+  const topPad = isShortViewport ? 4 : Math.max(8, Math.min(12, Math.round(canvasHeight * 0.018)))
   const hubH = isShortViewport ? YOU_HUB_COMPACT_HEIGHT : YOU_HUB_HEIGHT
   const hubW = Math.min(176, Math.max(148, Math.round(usableW * 0.48)))
   const hubRect: Rect = {
@@ -883,12 +922,12 @@ function computeOverviewLayout(ctx: InternalLayoutCtx): LayoutResult {
   }
 
   const gap1 = isShortViewport
-    ? Math.max(14, Math.min(20, Math.round(canvasHeight * 0.044)))
-    : Math.max(20, Math.min(34, Math.round(canvasHeight * 0.058)))
+    ? Math.max(14, Math.min(18, Math.round(canvasHeight * 0.04)))
+    : Math.max(20, Math.min(30, Math.round(canvasHeight * 0.05)))
   const groupY = hubRect.y + hubRect.h + gap1
   const desiredGroupH = usableW >= 640 ? 54 : usableW >= 420 ? 52 : 48
   const groupH =
-    canvasHeight < 420
+    isShortViewport
       ? Math.min(desiredGroupH, Math.max(44, Math.round(canvasHeight * 0.11)))
       : desiredGroupH
 
@@ -1019,41 +1058,93 @@ function computeOverviewLayout(ctx: InternalLayoutCtx): LayoutResult {
     return a.name.localeCompare(b.name)
   })
 
-  const hasSettledCompletions = (ctx.settledCompletionCount ?? 0) > 0
-  const bottomDockReserve =
-    pageBots.length > 0 && hasSettledCompletions && !ctx.organizeMode ? BOTTOM_DOCK_RESERVE_PX : 0
+  const allIdle = sortBotsByPriority(ctx.bots.filter((b) => !isBotActiveState(b.state)))
+  const idleCols = getIdleGridColumns(canvasWidth)
+  const visibleBotIdSet = new Set<string>(pageBots.map((b) => b.id))
+
+  // Wire-free Overflow Active Strip on tall viewports (>= 640px) when active bots exceed single-row capacity
+  const overflowActiveBots: FleetBotNode[] =
+    ctx.totalHeight >= 640 && allActive.length > capacity && !ctx.organizeMode
+      ? allActive.filter((b) => !visibleBotIdSet.has(b.id))
+      : []
+  const overflowStripReserve = overflowActiveBots.length > 0 ? 34 : 0
 
   const gap2 = isShortViewport
-    ? Math.max(18, Math.min(28, Math.round(canvasHeight * 0.06)))
-    : Math.max(24, Math.min(44, Math.round(canvasHeight * 0.08)))
+    ? Math.max(16, Math.min(22, Math.round(canvasHeight * 0.05)))
+    : Math.max(24, Math.min(38, Math.round(canvasHeight * 0.07)))
   const tier3Y = groupY + groupH + gap2
-  const remainingH = Math.max(96, canvasHeight - tier3Y - 10 - bottomDockReserve)
+
+  // Zone 2B: Standby Shelf vertical weight (4 scenarios: 0 active / 1-2 active / 6+ active / short viewport < 460px)
+  const showStandbyShelf = !ctx.filterNeedsYouOnly && allIdle.length > 0
+  let standbyShelfMode: StandbyShelfMode = 'hidden'
+  let standbyShelfReserved = 0
+  let standbyShelfMaxRows = 0
+
+  if (showStandbyShelf) {
+    if (pageBots.length === 0) {
+      standbyShelfMode = 'expanded-hero'
+      standbyShelfMaxRows = Math.max(2, Math.ceil(allIdle.length / idleCols))
+      standbyShelfReserved = Math.max(120, canvasHeight - (groupY + groupH + 14))
+    } else {
+      const autoCollapse =
+        allActive.length >= 6 || ctx.totalHeight < 460 || canvasHeight < 420
+      const wantsCollapsed =
+        ctx.standbyCollapsedOverride === true ||
+        (ctx.standbyCollapsedOverride == null && autoCollapse)
+      if (wantsCollapsed) {
+        standbyShelfMode = 'collapsed-bar'
+        standbyShelfMaxRows = 0
+        standbyShelfReserved = ctx.totalHeight < 430 ? 26 : 28
+      } else {
+        const estimatedActiveTopology = tier3Y + 118 + 40 + 50 + overflowStripReserve
+        const availForShelf = canvasHeight - estimatedActiveTopology
+        if (availForShelf >= 112) {
+          standbyShelfMode = 'expanded-waist'
+          standbyShelfMaxRows = availForShelf >= 196 ? 2 : 1
+          standbyShelfReserved = Math.min(availForShelf, standbyShelfMaxRows === 2 ? 210 : 118)
+        } else {
+          standbyShelfMode = 'collapsed-bar'
+          standbyShelfMaxRows = 0
+          standbyShelfReserved = ctx.totalHeight < 430 ? 26 : 28
+        }
+      }
+    }
+  }
+
+  // Only reserve shelf space from Zone 2A active topology when the viewport is tall enough to avoid squeezing active cards
+  const effectiveShelfReserve =
+    standbyShelfMode === 'expanded-waist'
+      ? standbyShelfReserved
+      : standbyShelfMode === 'collapsed-bar'
+        ? canvasHeight >= 360
+          ? standbyShelfReserved
+          : 0
+        : 0
+
+  const topologyBudgetH = Math.max(
+    180,
+    canvasHeight - effectiveShelfReserve - overflowStripReserve
+  )
+  const remainingH = Math.max(96, topologyBudgetH - tier3Y - 6)
 
   const activeBots: BotLayoutNode[] = []
   const leafNodes: LeafLayoutNode[] = []
   let standbyCapsuleRect: Rect | null = null
-  let bottomDockRect: Rect | null = null
   let collabRail: OverviewCollabRailLayout = createEmptyCollabRail()
-
-  if (bottomDockReserve > 0) {
-    const dockW = Math.min(usableW, canvasWidth >= 420 ? Math.min(540, usableW) : usableW)
-    bottomDockRect = {
-      x: Math.round((canvasWidth - dockW) / 2),
-      y: canvasHeight - BOTTOM_DOCK_HEIGHT - 4,
-      w: dockW,
-      h: BOTTOM_DOCK_HEIGHT
-    }
-  }
+  let topologyContentHeight = Math.min(canvasHeight, groupY + groupH + 14)
 
   if (pageBots.length === 0) {
-    const capRatio = hasSettledCompletions && usableW < 420 ? 0.98 : 0.86
-    const capW = Math.min(usableW, Math.max(220, Math.round(usableW * capRatio)))
-    const capH = 44
-    standbyCapsuleRect = {
-      x: Math.round((canvasWidth - capW) / 2),
-      y: Math.min(canvasHeight - capH - 12, tier3Y + Math.round(Math.max(0, remainingH - capH) * 0.3)),
-      w: capW,
-      h: capH
+    // Only show empty-filter / 0-bot capsule when Standby Shelf is hidden (never float mid-air over idle bots!)
+    if (!showStandbyShelf) {
+      const capW = Math.min(usableW, Math.max(220, Math.round(usableW * 0.86)))
+      const capH = 44
+      standbyCapsuleRect = {
+        x: Math.round((canvasWidth - capW) / 2),
+        y: Math.min(canvasHeight - capH - 12, tier3Y + Math.round(Math.max(0, remainingH - capH) * 0.25)),
+        w: capW,
+        h: capH
+      }
+      topologyContentHeight = Math.min(canvasHeight, standbyCapsuleRect.y + standbyCapsuleRect.h + 12)
     }
   } else {
     // Gather active pending cross-bot collaboration pairs for Under-Card Collab Arc Rail
@@ -1071,7 +1162,6 @@ function computeOverviewLayout(ctx: InternalLayoutCtx): LayoutResult {
       squadOrderIndex: number
     }
 
-    const visibleBotIdSet = new Set<string>(pageBots.map((b) => b.id))
     const activePageByBotId = new Map<string, number>()
     for (let idx = 0; idx < allActive.length; idx += 1) {
       activePageByBotId.set(allActive[idx].id, Math.floor(idx / capacity))
@@ -1159,17 +1249,17 @@ function computeOverviewLayout(ctx: InternalLayoutCtx): LayoutResult {
       return a.squadOrderIndex - b.squadOrderIndex
     })
 
-    const maxConcurrentArcs = canvasWidth >= COLLAB_ARC_WIDE_BREAKPOINT_PX ? 3 : 2
+    const maxConcurrentArcs = canvasWidth >= COLLAB_ARC_WIDE_BREAKPOINT_PX ? 2 : 1
     const desiredLaneCount = Math.min(maxConcurrentArcs, samePageCandidates.length)
 
     const hasAnyLeaves = pageBots.some(
       (b) => getVisibleWorkersForBot(b).length > 0 || b.needsYouItems.length > 0
     )
-    const baseLeafGap = hasAnyLeaves ? Math.max(14, Math.min(26, Math.round(remainingH * 0.11))) : 0
-    const baseLeafH = hasAnyLeaves ? Math.min(52, Math.max(38, Math.round(remainingH * 0.25))) : 0
+    const baseLeafGap = hasAnyLeaves ? Math.max(14, Math.min(24, Math.round(remainingH * 0.1))) : 0
+    const baseLeafH = hasAnyLeaves ? Math.min(52, Math.max(38, Math.round(remainingH * 0.24))) : 0
     const targetHeroH = canvasWidth >= 420 ? 122 : pageBots.length <= 3 ? 114 : 110
-    const maxLeafBottom = bottomDockRect ? bottomDockRect.y - 4 : canvasHeight - 4
-    const maxNoLeafLaneY = bottomDockRect ? bottomDockRect.y - 10 : canvasHeight - 12
+    const maxLeafBottom = topologyBudgetH - 4
+    const maxNoLeafLaneY = topologyBudgetH - 10
 
     let effectiveLaneCount = 0
     let downgradedUltraShort = false
@@ -1182,9 +1272,9 @@ function computeOverviewLayout(ctx: InternalLayoutCtx): LayoutResult {
     let safeLeafH: number
 
     if (desiredLaneCount === 0) {
-      // Strictly 0px corridor reserve when no same-page persistent arcs (pixel-identical to v0.3.0)
+      // Strictly 0px corridor reserve when no same-page persistent arcs
       const maxAllowedBotH = hasAnyLeaves ? remainingH - baseLeafGap - baseLeafH - 8 : remainingH - 12
-      const minHeroH = bottomDockReserve > 0 ? 84 : 96
+      const minHeroH = ctx.bottomDockReserve > 0 ? 84 : 96
       botH = Math.max(minHeroH, Math.min(targetHeroH, maxAllowedBotH))
 
       let leafGap = baseLeafGap
@@ -1218,16 +1308,16 @@ function computeOverviewLayout(ctx: InternalLayoutCtx): LayoutResult {
       let chosenGap = baseLeafGap
       let resolved = false
 
-      // On ultra-short canvases (< 340px) with leaves + bottom dock, keep hero cards & 2-line leaves legible:
+      // On ultra-short canvases (< 340px) with leaves + Zone 3 dock, keep hero cards & 2-line leaves legible:
       // < 300px folds ambient arcs into +N pill; 300..339px caps concurrent lanes to 1.
-      const ultraCrampedCollapse = Boolean(bottomDockRect && canvasHeight < 300)
+      const ultraCrampedCollapse = Boolean(ctx.bottomDockRect && canvasHeight < 300)
       const laneCapForHeight = ultraCrampedCollapse
         ? 0
         : canvasHeight < COLLAB_ARC_ULTRA_SHORT_CANVAS_PX
           ? Math.min(desiredLaneCount, 1)
           : desiredLaneCount
 
-      // Try laneCapForHeight down to 1 with standard minLeafGap (38 / 31 / 24)
+      // Try laneCapForHeight down to 1 with standard minLeafGap (34 / 40)
       for (let lanes = laneCapForHeight; lanes >= 1; lanes -= 1) {
         const reqGap = COLLAB_ARC_MIN_LEAF_GAPS[lanes - 1]
         if (availH >= minHeroH + reqGap + minLeafH) {
@@ -1243,7 +1333,7 @@ function computeOverviewLayout(ctx: InternalLayoutCtx): LayoutResult {
       }
 
       if (resolved) {
-        // Prefer shrinking botH within [84..targetHeroH] first, then leafH within [34..baseLeafH], never colliding with bottomDockRect.y - 4
+        // Prefer shrinking botH within [84..targetHeroH] first, then leafH within [34..baseLeafH], never overflowing Zone 2A
         safeLeafH = baseLeafH
         const maxBotForTargetLeaf = availH - chosenGap - safeLeafH
         if (maxBotForTargetLeaf >= minHeroH) {
@@ -1261,7 +1351,7 @@ function computeOverviewLayout(ctx: InternalLayoutCtx): LayoutResult {
           downgradedUltraShort = true
           chosenGap = spareGap
           corridorHeight = spareGap
-          customSingleLaneOffset = Math.min(16, Math.max(12, spareGap - 6))
+          customSingleLaneOffset = Math.min(18, Math.max(12, spareGap - 6))
           botH = minHeroH
           safeLeafH = minLeafH
           safeLeafY = tier3Y + botH + chosenGap
@@ -1296,10 +1386,10 @@ function computeOverviewLayout(ctx: InternalLayoutCtx): LayoutResult {
         }
       }
     } else {
-      // No Tier 4 Leaves: force laneY <= (bottomDockRect ? bottomDockRect.y - 10 : canvasHeight - 12)
+      // No Tier 4 Leaves: force laneY <= maxNoLeafLaneY
       const minHeroH = 84
       const defaultBotH = Math.max(
-        bottomDockReserve > 0 ? 84 : 96,
+        ctx.bottomDockReserve > 0 ? 84 : 96,
         Math.min(targetHeroH, remainingH - 12)
       )
       botH = defaultBotH
@@ -1328,7 +1418,7 @@ function computeOverviewLayout(ctx: InternalLayoutCtx): LayoutResult {
           effectiveLaneCount = 1
           downgradedUltraShort = true
           botH = minHeroH
-          customSingleLaneOffset = Math.min(16, spareBelowMinHero)
+          customSingleLaneOffset = Math.min(18, spareBelowMinHero)
           corridorHeight = customSingleLaneOffset + 6
         } else {
           effectiveLaneCount = 0
@@ -1340,15 +1430,18 @@ function computeOverviewLayout(ctx: InternalLayoutCtx): LayoutResult {
       }
     }
 
-    // Reserve compact right slot if paged; keep >= 7px gap in narrow 4-col so compact raised seals keep >= 3.5px clearance
-    const pagerReserve = activePageCount > 1 ? 26 : 0
+    // Reserve compact right slot ONLY when paged without Overflow Active Strip (frees +26px horizontal card width on tall viewports!)
+    const pagerReserve = activePageCount > 1 && overflowActiveBots.length === 0 ? 26 : 0
     const rowUsableW = Math.max(200, usableW - pagerReserve)
     const botGapX = pageBots.length >= 4 && canvasWidth < 400 ? 7 : pageBots.length >= 5 ? 7 : 8
-    const maxBotW = Math.min(126, Math.max(76, Math.floor(rowUsableW / Math.max(2, pageBots.length))))
-    const botW = Math.min(
-      maxBotW,
-      Math.floor((rowUsableW - botGapX * Math.max(0, pageBots.length - 1)) / pageBots.length)
+    const equalSlotW = Math.floor(
+      (rowUsableW - botGapX * Math.max(0, pageBots.length - 1)) / Math.max(1, pageBots.length)
     )
+    const maxBotW =
+      pageBots.length <= 2
+        ? Math.min(168, Math.max(144, equalSlotW))
+        : Math.min(126, Math.max(76, Math.floor(rowUsableW / Math.max(2, pageBots.length))))
+    const botW = Math.min(maxBotW, equalSlotW)
     const rowTotalW = pageBots.length * botW + Math.max(0, pageBots.length - 1) * botGapX
     const botStartX = Math.round(padX + (rowUsableW - rowTotalW) / 2)
 
@@ -1546,7 +1639,7 @@ function computeOverviewLayout(ctx: InternalLayoutCtx): LayoutResult {
     }
 
     const ambientArcs: OverviewCollabArc[] = measuredSelected.map((item, idx) => {
-      const lane = Math.min(2, idx) as 0 | 1 | 2
+      const lane = Math.min(1, idx) as 0 | 1
       const rawOffset =
         lane === 0 && customSingleLaneOffset !== null
           ? customSingleLaneOffset
@@ -1635,9 +1728,7 @@ function computeOverviewLayout(ctx: InternalLayoutCtx): LayoutResult {
       const pillX = Math.max(padX, Math.min(canvasWidth - padX - pillW, lastBotRect.x + lastBotRect.w - pillW))
       const maxPillBottom = hasAnyLeaves
         ? safeLeafY - 2
-        : bottomDockRect
-          ? bottomDockRect.y - 4
-          : canvasHeight - 4
+        : maxNoLeafLaneY
       const deepestArcY =
         ambientArcs.length > 0 ? Math.max(...ambientArcs.map((a) => a.laneY)) : tier3Bottom + 16
       const desiredY =
@@ -1653,7 +1744,7 @@ function computeOverviewLayout(ctx: InternalLayoutCtx): LayoutResult {
       }
     }
 
-    // Off-page Dock Chips (NEVER draw broken stub lines toward canvas edges!)
+    // Off-page Dock Chips (NEVER draw broken stub lines toward canvas edges! Deduplicate cards already anchored by an ambient arc)
     const botsWithAmbientArc = new Set<string>()
     for (const arc of ambientArcs) {
       botsWithAmbientArc.add(arc.leadBotId)
@@ -1663,6 +1754,8 @@ function computeOverviewLayout(ctx: InternalLayoutCtx): LayoutResult {
     for (const botNode of activeBots) {
       const entries = offpageByVisibleBot.get(botNode.bot.id)
       if (!entries || entries.length === 0) continue
+      // Item 952 A2: deduplicate left/right dual-capsule pinching on cards already participating in an ambient arc
+      if (botsWithAmbientArc.has(botNode.bot.id)) continue
       entries.sort((a, b) => {
         const aNy = a.candidate.isNeedsYouPriority ? 0 : 1
         const bNy = b.candidate.isNeedsYouPriority ? 0 : 1
@@ -1687,9 +1780,7 @@ function computeOverviewLayout(ctx: InternalLayoutCtx): LayoutResult {
         : Math.min(botNode.rect.w + 4, 108)
       const maxChipBottom = hasAnyLeaves
         ? safeLeafY - 3
-        : bottomDockRect
-          ? bottomDockRect.y - 4
-          : canvasHeight - 4
+        : maxNoLeafLaneY
       let chipX: number
       let chipY: number
       if (useCompactChip) {
@@ -1723,9 +1814,7 @@ function computeOverviewLayout(ctx: InternalLayoutCtx): LayoutResult {
       if (overflowPillRect && rectsOverlap(chipRect, overflowPillRect)) {
         const maxPillBottom = hasAnyLeaves
           ? safeLeafY - 2
-          : bottomDockRect
-            ? bottomDockRect.y - 4
-            : canvasHeight - 4
+          : maxNoLeafLaneY
         if (!useCompactChip) {
           // Wide card: try clamping width cleanly to the left of overflowPillRect first
           const availLeftW = overflowPillRect.x - chipRect.x - 4
@@ -1790,12 +1879,31 @@ function computeOverviewLayout(ctx: InternalLayoutCtx): LayoutResult {
       downgradedUltraShort,
       collapsedAllToOverflow
     }
+
+    const deepestLeafBottom =
+      leafNodes.length > 0 ? Math.max(...leafNodes.map((l) => l.rect.y + l.rect.h)) : 0
+    const deepestArcBottom =
+      ambientArcs.length > 0 ? Math.max(...ambientArcs.map((a) => a.laneY + 8)) : 0
+    const deepestChipBottom =
+      offpageChips.length > 0 ? Math.max(...offpageChips.map((c) => c.rect.y + c.rect.h + 2)) : 0
+    const deepestPillBottom = overflowPillRect ? overflowPillRect.y + overflowPillRect.h + 2 : 0
+    topologyContentHeight = Math.min(
+      canvasHeight,
+      Math.max(
+        tier3Bottom + 8,
+        deepestLeafBottom + 6,
+        deepestArcBottom,
+        deepestChipBottom,
+        deepestPillBottom
+      )
+    )
   }
 
   const msg = getMessages(ctx.locale)
   return {
     canvasWidth,
     canvasHeight,
+    topologyContentHeight,
     topbarHeight: ctx.topbarHeight,
     dockHeight: ctx.dockHeight,
     bannerHeight: ctx.bannerHeight,
@@ -1817,17 +1925,26 @@ function computeOverviewLayout(ctx: InternalLayoutCtx): LayoutResult {
     activePage,
     activePageCount,
     activeHiddenCount,
+    overflowActiveBots,
     leafNodes,
     idleSectionRect: null,
-    idleCols: getIdleGridColumns(canvasWidth),
+    idleCols,
     idleBots: [],
     idleTotalCount: 0,
     idlePage: 0,
     idlePageCount: 1,
     idleHiddenCount: 0,
     standbyCapsuleRect,
-    bottomDockReserve,
-    bottomDockRect,
+    standbyShelf: {
+      mode: standbyShelfMode,
+      idleBots: showStandbyShelf ? allIdle : [],
+      totalIdleCount: showStandbyShelf ? allIdle.length : 0,
+      reservedHeight: standbyShelfReserved,
+      cols: idleCols,
+      maxVisibleRows: standbyShelfMaxRows
+    },
+    bottomDockReserve: ctx.bottomDockReserve,
+    bottomDockRect: ctx.bottomDockRect,
     collabRail,
     edges: applyEdgeAnimationCap(sortEdgesForZOrder(edges))
   }
@@ -2136,6 +2253,7 @@ function computeGroupDrillDownLayout(ctx: InternalLayoutCtx): LayoutResult {
   return {
     canvasWidth,
     canvasHeight,
+    topologyContentHeight: canvasHeight,
     topbarHeight: ctx.topbarHeight,
     dockHeight: ctx.dockHeight,
     bannerHeight: ctx.bannerHeight,
@@ -2155,6 +2273,7 @@ function computeGroupDrillDownLayout(ctx: InternalLayoutCtx): LayoutResult {
     activePage,
     activePageCount,
     activeHiddenCount,
+    overflowActiveBots: [],
     leafNodes,
     idleSectionRect,
     idleCols,
@@ -2164,8 +2283,16 @@ function computeGroupDrillDownLayout(ctx: InternalLayoutCtx): LayoutResult {
     idlePageCount,
     idleHiddenCount,
     standbyCapsuleRect,
-    bottomDockReserve: 0,
-    bottomDockRect: null,
+    standbyShelf: {
+      mode: 'hidden',
+      idleBots: [],
+      totalIdleCount: 0,
+      reservedHeight: 0,
+      cols: idleCols,
+      maxVisibleRows: 0
+    },
+    bottomDockReserve: ctx.bottomDockReserve,
+    bottomDockRect: ctx.bottomDockRect,
     collabRail: createEmptyCollabRail(),
     edges: applyEdgeAnimationCap(sortEdgesForZOrder(edges))
   }
