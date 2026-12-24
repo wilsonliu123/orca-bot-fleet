@@ -412,12 +412,37 @@ describe('Item 946 UI/UX Polish — Packages 2, 3 & 4 (Scheme A)', () => {
       const freshPrimaryCta = host.querySelector('.bf-detail-cta-primary')!
       assert.equal(freshPrimaryCta.focused, true, 'Silent patch flush must restore focus to .bf-detail-cta-primary')
 
-      // Switch to Chats tab and verify onBotPatched silently refreshes Chats too
+      // Switch to Chats tab while a deferred detail refresh is pending -> switchTab clears stale deferral
+      selectedText = 'Task rev 2'
+      ctrl.onBotPatched(bot)
+      await new Promise((r) => setTimeout(r, 15))
       const chatsTab = host.querySelectorAll('.bf-detail-tab')[1]
       chatsTab.dispatchClick()
+      selectedText = ''
+      for (const fn of [...(docListeners.get('selectionchange') ?? [])]) fn()
+      assert.equal(ctrl.getState().activeTab, 'chats', 'Flushing after switchTab must not overwrite Chats tab')
+
+      // Silent patch on Chats tab refreshes Chats
       ctrl.onBotPatched(bot)
       await new Promise((r) => setTimeout(r, 15))
       assert.equal(chatsFetchCount, 2, 'onBotPatched on Chats tab must silently refresh Chats')
+
+      // Unlisted focusable control inside modal must fall back to backFace instead of escaping dialog
+      const historyBtn = host.querySelector('.bf-chat-history-toggle')
+      if (historyBtn) {
+        const unlisted = new FakeEl('button')
+        unlisted.className = 'bf-unlisted-temp-btn'
+        backFace.appendChild(unlisted)
+        unlisted.focus()
+        ;(globalThis as Record<string, unknown>).__fakeActiveElement = unlisted
+        ctrl.onBotPatched(bot)
+        await new Promise((r) => setTimeout(r, 15))
+        assert.equal(
+          backFace.contains((globalThis as Record<string, unknown>).__fakeActiveElement),
+          true,
+          'Focus must never escape aria-modal dialog on silent refresh'
+        )
+      }
     } finally {
       ;(globalThis as Record<string, unknown>).document = prevDoc
       ;(globalThis as Record<string, unknown>).window = prevWin
@@ -737,7 +762,7 @@ describe('Item 946 UI/UX Polish — Packages 2, 3 & 4 (Scheme A)', () => {
         return n
       },
       get activeElement() {
-        return null
+        return (globalThis as Record<string, unknown>).__fakeActiveElement ?? null
       }
     }
     try {
@@ -803,8 +828,11 @@ describe('Item 946 UI/UX Polish — Packages 2, 3 & 4 (Scheme A)', () => {
       const roleEl = busyHost.querySelector('.bf-detail-role')!
       assert.equal(roleEl.classList.contains('is-collapsed'), true)
       assert.equal(roleEl.getAttribute('role'), 'button')
+      roleEl.focus()
       roleEl.dispatchClick()
-      assert.equal(busyHost.querySelector('.bf-detail-role')!.classList.contains('is-expanded'), true)
+      const expandedRoleEl = busyHost.querySelector('.bf-detail-role')!
+      assert.equal(expandedRoleEl.classList.contains('is-expanded'), true)
+      assert.equal(expandedRoleEl.focused, true, 'Toggling role summary must preserve focus on .bf-detail-role')
     } finally {
       ;(globalThis as Record<string, unknown>).document = prevDoc
       ;(globalThis as Record<string, unknown>).requestAnimationFrame = prevRaf

@@ -1081,17 +1081,31 @@ export class CardDetailController {
 
   private runWithFocusPreservation(fn: () => void): void {
     const active = typeof document !== 'undefined' ? document.activeElement : null
+    const hadFocusInside = Boolean(
+      active &&
+        this.backFaceEl &&
+        typeof this.backFaceEl.contains === 'function' &&
+        this.backFaceEl.contains(active as Node)
+    )
     const captured = captureDetailFocusTarget(this.backFaceEl, active)
     fn()
-    if (captured) {
-      const afterActive = typeof document !== 'undefined' ? document.activeElement : null
-      const focusLost =
-        !afterActive ||
-        (this.backFaceEl &&
+    const afterActive = typeof document !== 'undefined' ? document.activeElement : null
+    const focusLost =
+      !afterActive ||
+      Boolean(
+        this.backFaceEl &&
           typeof this.backFaceEl.contains === 'function' &&
-          !this.backFaceEl.contains(afterActive))
+          !this.backFaceEl.contains(afterActive)
+      )
+    if (captured) {
       if (focusLost || captured.selector !== '__back_face__') {
         this.restoreCapturedFocus(captured)
+      }
+    } else if (hadFocusInside && focusLost && this.backFaceEl) {
+      try {
+        this.backFaceEl.focus({ preventScroll: true })
+      } catch {
+        this.backFaceEl.focus()
       }
     }
   }
@@ -1402,7 +1416,6 @@ export class CardDetailController {
             this.renderBody(bot, this.currentDetail)
             return
           }
-          const prevScrollTop = this.bodyEl?.scrollTop ?? 0
           const prevTab = this.state.activeTab
           const isInitialDetail = this.currentDetail === null
           this.currentDetail = detail
@@ -1416,19 +1429,31 @@ export class CardDetailController {
             skeletonVisible: false
           }
           const renderUpdate = () => {
-            this.renderHeader(bot, detail)
-            if (!(silent && autoLandTab === 'chats' && prevTab === 'chats')) {
-              this.renderBody(bot, detail)
+            if (
+              this.state.botId !== botId ||
+              this.state.phase === 'closed' ||
+              this.state.phase === 'closing'
+            ) {
+              return
+            }
+            const liveBot = this.cb.getBotById(botId)
+            if (!liveBot) return
+            const liveScrollTop = this.bodyEl?.scrollTop ?? 0
+            this.renderHeader(liveBot, this.currentDetail)
+            if (!(silent && this.state.activeTab === 'chats')) {
+              this.renderBody(liveBot, this.currentDetail)
               if (this.bodyEl && silent) {
-                this.bodyEl.scrollTop = prevScrollTop
+                this.bodyEl.scrollTop = liveScrollTop
               }
             }
-            this.renderFooter(bot, detail)
+            this.renderFooter(liveBot, this.currentDetail)
             this.syncBodyScrollFade()
           }
           if (silent) {
             this.runOrDeferSilentRefresh('detail', renderUpdate)
           } else {
+            this.pendingSilentDetailApply = null
+            if (!this.pendingSilentChatsApply) this.clearSelectionDeferral()
             renderUpdate()
           }
         }
@@ -1527,7 +1552,6 @@ export class CardDetailController {
             }
             return
           }
-          const prevScrollTop = this.bodyEl?.scrollTop ?? 0
           const mergedClosed =
             opts.includeClosed || res.closedChats.length > 0
               ? res.closedChats
@@ -1549,12 +1573,22 @@ export class CardDetailController {
             closedHistoryLoaded: this.state.closedHistoryLoaded || opts.includeClosed
           }
           const renderChatsUpdate = () => {
-            this.renderHeader(bot, this.currentDetail)
+            if (
+              this.state.botId !== botId ||
+              this.state.phase === 'closed' ||
+              this.state.phase === 'closing'
+            ) {
+              return
+            }
+            const liveBot = this.cb.getBotById(botId)
+            if (!liveBot) return
+            const liveScrollTop = this.bodyEl?.scrollTop ?? 0
+            this.renderHeader(liveBot, this.currentDetail)
             if (this.state.activeTab === 'chats') {
               if (opts.silent) {
-                this.refreshChatsViewForThreshold(bot, prevScrollTop)
+                this.refreshChatsViewForThreshold(liveBot, liveScrollTop)
               } else {
-                this.renderBody(bot, this.currentDetail)
+                this.renderBody(liveBot, this.currentDetail)
               }
             }
             this.syncBodyScrollFade()
@@ -1562,6 +1596,8 @@ export class CardDetailController {
           if (opts.silent) {
             this.runOrDeferSilentRefresh('chats', renderChatsUpdate)
           } else {
+            this.pendingSilentChatsApply = null
+            if (!this.pendingSilentDetailApply) this.clearSelectionDeferral()
             renderChatsUpdate()
           }
         }
@@ -1607,6 +1643,7 @@ export class CardDetailController {
 
   private switchTab(bot: FleetBotNode, tab: DetailTabKey, focusTabBtn = false): void {
     if (this.state.activeTab === tab && this.state.userPickedTab) return
+    this.clearSelectionDeferral()
     this.clearFeedback()
     this.state = {
       ...this.state,
@@ -1706,7 +1743,7 @@ export class CardDetailController {
         const toggleRole = () => {
           if (hasActiveTextSelection()) return
           this.state = { ...this.state, roleExpanded: !this.state.roleExpanded }
-          this.renderHeader(bot, detail)
+          this.runWithFocusPreservation(() => this.renderHeader(bot, detail))
           this.syncBodyScrollFade()
         }
         roleEl.addEventListener('click', toggleRole)
