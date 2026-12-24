@@ -2,7 +2,11 @@ import { execFile } from 'node:child_process'
 import fs from 'node:fs'
 import os from 'node:os'
 import { win32 } from 'node:path'
-import { normalizeBotChatOpenTarget } from './bot-chats.ts'
+import {
+  BOT_CHAT_BATCH_CLOSE_CAP,
+  normalizeBotChatCloseId,
+  normalizeBotChatOpenTarget
+} from './bot-chats.ts'
 import {
   type ParsedBotChatEntry,
   type ParsedInboxMessage,
@@ -27,11 +31,17 @@ const MAC_ORCA_BIN = '/Applications/Orca.app/Contents/Resources/bin/orca'
 
 export const DEFAULT_MAX_CONCURRENCY = 3
 export const DEFAULT_CLI_TIMEOUT_MS = 4_000
+export const BOT_CHAT_CLOSE_TIMEOUT_MS = 10_000
+
+export interface CliExecJsonOptions {
+  allowNonZeroJson?: boolean
+}
 
 export type CliExecJsonFn = (
   args: readonly string[],
   signal: AbortSignal,
-  timeoutMs: number
+  timeoutMs: number,
+  options?: CliExecJsonOptions
 ) => Promise<unknown>
 
 function buildOrcaCliEnv(): Record<string, string | undefined> {
@@ -58,11 +68,48 @@ export function resolveOrcaExecutable(
   return 'orca'
 }
 
+function isFatalCliProcessError(err: unknown, signal: AbortSignal): boolean {
+  if (signal.aborted) return true
+  if (!err || typeof err !== 'object') return false
+  const rec = err as { killed?: boolean; code?: string | number; name?: string }
+  if (rec.killed) return true
+  if (rec.name === 'AbortError') return true
+  if (
+    rec.code === 'ENOENT' ||
+    rec.code === 'EACCES' ||
+    rec.code === 'ETIMEDOUT' ||
+    rec.code === 'ABORT_ERR'
+  ) {
+    return true
+  }
+  return false
+}
+
+function tryParseNonZeroCliJson(stdout: string): Record<string, unknown> | null {
+  const trimmed = typeof stdout === 'string' ? stdout.trim() : ''
+  if (!trimmed) return null
+  try {
+    const parsed = JSON.parse(trimmed) as unknown
+    if (
+      parsed &&
+      typeof parsed === 'object' &&
+      !Array.isArray(parsed) &&
+      typeof (parsed as Record<string, unknown>).ok === 'boolean'
+    ) {
+      return parsed as Record<string, unknown>
+    }
+  } catch {
+    // Non-JSON stdout falls back to rejecting with original process error
+  }
+  return null
+}
+
 function execFileJsonOnce(
   bin: string,
   args: readonly string[],
   signal: AbortSignal,
-  timeoutMs: number
+  timeoutMs: number,
+  options?: CliExecJsonOptions
 ): Promise<unknown> {
   return new Promise((resolve, reject) => {
     execFile(
@@ -77,6 +124,13 @@ function execFileJsonOnce(
       },
       (err, stdout) => {
         if (err) {
+          if (options?.allowNonZeroJson && !isFatalCliProcessError(err, signal)) {
+            const parsed = tryParseNonZeroCliJson(stdout)
+            if (parsed !== null) {
+              resolve(parsed)
+              return
+            }
+          }
           reject(err)
           return
         }
@@ -97,11 +151,12 @@ function execFileJsonOnce(
 export async function defaultExecOrcaJson(
   args: readonly string[],
   signal: AbortSignal,
-  timeoutMs: number
+  timeoutMs: number,
+  options?: CliExecJsonOptions
 ): Promise<unknown> {
   const primary = resolveOrcaExecutable()
   try {
-    return await execFileJsonOnce(primary, args, signal, timeoutMs)
+    return await execFileJsonOnce(primary, args, signal, timeoutMs, options)
   } catch (err) {
     const code = (err as { code?: string } | null)?.code
     if (
@@ -110,7 +165,7 @@ export async function defaultExecOrcaJson(
       process.platform === 'darwin' &&
       fs.existsSync(MAC_ORCA_BIN)
     ) {
-      return await execFileJsonOnce(MAC_ORCA_BIN, args, signal, timeoutMs)
+      return await execFileJsonOnce(MAC_ORCA_BIN, args, signal, timeoutMs, options)
     }
     throw err
   }
@@ -182,7 +237,11 @@ export class BoundedCliRunner {
     next?.()
   }
 
-  async runJson(args: readonly string[], timeoutMs = this.defaultTimeoutMs): Promise<unknown> {
+  async runJson(
+    args: readonly string[],
+    timeoutMs = this.defaultTimeoutMs,
+    options?: CliExecJsonOptions
+  ): Promise<unknown> {
     if (this.disposed) throw new Error('CLI runner disposed')
     const acquired = await this.acquire()
     if (!acquired) throw new Error('CLI runner disposed')
@@ -192,7 +251,7 @@ export class BoundedCliRunner {
     const timer = setTimeout(() => controller.abort(), timeoutMs)
     this.totalCalls += 1
     try {
-      return await this.execFn(args, controller.signal, timeoutMs)
+      return await this.execFn(args, controller.signal, timeoutMs, options)
     } finally {
       clearTimeout(timer)
       this.activeControllers.delete(controller)
@@ -687,21 +746,146 @@ export async function fetchBotChatsLocal(
 export async function openBotChatFocusLocal(
   runner: BoundedCliRunner,
   botName: string,
-  chatId: string
+  chatId: string,
+  options?: { focus?: boolean }
 ): Promise<boolean> {
   const normalizedChatId = normalizeBotChatOpenTarget(chatId)
   if (!normalizedChatId) return false
-  const payload = (await runner.runJson([
+  const args = ['bot', 'chats', 'open', normalizedChatId, '--bot', botName]
+  if (options?.focus !== false) {
+    args.push('--focus')
+  }
+  args.push('--environment', 'local', '--json')
+  const payload = (await runner.runJson(args)) as { ok?: boolean } | null
+  return Boolean(payload?.ok)
+}
+
+export interface CloseBotChatsLocalResult {
+  ok: boolean
+  closedIds: string[]
+  refused: Array<{ id: string; reason: string }>
+  error?: string
+}
+
+const botChatsCloseSupportCache = new WeakMap<BoundedCliRunner, boolean>()
+
+/**
+ * Zero-arg capability probe for `orca bot chats close`.
+ * Caches definitive CLI answers (`Missing <chat-id>` => true, `Unknown command` => false)
+ * per runner instance, while NEVER caching transient spawn/abort/timeout failures.
+ */
+export async function detectBotChatsCloseSupport(runner: BoundedCliRunner): Promise<boolean> {
+  const cached = botChatsCloseSupportCache.get(runner)
+  if (cached !== undefined) return cached
+
+  try {
+    const payload = (await runner.runJson(
+      ['bot', 'chats', 'close', '--json'],
+      DEFAULT_CLI_TIMEOUT_MS,
+      { allowNonZeroJson: true }
+    )) as { ok?: unknown; error?: unknown } | null
+
+    if (payload && typeof payload === 'object') {
+      const errMsg = typeof payload.error === 'string' ? payload.error : ''
+      if (/missing\s*<chat-id>|missing.*chat/i.test(errMsg)) {
+        botChatsCloseSupportCache.set(runner, true)
+        return true
+      }
+      if (/unknown\s+command/i.test(errMsg)) {
+        botChatsCloseSupportCache.set(runner, false)
+        return false
+      }
+      if (payload.ok === true) {
+        botChatsCloseSupportCache.set(runner, true)
+        return true
+      }
+    }
+    return false
+  } catch {
+    return false
+  }
+}
+
+/**
+ * Closes up to 100 validated local Bot Chat IDs using repeatable `--chat <id>` flags (no `--`).
+ * Parses non-zero stdout JSON safely and only treats explicit `status === 'closed'` as closed.
+ */
+export async function closeBotChatsLocal(
+  runner: BoundedCliRunner,
+  botName: string,
+  chatIds: readonly string[]
+): Promise<CloseBotChatsLocalResult> {
+  const seen = new Set<string>()
+  const normalizedIds: string[] = []
+  for (const rawId of chatIds) {
+    const clean = normalizeBotChatCloseId(rawId)
+    if (!clean || seen.has(clean)) continue
+    seen.add(clean)
+    normalizedIds.push(clean)
+    if (normalizedIds.length >= BOT_CHAT_BATCH_CLOSE_CAP) break
+  }
+
+  if (normalizedIds.length === 0) {
+    return { ok: false, closedIds: [], refused: [] }
+  }
+
+  const args = [
     'bot',
     'chats',
-    'open',
-    normalizedChatId,
+    'close',
+    ...normalizedIds.flatMap((id) => ['--chat', id]),
     '--bot',
     botName,
-    '--focus',
     '--environment',
     'local',
     '--json'
-  ])) as { ok?: boolean } | null
-  return Boolean(payload?.ok)
+  ]
+
+  const payload = (await runner.runJson(args, BOT_CHAT_CLOSE_TIMEOUT_MS, {
+    allowNonZeroJson: true
+  })) as {
+    ok?: boolean
+    error?: string
+    result?: { chats?: unknown[] }
+  } | null
+
+  const errMsg = typeof payload?.error === 'string' ? payload.error.trim() : ''
+  if (errMsg && /unknown\s+command/i.test(errMsg)) {
+    botChatsCloseSupportCache.set(runner, false)
+    return { ok: false, closedIds: [], refused: [], error: errMsg }
+  }
+
+  const rawChats = Array.isArray(payload?.result?.chats) ? payload!.result!.chats : null
+  if (!rawChats) {
+    return {
+      ok: false,
+      closedIds: [],
+      refused: [],
+      error: errMsg || 'Invalid close response'
+    }
+  }
+
+  const closedIds: string[] = []
+  const refused: Array<{ id: string; reason: string }> = []
+  for (const entry of rawChats) {
+    if (!entry || typeof entry !== 'object') continue
+    const rec = entry as Record<string, unknown>
+    const id = typeof rec.id === 'string' ? rec.id.trim() : ''
+    if (!id) continue
+    const status = typeof rec.status === 'string' ? rec.status.trim() : ''
+    const reason = typeof rec.reason === 'string' ? rec.reason.trim() : ''
+    if (status === 'closed') {
+      closedIds.push(id)
+    } else {
+      refused.push({ id, reason: reason || status || 'refused' })
+    }
+  }
+
+  const ok = Boolean(payload?.ok) || closedIds.length > 0 || refused.length > 0
+  return {
+    ok,
+    closedIds,
+    refused,
+    ...(errMsg && !ok ? { error: errMsg } : {})
+  }
 }

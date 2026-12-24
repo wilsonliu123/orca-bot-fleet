@@ -634,9 +634,11 @@ class BotFleetApp {
       fetchBotDetail: (botId) => orca.plugin.request('fleet.botDetail', { botId }),
       fetchBotChats: (botId, includeClosed) =>
         orca.plugin.request('fleet.botChats', { botId, includeClosed }),
+      onCloseBotChats: (botId, chatIds, includeClosed) =>
+        orca.plugin.request('fleet.closeBotChats', { botId, chatIds, includeClosed }),
       populateAvatarSlot: (slot, bot) => this.populateAvatarSlot(slot, bot),
       onFocusBot: (bot) => void this.focusBot(bot),
-      onFocusBotChat: (botId, chatId) => this.focusBotChat(botId, chatId),
+      onFocusBotChat: (botId, chatId, options) => this.focusBotChat(botId, chatId, options),
       onFocusWorker: (botId, workerId) => void this.focusWorker(botId, workerId),
       onFocusNeedsYou: (botId, itemUid, chatId) => void this.focusNeedsYou(botId, itemUid, chatId),
       onFocusPeerCollab: (helperBotId, targetChatId, topicShort) =>
@@ -1706,20 +1708,32 @@ class BotFleetApp {
     }
   }
 
-  private async focusBotChat(botId: string, chatId: string): Promise<FocusResult> {
+  private async focusBotChat(
+    botId: string,
+    chatId: string,
+    options?: { focus?: boolean }
+  ): Promise<FocusResult> {
     try {
-      const res = await orca.plugin.request('fleet.focusBotChat', { botId, chatId })
+      const res = await orca.plugin.request('fleet.focusBotChat', {
+        botId,
+        chatId,
+        ...(options?.focus === undefined ? {} : { focus: options.focus })
+      })
       if (!res.ok) {
-        const { msg } = this.getMsg()
-        this.showUndoToast(msg.toastFocusFailed)
+        if (options?.focus !== false) {
+          const { msg } = this.getMsg()
+          this.showUndoToast(msg.toastFocusFailed)
+        }
       } else if (res.fallbackToHome) {
         const { msg } = this.getMsg()
         this.showUndoToast(msg.toastFocusChatFallbackHome)
       }
       return res
     } catch {
-      const { msg } = this.getMsg()
-      this.showUndoToast(msg.toastFocusFailed)
+      if (options?.focus !== false) {
+        const { msg } = this.getMsg()
+        this.showUndoToast(msg.toastFocusFailed)
+      }
       return { ok: false, method: 'none', error: 'Focus request failed' }
     }
   }
