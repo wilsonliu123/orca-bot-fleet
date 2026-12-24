@@ -857,7 +857,10 @@ export function createAmbientCollabArcsSvg(options: {
 }): SVGSVGElement {
   const { collabRail, width, height, theme, msg, onHoverArc, onLeaveArc, onActivateArc } = options
   const svg = svgEl('svg')
-  svg.setAttribute('class', 'bf-collab-ambient-svg')
+  svg.setAttribute(
+    'class',
+    `bf-collab-ambient-svg${collabRail.laneCount >= 2 ? ' is-multi-lane' : ''}`
+  )
   svg.setAttribute('viewBox', `0 0 ${width} ${height}`)
 
   const isTerminal = theme === 'terminal'
@@ -2433,12 +2436,23 @@ export class SquadStageController {
       for (const edge of sat.edges.slice(0, 6)) {
         const btn = el('button', 'bf-menu-item bf-squad-topic-row')
         btn.type = 'button'
-        btn.appendChild(
-          el(
+        if (this.callbacks.isCvdTheme?.()) {
+          const isPending = edge.kind === 'pending'
+          const cvdGlyph = el(
             'span',
-            `bf-dot ${edge.kind === 'pending' ? 'bf-dot--blue' : 'bf-dot--emerald'}`
+            `bf-squad-topic-cvd ${isPending ? 'bf-squad-topic-cvd--pending' : 'bf-squad-topic-cvd--recent'}`,
+            isPending ? '●' : '✓'
           )
-        )
+          cvdGlyph.setAttribute('aria-hidden', 'true')
+          btn.appendChild(cvdGlyph)
+        } else {
+          btn.appendChild(
+            el(
+              'span',
+              `bf-dot ${edge.kind === 'pending' ? 'bf-dot--blue' : 'bf-dot--emerald'}`
+            )
+          )
+        }
         btn.appendChild(
           el('span', 'bf-stack-label', edge.topicShort || msg.squadSummaryActiveCollab(sat.helperBot.name))
         )

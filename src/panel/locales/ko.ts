@@ -84,6 +84,7 @@ export const ko: UiMessages = {
   toastRenamedGroup: (n) => `"${n}"(으)로 이름 변경됨`,
   toastDeletedGroup: (n) => `"${n}" 삭제됨 (Bot 유지)`,
   toastRecomputed: '잠금 해제된 Bot을 재분류했습니다',
+  toastClearedCompletions: (count) => `최근 완료 ${count}건을 비웠습니다`,
   toastUndo: '실행 취소',
   toastFocusFailed: '대상 워크스페이스를 열 수 없습니다',
   errorLoadFailed: 'Bot Fleet 상태를 불러올 수 없습니다',

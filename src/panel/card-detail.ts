@@ -128,6 +128,7 @@ export interface DetailOverlayState {
   skeletonVisible: boolean
   expandedWorking: boolean
   expandedPlanned: boolean
+  roleExpanded: boolean
   chatsLoadState: 'idle' | 'loading' | 'loaded' | 'error'
   chatsSkeletonVisible: boolean
   chatsExpandedLimit: number
@@ -153,6 +154,7 @@ export function createInitialDetailState(): DetailOverlayState {
     skeletonVisible: false,
     expandedWorking: false,
     expandedPlanned: false,
+    roleExpanded: false,
     chatsLoadState: 'idle',
     chatsSkeletonVisible: false,
     chatsExpandedLimit: BOT_CHAT_INITIAL_LIMIT,
@@ -354,6 +356,134 @@ export function computeDetailStatStrip(
 }
 
 /**
+ * Reorders the 3-column Stat Strip to match Body urgency:
+ * Col 1: Needs you | Col 2: Working | Col 3: Waiting or Planned.
+ */
+export function orderDetailStatStripByUrgency(
+  stats: readonly [DetailStatCell, DetailStatCell, DetailStatCell]
+): [DetailStatCell, DetailStatCell, DetailStatCell] {
+  const needsYou = stats.find((c) => c.key === 'needs_you') ?? stats[2]
+  const working = stats.find((c) => c.key === 'working') ?? stats[0]
+  const secondary = stats.find((c) => c.key === 'waiting' || c.key === 'planned') ?? stats[1]
+  return [needsYou, working, secondary]
+}
+
+/**
+ * Collapses the 2-line role summary to 1 line (expandable on click) when >= 3 active tasks exist.
+ */
+export function shouldCollapseDetailRole(
+  detail: FleetBotDetail | null,
+  bot: FleetBotNode | null
+): boolean {
+  if (detail) {
+    const workingCount = buildWorkingTasks(detail, bot).length
+    const totalActive = workingCount + detail.needsYouItems.length + detail.waitingItems.length
+    return totalActive >= 3
+  }
+  if (!bot) return false
+  const totalActive =
+    Math.max(bot.inProgressCount, bot.runningWorkerCount) + bot.needsYouCount + bot.waitingCount
+  return totalActive >= 3
+}
+
+interface CapturedDetailFocus {
+  selector: string
+  attrKey?: string
+  attrVal?: string
+  childClass?: string
+  selectionStart?: number | null
+  selectionEnd?: number | null
+}
+
+function escapeAttrSelector(val: string): string {
+  return val.replace(/["\\]/g, '\\$&')
+}
+
+export function captureDetailFocusTarget(
+  backFaceEl: HTMLElement | null,
+  activeEl: unknown
+): CapturedDetailFocus | null {
+  if (!backFaceEl || !activeEl || typeof activeEl !== 'object') return null
+  if (typeof backFaceEl.contains === 'function' && !backFaceEl.contains(activeEl as Node)) {
+    return null
+  }
+  if (activeEl === backFaceEl) {
+    return { selector: '__back_face__' }
+  }
+  const elem = activeEl as HTMLElement
+  const getAttr = (k: string): string | null =>
+    typeof elem.getAttribute === 'function' ? elem.getAttribute(k) : null
+
+  const tab = getAttr('data-detail-tab') ?? elem.dataset?.detailTab
+  if (tab) {
+    return {
+      selector: `[data-detail-tab="${escapeAttrSelector(tab)}"]`,
+      attrKey: 'data-detail-tab',
+      attrVal: tab
+    }
+  }
+  const workerId = getAttr('data-worker-id') ?? elem.dataset?.workerId
+  if (workerId) {
+    return {
+      selector: `[data-worker-id="${escapeAttrSelector(workerId)}"]`,
+      attrKey: 'data-worker-id',
+      attrVal: workerId
+    }
+  }
+  const itemUid = getAttr('data-item-uid') ?? elem.dataset?.itemUid
+  if (itemUid) {
+    return {
+      selector: `[data-item-uid="${escapeAttrSelector(itemUid)}"]`,
+      attrKey: 'data-item-uid',
+      attrVal: itemUid
+    }
+  }
+  const chatRow =
+    typeof elem.closest === 'function'
+      ? (elem.closest('[data-chat-id]') as HTMLElement | null)
+      : (elem as unknown as { parent?: HTMLElement | null }).parent?.dataset?.chatId
+        ? ((elem as unknown as { parent?: HTMLElement | null }).parent ?? null)
+        : null
+  const chatId = chatRow?.getAttribute?.('data-chat-id') ?? chatRow?.dataset?.chatId ?? getAttr('data-chat-id') ?? elem.dataset?.chatId
+  if (chatId) {
+    const isClose = elem.classList?.contains?.('bf-chat-close-btn')
+    const childClass = isClose ? 'bf-chat-close-btn' : 'bf-chat-main'
+    return {
+      selector: `[data-chat-id="${escapeAttrSelector(chatId)}"] .${childClass}`,
+      attrKey: 'data-chat-id',
+      attrVal: chatId,
+      childClass
+    }
+  }
+  if (getAttr('data-detail-role-toggle') === '1' || elem.dataset?.detailRoleToggle === '1') {
+    return { selector: '.bf-detail-role', attrKey: 'data-detail-role-toggle', attrVal: '1' }
+  }
+
+  const singleClasses = [
+    'bf-chat-filter-input',
+    'bf-chat-cleanup-btn',
+    'bf-chat-history-toggle',
+    'bf-detail-flip-btn',
+    'bf-detail-cta-primary',
+    'bf-detail-cta-secondary',
+    'bf-detail-retry-btn'
+  ]
+  for (const cls of singleClasses) {
+    if (elem.classList?.contains?.(cls)) {
+      const captured: CapturedDetailFocus = { selector: `.${cls}` }
+      if (cls === 'bf-chat-filter-input' && 'selectionStart' in elem) {
+        const inp = elem as HTMLInputElement
+        captured.selectionStart = inp.selectionStart
+        captured.selectionEnd = inp.selectionEnd
+      }
+      return captured
+    }
+  }
+
+  return null
+}
+
+/**
  * Computes Body section order & promotion rules:
  * - When highest state is 'planned', Planned Queue auto-promotes to top of Body showing up to 4 items.
  * - Otherwise Planned Queue sits after active sections showing up to 2 items + expand.
@@ -501,9 +631,13 @@ export class CardDetailController {
   private backFaceEl: HTMLElement | null = null
   private headerEl: HTMLElement | null = null
   private bodyEl: HTMLElement | null = null
+  private bodyScrollFadeEl: HTMLElement | null = null
   private feedbackHostEl: HTMLElement | null = null
   private footerEl: HTMLElement | null = null
   private chatsListHostEl: HTMLElement | null = null
+  private pendingSilentDetailApply: (() => void) | null = null
+  private pendingSilentChatsApply: (() => void) | null = null
+  private selectionDeferredCleanup: (() => void) | null = null
 
   private activeFeedback: {
     botId: string
@@ -714,6 +848,19 @@ export class CardDetailController {
     }
     if (bot.id !== this.state.botId) return
     this.loadDetailForBot(bot.id, true)
+    const canSilentRefreshChats =
+      this.state.activeTab === 'chats' &&
+      Boolean(this.cb.fetchBotChats) &&
+      this.state.openingChatId === null &&
+      this.state.closingChatIds.length === 0 &&
+      !this.state.batchClosing &&
+      !this.state.batchConfirmOpen
+    if (canSilentRefreshChats) {
+      this.loadChatsForBot(bot.id, {
+        includeClosed: this.state.closedHistoryExpanded,
+        silent: true
+      })
+    }
   }
 
   /**
@@ -727,6 +874,7 @@ export class CardDetailController {
     this.flightEl.style.top = `${rect.y}px`
     this.flightEl.style.width = `${rect.w}px`
     this.flightEl.style.height = `${rect.h}px`
+    this.syncBodyScrollFade()
   }
 
   /**
@@ -848,6 +996,164 @@ export class CardDetailController {
       }
       this.openRafId = null
     }
+    this.clearSelectionDeferral()
+  }
+
+  private clearSelectionDeferral(): void {
+    if (this.selectionDeferredCleanup) {
+      this.selectionDeferredCleanup()
+      this.selectionDeferredCleanup = null
+    }
+    this.pendingSilentDetailApply = null
+    this.pendingSilentChatsApply = null
+  }
+
+  private restoreCapturedFocus(captured: CapturedDetailFocus | null): void {
+    if (!captured || !this.backFaceEl) return
+    const focusEl = (elTarget: HTMLElement | null) => {
+      if (!elTarget || typeof elTarget.focus !== 'function') return
+      try {
+        elTarget.focus({ preventScroll: true })
+      } catch {
+        elTarget.focus()
+      }
+      if (
+        captured.selectionStart !== undefined &&
+        captured.selectionStart !== null &&
+        'setSelectionRange' in elTarget &&
+        typeof (elTarget as HTMLInputElement).setSelectionRange === 'function'
+      ) {
+        try {
+          ;(elTarget as HTMLInputElement).setSelectionRange(
+            captured.selectionStart,
+            captured.selectionEnd ?? captured.selectionStart
+          )
+        } catch {
+          // ignore
+        }
+      }
+    }
+
+    if (captured.selector === '__back_face__') {
+      focusEl(this.backFaceEl)
+      return
+    }
+
+    let target: HTMLElement | null = null
+    try {
+      target = this.backFaceEl.querySelector<HTMLElement>(captured.selector)
+    } catch {
+      target = null
+    }
+
+    // Fallback walk for lightweight DOM shims that only support class selectors
+    if (!target && captured.attrKey && captured.attrVal) {
+      const visit = (node: HTMLElement): HTMLElement | null => {
+        const attrVal =
+          node.getAttribute?.(captured.attrKey!) ??
+          (captured.attrKey === 'data-detail-tab'
+            ? node.dataset?.detailTab
+            : captured.attrKey === 'data-worker-id'
+              ? node.dataset?.workerId
+              : captured.attrKey === 'data-item-uid'
+                ? node.dataset?.itemUid
+                : captured.attrKey === 'data-chat-id'
+                  ? node.dataset?.chatId
+                  : undefined)
+        if (attrVal === captured.attrVal) {
+          if (captured.childClass) {
+            return node.querySelector<HTMLElement>(`.${captured.childClass}`) ?? node
+          }
+          return node
+        }
+        const children = Array.from((node as unknown as { children?: Iterable<HTMLElement> }).children ?? [])
+        for (const ch of children) {
+          const found = visit(ch)
+          if (found) return found
+        }
+        return null
+      }
+      target = visit(this.backFaceEl)
+    }
+
+    focusEl(target ?? this.backFaceEl)
+  }
+
+  private runWithFocusPreservation(fn: () => void): void {
+    const active = typeof document !== 'undefined' ? document.activeElement : null
+    const hadFocusInside = Boolean(
+      active &&
+        this.backFaceEl &&
+        typeof this.backFaceEl.contains === 'function' &&
+        this.backFaceEl.contains(active as Node)
+    )
+    const captured = captureDetailFocusTarget(this.backFaceEl, active)
+    fn()
+    const afterActive = typeof document !== 'undefined' ? document.activeElement : null
+    const focusLost =
+      !afterActive ||
+      Boolean(
+        this.backFaceEl &&
+          typeof this.backFaceEl.contains === 'function' &&
+          !this.backFaceEl.contains(afterActive)
+      )
+    if (captured) {
+      if (focusLost || captured.selector !== '__back_face__') {
+        this.restoreCapturedFocus(captured)
+      }
+    } else if (hadFocusInside && focusLost && this.backFaceEl) {
+      try {
+        this.backFaceEl.focus({ preventScroll: true })
+      } catch {
+        this.backFaceEl.focus()
+      }
+    }
+  }
+
+  private runOrDeferSilentRefresh(kind: 'detail' | 'chats', apply: () => void): void {
+    if (!hasActiveTextSelection()) {
+      this.runWithFocusPreservation(apply)
+      return
+    }
+    if (kind === 'detail') {
+      this.pendingSilentDetailApply = apply
+    } else {
+      this.pendingSilentChatsApply = apply
+    }
+    if (this.selectionDeferredCleanup) return
+    if (typeof document === 'undefined' || typeof document.addEventListener !== 'function') return
+
+    const tryFlush = () => {
+      if (hasActiveTextSelection()) return
+      const detailFn = this.pendingSilentDetailApply
+      const chatsFn = this.pendingSilentChatsApply
+      this.clearSelectionDeferral()
+      if (detailFn) this.runWithFocusPreservation(detailFn)
+      if (chatsFn) this.runWithFocusPreservation(chatsFn)
+    }
+    document.addEventListener('selectionchange', tryFlush)
+    document.addEventListener('pointerup', tryFlush)
+    this.selectionDeferredCleanup = () => {
+      document.removeEventListener('selectionchange', tryFlush)
+      document.removeEventListener('pointerup', tryFlush)
+    }
+  }
+
+  private syncBodyScrollFade(): void {
+    const update = () => {
+      const body = this.bodyEl
+      const fade = this.bodyScrollFadeEl
+      if (!body || !fade) return
+      const scrollH = typeof body.scrollHeight === 'number' ? body.scrollHeight : 0
+      const clientH = typeof body.clientHeight === 'number' ? body.clientHeight : 0
+      const scrollT = typeof body.scrollTop === 'number' ? body.scrollTop : 0
+      const hasMoreBelow = scrollH > clientH + 2 && scrollT + clientH < scrollH - 2
+      fade.classList.toggle('is-visible', hasMoreBelow)
+    }
+    update()
+    if (typeof requestAnimationFrame === 'function') {
+      requestAnimationFrame(update)
+    }
   }
 
   private forceUnmountImmediate(): void {
@@ -861,6 +1167,7 @@ export class CardDetailController {
     this.backFaceEl = null
     this.headerEl = null
     this.bodyEl = null
+    this.bodyScrollFadeEl = null
     this.feedbackHostEl = null
     this.footerEl = null
     this.chatsListHostEl = null
@@ -935,14 +1242,20 @@ export class CardDetailController {
     backFace.tabIndex = -1
 
     const header = el('header', 'bf-detail-header')
+    const bodyWrap = el('div', 'bf-detail-body-wrap')
     const body = el('div', 'bf-detail-body')
+    body.addEventListener('scroll', () => this.syncBodyScrollFade())
+    const bodyScrollFade = el('div', 'bf-detail-scroll-fade')
+    bodyScrollFade.setAttribute('aria-hidden', 'true')
+    bodyWrap.appendChild(body)
+    bodyWrap.appendChild(bodyScrollFade)
     const feedbackHost = el('div', 'bf-detail-feedback-region')
     feedbackHost.setAttribute('aria-live', 'polite')
     feedbackHost.setAttribute('aria-atomic', 'false')
     const footer = el('footer', 'bf-detail-footer')
 
     backFace.appendChild(header)
-    backFace.appendChild(body)
+    backFace.appendChild(bodyWrap)
     backFace.appendChild(feedbackHost)
     backFace.appendChild(footer)
 
@@ -958,6 +1271,7 @@ export class CardDetailController {
     this.backFaceEl = backFace
     this.headerEl = header
     this.bodyEl = body
+    this.bodyScrollFadeEl = bodyScrollFade
     this.feedbackHostEl = feedbackHost
     this.footerEl = footer
 
@@ -1102,7 +1416,6 @@ export class CardDetailController {
             this.renderBody(bot, this.currentDetail)
             return
           }
-          const prevScrollTop = this.bodyEl?.scrollTop ?? 0
           const prevTab = this.state.activeTab
           const isInitialDetail = this.currentDetail === null
           this.currentDetail = detail
@@ -1115,14 +1428,34 @@ export class CardDetailController {
             loadState: 'loaded',
             skeletonVisible: false
           }
-          this.renderHeader(bot, detail)
-          if (!(silent && autoLandTab === 'chats' && prevTab === 'chats')) {
-            this.renderBody(bot, detail)
-            if (this.bodyEl && silent) {
-              this.bodyEl.scrollTop = prevScrollTop
+          const renderUpdate = () => {
+            if (
+              this.state.botId !== botId ||
+              this.state.phase === 'closed' ||
+              this.state.phase === 'closing'
+            ) {
+              return
             }
+            const liveBot = this.cb.getBotById(botId)
+            if (!liveBot) return
+            const liveScrollTop = this.bodyEl?.scrollTop ?? 0
+            this.renderHeader(liveBot, this.currentDetail)
+            if (!(silent && this.state.activeTab === 'chats')) {
+              this.renderBody(liveBot, this.currentDetail)
+              if (this.bodyEl && silent) {
+                this.bodyEl.scrollTop = liveScrollTop
+              }
+            }
+            this.renderFooter(liveBot, this.currentDetail)
+            this.syncBodyScrollFade()
           }
-          this.renderFooter(bot, detail)
+          if (silent) {
+            this.runOrDeferSilentRefresh('detail', renderUpdate)
+          } else {
+            this.pendingSilentDetailApply = null
+            if (!this.pendingSilentChatsApply) this.clearSelectionDeferral()
+            renderUpdate()
+          }
         }
 
         if (!silent && this.state.skeletonVisible) {
@@ -1219,7 +1552,6 @@ export class CardDetailController {
             }
             return
           }
-          const prevScrollTop = this.bodyEl?.scrollTop ?? 0
           const mergedClosed =
             opts.includeClosed || res.closedChats.length > 0
               ? res.closedChats
@@ -1240,13 +1572,33 @@ export class CardDetailController {
             closedHistoryLoading: false,
             closedHistoryLoaded: this.state.closedHistoryLoaded || opts.includeClosed
           }
-          this.renderHeader(bot, this.currentDetail)
-          if (this.state.activeTab === 'chats') {
-            if (opts.silent) {
-              this.refreshChatsViewForThreshold(bot, prevScrollTop)
-            } else {
-              this.renderBody(bot, this.currentDetail)
+          const renderChatsUpdate = () => {
+            if (
+              this.state.botId !== botId ||
+              this.state.phase === 'closed' ||
+              this.state.phase === 'closing'
+            ) {
+              return
             }
+            const liveBot = this.cb.getBotById(botId)
+            if (!liveBot) return
+            const liveScrollTop = this.bodyEl?.scrollTop ?? 0
+            this.renderHeader(liveBot, this.currentDetail)
+            if (this.state.activeTab === 'chats') {
+              if (opts.silent) {
+                this.refreshChatsViewForThreshold(liveBot, liveScrollTop)
+              } else {
+                this.renderBody(liveBot, this.currentDetail)
+              }
+            }
+            this.syncBodyScrollFade()
+          }
+          if (opts.silent) {
+            this.runOrDeferSilentRefresh('chats', renderChatsUpdate)
+          } else {
+            this.pendingSilentChatsApply = null
+            if (!this.pendingSilentDetailApply) this.clearSelectionDeferral()
+            renderChatsUpdate()
           }
         }
 
@@ -1291,6 +1643,7 @@ export class CardDetailController {
 
   private switchTab(bot: FleetBotNode, tab: DetailTabKey, focusTabBtn = false): void {
     if (this.state.activeTab === tab && this.state.userPickedTab) return
+    this.clearSelectionDeferral()
     this.clearFeedback()
     this.state = {
       ...this.state,
@@ -1375,7 +1728,33 @@ export class CardDetailController {
 
     const roleSummary = (detail?.roleSummary ?? bot.specialty ?? '').trim()
     if (roleSummary) {
-      frag.appendChild(el('p', 'bf-detail-role', roleSummary))
+      const collapsible = shouldCollapseDetailRole(detail, bot)
+      const roleEl = el(
+        'p',
+        `bf-detail-role${collapsible ? ` is-collapsible${this.state.roleExpanded ? ' is-expanded' : ' is-collapsed'}` : ''}`,
+        roleSummary
+      )
+      if (collapsible) {
+        roleEl.tabIndex = 0
+        roleEl.setAttribute('role', 'button')
+        roleEl.dataset.detailRoleToggle = '1'
+        roleEl.setAttribute('aria-expanded', String(this.state.roleExpanded))
+        roleEl.title = roleSummary
+        const toggleRole = () => {
+          if (hasActiveTextSelection()) return
+          this.state = { ...this.state, roleExpanded: !this.state.roleExpanded }
+          this.runWithFocusPreservation(() => this.renderHeader(bot, detail))
+          this.syncBodyScrollFade()
+        }
+        roleEl.addEventListener('click', toggleRole)
+        roleEl.addEventListener('keydown', (e: KeyboardEvent) => {
+          if (e.key === 'Enter' || e.key === ' ') {
+            e.preventDefault()
+            toggleRole()
+          }
+        })
+      }
+      frag.appendChild(roleEl)
     }
 
     // Plan A: 28px dual segmented tablist (任務 | 視窗 N) reusing .bf-mode-seg grammar
@@ -1495,22 +1874,28 @@ export class CardDetailController {
       frag.appendChild(errBar)
     }
 
-    // Dynamic 3-column Stat Strip (always visible, tabular-nums)
-    const stats = computeDetailStatStrip(detail, bot, msg)
-    const statStrip = el('div', 'bf-detail-stats')
-    for (const cell of stats) {
-      const box = el(
-        'div',
-        `bf-detail-stat bf-detail-stat--${cell.tone}${cell.highlighted ? ' is-highlighted' : ''}`
-      )
-      box.appendChild(el('span', 'bf-detail-stat-num', String(cell.count)))
-      box.appendChild(el('span', 'bf-detail-stat-label', cell.label))
-      statStrip.appendChild(box)
+    // Dynamic 3-column Stat Strip ordered by Body urgency: Needs you | Working | Waiting/Planned.
+    // Automatically hidden when isEmptyStandby (all 3 counts === 0) to save 56px and eliminate 0/0/0 noise.
+    const plan = detail ? computeDetailSectionPlan(detail, bot) : null
+    const stats = orderDetailStatStripByUrgency(computeDetailStatStrip(detail, bot, msg))
+    const hideEmptyStats = Boolean(plan?.isEmptyStandby && stats.every((cell) => cell.count === 0))
+    if (!hideEmptyStats) {
+      const statStrip = el('div', 'bf-detail-stats')
+      for (const cell of stats) {
+        const box = el(
+          'div',
+          `bf-detail-stat bf-detail-stat--${cell.tone}${cell.highlighted ? ' is-highlighted' : ''}`
+        )
+        box.dataset.statKey = cell.key
+        box.appendChild(el('span', 'bf-detail-stat-num', String(cell.count)))
+        box.appendChild(el('span', 'bf-detail-stat-label', cell.label))
+        statStrip.appendChild(box)
+      }
+      frag.appendChild(statStrip)
     }
-    frag.appendChild(statStrip)
 
     // Anti-flicker skeleton only after 180ms if still loading
-    if (!detail) {
+    if (!detail || !plan) {
       if (this.state.skeletonVisible) {
         const skel = el('div', 'bf-detail-body-skel')
         skel.setAttribute('aria-busy', 'true')
@@ -1519,13 +1904,14 @@ export class CardDetailController {
         frag.appendChild(skel)
       }
       body.replaceChildren(frag)
+      this.syncBodyScrollFade()
       return
     }
 
-    const plan = computeDetailSectionPlan(detail, bot)
     if (plan.isEmptyStandby) {
       frag.appendChild(el('div', 'bf-detail-empty', msg.detailEmptyStandby))
       body.replaceChildren(frag)
+      this.syncBodyScrollFade()
       return
     }
 
@@ -1558,6 +1944,7 @@ export class CardDetailController {
     }
 
     body.replaceChildren(frag)
+    this.syncBodyScrollFade()
   }
 
   private renderChatsBody(bot: FleetBotNode, msg: UiMessages): void {
@@ -1599,6 +1986,7 @@ export class CardDetailController {
       }
       this.chatsListHostEl = null
       body.replaceChildren(frag)
+      this.syncBodyScrollFade()
       return
     }
 
@@ -1663,6 +2051,7 @@ export class CardDetailController {
     frag.appendChild(listHost)
 
     body.replaceChildren(frag)
+    this.syncBodyScrollFade()
   }
 
   private renderChatsListInto(listHost: HTMLElement, bot: FleetBotNode): void {
@@ -1927,6 +2316,7 @@ export class CardDetailController {
 
     frag.appendChild(historySec)
     listHost.replaceChildren(frag)
+    this.syncBodyScrollFade()
   }
 
   private getChatStateCvdGlyph(state: BotChatState): string {
@@ -2809,6 +3199,8 @@ export class CardDetailController {
     for (const task of visible) {
       const row = el('button', `bf-detail-row bf-detail-row--${task.state}`)
       row.type = 'button'
+      if (task.workerId) row.dataset.workerId = task.workerId
+      else if (task.itemUid) row.dataset.itemUid = task.itemUid
       if (task.state === 'working') {
         row.appendChild(createGearSvg('bf-detail-row-icon bf-detail-icon--blue'))
       } else if (task.state === 'blocked') {
@@ -2908,6 +3300,7 @@ export class CardDetailController {
   ): HTMLElement {
     const card = el('button', 'bf-detail-wait-card')
     card.type = 'button'
+    card.dataset.itemUid = item.uid
 
     const leftSlot = el('div', 'bf-detail-wait-avatar-wrap')
     const peerBot = item.targetPeerBotId ? this.cb.getBotById(item.targetPeerBotId) : undefined
@@ -2988,6 +3381,7 @@ export class CardDetailController {
 
       const goBtn = el('button', 'bf-detail-ny-cta', msg.detailGoDecide)
       goBtn.type = 'button'
+      goBtn.dataset.itemUid = ny.uid
       goBtn.addEventListener('click', () => {
         this.cb.onFocusNeedsYou(bot.id, ny.uid, ny.chatId)
       })
@@ -3102,6 +3496,7 @@ export class CardDetailController {
     for (const item of visible) {
       const row = el('button', 'bf-detail-row bf-detail-row--planned')
       row.type = 'button'
+      row.dataset.itemUid = item.uid
       row.appendChild(createPlannedSvg('bf-detail-row-icon bf-detail-icon--planned'))
       const textCol = el('div', 'bf-detail-row-text')
       textCol.appendChild(el('span', 'bf-detail-row-title', sanitizeDisplayTitle(item.title)))

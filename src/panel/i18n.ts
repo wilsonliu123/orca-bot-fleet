@@ -122,6 +122,7 @@ export interface UiMessages {
   toastRenamedGroup: (name: string) => string
   toastDeletedGroup: (name: string) => string
   toastRecomputed: string
+  toastClearedCompletions: (count: number) => string
   toastUndo: string
   toastFocusFailed: string
   errorLoadFailed: string

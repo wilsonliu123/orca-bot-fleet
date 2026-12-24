@@ -553,7 +553,11 @@ declare module 'orca' {
     }
     'fleet.clearCompletions': {
       input: undefined
-      output: { ok: boolean }
+      output: { ok: boolean; previousStore?: FleetRecentCompletionsStoreV1 }
+    }
+    'fleet.restoreCompletionsStore': {
+      input: { store: FleetRecentCompletionsStoreV1 }
+      output: { ok: boolean; recentCompletions?: FleetRecentCompletion[] }
     }
     'fleet.focusCompletion': {
       input: { id: string }

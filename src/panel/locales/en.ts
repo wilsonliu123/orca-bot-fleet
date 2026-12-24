@@ -84,6 +84,7 @@ export const en: UiMessages = {
   toastRenamedGroup: (n) => `Renamed to "${n}"`,
   toastDeletedGroup: (n) => `Deleted "${n}" (bots preserved)`,
   toastRecomputed: 'Recomputed unlocked bots',
+  toastClearedCompletions: (count) => `Cleared ${count} recent completion${Number(count) === 1 ? '' : 's'}`,
   toastUndo: 'Undo',
   toastFocusFailed: 'Unable to open target workspace',
   errorLoadFailed: 'Unable to load Bot Fleet status',
