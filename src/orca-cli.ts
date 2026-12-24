@@ -769,6 +769,23 @@ export interface CloseBotChatsLocalResult {
 
 const botChatsCloseSupportCache = new WeakMap<BoundedCliRunner, boolean>()
 
+function extractCliErrorMessage(error: unknown): string {
+  if (typeof error === 'string') return error.trim()
+  if (error && typeof error === 'object') {
+    const rec = error as { message?: unknown; error?: unknown; code?: unknown }
+    if (typeof rec.message === 'string' && rec.message.trim()) {
+      return rec.message.trim()
+    }
+    if (typeof rec.error === 'string' && rec.error.trim()) {
+      return rec.error.trim()
+    }
+    if (typeof rec.code === 'string' && rec.code.trim()) {
+      return rec.code.trim()
+    }
+  }
+  return ''
+}
+
 /**
  * Zero-arg capability probe for `orca bot chats close`.
  * Caches definitive CLI answers (`Missing <chat-id>` => true, `Unknown command` => false)
@@ -786,7 +803,7 @@ export async function detectBotChatsCloseSupport(runner: BoundedCliRunner): Prom
     )) as { ok?: unknown; error?: unknown } | null
 
     if (payload && typeof payload === 'object') {
-      const errMsg = typeof payload.error === 'string' ? payload.error : ''
+      const errMsg = extractCliErrorMessage(payload.error)
       if (/missing\s*<chat-id>|missing.*chat/i.test(errMsg)) {
         botChatsCloseSupportCache.set(runner, true)
         return true
@@ -845,11 +862,11 @@ export async function closeBotChatsLocal(
     allowNonZeroJson: true
   })) as {
     ok?: boolean
-    error?: string
+    error?: unknown
     result?: { chats?: unknown[] }
   } | null
 
-  const errMsg = typeof payload?.error === 'string' ? payload.error.trim() : ''
+  const errMsg = extractCliErrorMessage(payload?.error)
   if (errMsg && /unknown\s+command/i.test(errMsg)) {
     botChatsCloseSupportCache.set(runner, false)
     return { ok: false, closedIds: [], refused: [], error: errMsg }
@@ -870,7 +887,14 @@ export async function closeBotChatsLocal(
   for (const entry of rawChats) {
     if (!entry || typeof entry !== 'object') continue
     const rec = entry as Record<string, unknown>
-    const id = typeof rec.id === 'string' ? rec.id.trim() : ''
+    const id =
+      typeof rec.chatId === 'string' && rec.chatId.trim()
+        ? rec.chatId.trim()
+        : typeof rec.id === 'string' && rec.id.trim()
+          ? rec.id.trim()
+          : typeof rec.chat_id === 'string' && rec.chat_id.trim()
+            ? rec.chat_id.trim()
+            : ''
     if (!id) continue
     const status = typeof rec.status === 'string' ? rec.status.trim() : ''
     const reason = typeof rec.reason === 'string' ? rec.reason.trim() : ''
