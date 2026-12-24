@@ -4,7 +4,7 @@
   "execution": "trusted-worker",
   "id": "bot-fleet",
   "name": "Bot Fleet",
-  "version": "0.6.0",
+  "version": "0.7.0",
   "description": "Real-time grouped Bot topology map with responsive one-screen drill-down and instant jump to Home Chat and Workers.",
   "icon": "assets/icon.png",
   "cover": {
