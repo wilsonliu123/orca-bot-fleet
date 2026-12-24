@@ -4,6 +4,13 @@ All notable changes to `orca-bot-fleet` are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.7.1] - 2026-12-24
+
+### Fixed
+
+- **Orca CLI `1.4.321` Structured Error & `chatId` Parsing for `bot chats close`**: Updated `detectBotChatsCloseSupport` and `closeBotChatsLocal` in `src/orca-cli.ts` to unwrap structured CLI error objects (`{ code, message }`) and parse `chatId` (alongside `id` / `chat_id`) from close result entries, resolving runtime `canCloseChats` misdetection as `false` (which hid chat close buttons) and preventing closed/refused chat results from being dropped.
+- **Expanded Automated Regression Coverage**: Added `src/orca-cli.test.ts`, expanding automated coverage from 183 to **189 unit and integration tests** across **16 suites** (with zero new permissions; `engines.orca: ">=1.4.259"` and the same 4 capabilities).
+
 ## [0.7.0] - 2026-12-24
 
 ### Added

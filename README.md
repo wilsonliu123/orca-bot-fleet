@@ -170,7 +170,7 @@ src/
   grouping.ts             # Deterministic SOUL.md grouping, manual locks, zero-loss group CRUD
   avatars.ts              # Safe local avatar & native Orca mascot loader (jail/size/magic-bytes/SVG)
   protocol.ts             # Shared types, theme & avatar validation, strict JSON helpers
-  *.test.ts               # 183 unit & integration tests across 15 suites (bot-chats-close acceptance, bot-chats acceptance/unit, avatars, card-detail, collab, completions, grouping, i18n, layout, liquid-glass, overview-collab-arcs, pipeline, squad-stage, topology-bus-craft)
+  *.test.ts               # 189 unit & integration tests across 16 suites (orca-cli, bot-chats-close acceptance, bot-chats acceptance/unit, avatars, card-detail, collab, completions, grouping, i18n, layout, liquid-glass, overview-collab-arcs, pipeline, squad-stage, topology-bus-craft)
   panel/
     index.html            # Standalone panel entry
     app.ts                # Topology renderer, bus-node group cards, 3D tilt, theme switcher, popovers
