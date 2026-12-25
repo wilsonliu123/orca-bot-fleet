@@ -1,7 +1,8 @@
-import { isRecentEdgeFreshForSquad } from '../collab.ts'
 import {
+  type BotState,
   type FleetBotNode,
   type FleetPeerEdge,
+  JUST_FINISHED_TTL_MS,
   getBotStatePriority,
   isBotActiveState
 } from '../protocol.ts'
@@ -49,17 +50,80 @@ export interface BuildDeckClustersResult {
   standbyBots: FleetBotNode[]
 }
 
+export interface StickyClusterSlot {
+  seq: number
+  col2?: 0 | 1
+}
+
+export interface StickyDeckLayoutState {
+  nextSeq: number
+  clusterByLeadId: Map<string, StickyClusterSlot>
+  branchSeqByKey: Map<string, number>
+}
+
+export function createStickyDeckLayoutState(): StickyDeckLayoutState {
+  return {
+    nextSeq: 1,
+    clusterByLeadId: new Map(),
+    branchSeqByKey: new Map()
+  }
+}
+
+function isLeadLiveForRecentCollab(state: BotState): boolean {
+  return (
+    state === 'running' ||
+    state === 'running_needs_you' ||
+    state === 'needs_you' ||
+    state === 'waiting' ||
+    state === 'error' ||
+    state === 'just_finished'
+  )
+}
+
 function isValidCollabEdgeForActiveLead(
   edge: FleetPeerEdge,
   lead: FleetBotNode,
+  helper: FleetBotNode,
   nowMs: number
 ): boolean {
   if (!isBotActiveState(lead.state)) return false
   if (edge.kind === 'pending') return true
   if (edge.kind === 'recent') {
-    return isRecentEdgeFreshForSquad(edge, nowMs)
+    // Settled `recent` edges only remain magnetically docked during the helper's brief
+    // <= 30s `just_finished` handoff window while the lead is actively working.
+    // Never resurrect an `idle`, `planned`, or independently-busy helper on a new lead turn.
+    if (!isLeadLiveForRecentCollab(lead.state)) return false
+    if (helper.state !== 'just_finished') return false
+    if (
+      typeof edge.updatedAt !== 'number' ||
+      !Number.isFinite(edge.updatedAt) ||
+      edge.updatedAt <= 0
+    ) {
+      return false
+    }
+    if (nowMs - edge.updatedAt > JUST_FINISHED_TTL_MS) return false
+    if (
+      typeof helper.justFinishedAt === 'number' &&
+      Number.isFinite(helper.justFinishedAt) &&
+      nowMs - helper.justFinishedAt > JUST_FINISHED_TTL_MS
+    ) {
+      return false
+    }
+    return true
   }
   return false
+}
+
+function getClusterUrgencyBand(priority: number): number {
+  if (priority <= 1) return 0 // running_needs_you / needs_you
+  if (priority === 2) return 1 // error
+  return 2 // running / waiting / just_finished / planned
+}
+
+function getBranchStickyBand(bot: FleetBotNode): number {
+  if (bot.state === 'running_needs_you' || bot.state === 'needs_you') return 0
+  if (bot.state === 'error') return 1
+  return 2
 }
 
 function selectBestEdge(edges: readonly FleetPeerEdge[]): FleetPeerEdge {
@@ -129,7 +193,7 @@ function collectValidInboundEdgesByLead(
     if (ignoredLeads?.has(edge.peerBotId)) continue
     const lead = botById.get(edge.peerBotId)
     if (!lead) continue
-    if (!isValidCollabEdgeForActiveLead(edge, lead, nowMs)) continue
+    if (!isValidCollabEdgeForActiveLead(edge, lead, helper, nowMs)) continue
     const list = byLead.get(lead.id) ?? []
     list.push(edge)
     byLead.set(lead.id, list)
@@ -256,9 +320,11 @@ export function buildDeckClusters(
     selectedGroupFilter: string | null
     statusFilter: 'all' | 'needs_you' | 'error'
     nowMs?: number
+    stickyState?: StickyDeckLayoutState
   }
 ): BuildDeckClustersResult {
   const nowMs = options.nowMs ?? Date.now()
+  const stickyState = options.stickyState
   const botById = new Map<string, FleetBotNode>()
   for (const b of allBots) botById.set(b.id, b)
 
@@ -290,13 +356,13 @@ export function buildDeckClusters(
       (e) =>
         e.direction === 'outbound' &&
         e.peerBotId === helperId &&
-        isValidCollabEdgeForActiveLead(e, lead, nowMs)
+        isValidCollabEdgeForActiveLead(e, lead, helper, nowMs)
     )
     const hasIn = helper.peerEdges.some(
       (e) =>
         e.direction === 'inbound' &&
         e.peerBotId === leadId &&
-        isValidCollabEdgeForActiveLead(e, lead, nowMs)
+        isValidCollabEdgeForActiveLead(e, lead, helper, nowMs)
     )
     return hasOut && hasIn
   }
@@ -328,15 +394,15 @@ export function buildDeckClusters(
     for (const edge of lead.peerEdges) {
       if (edge.direction !== 'outbound') continue
       if (edge.peerBotId === lead.id) continue
-      if (!isValidCollabEdgeForActiveLead(edge, lead, nowMs)) continue
       if (suppressedPairDir.has(`${lead.id}->${edge.peerBotId}`)) continue
       const helper = botById.get(edge.peerBotId)
       if (!helper) continue
+      if (!isValidCollabEdgeForActiveLead(edge, lead, helper, nowMs)) continue
       const hasMatchingInbound = helper.peerEdges.some(
         (inE) =>
           inE.direction === 'inbound' &&
           inE.peerBotId === lead.id &&
-          isValidCollabEdgeForActiveLead(inE, lead, nowMs)
+          isValidCollabEdgeForActiveLead(inE, lead, helper, nowMs)
       )
       if (!hasMatchingInbound) continue
       const arr = grouped.get(helper.id) ?? []
@@ -437,9 +503,41 @@ export function buildDeckClusters(
 
   const absorbedBotIds = new Set<string>(parentOf.keys())
 
+  // Prune sticky branch slots only for collaborations that are no longer live across allBots
+  if (stickyState) {
+    const liveBranchKeys = new Set<string>()
+    for (const [leadId, peerMap] of matchedOutboundByLead) {
+      for (const peerId of peerMap.keys()) {
+        liveBranchKeys.add(`${leadId}::${peerId}`)
+      }
+    }
+    for (const key of [...stickyState.branchSeqByKey.keys()]) {
+      if (!liveBranchKeys.has(key)) {
+        stickyState.branchSeqByKey.delete(key)
+      }
+    }
+  }
+
   // Step 5: Build branch trees recursively under each top-level root
-  const sortBranches = (branches: CollabBranch[]): CollabBranch[] =>
-    branches.sort((a, b) => {
+  const sortBranches = (parentBotId: string, branches: CollabBranch[]): CollabBranch[] => {
+    if (!stickyState) {
+      return branches.sort((a, b) => {
+        const rankDiff = getBranchUrgencyRank(a.peerBot) - getBranchUrgencyRank(b.peerBot)
+        if (rankDiff !== 0) return rankDiff
+        const kindDiff = (a.kind === 'subcard' ? 0 : 1) - (b.kind === 'subcard' ? 0 : 1)
+        if (kindDiff !== 0) return kindDiff
+        if (a.peerBot.lastActivityAt !== b.peerBot.lastActivityAt) {
+          return b.peerBot.lastActivityAt - a.peerBot.lastActivityAt
+        }
+        return a.peerBot.name.localeCompare(b.peerBot.name)
+      })
+    }
+
+    // Seed newcomers deterministically on first appearance, then lock order by first-seen seq
+    const newcomers = branches.filter(
+      (br) => !stickyState.branchSeqByKey.has(`${parentBotId}::${br.peerBot.id}`)
+    )
+    newcomers.sort((a, b) => {
       const rankDiff = getBranchUrgencyRank(a.peerBot) - getBranchUrgencyRank(b.peerBot)
       if (rankDiff !== 0) return rankDiff
       const kindDiff = (a.kind === 'subcard' ? 0 : 1) - (b.kind === 'subcard' ? 0 : 1)
@@ -447,8 +545,23 @@ export function buildDeckClusters(
       if (a.peerBot.lastActivityAt !== b.peerBot.lastActivityAt) {
         return b.peerBot.lastActivityAt - a.peerBot.lastActivityAt
       }
-      return a.peerBot.name.localeCompare(b.peerBot.name)
+      return a.peerBot.id.localeCompare(b.peerBot.id)
     })
+    for (const br of newcomers) {
+      stickyState.branchSeqByKey.set(`${parentBotId}::${br.peerBot.id}`, stickyState.nextSeq++)
+    }
+
+    return branches.sort((a, b) => {
+      const bandDiff = getBranchStickyBand(a.peerBot) - getBranchStickyBand(b.peerBot)
+      if (bandDiff !== 0) return bandDiff
+      const kindDiff = (a.kind === 'subcard' ? 0 : 1) - (b.kind === 'subcard' ? 0 : 1)
+      if (kindDiff !== 0) return kindDiff
+      const seqA = stickyState.branchSeqByKey.get(`${parentBotId}::${a.peerBot.id}`) ?? Number.MAX_SAFE_INTEGER
+      const seqB = stickyState.branchSeqByKey.get(`${parentBotId}::${b.peerBot.id}`) ?? Number.MAX_SAFE_INTEGER
+      if (seqA !== seqB) return seqA - seqB
+      return a.peerBot.id.localeCompare(b.peerBot.id)
+    })
+  }
 
   const buildBranchesFor = (
     node: FleetBotNode,
@@ -488,7 +601,7 @@ export function buildDeckClusters(
         })
       }
     }
-    return sortBranches(branches)
+    return sortBranches(node.id, branches)
   }
 
   const rootActiveBots = groupFilteredBots.filter(
@@ -531,12 +644,44 @@ export function buildDeckClusters(
     })
   }
 
-  rawClusters.sort(
-    (a, b) =>
-      a.priority - b.priority ||
-      b.lastActivityAt - a.lastActivityAt ||
-      a.lead.name.localeCompare(b.lead.name)
-  )
+  if (stickyState) {
+    // Prune sticky cluster slots ONLY when a bot truly returns to idle (or disappears / gets absorbed),
+    // never when temporarily hidden by a group or status filter.
+    for (const leadId of [...stickyState.clusterByLeadId.keys()]) {
+      const bot = botById.get(leadId)
+      if (!bot || !isBotActiveState(bot.state) || absorbedBotIds.has(leadId)) {
+        stickyState.clusterByLeadId.delete(leadId)
+      }
+    }
+
+    // Seed newcomers in deterministic initial priority order, then keep their seq locked
+    const newcomers = rawClusters.filter((c) => !stickyState.clusterByLeadId.has(c.lead.id))
+    newcomers.sort(
+      (a, b) =>
+        a.priority - b.priority ||
+        b.lastActivityAt - a.lastActivityAt ||
+        a.lead.name.localeCompare(b.lead.name)
+    )
+    for (const c of newcomers) {
+      stickyState.clusterByLeadId.set(c.lead.id, { seq: stickyState.nextSeq++ })
+    }
+
+    rawClusters.sort((a, b) => {
+      const bandDiff = getClusterUrgencyBand(a.priority) - getClusterUrgencyBand(b.priority)
+      if (bandDiff !== 0) return bandDiff
+      const seqA = stickyState.clusterByLeadId.get(a.lead.id)?.seq ?? Number.MAX_SAFE_INTEGER
+      const seqB = stickyState.clusterByLeadId.get(b.lead.id)?.seq ?? Number.MAX_SAFE_INTEGER
+      if (seqA !== seqB) return seqA - seqB
+      return a.lead.name.localeCompare(b.lead.name)
+    })
+  } else {
+    rawClusters.sort(
+      (a, b) =>
+        a.priority - b.priority ||
+        b.lastActivityAt - a.lastActivityAt ||
+        a.lead.name.localeCompare(b.lead.name)
+    )
+  }
 
   const standbyBots = groupFilteredBots.filter(
     (b) => !isBotActiveState(b.state) && !absorbedBotIds.has(b.id)
@@ -628,24 +773,89 @@ export function estimateClusterWeight(
 /**
  * Distributes indivisible DeckClusterUnit groups across 2 vertical columns
  * without ever splitting a lead from its docked helpers.
+ * When `stickyState` is provided, already-active clusters stay pinned to their assigned
+ * column so height or activity jitter never causes cards to jump between left and right columns.
  */
 export function distributeClustersIntoColumns(
   clusters: readonly DeckClusterUnit[],
-  expandedClusterIds?: ReadonlySet<string>
+  expandedClusterIds?: ReadonlySet<string>,
+  stickyState?: StickyDeckLayoutState
 ): [DeckClusterUnit[], DeckClusterUnit[]] {
   const left: DeckClusterUnit[] = []
   const right: DeckClusterUnit[] = []
   let leftH = 0
   let rightH = 0
-  for (const cluster of clusters) {
+
+  if (!stickyState) {
+    for (const cluster of clusters) {
+      const w = estimateClusterWeight(cluster, expandedClusterIds)
+      if (leftH <= rightH) {
+        left.push(cluster)
+        leftH += w + 12
+      } else {
+        right.push(cluster)
+        rightH += w + 12
+      }
+    }
+    return [left, right]
+  }
+
+  const orderIndex = new Map<string, number>()
+  const unpinned: DeckClusterUnit[] = []
+  for (let i = 0; i < clusters.length; i += 1) {
+    const cluster = clusters[i]
+    orderIndex.set(cluster.lead.id, i)
+    const slot = stickyState.clusterByLeadId.get(cluster.lead.id)
+    if (slot?.col2 === 0 || slot?.col2 === 1) {
+      const w = estimateClusterWeight(cluster, expandedClusterIds)
+      if (slot.col2 === 0) {
+        left.push(cluster)
+        leftH += w + 12
+      } else {
+        right.push(cluster)
+        rightH += w + 12
+      }
+    } else {
+      unpinned.push(cluster)
+    }
+  }
+
+  for (const cluster of unpinned) {
     const w = estimateClusterWeight(cluster, expandedClusterIds)
-    if (leftH <= rightH) {
+    const col: 0 | 1 = leftH <= rightH ? 0 : 1
+    if (col === 0) {
       left.push(cluster)
       leftH += w + 12
     } else {
       right.push(cluster)
       rightH += w + 12
     }
+    const existing = stickyState.clusterByLeadId.get(cluster.lead.id)
+    if (existing) {
+      existing.col2 = col
+    } else {
+      stickyState.clusterByLeadId.set(cluster.lead.id, { seq: stickyState.nextSeq++, col2: col })
+    }
   }
+
+  // Keep each column ordered by the cluster list's urgency-band + sticky-seq order
+  const byClusterOrder = (a: DeckClusterUnit, b: DeckClusterUnit) =>
+    (orderIndex.get(a.lead.id) ?? 0) - (orderIndex.get(b.lead.id) ?? 0)
+  left.sort(byClusterOrder)
+  right.sort(byClusterOrder)
+
+  // Only rebalance if an entire column went empty while the other still holds >= 2 cards
+  if (left.length === 0 && right.length >= 2) {
+    const moved = right.shift()!
+    left.push(moved)
+    const slot = stickyState.clusterByLeadId.get(moved.lead.id)
+    if (slot) slot.col2 = 0
+  } else if (right.length === 0 && left.length >= 2) {
+    const [moved] = left.splice(1, 1)
+    right.push(moved)
+    const slot = stickyState.clusterByLeadId.get(moved.lead.id)
+    if (slot) slot.col2 = 1
+  }
+
   return [left, right]
 }

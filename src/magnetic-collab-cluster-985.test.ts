@@ -3,12 +3,14 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { describe, it } from 'node:test'
 import { UNCATEGORIZED_GROUP_ID } from './grouping.ts'
+import { parseWorktreePsPayload } from './orca-cli.ts'
 import { BotFleetApp } from './panel/app.ts'
 import {
   FANOUT_COLLAPSE_THRESHOLD,
   FANOUT_DEFAULT_VISIBLE,
   MAX_INDENT_DEPTH,
   buildDeckClusters,
+  createStickyDeckLayoutState,
   distributeClustersIntoColumns,
   estimateClusterWeight,
   isDedicatedAbsorbedHelper
@@ -409,11 +411,12 @@ describe('Item 985: Magnetic Nested Collab Cluster (No-Pod-Box Persistent Hierar
       peerEdges: [ePlugUiux.inEdge],
       lastActivityAt: now - 8_000
     })
-    // Dedicated idle helper with fresh recent inbound edge while lead is active -> lifted from Standby into Mode 1!
+    // Dedicated just_finished (<= 30s) helper with fresh recent inbound edge while lead is active -> stays docked in Mode 1 during 30s completion trace!
     const hRecent = makeBot({
       id: 'h-recent',
       name: '剛回傳助手',
-      state: 'idle',
+      state: 'just_finished',
+      justFinishedAt: now - 12_000,
       peerEdges: [ePlugStandby.inEdge],
       lastActivityAt: now - 12_000
     })
@@ -831,5 +834,619 @@ describe('Item 985: Magnetic Nested Collab Cluster (No-Pod-Box Persistent Hierar
       manifest.capabilities.map((c: { kind: string }) => c.kind),
       ['workspace:read', 'workspace:write', 'agent:read', 'storage:own']
     )
+  })
+
+  it('6. Regression Bug #1: settled recent collab helpers (idle / planned / unrelated active / >30s just_finished) NEVER resurrect under newly running lead, while pending & <=30s just_finished still dock', async () => {
+    const now = 1_766_643_600_000
+    const twentyEightMinAgo = now - 28 * 60_000
+    const tenSecAgo = now - 10_000
+
+    const eIdleOld = makePairEdges(
+      { id: 'lead', name: 'orca pluginer' },
+      { id: 'pr-idle', name: 'PR 审查员' },
+      '[orca-bot-fleet] Item 985 無外框磁吸母子樹簇 PR 審查',
+      'chat-pr-old',
+      'recent',
+      twentyEightMinAgo
+    )
+    const eIdleFresh = makePairEdges(
+      { id: 'lead', name: 'orca pluginer' },
+      { id: 'helper-idle-fresh', name: '剛休息助手' },
+      '剛回傳但已待機',
+      'chat-idle-fresh',
+      'recent',
+      tenSecAgo
+    )
+    const ePlannedOld = makePairEdges(
+      { id: 'lead', name: 'orca pluginer' },
+      { id: 'pr-planned', name: 'PR 审查员(有待辦)' },
+      '[orca-bot-fleet] Item 985 無外框磁吸母子樹簇 PR 審查',
+      'chat-pr-planned',
+      'recent',
+      twentyEightMinAgo
+    )
+    const eBusyOld = makePairEdges(
+      { id: 'lead', name: 'orca pluginer' },
+      { id: 'helper-busy-other', name: '他案忙碌助手' },
+      '半小時前舊協作',
+      'chat-busy-old',
+      'recent',
+      twentyEightMinAgo
+    )
+    const eJustFinOldEdge = makePairEdges(
+      { id: 'lead', name: 'orca pluginer' },
+      { id: 'helper-jf-unrelated', name: '他案剛完成助手' },
+      '28分鐘前舊邊',
+      'chat-jf-old',
+      'recent',
+      twentyEightMinAgo
+    )
+    const ePendingLive = makePairEdges(
+      { id: 'lead', name: 'orca pluginer' },
+      { id: 'uiux-live', name: 'UI/UX 设计师' },
+      '[雙外掛聖誕企劃] 視覺微元素',
+      'chat-uiux-live',
+      'pending',
+      tenSecAgo
+    )
+    const eJustFinFresh = makePairEdges(
+      { id: 'lead', name: 'orca pluginer' },
+      { id: 'helper-jf-fresh', name: '剛交卷助手' },
+      '剛完成回覆 <= 30s',
+      'chat-jf-fresh',
+      'recent',
+      tenSecAgo
+    )
+
+    const lead = makeBot({
+      id: 'lead',
+      name: 'orca pluginer',
+      state: 'running',
+      workers: [makeWorker({ id: 'w-new', taskTitle: '全新無關問題' })],
+      runningWorkerCount: 1,
+      peerEdges: [
+        eIdleOld.outEdge,
+        eIdleFresh.outEdge,
+        ePlannedOld.outEdge,
+        eBusyOld.outEdge,
+        eJustFinOldEdge.outEdge,
+        ePendingLive.outEdge,
+        eJustFinFresh.outEdge
+      ],
+      lastActivityAt: now
+    })
+    const prIdle = makeBot({
+      id: 'pr-idle',
+      name: 'PR 审查员',
+      state: 'idle',
+      peerEdges: [eIdleOld.inEdge],
+      lastActivityAt: twentyEightMinAgo
+    })
+    const helperIdleFresh = makeBot({
+      id: 'helper-idle-fresh',
+      name: '剛休息助手',
+      state: 'idle',
+      peerEdges: [eIdleFresh.inEdge],
+      lastActivityAt: tenSecAgo
+    })
+    const prPlanned = makeBot({
+      id: 'pr-planned',
+      name: 'PR 审查员(有待辦)',
+      state: 'planned',
+      plannedCount: 1,
+      peerEdges: [ePlannedOld.inEdge],
+      lastActivityAt: twentyEightMinAgo
+    })
+    const helperBusyOther = makeBot({
+      id: 'helper-busy-other',
+      name: '他案忙碌助手',
+      state: 'running',
+      peerEdges: [eBusyOld.inEdge],
+      lastActivityAt: now - 1_000
+    })
+    const helperJfUnrelated = makeBot({
+      id: 'helper-jf-unrelated',
+      name: '他案剛完成助手',
+      state: 'just_finished',
+      justFinishedAt: now - 5_000,
+      peerEdges: [eJustFinOldEdge.inEdge],
+      lastActivityAt: now - 5_000
+    })
+    const uiuxLive = makeBot({
+      id: 'uiux-live',
+      name: 'UI/UX 设计师',
+      state: 'running',
+      peerEdges: [ePendingLive.inEdge],
+      lastActivityAt: now - 2_000
+    })
+    const helperJfFresh = makeBot({
+      id: 'helper-jf-fresh',
+      name: '剛交卷助手',
+      state: 'just_finished',
+      justFinishedAt: tenSecAgo,
+      peerEdges: [eJustFinFresh.inEdge],
+      lastActivityAt: tenSecAgo
+    })
+
+    const all = [
+      lead,
+      prIdle,
+      helperIdleFresh,
+      prPlanned,
+      helperBusyOther,
+      helperJfUnrelated,
+      uiuxLive,
+      helperJfFresh
+    ]
+    const visibleLeads = new Set(['lead', 'pr-planned', 'helper-busy-other', 'helper-jf-unrelated', 'uiux-live', 'helper-jf-fresh'])
+
+    // Stale/idle/planned/unrelated recent helpers MUST NOT be absorbed
+    assert.equal(isDedicatedAbsorbedHelper(prIdle, lead, all, visibleLeads, now), false)
+    assert.equal(isDedicatedAbsorbedHelper(helperIdleFresh, lead, all, visibleLeads, now), false)
+    assert.equal(isDedicatedAbsorbedHelper(prPlanned, lead, all, visibleLeads, now), false)
+    assert.equal(isDedicatedAbsorbedHelper(helperBusyOther, lead, all, visibleLeads, now), false)
+    assert.equal(isDedicatedAbsorbedHelper(helperJfUnrelated, lead, all, visibleLeads, now), false)
+
+    // Paired positive controls: live pending & fresh <=30s just_finished DO dock
+    assert.equal(isDedicatedAbsorbedHelper(uiuxLive, lead, all, visibleLeads, now), true)
+    assert.equal(isDedicatedAbsorbedHelper(helperJfFresh, lead, all, visibleLeads, now), true)
+
+    const res = buildDeckClusters(all, { selectedGroupFilter: null, statusFilter: 'all', nowMs: now })
+    const leadCluster = res.clusters.find((c) => c.lead.id === 'lead')!
+    assert.ok(leadCluster)
+    const branchIds = leadCluster.branches.map((b) => b.peerBot.id)
+    assert.deepEqual(new Set(branchIds), new Set(['uiux-live', 'helper-jf-fresh']))
+
+    // Idle settled helpers stay peacefully in Standby
+    assert.equal(res.standbyBots.some((b) => b.id === 'pr-idle'), true, '28m-old idle PR reviewer must stay in Standby')
+    assert.equal(res.standbyBots.some((b) => b.id === 'helper-idle-fresh'), true, 'Already-idle recent helper must stay in Standby')
+    // Planned/busy/unrelated helpers stay independent top-level clusters (never absorbed or ported!)
+    assert.equal(res.clusters.some((c) => c.lead.id === 'pr-planned'), true)
+    assert.equal(res.clusters.some((c) => c.lead.id === 'helper-busy-other'), true)
+    assert.equal(res.clusters.some((c) => c.lead.id === 'helper-jf-unrelated'), true)
+
+    // After 30s TTL elapses (now + 31_000), helperJfFresh ALSO detaches cleanly!
+    const afterTtl = buildDeckClusters(all, {
+      selectedGroupFilter: null,
+      statusFilter: 'all',
+      nowMs: now + 31_000
+    })
+    const leadClusterAfter = afterTtl.clusters.find((c) => c.lead.id === 'lead')!
+    assert.deepEqual(
+      leadClusterAfter.branches.map((b) => b.peerBot.id),
+      ['uiux-live'],
+      'Fresh just_finished recent helper must detach once > 30s'
+    )
+
+    // DOM verification: no zombie subcard, no zombie port pill, no zombie collab row
+    const restore = installFakeDom(760, 720)
+    try {
+      const snap = {
+        seq: 1,
+        generatedAt: now,
+        groups: [{ id: UNCATEGORIZED_GROUP_ID, name: '未分類', order: 99, isCustom: false, isSystemDefault: true }],
+        bots: [lead, prIdle, prPlanned, uiuxLive],
+        recentCompletions: [],
+        summary: { totalBots: 4, needsYouBots: 0, needsYouItems: 0, runningBots: 2, runningWorkers: 1, waitingBots: 0, justFinishedBots: 0, plannedBots: 1, errorBots: 0 },
+        autoBannerVisible: false,
+        expandedGroupId: null,
+        ownerAvatarDataUrl: null,
+        theme: 'glass-dark' as const,
+        degraded: { cliUnavailable: false, walWatcherActive: true }
+      }
+      ;(globalThis as Record<string, unknown>).orca = {
+        locale: 'zh-TW',
+        on() {},
+        shell: { openExternal: async () => {} },
+        plugin: {
+          on() {},
+          request: async (method: string) => {
+            if (method === 'fleet.connect' || method === 'fleet.snapshot') return structuredClone(snap)
+            return { ok: true }
+          }
+        }
+      }
+      const root = new FakeElement('main')
+      const app = new BotFleetApp(root as unknown as HTMLElement)
+      app.init()
+      await new Promise((r) => setTimeout(r, 30))
+
+      const clusterEl = root.querySelector('[data-collab-cluster="lead"]')!
+      assert.ok(clusterEl)
+      assert.equal(clusterEl.querySelector('[data-bot-card="pr-idle"]'), null)
+      assert.equal(clusterEl.querySelector('[data-bot-card="pr-planned"]'), null)
+      assert.equal(clusterEl.querySelectorAll('.bf-collab-port-pill').length, 0)
+      assert.equal(clusterEl.querySelector('[data-bot-card="lead"]')?.querySelector('.bf-tc-collab-btn'), null)
+      assert.ok(clusterEl.querySelector('[data-bot-card="uiux-live"]'), 'Live pending UI/UX helper remains docked')
+      assert.ok(root.querySelector('.bf-standby-section')?.querySelector('[data-bot-id="pr-idle"]'), 'Settled idle PR reviewer stays in Standby')
+    } finally {
+      restore()
+    }
+  })
+
+  it('7. Regression Bug #2: main/master worktree never inherits stale historical linkedItems PR onto unrelated tasks, while explicit PR mention & dedicated feature worktrees still show [PR #N]', () => {
+    // 7a. Exact real-world repro: main worktree with month-old linkedItems pull/2, pull/4, pull/9 + unrelated v0.4.2 task
+    const mainUnrelated = parseWorktreePsPayload({
+      ok: true,
+      result: {
+        worktrees: [
+          {
+            worktreeId: 'repo::/Users/wilsonliu/orca/orca-token-used',
+            path: '/Users/wilsonliu/orca/orca-token-used',
+            displayName: 'main',
+            repo: 'orca-token-used',
+            branch: 'refs/heads/main',
+            isMainWorktree: true,
+            defaultBranch: true,
+            status: 'working',
+            lastActivityAt: 1_798_182_868_240,
+            linkedPR: null,
+            linkedItems: [
+              {
+                provider: 'github',
+                type: 'pr',
+                number: 2,
+                url: 'https://github.com/wilsonliu123/orca-token-used/pull/2',
+                origins: [{ kind: 'observed', sessionId: '1518f7f8-b6c2-4bd2-a253-cfb5e624579c', label: '#orca debug' }]
+              },
+              {
+                provider: 'github',
+                type: 'pr',
+                number: 4,
+                url: 'https://github.com/wilsonliu123/orca-token-used/pull/4',
+                origins: [{ kind: 'observed', sessionId: '8a1bba02-76be-493e-a0c6-53228da0aafb' }]
+              }
+            ],
+            agents: [
+              {
+                state: 'working',
+                agentType: 'antigravity',
+                taskTitle: '唯讀盤點 Token Pulse v0.4.2 聖誕節視覺微元素掛載點',
+                orcaSessionId: '99999999-aaaa-bbbb-cccc-dddddddddddd',
+                updatedAt: 1_798_182_868_240
+              }
+            ]
+          }
+        ]
+      }
+    })
+    assert.equal(mainUnrelated.length, 1)
+    assert.equal(mainUnrelated[0].prLink, null, 'Unrelated task on main worktree MUST NOT inherit stale PR #2 (and v0.4.2 must not match #2)')
+
+    // 7b. Master branch without explicit isMainWorktree flag + empty agents (terminal task) -> also null
+    const masterTerminal = parseWorktreePsPayload({
+      ok: true,
+      result: {
+        worktrees: [
+          {
+            worktreeId: 'repo::/work/master',
+            path: '/work/master',
+            displayName: 'master',
+            branch: 'master',
+            status: 'working',
+            linkedItems: [{ provider: 'github', type: 'pr', number: 5, url: 'https://github.com/org/repo/pull/5' }],
+            agents: []
+          }
+        ]
+      }
+    })
+    assert.equal(masterTerminal[0].prLink, null, 'master branch worktree without explicit task match must not inherit worktree-level linkedItems')
+
+    // 7c. Paired positive on main: task explicitly mentions PR #4 in title -> resolves PR #4
+    const mainExplicitMention = parseWorktreePsPayload({
+      ok: true,
+      result: {
+        worktrees: [
+          {
+            worktreeId: 'repo::/Users/wilsonliu/orca/orca-token-used',
+            path: '/Users/wilsonliu/orca/orca-token-used',
+            displayName: 'main',
+            branch: 'refs/heads/main',
+            isMainWorktree: true,
+            defaultBranch: true,
+            status: 'working',
+            linkedItems: [
+              { provider: 'github', type: 'pr', number: 2, url: 'https://github.com/wilsonliu123/orca-token-used/pull/2' },
+              { provider: 'github', type: 'pr', number: 4, url: 'https://github.com/wilsonliu123/orca-token-used/pull/4' }
+            ],
+            agents: [
+              {
+                state: 'working',
+                taskTitle: '複查 PR #4 合併後回歸問題',
+                orcaSessionId: 'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee'
+              }
+            ]
+          }
+        ]
+      }
+    })
+    assert.deepEqual(mainExplicitMention[0].prLink, {
+      label: 'PR #4',
+      url: 'https://github.com/wilsonliu123/orca-token-used/pull/4'
+    })
+
+    // 7d. Paired positive on main: active agent session matches linkedItem origin sessionId -> resolves that PR
+    const mainOriginMatch = parseWorktreePsPayload({
+      ok: true,
+      result: {
+        worktrees: [
+          {
+            worktreeId: 'repo::/Users/wilsonliu/orca/orca-token-used',
+            path: '/Users/wilsonliu/orca/orca-token-used',
+            displayName: 'main',
+            branch: 'refs/heads/main',
+            isMainWorktree: true,
+            status: 'working',
+            linkedItems: [
+              {
+                provider: 'github',
+                type: 'pr',
+                number: 9,
+                url: 'https://github.com/wilsonliu123/orca-token-used/pull/9',
+                origins: [{ kind: 'observed', sessionId: '610920ef-03a8-4a1c-840e-72fdd5ee6622' }]
+              }
+            ],
+            agents: [
+              {
+                state: 'working',
+                taskTitle: 'Release Token Pulse',
+                orcaSessionId: '610920ef-03a8-4a1c-840e-72fdd5ee6622'
+              }
+            ]
+          }
+        ]
+      }
+    })
+    assert.deepEqual(mainOriginMatch[0].prLink, {
+      label: 'PR #9',
+      url: 'https://github.com/wilsonliu123/orca-token-used/pull/9'
+    })
+
+    // 7e. Dedicated feature branch worktree: skips merged/closed PRs and keeps active PR
+    const featureBranch = parseWorktreePsPayload({
+      ok: true,
+      result: {
+        worktrees: [
+          {
+            worktreeId: 'repo::/work/feat-deck',
+            path: '/work/feat-deck',
+            displayName: 'feat-deck',
+            branch: 'refs/heads/feat/task-first-command-deck',
+            isMainWorktree: false,
+            defaultBranch: false,
+            status: 'working',
+            linkedItems: [
+              { provider: 'github', type: 'pr', number: 7, state: 'merged', url: 'https://github.com/org/repo/pull/7' },
+              { provider: 'github', type: 'pr', number: 15, state: 'open', url: 'https://github.com/org/repo/pull/15' }
+            ],
+            agents: [{ state: 'working', taskTitle: 'Implement feature' }]
+          }
+        ]
+      }
+    })
+    assert.deepEqual(featureBranch[0].prLink, {
+      label: 'PR #15',
+      url: 'https://github.com/org/repo/pull/15'
+    })
+  })
+
+  it('8. Regression Bug #3: Zero-Jump sticky anchoring locks in-card worker order, top-level cluster order, 2-col left/right pinning, and preserves deck scrollTop across live fleet.patch updates', async () => {
+    const restore = installFakeDom(760, 720)
+    const now = 1_766_643_600_000
+    const patchListeners: Array<(patch: unknown) => void> = []
+
+    const baseSnap = {
+      seq: 1,
+      generatedAt: now,
+      groups: [{ id: UNCATEGORIZED_GROUP_ID, name: '未分類', order: 99, isCustom: false, isSystemDefault: true }],
+      bots: [
+        makeBot({
+          id: 'bot-plug',
+          name: 'orca pluginer',
+          state: 'running',
+          runningWorkerCount: 2,
+          workers: [
+            makeWorker({ id: 'w-fix', taskTitle: '修復主 Bot 新一輪啟動 Bug', state: 'working', lastActivityAt: now - 1_000 }),
+            makeWorker({ id: 'w-audit', taskTitle: '唯讀盤點 Token Pulse 掛載點', state: 'working', lastActivityAt: now - 5_000 })
+          ],
+          lastActivityAt: now - 1_000
+        }),
+        makeBot({
+          id: 'bot-sipx',
+          name: 'sipx agent',
+          state: 'running',
+          runningWorkerCount: 1,
+          workers: [makeWorker({ id: 'w-sipx', taskTitle: '/china-software-provenance-audit', state: 'working', lastActivityAt: now - 3_000 })],
+          lastActivityAt: now - 3_000
+        }),
+        makeBot({
+          id: 'bot-sipx-next',
+          name: 'sipx-next agent',
+          state: 'running',
+          runningWorkerCount: 0,
+          workers: [],
+          lastActivityAt: now - 4_000
+        })
+      ],
+      recentCompletions: [],
+      summary: { totalBots: 3, needsYouBots: 0, needsYouItems: 0, runningBots: 3, runningWorkers: 3, waitingBots: 0, justFinishedBots: 0, plannedBots: 0, errorBots: 0 },
+      autoBannerVisible: false,
+      expandedGroupId: null,
+      ownerAvatarDataUrl: null,
+      theme: 'glass-dark' as const,
+      degraded: { cliUnavailable: false, walWatcherActive: true }
+    }
+
+    ;(globalThis as Record<string, unknown>).orca = {
+      locale: 'zh-TW',
+      on() {},
+      shell: { openExternal: async () => {} },
+      plugin: {
+        on(event: string, fn: (payload: unknown) => void) {
+          if (event === 'fleet.patch') patchListeners.push(fn)
+        },
+        request: async (method: string) => {
+          if (method === 'fleet.connect' || method === 'fleet.snapshot') return structuredClone(baseSnap)
+          return { ok: true }
+        }
+      }
+    }
+
+    try {
+      const root = new FakeElement('main')
+      root.customRect = { left: 0, top: 0, right: 760, bottom: 720, width: 760, height: 720 }
+      const app = new BotFleetApp(root as unknown as HTMLElement)
+      app.init()
+      await new Promise((r) => setTimeout(r, 35))
+      assert.ok(patchListeners.length > 0, 'App must subscribe to fleet.patch')
+      const emitPatch = (patch: unknown) => {
+        for (const fn of patchListeners) fn(patch)
+      }
+
+      const readTaskOrder = (botId: string) =>
+        root
+          .querySelector(`[data-bot-card="${botId}"]`)!
+          .querySelectorAll('.bf-tc-task-btn')
+          .map((b) => b.dataset.workerId)
+
+      const readColBotIds = () => {
+        const cols = root.querySelectorAll('.bf-active-col')
+        assert.equal(cols.length, 2)
+        return cols.map((col) =>
+          col.querySelectorAll('[data-bot-card]').map((c) => c.dataset.botCard)
+        )
+      }
+
+      // Initial render snapshot
+      assert.deepEqual(readTaskOrder('bot-plug'), ['w-fix', 'w-audit'])
+      const [initLeft, initRight] = readColBotIds()
+      assert.deepEqual(initLeft, ['bot-plug'])
+      assert.deepEqual(initRight, ['bot-sipx', 'bot-sipx-next'])
+
+      // Scroll down inside .bf-deck-body before patch
+      const deckBodyBefore = root.querySelector('.bf-deck-body')!
+      deckBodyBefore.scrollTop = 185
+
+      // Live patch 1 (37s later): w-audit & bot-sipx-next get MUCH newer lastActivityAt, AND bot-plug shrinks while bot-sipx grows!
+      emitPatch({
+        seq: 2,
+        generatedAt: now + 37_000,
+        removedBotIds: [],
+        summary: { ...baseSnap.summary, runningWorkers: 5 },
+        updatedBots: [
+          makeBot({
+            id: 'bot-plug',
+            name: 'orca pluginer',
+            state: 'running',
+            runningWorkerCount: 2,
+            workers: [
+              // Notice worker array arrives with w-audit first and newer lastActivityAt!
+              makeWorker({ id: 'w-audit', taskTitle: '唯讀盤點 Token Pulse 掛載點', state: 'working', lastActivityAt: now + 37_000 }),
+              makeWorker({ id: 'w-fix', taskTitle: '修復主 Bot 新一輪啟動 Bug', state: 'working', lastActivityAt: now - 1_000 })
+            ],
+            lastActivityAt: now + 1_000
+          }),
+          makeBot({
+            id: 'bot-sipx',
+            name: 'sipx agent',
+            state: 'running',
+            runningWorkerCount: 2,
+            workers: [
+              makeWorker({ id: 'w-sipx', taskTitle: '/china-software-provenance-audit', state: 'working', lastActivityAt: now + 10_000 }),
+              makeWorker({ id: 'w-sipx-2', taskTitle: '第二條任務拉高右欄', state: 'working', lastActivityAt: now + 20_000 })
+            ],
+            lastActivityAt: now + 20_000
+          }),
+          makeBot({
+            id: 'bot-sipx-next',
+            name: 'sipx-next agent',
+            state: 'running',
+            runningWorkerCount: 1,
+            workers: [makeWorker({ id: 'w-next', taskTitle: '最新活動', state: 'working', lastActivityAt: now + 37_000 })],
+            lastActivityAt: now + 37_000
+          })
+        ]
+      })
+
+      // 8a. In-card concurrent working tasks MUST NOT flip order
+      assert.deepEqual(
+        readTaskOrder('bot-plug'),
+        ['w-fix', 'w-audit'],
+        'Concurrent working tasks must stay pinned to first-seen order despite lastActivityAt updates'
+      )
+
+      // 8b. Top-level clusters & 2-column left/right pins MUST NOT jump or swap
+      const [afterLeft, afterRight] = readColBotIds()
+      assert.deepEqual(afterLeft, initLeft, 'Left column cards must stay pinned in place')
+      assert.deepEqual(afterRight, initRight, 'Right column cards must stay pinned in place without swapping or crossing columns')
+
+      // 8c. Scroll position preserved across patch
+      assert.equal(root.querySelector('.bf-deck-body')!.scrollTop, 185, 'Deck scrollTop must be preserved across live patches')
+
+      // 8d. Urgent escalation: bot-sipx-next upgrades to needs_you -> floats above normal running bot-sipx!
+      emitPatch({
+        seq: 3,
+        generatedAt: now + 40_000,
+        removedBotIds: [],
+        summary: { ...baseSnap.summary, needsYouBots: 1, needsYouItems: 1, runningBots: 2 },
+        updatedBots: [
+          makeBot({
+            id: 'bot-sipx-next',
+            name: 'sipx-next agent',
+            state: 'needs_you',
+            needsYouCount: 1,
+            needsYouItems: [{ uid: 'ny-urgent', number: 99, title: '急需拍板', question: '立即核准？', chatId: 'c-ny', chatKind: 'home', prLink: null }],
+            lastActivityAt: now + 40_000
+          })
+        ]
+      })
+      const [escLeft, escRight] = readColBotIds()
+      assert.deepEqual(escLeft, ['bot-plug'])
+      assert.deepEqual(escRight, ['bot-sipx-next', 'bot-sipx'], 'Escalated needs_you card must bubble ahead of normal running card in its column')
+
+      // 8e. Idle pruning & empty-column rebalance: when left-column bot-plug returns to idle,
+      // it moves to Standby and the 2 remaining active bots cleanly populate both columns.
+      emitPatch({
+        seq: 4,
+        generatedAt: now + 45_000,
+        removedBotIds: [],
+        summary: { ...baseSnap.summary, needsYouBots: 1, needsYouItems: 1, runningBots: 1, runningWorkers: 2 },
+        updatedBots: [
+          makeBot({
+            id: 'bot-plug',
+            name: 'orca pluginer',
+            state: 'idle',
+            runningWorkerCount: 0,
+            workers: [],
+            lastActivityAt: now + 45_000
+          })
+        ]
+      })
+      const [rebalLeft, rebalRight] = readColBotIds()
+      assert.deepEqual(rebalLeft, ['bot-sipx-next'])
+      assert.deepEqual(rebalRight, ['bot-sipx'])
+      assert.ok(root.querySelector('.bf-standby-section')?.querySelector('[data-bot-id="bot-plug"]'))
+
+      // 8f. Pure sticky subcard order: 2 running subcards under 1 lead never swap when lastActivityAt flips
+      const stickyState = createStickyDeckLayoutState()
+      const eS1 = makePairEdges({ id: 'l', name: 'Lead' }, { id: 's1', name: 'Sub 1' }, 'Task 1', 'c-s1', 'pending', now)
+      const eS2 = makePairEdges({ id: 'l', name: 'Lead' }, { id: 's2', name: 'Sub 2' }, 'Task 2', 'c-s2', 'pending', now)
+      const leadSub = makeBot({ id: 'l', name: 'Lead', state: 'running', peerEdges: [eS1.outEdge, eS2.outEdge], lastActivityAt: now })
+      const sub1 = makeBot({ id: 's1', name: 'Sub 1', state: 'running', peerEdges: [eS1.inEdge], lastActivityAt: now - 1_000 })
+      const sub2 = makeBot({ id: 's2', name: 'Sub 2', state: 'running', peerEdges: [eS2.inEdge], lastActivityAt: now - 5_000 })
+
+      const firstSubRes = buildDeckClusters([leadSub, sub1, sub2], { selectedGroupFilter: null, statusFilter: 'all', nowMs: now, stickyState })
+      assert.deepEqual(firstSubRes.clusters[0].branches.map((b) => b.peerBot.id), ['s1', 's2'])
+
+      const sub2Newer = { ...sub2, lastActivityAt: now + 30_000 }
+      const secondSubRes = buildDeckClusters([leadSub, sub1, sub2Newer], { selectedGroupFilter: null, statusFilter: 'all', nowMs: now + 30_000, stickyState })
+      assert.deepEqual(
+        secondSubRes.clusters[0].branches.map((b) => b.peerBot.id),
+        ['s1', 's2'],
+        'Concurrent running subcards under the same lead must keep sticky order despite lastActivityAt updates'
+      )
+    } finally {
+      restore()
+    }
   })
 })

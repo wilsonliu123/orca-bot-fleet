@@ -154,6 +154,7 @@ interface InternalWorkerRecord {
   dispatchId: string | null
   taskId: string | null
   prLink: FleetWorkerNode['prLink']
+  createdSeq: number
   lastActivityAt: number
   lastFastEventTs: number
 }
@@ -285,6 +286,7 @@ export class FleetEngine {
   private readonly botIdByNameLower = new Map<string, string>()
 
   private readonly workersByPath = new Map<string, InternalWorkerRecord>()
+  private nextWorkerSeq = 1
   private readonly workerPathByWorkspaceListId = new Map<string, string>()
   private readonly workerPathByWorktreeId = new Map<string, string>()
   private readonly closingBotChatsInFlight = new Set<string>()
@@ -1711,7 +1713,8 @@ export class FleetEngine {
         terminalId: existing?.terminalId ?? null,
         dispatchId: orch?.dispatchId || existing?.dispatchId || null,
         taskId: orch?.taskId || existing?.taskId || null,
-        prLink: wt.prLink ?? existing?.prLink ?? null,
+        prLink: wt.prLink,
+        createdSeq: existing?.createdSeq ?? this.nextWorkerSeq++,
         lastActivityAt: Math.max(wt.lastActivityAt, existing?.lastActivityAt ?? 0),
         lastFastEventTs: existing?.lastFastEventTs ?? 0
       }
@@ -1884,33 +1887,40 @@ export class FleetEngine {
 
   private getWorkersForBot(botName: string): FleetWorkerNode[] {
     const key = botName.toLowerCase()
-    const list: FleetWorkerNode[] = []
+    const list: Array<{ node: FleetWorkerNode; createdSeq: number }> = []
     for (const w of this.workersByPath.values()) {
       if (w.botName?.toLowerCase() !== key) continue
       list.push({
-        id: w.id,
-        workspaceListId: w.workspaceListId,
-        worktreeId: w.worktreeId,
-        path: w.path,
-        name: w.name,
-        repo: w.repo,
-        branch: w.branch,
-        agent: w.agent,
-        state: w.state,
-        taskTitle: w.taskTitle,
-        terminalId: w.terminalId,
-        dispatchId: w.dispatchId,
-        taskId: w.taskId,
-        prLink: w.prLink,
-        lastActivityAt: w.lastActivityAt
+        createdSeq: w.createdSeq,
+        node: {
+          id: w.id,
+          workspaceListId: w.workspaceListId,
+          worktreeId: w.worktreeId,
+          path: w.path,
+          name: w.name,
+          repo: w.repo,
+          branch: w.branch,
+          agent: w.agent,
+          state: w.state,
+          taskTitle: w.taskTitle,
+          terminalId: w.terminalId,
+          dispatchId: w.dispatchId,
+          taskId: w.taskId,
+          prLink: w.prLink,
+          lastActivityAt: w.lastActivityAt
+        }
       })
     }
     list.sort((a, b) => {
       const rank = (s: WorkerRunState) =>
         s === 'working' ? 0 : s === 'blocked' ? 1 : s === 'failed' ? 2 : s === 'waiting' ? 3 : 4
-      return rank(a.state) - rank(b.state) || b.lastActivityAt - a.lastActivityAt
+      return (
+        rank(a.node.state) - rank(b.node.state) ||
+        a.createdSeq - b.createdSeq ||
+        a.node.id.localeCompare(b.node.id)
+      )
     })
-    return list
+    return list.map((entry) => entry.node)
   }
 
   private toFleetBotNode(bot: InternalBotRecord): FleetBotNode {

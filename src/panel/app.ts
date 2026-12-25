@@ -64,6 +64,7 @@ import {
   FANOUT_COLLAPSE_THRESHOLD,
   FANOUT_DEFAULT_VISIBLE,
   buildDeckClusters,
+  createStickyDeckLayoutState,
   distributeClustersIntoColumns
 } from './collab-cluster.ts'
 import {
@@ -636,6 +637,9 @@ export class BotFleetApp {
   private isPointerDown = false
   private lastDeckScrollTop = 0
   private activeSpotlight: { ownerId: string; peerIds: string[] } | null = null
+  private stickyDeckLayout = createStickyDeckLayoutState()
+  private stickyWorkerSeq = new Map<string, number>()
+  private nextWorkerStickySeq = 1
 
   constructor(root: HTMLElement) {
     this.root = root
@@ -779,10 +783,15 @@ export class BotFleetApp {
 
   private scheduleRender(): void {
     if (this.renderRaf !== null) return
-    this.renderRaf = requestAnimationFrame(() => {
+    let fired = false
+    const rafId = requestAnimationFrame(() => {
+      fired = true
       this.renderRaf = null
       this.render()
     })
+    if (!fired) {
+      this.renderRaf = rafId
+    }
   }
 
   private startLoadingSkeletonTimer(): void {
@@ -1876,6 +1885,7 @@ export class BotFleetApp {
     }
 
     const snap = this.snapshot
+    this.syncStickyWorkerSeq(snap.bots)
     this.latestSquadGraph = buildSquadGraph(snap.bots, Date.now())
 
     const settledCompletions = this.getSettledCompletions(snap)
@@ -2253,7 +2263,8 @@ export class BotFleetApp {
     const deck = buildDeckClusters(snap.bots, {
       selectedGroupFilter: this.selectedGroupFilter,
       statusFilter,
-      nowMs: Date.now()
+      nowMs: Date.now(),
+      stickyState: this.stickyDeckLayout
     })
 
     if (statusFilter !== 'all') {
@@ -2337,7 +2348,8 @@ export class BotFleetApp {
     if (cols === 2 && clusters.length >= 2) {
       const [leftClusters, rightClusters] = distributeClustersIntoColumns(
         clusters,
-        this.expandedClusterIds
+        this.expandedClusterIds,
+        this.stickyDeckLayout
       )
       const leftCol = el('div', 'bf-active-col')
       const rightCol = el('div', 'bf-active-col')
@@ -3007,11 +3019,12 @@ export class BotFleetApp {
       }
     }
 
-    // 2B. Error / Working / Waiting Worker Task rows
+    // 2B. Error / Working / Waiting Worker Task rows (sticky first-seen order within same state priority)
     const visibleWorkers = [...getVisibleWorkersForBot(bot)].sort(
       (a, b) =>
         getWorkerSortPriority(a.state) - getWorkerSortPriority(b.state) ||
-        b.lastActivityAt - a.lastActivityAt
+        this.getStickyWorkerSeq(bot.id, a.id) - this.getStickyWorkerSeq(bot.id, b.id) ||
+        a.id.localeCompare(b.id)
     )
     const workerLimit = bot.needsYouItems.length > 0 ? 1 : 2
     if (visibleWorkers.length > 0) {
@@ -3250,6 +3263,35 @@ export class BotFleetApp {
     }
 
     return card
+  }
+
+  private syncStickyWorkerSeq(bots: readonly FleetBotNode[]): void {
+    const liveKeys = new Set<string>()
+    for (const bot of bots) {
+      const visible = getVisibleWorkersForBot(bot)
+      for (const wk of visible) {
+        const key = `${bot.id}::${wk.id}`
+        liveKeys.add(key)
+        if (!this.stickyWorkerSeq.has(key)) {
+          this.stickyWorkerSeq.set(key, this.nextWorkerStickySeq++)
+        }
+      }
+    }
+    for (const key of [...this.stickyWorkerSeq.keys()]) {
+      if (!liveKeys.has(key)) {
+        this.stickyWorkerSeq.delete(key)
+      }
+    }
+  }
+
+  private getStickyWorkerSeq(botId: string, workerId: string): number {
+    const key = `${botId}::${workerId}`
+    let seq = this.stickyWorkerSeq.get(key)
+    if (seq === undefined) {
+      seq = this.nextWorkerStickySeq++
+      this.stickyWorkerSeq.set(key, seq)
+    }
+    return seq
   }
 
   private selectActivePeerEdges(
