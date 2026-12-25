@@ -196,6 +196,43 @@ describe('Item 991: Worker Jump (PTY + Structured Worktree) & Independent Chat W
       'local',
       '--json'
     ])
+
+    // When worktreeId fell back to an absolute path, MUST use path: selector (never id:/abs/path)
+    const pathOnlyAct = await activateWorktreeLocal(runner, {
+      worktreeId: '/work/fallback-only',
+      path: '/work/fallback-only'
+    })
+    assert.equal(pathOnlyAct, true)
+    assert.deepEqual(cliCalls[2], [
+      'worktree',
+      'activate',
+      '--worktree',
+      'path:/work/fallback-only',
+      '--environment',
+      'local',
+      '--json'
+    ])
+
+    // When id: selector fails, falls back sequentially to path: selector
+    const fallbackCalls: string[][] = []
+    const fallbackRunner = new BoundedCliRunner({
+      execFn: async (args) => {
+        fallbackCalls.push([...args])
+        if (args[3]?.startsWith('id:')) {
+          return { ok: false, error: { message: 'worktree id drifted' } }
+        }
+        return { ok: true, result: { activated: true } }
+      }
+    })
+    const recovered = await activateWorktreeLocal(fallbackRunner, {
+      worktreeId: 'stale-repo::/work/feat-drifted',
+      path: '/work/feat-drifted'
+    })
+    assert.equal(recovered, true)
+    assert.deepEqual(
+      fallbackCalls.map((c) => c[3]),
+      ['id:stale-repo::/work/feat-drifted', 'path:/work/feat-drifted']
+    )
   })
 
   it('3. focusWorkerChat on structured worker (structworker_*) skips terminal.focus, re-syncs stale workspaceListId on open failure, and falls back to orca worktree activate', async () => {

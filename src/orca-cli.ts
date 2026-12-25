@@ -1136,6 +1136,7 @@ export async function switchTerminalLocal(
 /**
  * Asks Orca to open/activate a Git worktree workspace via `orca worktree activate`.
  * Safe fallback when Host API `workspace.open` fails or is unavailable.
+ * Distinguishes real worktree IDs from fallback filesystem paths and falls back to `path:` when `id:` fails.
  */
 export async function activateWorktreeLocal(
   runner: BoundedCliRunner,
@@ -1145,28 +1146,50 @@ export async function activateWorktreeLocal(
   const rawPath = typeof target.path === 'string' ? target.path.trim() : ''
   const isSafe = (val: string) =>
     val.length > 0 && !val.startsWith('-') && !/[\x00-\x1f\x7f]/.test(val)
+  const looksLikeFsPath = (val: string) =>
+    val === rawPath || val.startsWith('/') || /^[a-zA-Z]:[\\/]/.test(val)
 
-  let selector = ''
-  if (isSafe(rawWtId) && !rawWtId.startsWith('folder:')) {
-    selector = rawWtId.startsWith('id:') || rawWtId.startsWith('identity:') ? rawWtId : `id:${rawWtId}`
-  } else if (isSafe(rawPath)) {
-    selector = `path:${rawPath}`
+  const selectors: string[] = []
+  const pushUnique = (sel: string) => {
+    if (sel && !selectors.includes(sel)) selectors.push(sel)
   }
-  if (!selector) return false
 
-  const payload = (await runner.runJson([
-    'worktree',
-    'activate',
-    '--worktree',
-    selector,
-    '--environment',
-    'local',
-    '--json'
-  ])) as {
-    ok?: boolean
-    result?: { activated?: boolean }
-  } | null
-  return Boolean(payload?.ok && payload.result?.activated !== false)
+  if (isSafe(rawWtId) && !rawWtId.startsWith('folder:')) {
+    if (looksLikeFsPath(rawWtId)) {
+      pushUnique(`path:${rawWtId}`)
+    } else if (rawWtId.startsWith('id:') || rawWtId.startsWith('identity:') || rawWtId.startsWith('path:')) {
+      pushUnique(rawWtId)
+    } else {
+      pushUnique(`id:${rawWtId}`)
+    }
+  }
+  if (isSafe(rawPath)) {
+    pushUnique(`path:${rawPath}`)
+  }
+  if (selectors.length === 0) return false
+
+  for (const selector of selectors) {
+    try {
+      const payload = (await runner.runJson([
+        'worktree',
+        'activate',
+        '--worktree',
+        selector,
+        '--environment',
+        'local',
+        '--json'
+      ])) as {
+        ok?: boolean
+        result?: { activated?: boolean }
+      } | null
+      if (payload?.ok && payload.result?.activated !== false) {
+        return true
+      }
+    } catch {
+      // Try next deduplicated selector candidate (e.g. path:<rawPath>)
+    }
+  }
+  return false
 }
 
 export interface CloseBotChatsLocalResult {
