@@ -818,6 +818,118 @@ export function createOrganizeGridSvg(className: string): SVGSVGElement {
 }
 
 /**
+ * Item 987 (Plan A): Tilted enamel mini Santa hat for top-level non-error active card avatars.
+ * Strictly zero blur / zero animation; theme tokens drive solid enamel, terminal wireframe, and CVD AAA black/white/ice-cyan.
+ */
+export function createFestiveHatSvg(className = 'bf-festive-hat'): SVGSVGElement {
+  const svg = svgEl('svg')
+  svg.setAttribute('class', className)
+  svg.setAttribute('viewBox', '0 0 16 16')
+  svg.setAttribute('fill', 'none')
+  svg.setAttribute('aria-hidden', 'true')
+
+  const body = svgEl('path')
+  body.setAttribute('class', 'bf-festive-hat-body')
+  body.setAttribute('d', 'M2.8 11.4 C3.5 4.9 7.9 2.1 12.8 4.6 C11.1 6.3 10.6 8.4 11.5 11.4 Z')
+  body.setAttribute('fill', 'var(--bf-festive-hat)')
+  body.setAttribute('stroke', 'var(--bf-festive-outline)')
+  body.setAttribute('stroke-width', 'var(--bf-festive-hat-stroke-w, 1.15)')
+  body.setAttribute('stroke-linejoin', 'round')
+
+  const trim = svgEl('rect')
+  trim.setAttribute('class', 'bf-festive-hat-trim')
+  trim.setAttribute('x', '1.9')
+  trim.setAttribute('y', '10.2')
+  trim.setAttribute('width', '10.6')
+  trim.setAttribute('height', '2.9')
+  trim.setAttribute('rx', '1.45')
+  trim.setAttribute('fill', 'var(--bf-festive-trim)')
+  trim.setAttribute('stroke', 'var(--bf-festive-outline)')
+  trim.setAttribute('stroke-width', 'var(--bf-festive-trim-stroke-w, 0.95)')
+
+  const pom = svgEl('circle')
+  pom.setAttribute('class', 'bf-festive-hat-pom')
+  pom.setAttribute('cx', '13.1')
+  pom.setAttribute('cy', '4.8')
+  pom.setAttribute('r', '1.85')
+  pom.setAttribute('fill', 'var(--bf-festive-trim)')
+  pom.setAttribute('stroke', 'var(--bf-festive-outline)')
+  pom.setAttribute('stroke-width', 'var(--bf-festive-trim-stroke-w, 0.95)')
+
+  svg.appendChild(body)
+  svg.appendChild(trim)
+  svg.appendChild(pom)
+  return svg
+}
+
+/**
+ * Item 987 (Plan A): Monochrome 6-point hexagonal frost crystal for waist standby divider & all-standby topbar.
+ */
+export function createFestiveFlakeSvg(className = 'bf-festive-flake'): SVGSVGElement {
+  const svg = svgEl('svg')
+  svg.setAttribute('class', className)
+  svg.setAttribute('viewBox', '0 0 12 12')
+  svg.setAttribute('fill', 'none')
+  svg.setAttribute('stroke', 'currentColor')
+  svg.setAttribute('stroke-width', '1.15')
+  svg.setAttribute('stroke-linecap', 'round')
+  svg.setAttribute('stroke-linejoin', 'round')
+  svg.setAttribute('aria-hidden', 'true')
+
+  const axes = svgEl('path')
+  axes.setAttribute('d', 'M6 1.2V10.8M1.85 3.6L10.15 8.4M10.15 3.6L1.85 8.4')
+  const ticks = svgEl('path')
+  ticks.setAttribute('d', 'M4.75 2.45L6 3.55L7.25 2.45M4.75 9.55L6 8.45L7.25 9.55')
+  svg.appendChild(axes)
+  svg.appendChild(ticks)
+  return svg
+}
+
+/**
+ * Item 987 (Plan A): Champagne-gold wireframe ribbon gift box for unread bottom receipt dock.
+ */
+export function createFestiveGiftSvg(className = 'bf-festive-gift-svg'): SVGSVGElement {
+  const svg = svgEl('svg')
+  svg.setAttribute('class', className)
+  svg.setAttribute('viewBox', '0 0 16 16')
+  svg.setAttribute('fill', 'none')
+  svg.setAttribute('stroke', 'var(--bf-festive-gold)')
+  svg.setAttribute('stroke-width', '1.45')
+  svg.setAttribute('stroke-linecap', 'round')
+  svg.setAttribute('stroke-linejoin', 'round')
+  svg.setAttribute('aria-hidden', 'true')
+
+  const base = svgEl('rect')
+  base.setAttribute('x', '2.5')
+  base.setAttribute('y', '7')
+  base.setAttribute('width', '11')
+  base.setAttribute('height', '6.8')
+  base.setAttribute('rx', '1.2')
+
+  const lid = svgEl('rect')
+  lid.setAttribute('x', '1.8')
+  lid.setAttribute('y', '4.8')
+  lid.setAttribute('width', '12.4')
+  lid.setAttribute('height', '2.4')
+  lid.setAttribute('rx', '0.8')
+
+  const ribbon = svgEl('path')
+  ribbon.setAttribute('d', 'M8 4.8v9')
+
+  const bow = svgEl('path')
+  bow.setAttribute(
+    'd',
+    'M8 4.8C6.6 4.8 4.8 4.3 4.8 3.1c0-.9.8-1.4 1.6-1.1 1 .3 1.4 1.6 1.6 2.8Zm0 0c1.4 0 3.2-.5 3.2-1.7 0-.9-.8-1.4-1.6-1.1-1 .3-1.4 1.6-1.6 2.8Z'
+  )
+
+  svg.appendChild(base)
+  svg.appendChild(lid)
+  svg.appendChild(ribbon)
+  svg.appendChild(bow)
+  return svg
+}
+
+/**
  * Item 985: Zero-measurement static L-elbow + solid arrow port SVG for Magnetic Nested Collab Clusters.
  * Strictly zero SMIL / marquee animation (single-motion rule).
  */

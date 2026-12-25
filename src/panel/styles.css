@@ -13264,3 +13264,101 @@ html[data-bf-theme="cvd"] .bf-collab-cluster[data-cvd-slot="2"] .bf-collab-elbow
     background: #131b33 !important;
   }
 }
+
+/* ============================================================================
+ * Item 987 (Plan A): Christmas Limited Micro-Elements (Local Dec 24-25 Only)
+ * Strictly 0 new backdrop-filter layers, 0 persistent animations, 0 photo-clipping regressions
+ * ============================================================================ */
+
+:root {
+  --bf-festive-hat: #e05245;
+  --bf-festive-trim: #f8fafc;
+  --bf-festive-outline: #141923;
+  --bf-festive-gold: #fde68a;
+  --bf-festive-hat-stroke-w: 1.15;
+  --bf-festive-trim-stroke-w: 0.95;
+}
+
+html[data-bf-theme="glass-dark"] {
+  --bf-festive-hat: #e05245;
+  --bf-festive-trim: #f8fafc;
+  --bf-festive-outline: rgba(5, 9, 20, 0.72);
+  --bf-festive-gold: #fde68a;
+}
+
+html.light[data-bf-theme="follow"],
+html.light:not([data-bf-theme]),
+html[data-bf-theme="glass-light"] {
+  --bf-festive-hat: #b8332a;
+  --bf-festive-trim: #ffffff;
+  --bf-festive-outline: rgba(15, 23, 42, 0.26);
+  --bf-festive-gold: #92400e;
+}
+
+html[data-bf-theme="terminal"] {
+  --bf-festive-hat: var(--bf-card);
+  --bf-festive-trim: #39ff88;
+  --bf-festive-outline: #39ff88;
+  --bf-festive-gold: #5ce1ff;
+  --bf-festive-hat-stroke-w: 1.2;
+  --bf-festive-trim-stroke-w: 1.2;
+}
+
+html[data-bf-theme="terminal"] .bf-festive-hat-trim {
+  fill: var(--bf-card);
+  stroke: #39ff88;
+  stroke-width: 1.2;
+}
+
+html[data-bf-theme="cvd"] {
+  --bf-festive-hat: #000000;
+  --bf-festive-trim: #ffffff;
+  --bf-festive-outline: #7dd3fc;
+  --bf-festive-gold: #fde047;
+  --bf-festive-hat-stroke-w: 1.5;
+  --bf-festive-trim-stroke-w: 1.5;
+}
+
+html[data-bf-festive="1"] .bf-tc-avatar {
+  position: relative;
+  overflow: visible;
+}
+
+.bf-festive-hat {
+  position: absolute;
+  top: -6px;
+  right: -4px;
+  width: 14px;
+  height: 14px;
+  transform: rotate(14deg);
+  pointer-events: none;
+  z-index: 4;
+}
+
+.bf-tc-avatar--error .bf-festive-hat,
+html:not([data-bf-festive="1"]) .bf-festive-hat,
+html:not([data-bf-festive="1"]) .bf-festive-flake,
+html:not([data-bf-festive="1"]) .bf-festive-gift-svg {
+  display: none;
+}
+
+.bf-festive-flake {
+  width: 9px;
+  height: 9px;
+  flex: 0 0 9px;
+  opacity: 0.46;
+  pointer-events: none;
+}
+
+.bf-topbar-calm .bf-festive-flake {
+  width: 10px;
+  height: 10px;
+  flex: 0 0 10px;
+}
+
+.bf-festive-gift-svg {
+  width: 11px;
+  height: 11px;
+  flex: 0 0 11px;
+  pointer-events: none;
+}

@@ -1094,6 +1094,81 @@ export async function openBotChatFocusLocal(
   return Boolean(payload?.ok)
 }
 
+/**
+ * Returns true for real PTY terminal handles (e.g. `term_...` or host-issued PTY IDs),
+ * strictly rejecting structured chat worker handles (`structworker_...`), empty values,
+ * flags, whitespace, and control characters.
+ */
+export function isPtyTerminalHandle(handle: string | null | undefined): handle is string {
+  if (typeof handle !== 'string') return false
+  const trimmed = handle.trim()
+  if (!trimmed || /^structworker_/i.test(trimmed)) return false
+  return /^[a-zA-Z0-9][a-zA-Z0-9._:-]*$/.test(trimmed)
+}
+
+/**
+ * Switches Orca's active terminal tab to a real PTY `term_...` handle via CLI fallback.
+ * Never invokes CLI for `structworker_...` handles (which are structured chat sessions, not PTYs).
+ */
+export async function switchTerminalLocal(
+  runner: BoundedCliRunner,
+  terminalHandle: string
+): Promise<boolean> {
+  if (!isPtyTerminalHandle(terminalHandle)) return false
+  const trimmed = terminalHandle.trim()
+  const payload = (await runner.runJson([
+    'terminal',
+    'switch',
+    '--terminal',
+    trimmed,
+    '--environment',
+    'local',
+    '--json'
+  ])) as {
+    ok?: boolean
+    result?: { focus?: { navigated?: boolean } }
+  } | null
+  if (!payload?.ok) return false
+  if (payload.result?.focus && payload.result.focus.navigated === false) return false
+  return true
+}
+
+/**
+ * Asks Orca to open/activate a Git worktree workspace via `orca worktree activate`.
+ * Safe fallback when Host API `workspace.open` fails or is unavailable.
+ */
+export async function activateWorktreeLocal(
+  runner: BoundedCliRunner,
+  target: { worktreeId?: string | null; path?: string | null }
+): Promise<boolean> {
+  const rawWtId = typeof target.worktreeId === 'string' ? target.worktreeId.trim() : ''
+  const rawPath = typeof target.path === 'string' ? target.path.trim() : ''
+  const isSafe = (val: string) =>
+    val.length > 0 && !val.startsWith('-') && !/[\x00-\x1f\x7f]/.test(val)
+
+  let selector = ''
+  if (isSafe(rawWtId) && !rawWtId.startsWith('folder:')) {
+    selector = rawWtId.startsWith('id:') || rawWtId.startsWith('identity:') ? rawWtId : `id:${rawWtId}`
+  } else if (isSafe(rawPath)) {
+    selector = `path:${rawPath}`
+  }
+  if (!selector) return false
+
+  const payload = (await runner.runJson([
+    'worktree',
+    'activate',
+    '--worktree',
+    selector,
+    '--environment',
+    'local',
+    '--json'
+  ])) as {
+    ok?: boolean
+    result?: { activated?: boolean }
+  } | null
+  return Boolean(payload?.ok && payload.result?.activated !== false)
+}
+
 export interface CloseBotChatsLocalResult {
   ok: boolean
   closedIds: string[]

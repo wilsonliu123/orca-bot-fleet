@@ -252,7 +252,13 @@ export interface AvatarPayload {
 
 export interface FocusResult {
   ok: boolean
-  method: 'workspace.open' | 'terminal.focus' | 'bot.chats.open' | 'none'
+  method:
+    | 'workspace.open'
+    | 'worktree.activate'
+    | 'terminal.focus'
+    | 'terminal.switch'
+    | 'bot.chats.open'
+    | 'none'
   fallbackToHome?: boolean
   error?: string
 }

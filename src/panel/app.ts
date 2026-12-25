@@ -41,6 +41,9 @@ import {
   createCheckSvg,
   createChevronUpSvg,
   createCollabElbowSvg,
+  createFestiveFlakeSvg,
+  createFestiveGiftSvg,
+  createFestiveHatSvg,
   createGearSvg,
   createHourglassSvg,
   createLiquidGlassDefsSvg,
@@ -589,8 +592,33 @@ function getWorkerSortPriority(state: FleetWorkerNode['state']): number {
   }
 }
 
+export interface BotFleetAppOptions {
+  now?: () => Date
+}
+
+/**
+ * Item 987: Local-timezone Christmas activation window (Dec 24 00:00:00.000 through Dec 25 23:59:59.999).
+ * Purely OS-local clock, 0 network requests, 0 permissions.
+ */
+export function isChristmasWindowLocal(now: Date = new Date()): boolean {
+  const ts = now.getTime()
+  if (!Number.isFinite(ts)) return false
+  return now.getMonth() === 11 && (now.getDate() === 24 || now.getDate() === 25)
+}
+
+/**
+ * Computes milliseconds remaining until local Dec 26 00:00:00.000 during the Christmas window.
+ * Returns null when outside the window.
+ */
+export function computeMsUntilChristmasEndLocal(now: Date = new Date()): number | null {
+  if (!isChristmasWindowLocal(now)) return null
+  const endOfChristmas = new Date(now.getFullYear(), 11, 26, 0, 0, 0, 0)
+  return Math.max(0, endOfChristmas.getTime() - now.getTime())
+}
+
 export class BotFleetApp {
   private readonly root: HTMLElement
+  private readonly nowProvider: () => Date
   private readonly contentHost: HTMLElement
   private readonly detailHost: HTMLElement
   private readonly liveRegion: HTMLElement
@@ -640,9 +668,16 @@ export class BotFleetApp {
   private stickyDeckLayout = createStickyDeckLayoutState()
   private stickyWorkerSeq = new Map<string, number>()
   private nextWorkerStickySeq = 1
+  private festiveActive = false
+  private festiveExpiryTimer: ReturnType<typeof setTimeout> | null = null
+  private festiveExpiryTargetMs: number | null = null
+  private onLocaleSyncHandler: (() => void) | null = null
+  private onVisibilityChangeHandler: (() => void) | null = null
+  private onUnloadHandler: (() => void) | null = null
 
-  constructor(root: HTMLElement) {
+  constructor(root: HTMLElement, options: BotFleetAppOptions = {}) {
     this.root = root
+    this.nowProvider = options.now ?? (() => new Date())
     this.contentHost = el('div', 'bf-content-host')
     this.detailHost = el('div', 'bf-detail-host')
     this.liveRegion = el('div', 'bf-sr-only')
@@ -730,6 +765,7 @@ export class BotFleetApp {
 
   init(): void {
     this.syncLocale()
+    this.syncFestiveSeason(true)
     this.applyThemeToDocument(this.theme)
     this.measureRoot()
     this.setupResizeObserver()
@@ -738,6 +774,86 @@ export class BotFleetApp {
     this.startLoadingSkeletonTimer()
     this.startHeartbeat()
     void this.connectAndLoad()
+  }
+
+  destroy(): void {
+    this.clearFestiveExpiryTimer()
+    this.clearFadeTimers()
+    if (this.heartbeatTimer) {
+      clearInterval(this.heartbeatTimer)
+      this.heartbeatTimer = null
+    }
+    if (this.skeletonDelayTimer) {
+      clearTimeout(this.skeletonDelayTimer)
+      this.skeletonDelayTimer = null
+    }
+    if (this.skeletonHoldTimer) {
+      clearTimeout(this.skeletonHoldTimer)
+      this.skeletonHoldTimer = null
+    }
+    if (this.onLocaleSyncHandler && typeof window !== 'undefined') {
+      window.removeEventListener('focus', this.onLocaleSyncHandler)
+      window.removeEventListener('languagechange', this.onLocaleSyncHandler)
+      this.onLocaleSyncHandler = null
+    }
+    if (this.onVisibilityChangeHandler && typeof document !== 'undefined') {
+      document.removeEventListener('visibilitychange', this.onVisibilityChangeHandler)
+      this.onVisibilityChangeHandler = null
+    }
+    if (this.onUnloadHandler && typeof window !== 'undefined') {
+      window.removeEventListener('pagehide', this.onUnloadHandler)
+      window.removeEventListener('beforeunload', this.onUnloadHandler)
+      this.onUnloadHandler = null
+    }
+  }
+
+  private clearFestiveExpiryTimer(): void {
+    if (this.festiveExpiryTimer !== null) {
+      clearTimeout(this.festiveExpiryTimer)
+      this.festiveExpiryTimer = null
+    }
+    this.festiveExpiryTargetMs = null
+  }
+
+  private syncFestiveSeason(forceRescheduleTimer = false): boolean {
+    const now = this.nowProvider()
+    const active = isChristmasWindowLocal(now)
+    this.festiveActive = active
+    const docEl = typeof document !== 'undefined' ? document.documentElement : null
+    if (docEl) {
+      if (active) {
+        docEl.setAttribute('data-bf-festive', '1')
+      } else {
+        docEl.removeAttribute('data-bf-festive')
+      }
+    }
+    if (!active) {
+      this.clearFestiveExpiryTimer()
+      return false
+    }
+    const targetMs = new Date(now.getFullYear(), 11, 26, 0, 0, 0, 0).getTime()
+    const delayMs = Math.max(0, targetMs - now.getTime())
+    if (
+      forceRescheduleTimer ||
+      this.festiveExpiryTimer === null ||
+      this.festiveExpiryTargetMs !== targetMs
+    ) {
+      this.clearFestiveExpiryTimer()
+      this.festiveExpiryTargetMs = targetMs
+      this.festiveExpiryTimer = setTimeout(() => {
+        this.festiveExpiryTimer = null
+        this.festiveExpiryTargetMs = null
+        const stillActive = this.syncFestiveSeason(true)
+        if (!stillActive) {
+          if (this.shouldDeferLiveRender()) {
+            this.deferredRenderPending = true
+          } else {
+            this.render()
+          }
+        }
+      }, delayMs)
+    }
+    return true
   }
 
   private measureRoot(): void {
@@ -947,9 +1063,15 @@ export class BotFleetApp {
       syncVisibilityPauseClass(this.root, document.visibilityState)
     }
     const syncLocaleIfChanged = () => {
+      const prevFestive = this.festiveActive
+      const nextFestive = this.syncFestiveSeason(true)
       const next = this.syncLocale()
-      if (this.lastRenderedLocale && this.lastRenderedLocale !== next) {
-        this.scheduleRender()
+      if ((this.lastRenderedLocale && this.lastRenderedLocale !== next) || prevFestive !== nextFestive) {
+        if (this.shouldDeferLiveRender()) {
+          this.deferredRenderPending = true
+        } else {
+          this.scheduleRender()
+        }
       }
     }
     syncVisibilityPause()
@@ -962,9 +1084,15 @@ export class BotFleetApp {
 
     window.addEventListener('focus', syncLocaleIfChanged)
     window.addEventListener('languagechange', syncLocaleIfChanged)
+    this.onLocaleSyncHandler = syncLocaleIfChanged
 
-    document.addEventListener('visibilitychange', () => {
+    const onVisibilityChange = () => {
       syncVisibilityPause()
+      const prevFestive = this.festiveActive
+      const nextFestive = this.syncFestiveSeason(true)
+      if (prevFestive !== nextFestive && !this.shouldDeferLiveRender()) {
+        this.render()
+      }
       if (document.visibilityState === 'hidden') {
         void orca.plugin.request('fleet.ping', { visible: false }).catch(() => {})
       } else {
@@ -982,12 +1110,16 @@ export class BotFleetApp {
           })
           .catch(() => {})
       }
-    })
+    }
+    this.onVisibilityChangeHandler = onVisibilityChange
+    document.addEventListener('visibilitychange', onVisibilityChange)
 
     const onUnload = () => {
+      this.clearFestiveExpiryTimer()
       if (this.heartbeatTimer) clearInterval(this.heartbeatTimer)
       void orca.plugin.request('fleet.disconnect', undefined).catch(() => {})
     }
+    this.onUnloadHandler = onUnload
     window.addEventListener('pagehide', onUnload)
     window.addEventListener('beforeunload', onUnload)
   }
@@ -1158,7 +1290,8 @@ export class BotFleetApp {
     })
     const clearPointerDown = () => {
       this.isPointerDown = false
-      this.flushDeferredRenderIfReady()
+      // Defer flush past the current click dispatch so live patches never detach clicked buttons mid-click
+      setTimeout(() => this.flushDeferredRenderIfReady(), 0)
     }
     document.addEventListener('pointerup', clearPointerDown)
     document.addEventListener('pointercancel', clearPointerDown)
@@ -1845,6 +1978,7 @@ export class BotFleetApp {
   }
 
   render(): void {
+    this.syncFestiveSeason(false)
     this.clearPeerSpotlight()
     const existingBody = this.contentHost.querySelector<HTMLElement>('.bf-deck-body')
     if (existingBody) {
@@ -2010,6 +2144,9 @@ export class BotFleetApp {
       calm.setAttribute('aria-label', standbyLabel)
       calm.appendChild(createStandbyIconSvg('bf-topbar-svg bf-topbar-svg--muted'))
       calm.appendChild(el('span', '', String(snap.bots.length)))
+      if (this.festiveActive) {
+        calm.appendChild(createFestiveFlakeSvg('bf-festive-flake bf-festive-flake--topbar'))
+      }
       left.appendChild(calm)
     } else {
       // Icon-first Needs-you filter chip: [BellSvg N]
@@ -2897,6 +3034,9 @@ export class BotFleetApp {
     avSlot.dataset.avatarBot = bot.id
     this.populateAvatarSlot(avSlot, bot)
     avWrap.appendChild(avSlot)
+    if (this.festiveActive && bot.state !== 'error') {
+      avWrap.appendChild(createFestiveHatSvg())
+    }
     idBtn.appendChild(avWrap)
 
     const idText = el('span', 'bf-tc-id-text')
@@ -3052,6 +3192,9 @@ export class BotFleetApp {
         wkBtn.appendChild(iconSlot)
 
         const taskTitle = (wk.taskTitle || wk.name).trim()
+        const cleanBranch = wk.branch ? wk.branch.replace(/^refs\/heads\//, '') : ''
+        const wsMeta = [wk.repo, cleanBranch || wk.name].filter(Boolean).join(' · ')
+        wkBtn.title = wsMeta ? `${taskTitle} (${wsMeta})` : taskTitle
         wkBtn.appendChild(el('span', 'bf-tc-task-title', taskTitle))
         wkBtn.appendChild(el('span', 'bf-tc-task-arrow', '↗'))
         wkBtn.addEventListener('click', () => {
@@ -3332,8 +3475,14 @@ export class BotFleetApp {
       const chip = el('span', 'bf-standby-divider-chip bf-tabular-nums')
       chip.title = secTitle
       chip.setAttribute('aria-label', secTitle)
+      if (this.festiveActive) {
+        chip.appendChild(createFestiveFlakeSvg())
+      }
       chip.appendChild(createStandbyIconSvg('bf-standby-divider-svg'))
       chip.appendChild(el('span', '', String(idleBots.length)))
+      if (this.festiveActive) {
+        chip.appendChild(createFestiveFlakeSvg())
+      }
       divider.appendChild(chip)
       sec.appendChild(divider)
     }
@@ -3512,6 +3661,9 @@ export class BotFleetApp {
     btn.appendChild(
       el('span', 'bf-receipt-dock-count bf-tabular-nums', String(isUnread ? unread : total))
     )
+    if (this.festiveActive && isUnread) {
+      btn.appendChild(createFestiveGiftSvg())
+    }
     btn.appendChild(el('span', 'bf-receipt-dock-summary', summaryText))
     btn.appendChild(createChevronUpSvg('bf-receipt-dock-chevron'))
 
