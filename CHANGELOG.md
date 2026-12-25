@@ -4,6 +4,27 @@ All notable changes to `orca-bot-fleet` are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.10.0] - 2026-12-25
+
+### Added
+
+- **Task-First Single-Page Command Panel**: Replaced the legacy `YOU` org-tree bus, hanging leaf chips, Solar System Squad stage, and 3D flip card with a clean single-page command deck—single-column in narrow sidebars and balanced 2-column masonry at `>= 560px`—featuring front-card 2-line pending decision questions, direct single-click jumps into Main Chat, a `[❐]` flat Detail Drawer (`Tasks | Chats`), auto-hiding Receipt Dock when unread count drops to zero (with per-item read sync), and domain-neutral default grouping.
+- **Frameless Magnetic Nested Collab Clusters & Bidirectional Spotlight (`src/panel/collab-cluster.ts`)**: Dedicated single-lead helpers now dock magnetically beneath their Lead card on an L-elbow rail without extra wrapper boxes; multi-lead shared helpers render as dashed coupling port pills with bidirectional hover spotlight, sibling port illumination, layer-by-layer depth overflow peeling, and off-screen viewport edge beacons.
+- **Organize Mode Zero-Permission AI Grouping Assistant**: Added an inline `AI` assistant inside Organize Mode (zero new permissions, zero settings, zero direct network calls): copy a minimal-disclosure sanitized prompt (with clipboard fallback), paste any external LLM reply for fault-tolerant JSON extraction and live group preview (with `Keep locked` preservation and 12-group cap protection), and apply atomically with a one-click Undo toast and 0-Bot-loss guarantee.
+- **Local-Timezone Seasonal Accents**: Added subtle Christmas micro-elements that activate automatically on December 24–25 in the user's local system timezone and unload cleanly at December 26 `00:00` local time with zero menu entries, zero settings, and zero idle background power draw.
+- **Expanded Automated Test Suite**: Added `src/task-first-command-deck-981.test.ts`, `src/icon-language-spotlight-983.test.ts`, `src/magnetic-collab-cluster-985.test.ts`, `src/christmas-festive-987.test.ts`, `src/worker-and-chat-focus-991.test.ts`, `src/ai-group-suggestion-993.test.ts`, and `src/avatar-scale-994.test.ts`, expanding automated coverage from 204 to **247 unit and integration tests** across **25 suites** (maintaining `engines.orca: ">=1.4.259"`, the same 4 capabilities, and zero new permissions or settings).
+
+### Changed
+
+- **Icon-as-Language Telemetry & Plan A Avatar Scale-Up**: Stripped noisy standby role blurbs and redundant text unit labels in favor of high-signal monochrome icon chips, and enlarged Bot avatars across every slot (`46px` active primary cards, `34px` magnetic collab subcards and Standby tiles, `50px` Detail Drawer) with global `object-fit: cover` scaling and concentric inner-radius clipping to eliminate corner leaks on square photos.
+- **Refreshed 12 Sanitized `v0.10.0` Showcase Screenshots**: Regenerated all showcase screenshots across `assets/` (4 Community Directory graphics) and `docs/screenshots/` (8 README views including Magnetic Collab Spotlight, Organize Mode AI Grouping Assistant, and Flat Detail Drawer) from the live `v0.10.0` UI on a weekday clock (`2026-11-15`, 100% synthetic demo data, built-in Orca vector mascots, zero personal information), and removed obsolete `card-flip-back.png`, `squad-stage.png`, and `tasks-popover-2line.png`.
+
+### Fixed
+
+- **Sticky Zero-Jump Deck Layout & Anti-Resurrection Guards**: Added `StickyDeckLayoutState` (sticky urgency bands, first-seen ordering, and 2-column slot pinning) plus sticky subcard/worker ordering to stop card jumping during live refreshes, and restricted magnetic clustering of settled `recent` collab edges to the helper's `<= 30s` `just_finished` window while the lead is live so idle or unrelated helpers never resurrect on new turns.
+- **Main-Branch Historical PR Leak Prevention**: Hardened `extractPrLinkFromWorktree` and worker patch merging so historical `linkedItems` or merged/closed PRs on `main`/`master` worktrees never attach unless explicitly referenced by the active task or session origin.
+- **Worker & Chat Jump Routing Hardening**: Fixed path-selector disambiguation with `path:` fallback in `activateWorktreeLocal`, hardened Worker/Chat focus routing, guarded Organize Mode click bubbling, More-menu keyboard focus rings, `/` shortcut suppression inside the AI modal, and async Detail Drawer close races.
+
 ## [0.9.1] - 2026-12-25
 
 ### Fixed
