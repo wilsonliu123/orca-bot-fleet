@@ -513,6 +513,537 @@ export function createChevronUpSvg(className: string): SVGSVGElement {
   return svg
 }
 
+/**
+ * Stacked windows icon (❐): front solid frame + offset rear window frame.
+ * Used for card/standby window drawer trigger, drawer Chats tab, and tray detail entry.
+ */
+export function createWindowsStackSvg(className: string): SVGSVGElement {
+  const svg = svgEl('svg')
+  svg.setAttribute('class', className)
+  svg.setAttribute('viewBox', '0 0 24 24')
+  svg.setAttribute('fill', 'none')
+  svg.setAttribute('stroke', 'currentColor')
+  svg.setAttribute('stroke-width', '1.95')
+  svg.setAttribute('stroke-linecap', 'round')
+  svg.setAttribute('stroke-linejoin', 'round')
+  svg.setAttribute('aria-hidden', 'true')
+
+  const front = svgEl('rect')
+  front.setAttribute('x', '4')
+  front.setAttribute('y', '8')
+  front.setAttribute('width', '12.5')
+  front.setAttribute('height', '11.5')
+  front.setAttribute('rx', '2.2')
+  const back = svgEl('path')
+  back.setAttribute('d', 'M8.5 8V6.2A2.2 2.2 0 0 1 10.7 4h7.1A2.2 2.2 0 0 1 20 6.2v7.6a2.2 2.2 0 0 1-2.2 2.2H16.5')
+  svg.appendChild(back)
+  svg.appendChild(front)
+  return svg
+}
+
+/**
+ * Rounded warning triangle + exclamation mark (⚠) strictly for Error filter & Error status.
+ * Distinct silhouette from BellSvg so CVD users separate Error vs Needs-You without color.
+ */
+export function createAlertTriangleSvg(className: string): SVGSVGElement {
+  const svg = svgEl('svg')
+  svg.setAttribute('class', className)
+  svg.setAttribute('viewBox', '0 0 24 24')
+  svg.setAttribute('fill', 'none')
+  svg.setAttribute('stroke', 'currentColor')
+  svg.setAttribute('stroke-width', '2')
+  svg.setAttribute('stroke-linecap', 'round')
+  svg.setAttribute('stroke-linejoin', 'round')
+  svg.setAttribute('aria-hidden', 'true')
+
+  const tri = svgEl('path')
+  tri.setAttribute(
+    'd',
+    'M10.35 4.2a1.9 1.9 0 0 1 3.3 0l7.15 12.4A1.9 1.9 0 0 1 19.15 19.5H4.85a1.9 1.9 0 0 1-1.65-2.9l7.15-12.4Z'
+  )
+  const stem = svgEl('path')
+  stem.setAttribute('d', 'M12 9.4v4.3')
+  const dot = svgEl('circle')
+  dot.setAttribute('cx', '12')
+  dot.setAttribute('cy', '16.5')
+  dot.setAttribute('r', '1')
+  dot.setAttribute('fill', 'currentColor')
+  dot.setAttribute('stroke', 'none')
+  svg.appendChild(tri)
+  svg.appendChild(stem)
+  svg.appendChild(dot)
+  return svg
+}
+
+/**
+ * Rounded right-turn reply/assist arrow (↳) for Inbound cross-Bot collaboration rows.
+ */
+export function createReplyAssistSvg(className: string): SVGSVGElement {
+  const svg = svgEl('svg')
+  svg.setAttribute('class', className)
+  svg.setAttribute('viewBox', '0 0 24 24')
+  svg.setAttribute('fill', 'none')
+  svg.setAttribute('stroke', 'currentColor')
+  svg.setAttribute('stroke-width', '2.1')
+  svg.setAttribute('stroke-linecap', 'round')
+  svg.setAttribute('stroke-linejoin', 'round')
+  svg.setAttribute('aria-hidden', 'true')
+
+  const elbow = svgEl('path')
+  elbow.setAttribute('d', 'M6 4.5v7.3A3.2 3.2 0 0 0 9.2 15H19')
+  const head = svgEl('path')
+  head.setAttribute('d', 'M14.8 10.8 19.2 15l-4.4 4.2')
+  svg.appendChild(elbow)
+  svg.appendChild(head)
+  return svg
+}
+
+/**
+ * Minimalist house-frame icon (⌂) for Home Chat row and drawer Main Chat CTA.
+ */
+export function createHomeChatSvg(className: string): SVGSVGElement {
+  const svg = svgEl('svg')
+  svg.setAttribute('class', className)
+  svg.setAttribute('viewBox', '0 0 24 24')
+  svg.setAttribute('fill', 'none')
+  svg.setAttribute('stroke', 'currentColor')
+  svg.setAttribute('stroke-width', '2')
+  svg.setAttribute('stroke-linecap', 'round')
+  svg.setAttribute('stroke-linejoin', 'round')
+  svg.setAttribute('aria-hidden', 'true')
+
+  const roof = svgEl('path')
+  roof.setAttribute('d', 'M3.5 11.2 12 4.2l8.5 7')
+  const walls = svgEl('path')
+  walls.setAttribute('d', 'M6.2 9.5v9.2a1.3 1.3 0 0 0 1.3 1.3h9a1.3 1.3 0 0 0 1.3-1.3V9.5')
+  const door = svgEl('path')
+  door.setAttribute('d', 'M10 20v-5.2a1 1 0 0 1 1-1h2a1 1 0 0 1 1 1V20')
+  svg.appendChild(roof)
+  svg.appendChild(walls)
+  svg.appendChild(door)
+  return svg
+}
+
+/**
+ * Broom cleanup icon for batch-closing idle chat windows in the drawer toolbar.
+ */
+export function createBroomCleanSvg(className: string): SVGSVGElement {
+  const svg = svgEl('svg')
+  svg.setAttribute('class', className)
+  svg.setAttribute('viewBox', '0 0 24 24')
+  svg.setAttribute('fill', 'none')
+  svg.setAttribute('stroke', 'currentColor')
+  svg.setAttribute('stroke-width', '1.95')
+  svg.setAttribute('stroke-linecap', 'round')
+  svg.setAttribute('stroke-linejoin', 'round')
+  svg.setAttribute('aria-hidden', 'true')
+
+  const handle = svgEl('path')
+  handle.setAttribute('d', 'M18.8 3.6 11.4 11')
+  const collar = svgEl('path')
+  collar.setAttribute('d', 'M9.3 9.3 14.7 14.7')
+  const bristles = svgEl('path')
+  bristles.setAttribute(
+    'd',
+    'M9.8 9.8 4.4 13.8a1.4 1.4 0 0 0-.2 2.1l3.9 3.9a1.4 1.4 0 0 0 2.1-.2l4-5.4'
+  )
+  const sweep = svgEl('path')
+  sweep.setAttribute('d', 'M6.4 17.6 9 15')
+  svg.appendChild(handle)
+  svg.appendChild(collar)
+  svg.appendChild(bristles)
+  svg.appendChild(sweep)
+  return svg
+}
+
+/**
+ * Double checkmark icon (✓✓) for Mark All Read in the Recent Completions tray.
+ */
+export function createCheckDoubleSvg(className: string): SVGSVGElement {
+  const svg = svgEl('svg')
+  svg.setAttribute('class', className)
+  svg.setAttribute('viewBox', '0 0 24 24')
+  svg.setAttribute('fill', 'none')
+  svg.setAttribute('stroke', 'currentColor')
+  svg.setAttribute('stroke-width', '2.1')
+  svg.setAttribute('stroke-linecap', 'round')
+  svg.setAttribute('stroke-linejoin', 'round')
+  svg.setAttribute('aria-hidden', 'true')
+
+  const first = svgEl('path')
+  first.setAttribute('d', 'M2.8 12.8 7 17l7.5-8.5')
+  const second = svgEl('path')
+  second.setAttribute('d', 'M10.5 17 12 18.5 21.2 8.5')
+  svg.appendChild(first)
+  svg.appendChild(second)
+  return svg
+}
+
+/**
+ * Standby pause-bars icon (⏸) for standby section divider and all-standby topbar indicator.
+ * Uses crisp solid rounded vertical bars so 11px rendering never looks like "00".
+ */
+export function createStandbyIconSvg(className: string): SVGSVGElement {
+  const svg = svgEl('svg')
+  svg.setAttribute('class', className)
+  svg.setAttribute('viewBox', '0 0 24 24')
+  svg.setAttribute('fill', 'currentColor')
+  svg.setAttribute('stroke', 'none')
+  svg.setAttribute('aria-hidden', 'true')
+
+  const leftBar = svgEl('rect')
+  leftBar.setAttribute('x', '6.5')
+  leftBar.setAttribute('y', '4.5')
+  leftBar.setAttribute('width', '3.6')
+  leftBar.setAttribute('height', '15')
+  leftBar.setAttribute('rx', '1.4')
+  const rightBar = svgEl('rect')
+  rightBar.setAttribute('x', '13.9')
+  rightBar.setAttribute('y', '4.5')
+  rightBar.setAttribute('width', '3.6')
+  rightBar.setAttribute('height', '15')
+  rightBar.setAttribute('rx', '1.4')
+  svg.appendChild(leftBar)
+  svg.appendChild(rightBar)
+  return svg
+}
+
+/**
+ * Low-key info circle icon (ⓘ) beside drawer Bot name carrying role summary tooltip.
+ */
+export function createInfoCircleSvg(className: string): SVGSVGElement {
+  const svg = svgEl('svg')
+  svg.setAttribute('class', className)
+  svg.setAttribute('viewBox', '0 0 24 24')
+  svg.setAttribute('fill', 'none')
+  svg.setAttribute('stroke', 'currentColor')
+  svg.setAttribute('stroke-width', '1.95')
+  svg.setAttribute('stroke-linecap', 'round')
+  svg.setAttribute('stroke-linejoin', 'round')
+  svg.setAttribute('aria-hidden', 'true')
+
+  const circle = svgEl('circle')
+  circle.setAttribute('cx', '12')
+  circle.setAttribute('cy', '12')
+  circle.setAttribute('r', '9')
+  const stem = svgEl('path')
+  stem.setAttribute('d', 'M12 11.2v5')
+  const dot = svgEl('circle')
+  dot.setAttribute('cx', '12')
+  dot.setAttribute('cy', '8')
+  dot.setAttribute('r', '1')
+  dot.setAttribute('fill', 'currentColor')
+  dot.setAttribute('stroke', 'none')
+  svg.appendChild(circle)
+  svg.appendChild(stem)
+  svg.appendChild(dot)
+  return svg
+}
+
+/**
+ * Minimalist speech bubble icon for idle non-home chats in the drawer Chats tab.
+ */
+export function createChatBubbleSvg(className: string): SVGSVGElement {
+  const svg = svgEl('svg')
+  svg.setAttribute('class', className)
+  svg.setAttribute('viewBox', '0 0 24 24')
+  svg.setAttribute('fill', 'none')
+  svg.setAttribute('stroke', 'currentColor')
+  svg.setAttribute('stroke-width', '1.95')
+  svg.setAttribute('stroke-linecap', 'round')
+  svg.setAttribute('stroke-linejoin', 'round')
+  svg.setAttribute('aria-hidden', 'true')
+
+  const bubble = svgEl('path')
+  bubble.setAttribute(
+    'd',
+    'M5 6.5A2.5 2.5 0 0 1 7.5 4h9A2.5 2.5 0 0 1 19 6.5v7a2.5 2.5 0 0 1-2.5 2.5H10l-4.2 3.2A.5.5 0 0 1 5 18.8V6.5Z'
+  )
+  svg.appendChild(bubble)
+  return svg
+}
+
+/**
+ * History counter-clockwise arrow icon (↺) for collapsed closed-chats disclosure.
+ */
+export function createHistoryUndoSvg(className: string): SVGSVGElement {
+  const svg = svgEl('svg')
+  svg.setAttribute('class', className)
+  svg.setAttribute('viewBox', '0 0 24 24')
+  svg.setAttribute('fill', 'none')
+  svg.setAttribute('stroke', 'currentColor')
+  svg.setAttribute('stroke-width', '2')
+  svg.setAttribute('stroke-linecap', 'round')
+  svg.setAttribute('stroke-linejoin', 'round')
+  svg.setAttribute('aria-hidden', 'true')
+
+  const head = svgEl('path')
+  head.setAttribute('d', 'M4.5 5.5v4.8h4.8')
+  const arc = svgEl('path')
+  arc.setAttribute('d', 'M5.2 10.3A7.5 7.5 0 1 1 6.7 17.2')
+  svg.appendChild(head)
+  svg.appendChild(arc)
+  return svg
+}
+
+/**
+ * Minimalist 4-tile grid icon for Organize Groups inside the ⋯ More menu.
+ */
+export function createOrganizeGridSvg(className: string): SVGSVGElement {
+  const svg = svgEl('svg')
+  svg.setAttribute('class', className)
+  svg.setAttribute('viewBox', '0 0 24 24')
+  svg.setAttribute('fill', 'none')
+  svg.setAttribute('stroke', 'currentColor')
+  svg.setAttribute('stroke-width', '1.95')
+  svg.setAttribute('stroke-linecap', 'round')
+  svg.setAttribute('stroke-linejoin', 'round')
+  svg.setAttribute('aria-hidden', 'true')
+
+  for (const [x, y] of [
+    ['4', '4'],
+    ['13.5', '4'],
+    ['4', '13.5'],
+    ['13.5', '13.5']
+  ]) {
+    const r = svgEl('rect')
+    r.setAttribute('x', x)
+    r.setAttribute('y', y)
+    r.setAttribute('width', '6.5')
+    r.setAttribute('height', '6.5')
+    r.setAttribute('rx', '1.5')
+    svg.appendChild(r)
+  }
+  return svg
+}
+
+/**
+ * Item 993: Crisp 4-point sparkle + companion micro-star for Organize Mode AI Grouping trigger.
+ */
+export function createSparkleSvg(className: string): SVGSVGElement {
+  const svg = svgEl('svg')
+  svg.setAttribute('class', className)
+  svg.setAttribute('viewBox', '0 0 24 24')
+  svg.setAttribute('fill', 'none')
+  svg.setAttribute('stroke', 'currentColor')
+  svg.setAttribute('stroke-width', '1.9')
+  svg.setAttribute('stroke-linecap', 'round')
+  svg.setAttribute('stroke-linejoin', 'round')
+  svg.setAttribute('aria-hidden', 'true')
+
+  const mainStar = svgEl('path')
+  mainStar.setAttribute(
+    'd',
+    'M10.5 3.2L12.3 8.7L17.8 10.5L12.3 12.3L10.5 17.8L8.7 12.3L3.2 10.5L8.7 8.7Z'
+  )
+  const miniStar = svgEl('path')
+  miniStar.setAttribute('d', 'M18.2 14.4L19 16.8L21.4 17.6L19 18.4L18.2 20.8L17.4 18.4L15 17.6L17.4 16.8Z')
+  svg.appendChild(mainStar)
+  svg.appendChild(miniStar)
+  return svg
+}
+
+/**
+ * Item 993: Minimal overlapping-sheets copy icon for copying the safe AI grouping prompt.
+ */
+export function createCopySvg(className: string): SVGSVGElement {
+  const svg = svgEl('svg')
+  svg.setAttribute('class', className)
+  svg.setAttribute('viewBox', '0 0 24 24')
+  svg.setAttribute('fill', 'none')
+  svg.setAttribute('stroke', 'currentColor')
+  svg.setAttribute('stroke-width', '1.95')
+  svg.setAttribute('stroke-linecap', 'round')
+  svg.setAttribute('stroke-linejoin', 'round')
+  svg.setAttribute('aria-hidden', 'true')
+
+  const front = svgEl('rect')
+  front.setAttribute('x', '9')
+  front.setAttribute('y', '9')
+  front.setAttribute('width', '11')
+  front.setAttribute('height', '11')
+  front.setAttribute('rx', '2')
+  const back = svgEl('path')
+  back.setAttribute('d', 'M5 15H4.8A1.8 1.8 0 0 1 3 13.2V4.8A1.8 1.8 0 0 1 4.8 3h8.4A1.8 1.8 0 0 1 15 4.8V5')
+  svg.appendChild(back)
+  svg.appendChild(front)
+  return svg
+}
+
+/**
+ * Item 987 (Plan A): Tilted enamel mini Santa hat for top-level non-error active card avatars.
+ * Strictly zero blur / zero animation; theme tokens drive solid enamel, terminal wireframe, and CVD AAA black/white/ice-cyan.
+ */
+export function createFestiveHatSvg(className = 'bf-festive-hat'): SVGSVGElement {
+  const svg = svgEl('svg')
+  svg.setAttribute('class', className)
+  svg.setAttribute('viewBox', '0 0 16 16')
+  svg.setAttribute('fill', 'none')
+  svg.setAttribute('aria-hidden', 'true')
+
+  const body = svgEl('path')
+  body.setAttribute('class', 'bf-festive-hat-body')
+  body.setAttribute('d', 'M2.8 11.4 C3.5 4.9 7.9 2.1 12.8 4.6 C11.1 6.3 10.6 8.4 11.5 11.4 Z')
+  body.setAttribute('fill', 'var(--bf-festive-hat)')
+  body.setAttribute('stroke', 'var(--bf-festive-outline)')
+  body.setAttribute('stroke-width', 'var(--bf-festive-hat-stroke-w, 1.15)')
+  body.setAttribute('stroke-linejoin', 'round')
+
+  const trim = svgEl('rect')
+  trim.setAttribute('class', 'bf-festive-hat-trim')
+  trim.setAttribute('x', '1.9')
+  trim.setAttribute('y', '10.2')
+  trim.setAttribute('width', '10.6')
+  trim.setAttribute('height', '2.9')
+  trim.setAttribute('rx', '1.45')
+  trim.setAttribute('fill', 'var(--bf-festive-trim)')
+  trim.setAttribute('stroke', 'var(--bf-festive-outline)')
+  trim.setAttribute('stroke-width', 'var(--bf-festive-trim-stroke-w, 0.95)')
+
+  const pom = svgEl('circle')
+  pom.setAttribute('class', 'bf-festive-hat-pom')
+  pom.setAttribute('cx', '13.1')
+  pom.setAttribute('cy', '4.8')
+  pom.setAttribute('r', '1.85')
+  pom.setAttribute('fill', 'var(--bf-festive-trim)')
+  pom.setAttribute('stroke', 'var(--bf-festive-outline)')
+  pom.setAttribute('stroke-width', 'var(--bf-festive-trim-stroke-w, 0.95)')
+
+  svg.appendChild(body)
+  svg.appendChild(trim)
+  svg.appendChild(pom)
+  return svg
+}
+
+/**
+ * Item 987 (Plan A): Monochrome 6-point hexagonal frost crystal for waist standby divider & all-standby topbar.
+ */
+export function createFestiveFlakeSvg(className = 'bf-festive-flake'): SVGSVGElement {
+  const svg = svgEl('svg')
+  svg.setAttribute('class', className)
+  svg.setAttribute('viewBox', '0 0 12 12')
+  svg.setAttribute('fill', 'none')
+  svg.setAttribute('stroke', 'currentColor')
+  svg.setAttribute('stroke-width', '1.15')
+  svg.setAttribute('stroke-linecap', 'round')
+  svg.setAttribute('stroke-linejoin', 'round')
+  svg.setAttribute('aria-hidden', 'true')
+
+  const axes = svgEl('path')
+  axes.setAttribute('d', 'M6 1.2V10.8M1.85 3.6L10.15 8.4M10.15 3.6L1.85 8.4')
+  const ticks = svgEl('path')
+  ticks.setAttribute('d', 'M4.75 2.45L6 3.55L7.25 2.45M4.75 9.55L6 8.45L7.25 9.55')
+  svg.appendChild(axes)
+  svg.appendChild(ticks)
+  return svg
+}
+
+/**
+ * Item 987 (Plan A): Champagne-gold wireframe ribbon gift box for unread bottom receipt dock.
+ */
+export function createFestiveGiftSvg(className = 'bf-festive-gift-svg'): SVGSVGElement {
+  const svg = svgEl('svg')
+  svg.setAttribute('class', className)
+  svg.setAttribute('viewBox', '0 0 16 16')
+  svg.setAttribute('fill', 'none')
+  svg.setAttribute('stroke', 'var(--bf-festive-gold)')
+  svg.setAttribute('stroke-width', '1.45')
+  svg.setAttribute('stroke-linecap', 'round')
+  svg.setAttribute('stroke-linejoin', 'round')
+  svg.setAttribute('aria-hidden', 'true')
+
+  const base = svgEl('rect')
+  base.setAttribute('x', '2.5')
+  base.setAttribute('y', '7')
+  base.setAttribute('width', '11')
+  base.setAttribute('height', '6.8')
+  base.setAttribute('rx', '1.2')
+
+  const lid = svgEl('rect')
+  lid.setAttribute('x', '1.8')
+  lid.setAttribute('y', '4.8')
+  lid.setAttribute('width', '12.4')
+  lid.setAttribute('height', '2.4')
+  lid.setAttribute('rx', '0.8')
+
+  const ribbon = svgEl('path')
+  ribbon.setAttribute('d', 'M8 4.8v9')
+
+  const bow = svgEl('path')
+  bow.setAttribute(
+    'd',
+    'M8 4.8C6.6 4.8 4.8 4.3 4.8 3.1c0-.9.8-1.4 1.6-1.1 1 .3 1.4 1.6 1.6 2.8Zm0 0c1.4 0 3.2-.5 3.2-1.7 0-.9-.8-1.4-1.6-1.1-1 .3-1.4 1.6-1.6 2.8Z'
+  )
+
+  svg.appendChild(base)
+  svg.appendChild(lid)
+  svg.appendChild(ribbon)
+  svg.appendChild(bow)
+  return svg
+}
+
+/**
+ * Item 985: Zero-measurement static L-elbow + solid arrow port SVG for Magnetic Nested Collab Clusters.
+ * Strictly zero SMIL / marquee animation (single-motion rule).
+ */
+export function createCollabElbowSvg(options: {
+  kind: 'subcard' | 'port' | 'fold'
+  depth: 1 | 2
+  narrow?: boolean
+}): SVGSVGElement {
+  const { kind, depth, narrow = false } = options
+  const isDepth2 = depth === 2
+  const w = isDepth2 ? (narrow ? 14 : 16) : narrow ? 18 : 22
+  const trunkX = isDepth2 ? (narrow ? 7 : 8) : narrow ? 9 : 11
+  const radius = isDepth2 ? (narrow ? 4 : 5) : narrow ? 5 : 6
+  const targetY = kind === 'port' ? 20 : kind === 'fold' ? 18 : 29
+  const h = kind === 'port' ? 28 : kind === 'fold' ? 26 : 35
+
+  const svg = svgEl('svg')
+  svg.setAttribute(
+    'class',
+    `bf-collab-elbow-svg bf-collab-elbow-svg--${kind}${isDepth2 ? ' bf-collab-elbow-svg--depth-2' : ''}`
+  )
+  svg.setAttribute('viewBox', `0 0 ${w} ${h}`)
+  svg.setAttribute('width', String(w))
+  svg.setAttribute('height', String(h))
+  svg.setAttribute('fill', 'none')
+  svg.setAttribute('aria-hidden', 'true')
+
+  const curve = svgEl('path')
+  curve.setAttribute(
+    'class',
+    `bf-collab-elbow-path${kind === 'port' ? ' bf-collab-elbow-path--dashed' : ''}`
+  )
+  const vEnd = targetY - radius
+  const arcEndX = trunkX + radius
+  const hEnd = w - 1.5
+  curve.setAttribute(
+    'd',
+    `M ${trunkX} 0 V ${vEnd} A ${radius} ${radius} 0 0 0 ${arcEndX} ${targetY} H ${hEnd}`
+  )
+  curve.setAttribute('stroke', 'currentColor')
+  curve.setAttribute('stroke-width', '1.85')
+  curve.setAttribute('stroke-linecap', 'round')
+  if (kind === 'port') {
+    curve.setAttribute('stroke-dasharray', '3.5 2.5')
+  }
+  svg.appendChild(curve)
+
+  const arrow = svgEl('path')
+  arrow.setAttribute('class', 'bf-collab-elbow-arrow')
+  const tipX = w
+  const baseX = Math.max(arcEndX, w - 4)
+  arrow.setAttribute(
+    'd',
+    `M ${baseX} ${targetY - 2.8} L ${tipX} ${targetY} L ${baseX} ${targetY + 2.8} Z`
+  )
+  arrow.setAttribute('fill', 'currentColor')
+  svg.appendChild(arrow)
+
+  return svg
+}
+
 const SVG_Z_ORDER_RANK: Record<EdgeTone, number> = {
   idle: 0,
   planned: 1,

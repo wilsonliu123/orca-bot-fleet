@@ -526,43 +526,211 @@ function normalizeWorkerState(raw: unknown, outcome?: unknown): WorkerRunState {
   return 'done'
 }
 
-function extractPrLinkFromWorktree(wt: Record<string, unknown>): WorkerPrLink | null {
+interface PrLinkCandidate {
+  link: WorkerPrLink
+  kind: 'pr' | 'mr'
+  number: number | null
+  source: 'explicit' | 'linkedItem'
+  originSessionIds: Set<string>
+}
+
+function normalizeBranchName(raw: unknown): string {
+  if (typeof raw !== 'string') return ''
+  return raw.trim().replace(/^refs\/heads\//i, '').toLowerCase()
+}
+
+function isMainOrDefaultWorktree(wt: Record<string, unknown>): boolean {
+  if (wt.isMainWorktree === true || wt.defaultBranch === true) return true
+  const norm = normalizeBranchName(wt.branch)
+  return norm === 'main' || norm === 'master'
+}
+
+function isInactivePrReference(obj: Record<string, unknown>): boolean {
+  if (obj.merged === true || obj.closed === true) return true
+  const rawState =
+    typeof obj.state === 'string'
+      ? obj.state
+      : typeof obj.status === 'string'
+        ? obj.status
+        : ''
+  return /^(merged|closed|declined|superseded)$/i.test(rawState.trim())
+}
+
+function extractSessionToken(raw: unknown): string | null {
+  if (typeof raw !== 'string') return null
+  const trimmed = raw.trim()
+  if (!trimmed) return null
+  const uuidMatch = trimmed.match(
+    /([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})/i
+  )
+  return uuidMatch ? uuidMatch[1].toLowerCase() : trimmed.toLowerCase()
+}
+
+function collectOriginSessionIds(rawOrigins: unknown): Set<string> {
+  const ids = new Set<string>()
+  if (!Array.isArray(rawOrigins)) return ids
+  for (const origin of rawOrigins) {
+    if (!origin || typeof origin !== 'object') continue
+    const rec = origin as Record<string, unknown>
+    const sid = extractSessionToken(rec.sessionId)
+    if (sid) ids.add(sid)
+    const tid = extractSessionToken(rec.tabId)
+    if (tid) ids.add(tid)
+  }
+  return ids
+}
+
+function textContainsUrlWithDigitBoundary(textLower: string, urlLower: string): boolean {
+  let start = 0
+  while (start <= textLower.length - urlLower.length) {
+    const idx = textLower.indexOf(urlLower, start)
+    if (idx < 0) return false
+    const nextChar = textLower[idx + urlLower.length]
+    if (!nextChar || !/[0-9]/.test(nextChar)) {
+      return true
+    }
+    start = idx + 1
+  }
+  return false
+}
+
+function doesCandidateMatchTaskContext(
+  cand: PrLinkCandidate,
+  activeSessionIds: ReadonlySet<string>,
+  activeTaskTexts: readonly string[]
+): boolean {
+  for (const sid of cand.originSessionIds) {
+    if (activeSessionIds.has(sid)) return true
+  }
+  if (activeTaskTexts.length === 0) return false
+
+  const urlLower = cand.link.url.toLowerCase()
+  const hasValidNum =
+    typeof cand.number === 'number' && Number.isInteger(cand.number) && cand.number > 0
+  const numPattern = hasValidNum
+    ? cand.kind === 'pr'
+      ? new RegExp(
+          `(?:^|[^a-z0-9_])(?:pr|pull\\s+request)\\s*#?${cand.number}(?=$|[^0-9])|/pull/${cand.number}(?=$|[^0-9])`,
+          'i'
+        )
+      : new RegExp(
+          `(?:^|[^a-z0-9_])(?:mr|merge\\s+request)\\s*!?${cand.number}(?=$|[^0-9])|/merge_requests/${cand.number}(?=$|[^0-9])`,
+          'i'
+        )
+    : null
+
+  for (const text of activeTaskTexts) {
+    if (textContainsUrlWithDigitBoundary(text.toLowerCase(), urlLower)) return true
+    if (numPattern && numPattern.test(text)) return true
+  }
+  return false
+}
+
+function extractPrLinkFromWorktree(
+  wt: Record<string, unknown>,
+  agents: readonly ParsedWorktreePsEntry['agents'][number][]
+): WorkerPrLink | null {
+  const candidates: PrLinkCandidate[] = []
+
   const linkedPr = wt.linkedPR
   if (linkedPr && typeof linkedPr === 'object') {
     const prObj = linkedPr as Record<string, unknown>
-    const url = typeof prObj.url === 'string' && isSafeExternalUrl(prObj.url) ? prObj.url : null
-    const num = typeof prObj.number === 'number' ? prObj.number : null
-    if (url) {
-      return { label: num ? `PR #${num}` : 'PR', url }
+    if (!isInactivePrReference(prObj)) {
+      const url = typeof prObj.url === 'string' && isSafeExternalUrl(prObj.url) ? prObj.url : null
+      const num = typeof prObj.number === 'number' ? prObj.number : null
+      if (url) {
+        candidates.push({
+          link: { label: num ? `PR #${num}` : 'PR', url },
+          kind: 'pr',
+          number: num,
+          source: 'explicit',
+          originSessionIds: collectOriginSessionIds(prObj.origins)
+        })
+      }
     }
   }
+
   const linkedMr = wt.linkedGitLabMR
   if (linkedMr && typeof linkedMr === 'object') {
     const mrObj = linkedMr as Record<string, unknown>
-    const url = typeof mrObj.url === 'string' && isSafeExternalUrl(mrObj.url) ? mrObj.url : null
-    const num = typeof mrObj.number === 'number' || typeof mrObj.iid === 'number'
-      ? Number(mrObj.number ?? mrObj.iid)
-      : null
-    if (url) {
-      return { label: num ? `MR !${num}` : 'MR', url }
+    if (!isInactivePrReference(mrObj)) {
+      const url = typeof mrObj.url === 'string' && isSafeExternalUrl(mrObj.url) ? mrObj.url : null
+      const num =
+        typeof mrObj.number === 'number' || typeof mrObj.iid === 'number'
+          ? Number(mrObj.number ?? mrObj.iid)
+          : null
+      if (url) {
+        candidates.push({
+          link: { label: num ? `MR !${num}` : 'MR', url },
+          kind: 'mr',
+          number: num,
+          source: 'explicit',
+          originSessionIds: collectOriginSessionIds(mrObj.origins)
+        })
+      }
     }
   }
+
   const linkedItems = Array.isArray(wt.linkedItems) ? wt.linkedItems : []
   for (const item of linkedItems) {
     if (!item || typeof item !== 'object') continue
     const rec = item as Record<string, unknown>
+    if (isInactivePrReference(rec)) continue
     const url = typeof rec.url === 'string' && isSafeExternalUrl(rec.url) ? rec.url : null
     if (!url) continue
-    if (/\/pull\/(\d+)/.test(url)) {
-      const m = url.match(/\/pull\/(\d+)/)
-      return { label: m ? `PR #${m[1]}` : 'PR', url }
+    const pullMatch = url.match(/\/pull\/(\d+)/)
+    if (pullMatch) {
+      const num = Number(pullMatch[1])
+      candidates.push({
+        link: { label: `PR #${num}`, url },
+        kind: 'pr',
+        number: num,
+        source: 'linkedItem',
+        originSessionIds: collectOriginSessionIds(rec.origins)
+      })
+      continue
     }
-    if (/\/merge_requests\/(\d+)/.test(url)) {
-      const m = url.match(/\/merge_requests\/(\d+)/)
-      return { label: m ? `MR !${m[1]}` : 'MR', url }
+    const mrMatch = url.match(/\/merge_requests\/(\d+)/)
+    if (mrMatch) {
+      const num = Number(mrMatch[1])
+      candidates.push({
+        link: { label: `MR !${num}`, url },
+        kind: 'mr',
+        number: num,
+        source: 'linkedItem',
+        originSessionIds: collectOriginSessionIds(rec.origins)
+      })
     }
   }
-  return null
+
+  if (candidates.length === 0) return null
+
+  const activeAgents = agents.filter((a) => a.state !== 'done')
+  const activeSessionIds = new Set<string>()
+  const activeTaskTexts: string[] = []
+  for (const agent of activeAgents) {
+    const sid = extractSessionToken(agent.orcaSessionId)
+    if (sid) activeSessionIds.add(sid)
+    const pk = extractSessionToken(agent.paneKey)
+    if (pk) activeSessionIds.add(pk)
+    if (agent.taskTitle) activeTaskTexts.push(agent.taskTitle)
+    if (agent.conversationName) activeTaskTexts.push(agent.conversationName)
+    if (agent.displayName) activeTaskTexts.push(agent.displayName)
+    if (agent.activity?.title) activeTaskTexts.push(agent.activity.title)
+  }
+
+  const taskMatched = candidates.find((c) =>
+    doesCandidateMatchTaskContext(c, activeSessionIds, activeTaskTexts)
+  )
+  if (taskMatched) return taskMatched.link
+
+  // On main/master/default-branch main worktrees, never blindly inherit historical
+  // workspace-level PR references onto unrelated tasks.
+  if (isMainOrDefaultWorktree(wt)) {
+    return null
+  }
+
+  return candidates[0].link
 }
 
 export function parseWorktreePsPayload(payload: unknown): ParsedWorktreePsEntry[] {
@@ -656,7 +824,7 @@ export function parseWorktreePsPayload(payload: unknown): ParsedWorktreePsEntry[
       unread: Boolean(wt.unread),
       isActive: Boolean(wt.isActive),
       lastActivityAt: wtLastActivityAt,
-      prLink: extractPrLinkFromWorktree(wt),
+      prLink: extractPrLinkFromWorktree(wt, agents),
       agents
     })
   }
@@ -924,6 +1092,104 @@ export async function openBotChatFocusLocal(
   args.push('--environment', 'local', '--json')
   const payload = (await runner.runJson(args)) as { ok?: boolean } | null
   return Boolean(payload?.ok)
+}
+
+/**
+ * Returns true for real PTY terminal handles (e.g. `term_...` or host-issued PTY IDs),
+ * strictly rejecting structured chat worker handles (`structworker_...`), empty values,
+ * flags, whitespace, and control characters.
+ */
+export function isPtyTerminalHandle(handle: string | null | undefined): handle is string {
+  if (typeof handle !== 'string') return false
+  const trimmed = handle.trim()
+  if (!trimmed || /^structworker_/i.test(trimmed)) return false
+  return /^[a-zA-Z0-9][a-zA-Z0-9._:-]*$/.test(trimmed)
+}
+
+/**
+ * Switches Orca's active terminal tab to a real PTY `term_...` handle via CLI fallback.
+ * Never invokes CLI for `structworker_...` handles (which are structured chat sessions, not PTYs).
+ */
+export async function switchTerminalLocal(
+  runner: BoundedCliRunner,
+  terminalHandle: string
+): Promise<boolean> {
+  if (!isPtyTerminalHandle(terminalHandle)) return false
+  const trimmed = terminalHandle.trim()
+  const payload = (await runner.runJson([
+    'terminal',
+    'switch',
+    '--terminal',
+    trimmed,
+    '--environment',
+    'local',
+    '--json'
+  ])) as {
+    ok?: boolean
+    result?: { focus?: { navigated?: boolean } }
+  } | null
+  if (!payload?.ok) return false
+  if (payload.result?.focus && payload.result.focus.navigated === false) return false
+  return true
+}
+
+/**
+ * Asks Orca to open/activate a Git worktree workspace via `orca worktree activate`.
+ * Safe fallback when Host API `workspace.open` fails or is unavailable.
+ * Distinguishes real worktree IDs from fallback filesystem paths and falls back to `path:` when `id:` fails.
+ */
+export async function activateWorktreeLocal(
+  runner: BoundedCliRunner,
+  target: { worktreeId?: string | null; path?: string | null }
+): Promise<boolean> {
+  const rawWtId = typeof target.worktreeId === 'string' ? target.worktreeId.trim() : ''
+  const rawPath = typeof target.path === 'string' ? target.path.trim() : ''
+  const isSafe = (val: string) =>
+    val.length > 0 && !val.startsWith('-') && !/[\x00-\x1f\x7f]/.test(val)
+  const looksLikeFsPath = (val: string) =>
+    val === rawPath || val.startsWith('/') || /^[a-zA-Z]:[\\/]/.test(val)
+
+  const selectors: string[] = []
+  const pushUnique = (sel: string) => {
+    if (sel && !selectors.includes(sel)) selectors.push(sel)
+  }
+
+  if (isSafe(rawWtId) && !rawWtId.startsWith('folder:')) {
+    if (looksLikeFsPath(rawWtId)) {
+      pushUnique(`path:${rawWtId}`)
+    } else if (rawWtId.startsWith('id:') || rawWtId.startsWith('identity:') || rawWtId.startsWith('path:')) {
+      pushUnique(rawWtId)
+    } else {
+      pushUnique(`id:${rawWtId}`)
+    }
+  }
+  if (isSafe(rawPath)) {
+    pushUnique(`path:${rawPath}`)
+  }
+  if (selectors.length === 0) return false
+
+  for (const selector of selectors) {
+    try {
+      const payload = (await runner.runJson([
+        'worktree',
+        'activate',
+        '--worktree',
+        selector,
+        '--environment',
+        'local',
+        '--json'
+      ])) as {
+        ok?: boolean
+        result?: { activated?: boolean }
+      } | null
+      if (payload?.ok && payload.result?.activated !== false) {
+        return true
+      }
+    } catch {
+      // Try next deduplicated selector candidate (e.g. path:<rawPath>)
+    }
+  }
+  return false
 }
 
 export interface CloseBotChatsLocalResult {

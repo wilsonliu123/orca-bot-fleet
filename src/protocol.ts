@@ -207,6 +207,7 @@ export interface FleetSummaryCounts {
   waitingBots: number
   justFinishedBots: number
   plannedBots: number
+  errorBots: number
 }
 
 export interface FleetSnapshot {
@@ -251,7 +252,13 @@ export interface AvatarPayload {
 
 export interface FocusResult {
   ok: boolean
-  method: 'workspace.open' | 'terminal.focus' | 'bot.chats.open' | 'none'
+  method:
+    | 'workspace.open'
+    | 'worktree.activate'
+    | 'terminal.focus'
+    | 'terminal.switch'
+    | 'bot.chats.open'
+    | 'none'
   fallbackToHome?: boolean
   error?: string
 }
@@ -307,11 +314,57 @@ export interface FleetCloseBotChatsResponse {
   error?: string
 }
 
+export type GroupSuggestionErrorCode =
+  | 'empty_input'
+  | 'invalid_json'
+  | 'missing_groups'
+  | 'no_valid_groups'
+  | 'no_matching_bots'
+
+export interface SuggestedGroupInput {
+  name: string
+  botIds: string[]
+}
+
+export interface ParsedSuggestedGroup {
+  id: string | null
+  name: string
+  botIds: string[]
+  lockedBotIds: string[]
+  isPreservedLocked?: boolean
+}
+
+export interface ParsedGroupSuggestion {
+  groups: ParsedSuggestedGroup[]
+  uncategorizedBotIds: string[]
+  lockedKeptBotIds: string[]
+  ignoredUnknownBotIds: string[]
+  duplicateBotIds: string[]
+  truncatedGroupCount: number
+  respectLocked: boolean
+}
+
+export type ParseGroupSuggestionResult =
+  | { ok: true; suggestion: ParsedGroupSuggestion }
+  | { ok: false; errorCode: GroupSuggestionErrorCode }
+
+export interface ApplyGroupSuggestionStats {
+  groupCount: number
+  movedCount: number
+  lockedKeptCount: number
+  uncategorizedCount: number
+}
+
 export interface GroupActionResult {
   ok: boolean
   snapshot: FleetSnapshot
   undoToken?: FleetGroupsStoreV1
   error?: string
+}
+
+export interface ApplyGroupSuggestionResult extends GroupActionResult {
+  stats?: ApplyGroupSuggestionStats
+  errorCode?: GroupSuggestionErrorCode
 }
 
 export const GROUPS_STORAGE_KEY = 'fleet.groups.v1'
@@ -366,15 +419,15 @@ export function getBotStatePriority(state: BotState): number {
       return 0
     case 'needs_you':
       return 1
-    case 'running':
-      return 2
-    case 'waiting':
-      return 3
-    case 'just_finished':
-      return 4
-    case 'planned':
-      return 5
     case 'error':
+      return 2
+    case 'running':
+      return 3
+    case 'waiting':
+      return 4
+    case 'just_finished':
+      return 5
+    case 'planned':
       return 6
     case 'idle':
       return 7
@@ -389,6 +442,7 @@ export function computeSummary(bots: readonly FleetBotNode[]): FleetSummaryCount
   let waitingBots = 0
   let justFinishedBots = 0
   let plannedBots = 0
+  let errorBots = 0
 
   for (const bot of bots) {
     if (bot.state === 'needs_you' || bot.state === 'running_needs_you') {
@@ -407,6 +461,9 @@ export function computeSummary(bots: readonly FleetBotNode[]): FleetSummaryCount
     if (bot.state === 'planned') {
       plannedBots += 1
     }
+    if (bot.state === 'error') {
+      errorBots += 1
+    }
     runningWorkers += bot.runningWorkerCount
   }
 
@@ -418,7 +475,8 @@ export function computeSummary(bots: readonly FleetBotNode[]): FleetSummaryCount
     runningWorkers,
     waitingBots,
     justFinishedBots,
-    plannedBots
+    plannedBots,
+    errorBots
   }
 }
 
@@ -518,6 +576,13 @@ declare module 'orca' {
     'fleet.recomputeUnlocked': {
       input: undefined
       output: GroupActionResult
+    }
+    'fleet.applyGroupSuggestion': {
+      input: {
+        groups: SuggestedGroupInput[]
+        respectLocked?: boolean
+      }
+      output: ApplyGroupSuggestionResult
     }
     'fleet.restoreGroupsStore': {
       input: { store: FleetGroupsStoreV1 }

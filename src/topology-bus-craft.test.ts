@@ -307,7 +307,7 @@ describe('Plan A Architectural Rounded Bus + P0/P1 Craft Upgrade', () => {
     assert.match(groupRailMatch![0], /height:\s*2px/)
     assert.match(groupRailMatch![0], /border-radius:\s*0 0 2px 2px/)
 
-    assert.ok(appSrc.includes('bf-card-cap-glow'), 'Active Bot cards must mount .bf-card-cap-glow')
+    assert.ok(appSrc.includes('bf-task-card'), 'Active Bot cards must mount .bf-task-card')
     const cardCapMatch = css.match(/(?:^|\n)\.bf-card-cap-glow\s*\{[^}]*\}/)
     assert.ok(cardCapMatch, 'Expected .bf-card-cap-glow rule')
     assert.match(cardCapMatch![0], /width:\s*22px/)
@@ -356,20 +356,8 @@ describe('Plan A Architectural Rounded Bus + P0/P1 Craft Upgrade', () => {
     assert.ok(blueBadge, 'Expected .bf-badge--blue rule')
     assert.equal(/border:\s*1px\s+solid/i.test(blueBadge![0]), false, '.bf-badge--blue must be frameless (no box-in-box border)')
 
-    // P0.6: Running leaf must NOT mount a second spinning gear & .bf-leaf-title line-height >= 1.35
-    const buildLeafSection = appSrc.slice(
-      appSrc.indexOf('private buildLeafCard('),
-      appSrc.indexOf('private openBotContextMenu(')
-    )
-    assert.equal(
-      buildLeafSection.includes('createGearSvg'),
-      false,
-      'Running Leaf must NOT render a second spinning gear'
-    )
-    assert.ok(
-      buildLeafSection.includes('bf-leaf-dot'),
-      'Running Leaf must render static 6px semantic dot (.bf-leaf-dot)'
-    )
+    // P0.6: Route A task cards render full readable titles with >= 1.45 line-height (no cramped Tier 4 leaves)
+    assert.ok(appSrc.includes('bf-tc-task-title'), 'Route A task rows must render .bf-tc-task-title')
     const leafTitle = css.match(/(?:^|\n)\.bf-leaf-title\s*\{[^}]*\}/)
     assert.ok(leafTitle, 'Expected .bf-leaf-title rule')
     const lhMatch = leafTitle![0].match(/line-height:\s*([\d.]+)/)
@@ -381,8 +369,8 @@ describe('Plan A Architectural Rounded Bus + P0/P1 Craft Upgrade', () => {
       /html\[data-bf-theme="glass-light"\]\s+\.bf-fiber-base[\s\S]*?display:\s*none/
     )
 
-    // P1.7: YOU capsule vertical divider
-    assert.ok(appSrc.includes('bf-hub-divider'), 'YOU hub must include .bf-hub-divider')
+    // Route A removes YOU hub & preserves clean task-first cards
+    assert.equal(appSrc.includes('bf-you-hub'), false, 'Route A must remove legacy YOU hub')
 
     // P1.8: Hover full-chain path highlight without conflicting with spotlight
     assert.ok(css.includes('.bf-stage.is-chain-hover:not(.is-spotlight-active)'), 'Expected chain hover selector gated by :not(.is-spotlight-active)')
@@ -503,6 +491,6 @@ describe('Plan A Architectural Rounded Bus + P0/P1 Craft Upgrade', () => {
       css,
       /html:not\(\[data-bf-theme="cvd"\]\)\s+\.bf-edge-group--stem\s+\.bf-fiber-core\s*\{[^}]*stroke-width:\s*1\.5/
     )
-    assert.ok(appSrc.includes('edgesSvg.insertBefore(eg, anchor)'), 'Chain hover restore must only re-insert moved groups via insertBefore')
+    assert.equal(appSrc.includes('edgesSvg.insertBefore'), false, 'Route A removes SVG bus wires from app.ts')
   })
 })

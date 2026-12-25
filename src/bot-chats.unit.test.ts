@@ -394,7 +394,7 @@ describe('bot-chats supplementary unit tests: fallbackToHome, filter/Esc, expand
       await new Promise((r) => setTimeout(r, 20))
       assert.equal(fetchCalls.some((c) => c.includeClosed === true), true)
       assert.ok(host.getFullText().includes('去年歸檔紀錄'))
-      assert.ok(host.getFullText().includes('點擊歷史視窗會重新載入並開啟分頁'))
+      assert.equal(host.querySelector('.bf-chat-history-hint'), null, 'Item 983 removes static history tutorial prose')
       // 6 open + 6 closed = 12 rows (NOT all 24 closed!)
       assert.equal(host.querySelectorAll('.bf-chat-row').length, 12)
       // Native button role preserved (no role="listitem" override)
@@ -939,7 +939,8 @@ describe('bot-chats supplementary unit tests: fallbackToHome, filter/Esc, expand
       pendingStaleFetchResolve!(staleSnapshot)
       await new Promise((r) => setTimeout(r, 20))
       assert.equal(host.querySelector('.bf-chat-filter-bar'), null, 'Stale fetch must not resurrect closed chat or filter bar')
-      assert.equal(host.getFullText().includes('開啟中 11'), true)
+      const chatsTabAfterClose = host.querySelector('[data-detail-tab="chats"]')!
+      assert.equal(chatsTabAfterClose.getAttribute('aria-label')?.includes('11'), true, 'Chats tab aria-label must reflect 11 open chats without stale resurrection')
 
       // 3C. Lightweight reopen (11 -> 12) must re-mount .bf-chat-filter-bar AND invalidate collapsed history cache
       // Collapse history first

@@ -274,12 +274,10 @@ describe('Item 946 UI/UX Polish — Packages 2, 3 & 4 (Scheme A)', () => {
 
     const appSrc = readPanelFile('app.ts')
     const css = readPanelFile('styles.css')
-    assert.ok(appSrc.includes('onOpenOrganizeMenu: openIdleOrganizeMenu'))
+    assert.ok(appSrc.includes("kind: 'bot-menu'"))
     assert.ok(css.includes('.bf-shell.is-organize .bf-quick-chat-btn'))
     assert.ok(css.includes('.bf-idle-tile .bf-lock-btn'))
-    // Both buildBotCard and buildIdleTile guard quick-chat behind !this.organizeMode
-    const quickChatGuardedMatches = appSrc.match(/if \(!this\.organizeMode\) \{\s*portraitFrame\.appendChild\(this\.buildQuickChatButton/g)
-    assert.equal(quickChatGuardedMatches?.length, 2)
+    assert.ok(appSrc.includes('if (this.organizeMode)'))
   })
 
   it('Package 2.2: 3D flip card preserves focus across fleet.patch, defers during active text selection, and silently refreshes Chats', async () => {
@@ -477,11 +475,9 @@ describe('Item 946 UI/UX Polish — Packages 2, 3 & 4 (Scheme A)', () => {
     const markAll = css.match(/(?:^|\n)\.bf-receipt-mark-all-btn\s*\{[^}]*\}/)
     assert.ok(markAll && /white-space:\s*nowrap/.test(markAll[0]) && /flex-shrink:\s*0/.test(markAll[0]))
 
-    // Roving tabIndex on topbar .bf-mode-seg + Esc focus return + exitGroupLens focus return + receipt detail anchor
-    assert.ok(appSrc.includes("fleetTab.tabIndex = this.viewMode === 'fleet' ? 0 : -1"))
-    assert.ok(appSrc.includes("squadTab.tabIndex = this.viewMode === 'squad' ? 0 : -1"))
-    assert.ok(appSrc.includes('[data-view-mode="squad"]'))
-    assert.ok(appSrc.includes('] .bf-group-hit'))
+    // Esc focus return + overlay focus restoration + receipt dock anchor
+    assert.ok(appSrc.includes('[data-more-menu="1"]'))
+    assert.ok(appSrc.includes('[data-search-toggle="1"]'))
     assert.ok(appSrc.includes('[data-receipt-dock="1"]'))
 
     // 24px WCAG 2.5.8 spotlight capsule
@@ -825,15 +821,12 @@ describe('Item 946 UI/UX Polish — Packages 2, 3 & 4 (Scheme A)', () => {
       await new Promise((r) => setTimeout(r, 15))
       assert.equal(busyHost.querySelector('.bf-detail-stats'), null, 'Item 952 replaces redundant 52px Stat Strip with integrated tab counts')
       const tasksTab = busyHost.querySelector('[data-detail-tab="tasks"]')!
-      assert.ok(tasksTab.querySelector('.bf-detail-tab-ny'), 'Tasks tab must surface ▲M Needs-you badge')
-      const roleEl = busyHost.querySelector('.bf-detail-role')!
-      assert.equal(roleEl.classList.contains('is-collapsed'), true)
-      assert.equal(roleEl.getAttribute('role'), 'button')
-      roleEl.focus()
-      roleEl.dispatchClick()
-      const expandedRoleEl = busyHost.querySelector('.bf-detail-role')!
-      assert.equal(expandedRoleEl.classList.contains('is-expanded'), true)
-      assert.equal(expandedRoleEl.focused, true, 'Toggling role summary must preserve focus on .bf-detail-role')
+      assert.ok(tasksTab.querySelector('.bf-detail-tab-ny'), 'Tasks tab must surface Bell+M Needs-you badge')
+      // Item 983: grey multi-line .bf-detail-role removed; role summary lives on compact ⓘ info icon tooltip
+      assert.equal(busyHost.querySelector('.bf-detail-role'), null, 'Item 983 removes .bf-detail-role prose block')
+      const infoBtn = busyHost.querySelector('.bf-detail-info-icon')!
+      assert.ok(infoBtn, 'Item 983 renders low-key ⓘ info icon carrying roleSummary tooltip')
+      assert.ok(infoBtn.title.length > 0 && (infoBtn.getAttribute('aria-label') ?? '').length > 0)
     } finally {
       ;(globalThis as Record<string, unknown>).document = prevDoc
       ;(globalThis as Record<string, unknown>).requestAnimationFrame = prevRaf

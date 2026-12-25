@@ -2602,13 +2602,11 @@ describe('pipeline: Fast Path <250ms, CLI concurrency <=3, stale guard, 0-CLI wh
     syncDocumentLang(fakeDoc, 'ja')
     assert.equal(fakeDoc.documentElement.lang, 'ja')
 
-    // 3. De-nested interactive elements + keydown target guard + aria-live="polite" + zero menu emojis in app.ts
+    // 3. De-nested interactive elements + aria-live="polite" + zero menu emojis in app.ts
     assert.equal(appSrc.includes("setAttribute('role', 'button')"), false, 'Card containers must not use role="button" wrapping nested buttons')
-    assert.ok(appSrc.includes("el('button', 'bf-card-hit bf-bot-card-hit')"), 'Bot cards must use sibling stretched <button>')
-    assert.ok(appSrc.includes("el('button', 'bf-card-hit bf-idle-tile-hit')"), 'Idle tiles must use sibling stretched <button>')
-    assert.ok(appSrc.includes("el('button', 'bf-card-hit bf-leaf-hit')"), 'Leaf chips must use sibling stretched <button>')
-    assert.ok(appSrc.includes("el('button', 'bf-card-hit bf-group-hit')"), 'Group cards must use sibling stretched <button>')
-    assert.ok(appSrc.includes('if (e.target !== hitBtn) return'), 'Card keydown handlers must guard e.target === hitBtn')
+    assert.ok(appSrc.includes("el('button', 'bf-tc-identity')"), 'Active cards must use sibling identity <button>')
+    assert.ok(appSrc.includes("el('button', 'bf-standby-main')"), 'Standby rows must use sibling main <button>')
+    assert.ok(appSrc.includes("el('button', 'bf-tc-ny-btn')"), 'Needs-you callouts must use sibling <button>')
     assert.ok(appSrc.includes("setAttribute('aria-live', 'polite')"), 'App must mount aria-live="polite" region')
     assert.ok(appSrc.includes('hasActiveTextSelection()'), 'Click handlers must guard active text selection')
     for (const emoji of ['🔓', '✏️', '🗑', '🔒']) {

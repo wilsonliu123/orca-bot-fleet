@@ -38,13 +38,15 @@ import {
   upsertRecentCompletion
 } from './completions.ts'
 import {
+  applyGroupSuggestion,
   createCustomGroup,
   deleteGroup,
   moveBotToGroup,
   recomputeUnlockedBots,
   reconcileGroupsStore,
   renameGroup,
-  unlockBot
+  unlockBot,
+  validateGroupSuggestionEntries
 } from './grouping.ts'
 import {
   BoundedCliRunner,
@@ -53,6 +55,7 @@ import {
   type ParsedBotOpenItems,
   type ParsedOrchestrationWorker,
   type ParsedWorktreePsEntry,
+  activateWorktreeLocal,
   closeBotChatsLocal,
   detectBotChatsCloseSupport,
   fetchBotChatsLocal,
@@ -60,9 +63,12 @@ import {
   fetchOrchestrationInboxLocal,
   fetchOrchestrationWorkersLocal,
   fetchWorktreePsLocal,
-  openBotChatFocusLocal
+  isPtyTerminalHandle,
+  openBotChatFocusLocal,
+  switchTerminalLocal
 } from './orca-cli.ts'
 import {
+  type ApplyGroupSuggestionResult,
   type AvatarPayload,
   type BotChatState,
   type BotState,
@@ -151,9 +157,11 @@ interface InternalWorkerRecord {
   state: WorkerRunState
   taskTitle: string | null
   terminalId: string | null
+  sessionId: string | null
   dispatchId: string | null
   taskId: string | null
   prLink: FleetWorkerNode['prLink']
+  createdSeq: number
   lastActivityAt: number
   lastFastEventTs: number
 }
@@ -285,6 +293,7 @@ export class FleetEngine {
   private readonly botIdByNameLower = new Map<string, string>()
 
   private readonly workersByPath = new Map<string, InternalWorkerRecord>()
+  private nextWorkerSeq = 1
   private readonly workerPathByWorkspaceListId = new Map<string, string>()
   private readonly workerPathByWorktreeId = new Map<string, string>()
   private readonly closingBotChatsInFlight = new Set<string>()
@@ -984,7 +993,7 @@ export class FleetEngine {
     if (!item) {
       return { ok: false, method: 'none', error: 'Completion not found' }
     }
-    await this.markCompletionRead({ id: item.id, botId: item.botId })
+    await this.markCompletionRead({ id: item.id })
     const bot = this.botsById.get(item.botId)
     if (!bot) {
       return { ok: false, method: 'none', error: 'Bot not found' }
@@ -1112,8 +1121,12 @@ export class FleetEngine {
         res.agents[0]
       if (!primary) return false
       let metaChanged = false
-      if (primary.terminalId && worker.terminalId !== primary.terminalId) {
+      if (isPtyTerminalHandle(primary.terminalId) && worker.terminalId !== primary.terminalId) {
         worker.terminalId = primary.terminalId
+        metaChanged = true
+      }
+      if (primary.sessionId && worker.sessionId !== primary.sessionId) {
+        worker.sessionId = primary.sessionId
         metaChanged = true
       }
       if (primary.task?.title && worker.taskTitle !== primary.task.title) {
@@ -1247,7 +1260,8 @@ export class FleetEngine {
       const prevWorkerState = worker.state
       worker.lastFastEventTs = Math.max(worker.lastFastEventTs, eventTs)
       worker.state = nextState
-      if (ev.terminalId) worker.terminalId = ev.terminalId
+      if (isPtyTerminalHandle(ev.terminalId)) worker.terminalId = ev.terminalId
+      if (ev.sessionId) worker.sessionId = ev.sessionId
       if (ev.workspaceListId) {
         worker.workspaceListId = ev.workspaceListId
         this.workerPathByWorkspaceListId.set(ev.workspaceListId, worker.path)
@@ -1708,10 +1722,16 @@ export class FleetEngine {
           primaryAgent?.conversationName ??
           existing?.taskTitle ??
           wt.displayName,
-        terminalId: existing?.terminalId ?? null,
+        terminalId: isPtyTerminalHandle(orch?.terminal)
+          ? orch.terminal.trim()
+          : isPtyTerminalHandle(existing?.terminalId)
+            ? existing.terminalId
+            : null,
+        sessionId: primaryAgent?.orcaSessionId ?? existing?.sessionId ?? null,
         dispatchId: orch?.dispatchId || existing?.dispatchId || null,
         taskId: orch?.taskId || existing?.taskId || null,
-        prLink: wt.prLink ?? existing?.prLink ?? null,
+        prLink: wt.prLink,
+        createdSeq: existing?.createdSeq ?? this.nextWorkerSeq++,
         lastActivityAt: Math.max(wt.lastActivityAt, existing?.lastActivityAt ?? 0),
         lastFastEventTs: existing?.lastFastEventTs ?? 0
       }
@@ -1884,33 +1904,40 @@ export class FleetEngine {
 
   private getWorkersForBot(botName: string): FleetWorkerNode[] {
     const key = botName.toLowerCase()
-    const list: FleetWorkerNode[] = []
+    const list: Array<{ node: FleetWorkerNode; createdSeq: number }> = []
     for (const w of this.workersByPath.values()) {
       if (w.botName?.toLowerCase() !== key) continue
       list.push({
-        id: w.id,
-        workspaceListId: w.workspaceListId,
-        worktreeId: w.worktreeId,
-        path: w.path,
-        name: w.name,
-        repo: w.repo,
-        branch: w.branch,
-        agent: w.agent,
-        state: w.state,
-        taskTitle: w.taskTitle,
-        terminalId: w.terminalId,
-        dispatchId: w.dispatchId,
-        taskId: w.taskId,
-        prLink: w.prLink,
-        lastActivityAt: w.lastActivityAt
+        createdSeq: w.createdSeq,
+        node: {
+          id: w.id,
+          workspaceListId: w.workspaceListId,
+          worktreeId: w.worktreeId,
+          path: w.path,
+          name: w.name,
+          repo: w.repo,
+          branch: w.branch,
+          agent: w.agent,
+          state: w.state,
+          taskTitle: w.taskTitle,
+          terminalId: w.terminalId,
+          dispatchId: w.dispatchId,
+          taskId: w.taskId,
+          prLink: w.prLink,
+          lastActivityAt: w.lastActivityAt
+        }
       })
     }
     list.sort((a, b) => {
       const rank = (s: WorkerRunState) =>
         s === 'working' ? 0 : s === 'blocked' ? 1 : s === 'failed' ? 2 : s === 'waiting' ? 3 : 4
-      return rank(a.state) - rank(b.state) || b.lastActivityAt - a.lastActivityAt
+      return (
+        rank(a.node.state) - rank(b.node.state) ||
+        a.createdSeq - b.createdSeq ||
+        a.node.id.localeCompare(b.node.id)
+      )
     })
-    return list
+    return list.map((entry) => entry.node)
   }
 
   private toFleetBotNode(bot: InternalBotRecord): FleetBotNode {
@@ -2081,7 +2108,7 @@ export class FleetEngine {
       bots,
       recentCompletions: this.getCompletionsSnapshot(),
       summary,
-      autoBannerVisible: !this.groupsStore.autoBannerDismissed && bots.length > 0,
+      autoBannerVisible: false,
       expandedGroupId: this.groupsStore.expandedGroupId,
       ownerAvatarDataUrl: this.ownerAvatarDataUrl,
       theme: this.theme,
@@ -2220,7 +2247,7 @@ export class FleetEngine {
               if (g.isSystemDefault) copy.isSystemDefault = true
               return copy
             }),
-            autoBannerVisible: !this.groupsStore.autoBannerDismissed && allBots.length > 0,
+            autoBannerVisible: false,
             expandedGroupId: this.groupsStore.expandedGroupId,
             ownerAvatarDataUrl: this.ownerAvatarDataUrl,
             theme: this.theme
@@ -2456,42 +2483,99 @@ export class FleetEngine {
       await this.hydrateWorkerAgentsMeta(worker)
     }
 
-    // 1. Prefer official terminal.focus when the worker has a real PTY terminalId
-    if (worker.terminalId && this.orca.host.has('terminal.focus')) {
+    // 1. Prefer official terminal.focus (and CLI terminal switch fallback) strictly for real PTY `term_*` handles
+    if (isPtyTerminalHandle(worker.terminalId)) {
+      if (this.orca.host.has('terminal.focus')) {
+        try {
+          const res = await this.orca.host.call('terminal.focus', { terminalId: worker.terminalId })
+          if (res.focused) return { ok: true, method: 'terminal.focus' }
+        } catch (err) {
+          this.orca.log(
+            `orca-bot-fleet: focusWorkerChat terminal.focus fallback (${worker.name}): ${err instanceof Error ? err.message : String(err)}`
+          )
+        }
+      }
       try {
-        const res = await this.orca.host.call('terminal.focus', { terminalId: worker.terminalId })
-        if (res.focused) return { ok: true, method: 'terminal.focus' }
+        const switched = await switchTerminalLocal(this.cliRunner, worker.terminalId)
+        if (switched) return { ok: true, method: 'terminal.switch' }
       } catch (err) {
         this.orca.log(
-          `orca-bot-fleet: focusWorkerChat terminal.focus fallback (${worker.name}): ${err instanceof Error ? err.message : String(err)}`
+          `orca-bot-fleet: focusWorkerChat terminal.switch fallback (${worker.name}): ${err instanceof Error ? err.message : String(err)}`
         )
       }
     }
 
-    // 2. Structured chat workers (terminalId = null) live inside their worktree workspace:
-    // open it via official workspace.open (Orca Host API 1.10 has no structured chat tab focus method).
-    const openCandidates = [worker.workspaceListId, worker.worktreeId].filter(
-      (id, i, arr): id is string => Boolean(id) && arr.indexOf(id) === i
-    )
-    if (openCandidates.length > 0 && this.orca.host.has('workspace.open')) {
-      let firstError: string | null = null
-      for (const workspaceId of openCandidates) {
-        try {
-          await this.orca.host.call('workspace.open', { workspaceId })
-          return { ok: true, method: 'workspace.open' }
-        } catch (err) {
-          if (firstError === null) {
-            firstError = err instanceof Error ? err.message : String(err)
+    // 2. If the structured worker session lives directly inside its owner Bot's Home workspace,
+    // focus that exact chat tab via `orca bot chats open --focus`.
+    if (bot && worker.sessionId && normalizeFsPath(worker.path) === normalizeFsPath(bot.meta.path)) {
+      try {
+        const opened = await openBotChatFocusLocal(this.cliRunner, bot.meta.name, worker.sessionId)
+        if (opened) return { ok: true, method: 'bot.chats.open' }
+      } catch (err) {
+        this.orca.log(
+          `orca-bot-fleet: focusWorkerChat bot.chats.open fallback (${worker.name}): ${err instanceof Error ? err.message : String(err)}`
+        )
+      }
+    }
+
+    // 3. Structured chat workers (`structworker_*`, terminalId = null) live inside their child worktree:
+    // open it via official `workspace.open` (re-syncing host workspaces once if cached id is stale),
+    // then fall back to `orca worktree activate` if `workspace.open` fails or is unavailable.
+    let firstError: string | null = null
+    if (this.orca.host.has('workspace.open')) {
+      const tried = new Set<string>()
+      const tryOpenCandidates = async (candidates: Array<string | null | undefined>): Promise<boolean> => {
+        for (const workspaceId of candidates) {
+          if (!workspaceId || tried.has(workspaceId)) continue
+          tried.add(workspaceId)
+          try {
+            await this.orca.host.call('workspace.open', { workspaceId })
+            return true
+          } catch (err) {
+            if (firstError === null) {
+              firstError = err instanceof Error ? err.message : String(err)
+            }
           }
         }
+        return false
       }
+
+      if (await tryOpenCandidates([worker.workspaceListId, worker.worktreeId])) {
+        return { ok: true, method: 'workspace.open' }
+      }
+
+      // Refresh host workspace list once in case cached workspaceListId became stale
+      await this.syncHostWorkspaces()
+      const freshRow = this.hostWorkspacesByPath.get(worker.path)
+      if (freshRow && freshRow.id !== worker.workspaceListId) {
+        worker.workspaceListId = freshRow.id
+        this.workerPathByWorkspaceListId.set(freshRow.id, worker.path)
+      }
+      if (await tryOpenCandidates([freshRow?.id, worker.workspaceListId, worker.worktreeId])) {
+        return { ok: true, method: 'workspace.open' }
+      }
+    }
+
+    try {
+      const activated = await activateWorktreeLocal(this.cliRunner, {
+        worktreeId: worker.worktreeId,
+        path: worker.path
+      })
+      if (activated) return { ok: true, method: 'worktree.activate' }
+    } catch (err) {
+      if (firstError === null) {
+        firstError = err instanceof Error ? err.message : String(err)
+      }
+    }
+
+    if (firstError !== null) {
       this.orca.log(
-        `orca-bot-fleet: focusWorkerChat workspace.open failed (${worker.name}): ${firstError ?? 'unknown error'}`
+        `orca-bot-fleet: focusWorkerChat workspace.open/activate failed (${worker.name}): ${firstError}`
       )
       return {
         ok: false,
         method: 'workspace.open',
-        error: firstError ?? 'workspace.open failed'
+        error: firstError
       }
     }
 
@@ -3010,6 +3094,45 @@ export class FleetEngine {
         this.markGroupsDirty()
         return { ok: true, snapshot: this.buildSnapshot(), undoToken: previousStore }
       })
+    )
+
+    this.disposables.push(
+      this.orca.panels.handle(
+        'fleet.applyGroupSuggestion',
+        async (input): Promise<ApplyGroupSuggestionResult> => {
+          const liveBots = [...this.botsById.values()].map((b) => b.meta)
+          const respectLocked = input?.respectLocked ?? true
+          const validated = validateGroupSuggestionEntries(
+            input?.groups,
+            liveBots,
+            this.groupsStore,
+            { respectLocked }
+          )
+          if (!validated.ok) {
+            return {
+              ok: false,
+              snapshot: this.buildSnapshot(),
+              error: `Invalid group suggestion: ${validated.errorCode}`,
+              errorCode: validated.errorCode
+            }
+          }
+          const { nextStore, previousStore, stats } = applyGroupSuggestion(
+            this.groupsStore,
+            validated.suggestion,
+            liveBots,
+            { respectLocked }
+          )
+          this.groupsStore = nextStore
+          await this.persistGroupsStore()
+          this.markGroupsDirty()
+          return {
+            ok: true,
+            snapshot: this.buildSnapshot(),
+            undoToken: previousStore,
+            stats
+          }
+        }
+      )
     )
 
     this.disposables.push(

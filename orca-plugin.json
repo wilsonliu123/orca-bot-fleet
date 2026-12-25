@@ -4,24 +4,24 @@
   "execution": "trusted-worker",
   "id": "bot-fleet",
   "name": "Bot Fleet",
-  "version": "0.9.1",
-  "description": "Real-time grouped Bot topology map with responsive one-screen drill-down and instant jump to Home Chat and Workers.",
+  "version": "0.10.0",
+  "description": "Real-time task-first Bot command panel with magnetic collab clusters, icon-as-language telemetry, Organize Mode AI grouping, flat detail drawer, and instant jump to Main Chat and Workers.",
   "icon": "assets/icon.png",
   "cover": {
     "path": "assets/bot-fleet-cover.png",
-    "alt": "Bot Fleet Grounded 3-Zone Command Deck in Liquid Glass dark theme with active topology, waist Standby Shelf, and bottom-anchored Receipt Dock"
+    "alt": "Bot Fleet v0.10.0 Task-First Command Panel in Liquid Glass Dark with 2-column masonry, magnetic collab cluster, enlarged avatars, and Receipt Dock"
   },
   "screenshots": [
     {
       "path": "assets/bot-fleet-overview-dark.png",
-      "alt": "Wide-viewport Liquid Glass 3-zone Command Deck with active topology, waist Standby Shelf, and bottom Receipt Dock",
-      "caption": "Grounded 3-Zone Command Deck with active topology, waist Standby Shelf, and bottom-anchored Receipt Dock",
+      "alt": "Wide Liquid Glass Dark Task-First Command Panel with 2-column masonry, magnetic collab cluster, and bottom Receipt Dock",
+      "caption": "Task-First Command Panel with 2-column masonry, magnetic collab clusters, and enlarged avatars",
       "theme": "dark"
     },
     {
       "path": "assets/bot-fleet-features-dark.png",
-      "alt": "Three compact dark sidebar views: Terminal ANSI theme, uncapped Solar System Squad stage with bottom summary strip, and slim 3D flipped Bot detail card",
-      "caption": "Terminal ANSI theme, uncapped Solar System Squad stage, and slim 3D flippable Bot detail cards",
+      "alt": "Three compact dark sidebar views: Terminal ANSI theme, Organize Mode AI Grouping Assistant, and flat Detail Drawer Chats tab",
+      "caption": "Terminal ANSI theme, Organize Mode AI Grouping Assistant, and flat Detail Drawer chat management",
       "theme": "dark"
     },
     {

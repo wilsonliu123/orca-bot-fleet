@@ -719,15 +719,15 @@ describe('Item 952 Scheme A: Grounded 3-Zone Flex Command Deck', () => {
       // Let fast RPC resolve while phase is still 'opening'
       await new Promise((r) => setTimeout(r, 25))
       assert.equal(animCtrl.getState().phase, 'opening')
-      // Simulate 280ms 3D flip transitionend on flipper
-      const flipper = animHost.querySelector('.bf-detail-flipper')!
-      for (const fn of flipper.listeners.get('transitionend') ?? []) {
-        fn({ target: flipper, propertyName: 'transform' })
+      // Simulate flat sheet transitionend on .bf-detail-sheet-flight
+      const flight = animHost.querySelector('.bf-detail-sheet-flight')!
+      for (const fn of flight.listeners.get('transitionend') ?? []) {
+        fn({ target: flight, propertyName: 'transform' })
       }
       assert.equal(animCtrl.getState().phase, 'open')
       const animNyCta = animHost.querySelector('.bf-detail-ny-cta')!
       const animCloseBtn = animHost.querySelector('.bf-detail-flip-btn')!
-      assert.equal(animNyCta.focused, true, 'First Go Decide CTA must keep focus after 3D flip transitionend')
+      assert.equal(animNyCta.focused, true, 'First Go Decide CTA must keep focus after flat sheet transitionend')
       assert.equal(animCloseBtn.focused, false, 'Close button must NOT steal focus from Go Decide CTA')
       animCtrl.close()
     } finally {

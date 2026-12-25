@@ -157,16 +157,15 @@ describe('i18n: 11-locale completeness, Orca host locale normalization, custom g
   })
 
   it('localizes built-in default group names across all 11 locales while preserving custom and renamed group names', () => {
-    const builtinSipx = { id: 'grp-sipx', name: 'SIPX 專案線', isCustom: false }
-    assert.equal(getLocalizedGroupName(builtinSipx, 'en'), 'SIPX Line')
-    assert.equal(getLocalizedGroupName(builtinSipx, 'zh-TW'), 'SIPX 專案線')
-    assert.equal(getLocalizedGroupName(builtinSipx, 'zh-CN'), 'SIPX 项目线')
-    assert.equal(getLocalizedGroupName(builtinSipx, 'ja'), 'SIPX ライン')
-    assert.equal(getLocalizedGroupName(builtinSipx, 'de'), 'SIPX-Linie')
+    const builtinProject = { id: 'grp-project', name: '專案維護', isCustom: false }
+    assert.equal(getLocalizedGroupName(builtinProject, 'en'), 'Projects')
+    assert.equal(getLocalizedGroupName(builtinProject, 'zh-TW'), '專案維護')
+    assert.equal(getLocalizedGroupName(builtinProject, 'zh-CN'), '项目维护')
+    assert.equal(getLocalizedGroupName(builtinProject, 'ja'), 'プロジェクト')
+    assert.equal(getLocalizedGroupName(builtinProject, 'de'), 'Projekte')
 
     for (const locale of SUPPORTED_LOCALES) {
       for (const id of [
-        'grp-sipx',
         'grp-project',
         'grp-staff',
         'grp-bridge',
@@ -183,15 +182,15 @@ describe('i18n: 11-locale completeness, Orca host locale normalization, custom g
       assert.equal(getLocalizedGroupName(customGrp, locale), 'My Core Squad')
     }
 
-    // Built-in group manually renamed by user (isCustomName: true) must NEVER be overridden
+    // Group manually renamed by user (isCustomName: true) must NEVER be overridden
     const renamedBuiltin = {
-      id: 'grp-sipx',
-      name: 'PBX 戰隊',
+      id: 'grp-project',
+      name: 'Core Team',
       isCustom: false,
       isCustomName: true
     }
     for (const locale of SUPPORTED_LOCALES) {
-      assert.equal(getLocalizedGroupName(renamedBuiltin, locale), 'PBX 戰隊')
+      assert.equal(getLocalizedGroupName(renamedBuiltin, locale), 'Core Team')
     }
   })
 
@@ -199,7 +198,7 @@ describe('i18n: 11-locale completeness, Orca host locale normalization, custom g
     for (const locale of SUPPORTED_LOCALES) {
       const m = getMessages(locale)
       assert.ok(
-        m.modeFleetOverview.length <= 7,
+        m.modeFleetOverview.length <= 8,
         `${locale}.modeFleetOverview too long (${m.modeFleetOverview})`
       )
       assert.ok(
@@ -263,17 +262,17 @@ describe('i18n: 11-locale completeness, Orca host locale normalization, custom g
 
   it('covers v0.2b segmented mode switcher, 4-theme dropdown, CVD AAA capsules, and 3D detail labels across all 11 locales', () => {
     const expectedModes: Record<LocaleCode, [string, string]> = {
-      en: ['Fleet', 'Squad'],
-      'zh-TW': ['艦隊', '戰隊'],
-      'zh-CN': ['舰队', '战队'],
-      ja: ['艦隊', '部隊'],
-      ko: ['함대', '분대'],
-      es: ['Flota', 'Equipo'],
-      fr: ['Flotte', 'Équipe'],
-      pt: ['Frota', 'Equipe'],
-      ru: ['Флот', 'Отряд'],
-      tr: ['Filo', 'Ekip'],
-      de: ['Flotte', 'Trupp']
+      en: ['Overview', 'Collab'],
+      'zh-TW': ['總覽', '協作'],
+      'zh-CN': ['总览', '协作'],
+      ja: ['一覧', '連携'],
+      ko: ['전체', '협업'],
+      es: ['General', 'Colab'],
+      fr: ['Aperçu', 'Collab'],
+      pt: ['Geral', 'Colab'],
+      ru: ['Обзор', 'Связи'],
+      tr: ['Genel', 'İşb.'],
+      de: ['Übers.', 'Koop']
     }
 
     for (const locale of SUPPORTED_LOCALES) {

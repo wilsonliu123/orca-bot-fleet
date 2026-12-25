@@ -1182,9 +1182,9 @@ describe('overview-collab-arcs: Fix A1/A2 data pipeline, Scheme A under-card arc
     assert.match(css, /html\[data-bf-theme="cvd"\]\s+\.bf-seg-dot--recent\s*\{[^}]*width:\s*6px;[^}]*height:\s*6px/)
     assert.equal(SQUAD_CVD_DASH.length, 4)
 
-    // Topbar 3-state dot (5x5 muted static dot) & app.ts 3-state branching
+    // Topbar 3-state dot CSS preserved & Route A single-line collab row mounted in app.ts
     assert.match(css, /\.bf-seg-dot--recent\s*\{[^}]*width:\s*5px;[^}]*height:\s*5px;[^}]*opacity:\s*0\.78/)
-    assert.ok(appSrc.includes('bf-seg-dot--recent'), 'Topbar must mount .bf-seg-dot--recent when pending === 0 && recent > 0')
+    assert.ok(appSrc.includes('bf-tc-collab-btn'), 'Route A must mount single-line .bf-tc-collab-btn inside task cards')
 
     // Reduced motion guardrail for Spotlight arc
     assert.match(css, /\.bf-spotlight-arc-casing\s*\{\s*display:\s*block;\s*\}/)
