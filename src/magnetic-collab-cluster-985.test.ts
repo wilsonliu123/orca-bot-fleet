@@ -1228,6 +1228,63 @@ describe('Item 985: Magnetic Nested Collab Cluster (No-Pod-Box Persistent Hierar
       label: 'PR #15',
       url: 'https://github.com/org/repo/pull/15'
     })
+
+    // 7f. PR review boundary fixes on main:
+    // - Bare "Bug #2" / "Issue #2" MUST NOT false-match pull/2
+    // - URL prefix ".../pull/20" MUST NOT false-match ".../pull/2"
+    // - CJK-adjacent "審查PR #4" DOES match pull/4
+    const mainBoundaryFalsePositives = parseWorktreePsPayload({
+      ok: true,
+      result: {
+        worktrees: [
+          {
+            worktreeId: 'repo::/Users/wilsonliu/orca/orca-token-used',
+            path: '/Users/wilsonliu/orca/orca-token-used',
+            displayName: 'main',
+            branch: 'refs/heads/main',
+            isMainWorktree: true,
+            status: 'working',
+            linkedItems: [
+              { provider: 'github', type: 'pr', number: 2, url: 'https://github.com/wilsonliu123/orca-token-used/pull/2' }
+            ],
+            agents: [
+              {
+                state: 'working',
+                taskTitle: '修復 Bug #2 與檢查 https://github.com/wilsonliu123/orca-token-used/pull/20',
+                orcaSessionId: 'cccccccc-dddd-eeee-ffff-000000000000'
+              }
+            ]
+          },
+          {
+            worktreeId: 'repo::/Users/wilsonliu/orca/orca-token-used-cjk',
+            path: '/Users/wilsonliu/orca/orca-token-used-cjk',
+            displayName: 'main',
+            branch: 'refs/heads/main',
+            isMainWorktree: true,
+            status: 'working',
+            linkedItems: [
+              { provider: 'github', type: 'pr', number: 4, url: 'https://github.com/wilsonliu123/orca-token-used/pull/4' }
+            ],
+            agents: [
+              {
+                state: 'working',
+                taskTitle: '審查PR #4 安全性',
+                orcaSessionId: 'dddddddd-eeee-ffff-0000-111111111111'
+              }
+            ]
+          }
+        ]
+      }
+    })
+    assert.equal(
+      mainBoundaryFalsePositives[0].prLink,
+      null,
+      'Bare "Bug #2" and URL ".../pull/20" MUST NOT falsely match historical pull/2 on main'
+    )
+    assert.deepEqual(mainBoundaryFalsePositives[1].prLink, {
+      label: 'PR #4',
+      url: 'https://github.com/wilsonliu123/orca-token-used/pull/4'
+    })
   })
 
   it('8. Regression Bug #3: Zero-Jump sticky anchoring locks in-card worker order, top-level cluster order, 2-col left/right pinning, and preserves deck scrollTop across live fleet.patch updates', async () => {

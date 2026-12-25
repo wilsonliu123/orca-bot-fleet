@@ -580,6 +580,20 @@ function collectOriginSessionIds(rawOrigins: unknown): Set<string> {
   return ids
 }
 
+function textContainsUrlWithDigitBoundary(textLower: string, urlLower: string): boolean {
+  let start = 0
+  while (start <= textLower.length - urlLower.length) {
+    const idx = textLower.indexOf(urlLower, start)
+    if (idx < 0) return false
+    const nextChar = textLower[idx + urlLower.length]
+    if (!nextChar || !/[0-9]/.test(nextChar)) {
+      return true
+    }
+    start = idx + 1
+  }
+  return false
+}
+
 function doesCandidateMatchTaskContext(
   cand: PrLinkCandidate,
   activeSessionIds: ReadonlySet<string>,
@@ -591,21 +605,22 @@ function doesCandidateMatchTaskContext(
   if (activeTaskTexts.length === 0) return false
 
   const urlLower = cand.link.url.toLowerCase()
-  const numPattern =
-    cand.number !== null
-      ? cand.kind === 'pr'
-        ? new RegExp(
-            `(?:^|[\\s([「『【（,:;])(?:pr\\s*#?|#)${cand.number}(?=$|[\\s)\\]」』】）,.:;!?/])|/pull/${cand.number}(?:$|[^0-9])`,
-            'i'
-          )
-        : new RegExp(
-            `(?:^|[\\s([「『【（,:;])(?:mr\\s*!?|!)${cand.number}(?=$|[\\s)\\]」』】）,.:;!?/])|/merge_requests/${cand.number}(?:$|[^0-9])`,
-            'i'
-          )
-      : null
+  const hasValidNum =
+    typeof cand.number === 'number' && Number.isInteger(cand.number) && cand.number > 0
+  const numPattern = hasValidNum
+    ? cand.kind === 'pr'
+      ? new RegExp(
+          `(?:^|[^a-z0-9_])(?:pr|pull\\s+request)\\s*#?${cand.number}(?=$|[^0-9])|/pull/${cand.number}(?=$|[^0-9])`,
+          'i'
+        )
+      : new RegExp(
+          `(?:^|[^a-z0-9_])(?:mr|merge\\s+request)\\s*!?${cand.number}(?=$|[^0-9])|/merge_requests/${cand.number}(?=$|[^0-9])`,
+          'i'
+        )
+    : null
 
   for (const text of activeTaskTexts) {
-    if (text.toLowerCase().includes(urlLower)) return true
+    if (textContainsUrlWithDigitBoundary(text.toLowerCase(), urlLower)) return true
     if (numPattern && numPattern.test(text)) return true
   }
   return false
