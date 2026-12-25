@@ -26,7 +26,11 @@ A lightweight, zero-dependency **Orca** plugin that renders your local Bots as a
 
 ---
 
-## Highlights (`v0.9.0`)
+## Highlights (`v0.9.1`)
+
+- **Windows `bun-aot` Runtime CLI & Portable Mascot Resolution (`v0.9.1`)**
+  - **Normalized `resources` Root under `bun-aot`**: Fixes `ENOENT` errors on Windows under `resources\runtime\bun-aot\orca-runtime.exe` by normalizing `resolveOrcaExecutable` and portable built-in mascot avatar lookup back to the parent `resources` directory.
+  - **`ORCA_CLI_COMMAND` Precedence & Safe Cross-Platform Fallback**: Respects `ORCA_CLI_COMMAND` by default (after `ORCA_BIN`) and falls back across existence-checked CLI candidates on `ENOENT` (safely excluding Linux `/usr/bin/orca` and `/bin/orca`), backed by **204 automated tests across 18 suites** with zero new permissions.
 
 - **Grounded 3-Zone Command Deck, Waist Standby Shelf & Uncapped Layouts (`v0.9.0`)**
   - **Three-Zone Viewport-Anchored Skeleton**: Grounds the Overview canvas into a top active topology stage, a collapsible waist Standby Shelf (grouped standby Bots with one-click window/tab launch triggers), and a Receipt Dock that stays permanently anchored to the bottom across all fleet states.
@@ -181,7 +185,7 @@ src/
   grouping.ts             # Deterministic SOUL.md grouping, manual locks, zero-loss group CRUD
   avatars.ts              # Safe local avatar & native Orca mascot loader (jail/size/magic-bytes/SVG)
   protocol.ts             # Shared types, theme & avatar validation, strict JSON helpers
-  *.test.ts               # 199 unit & integration tests across 18 suites (grounded-command-deck-952, uiux-polish-946, orca-cli, bot-chats-close acceptance, bot-chats acceptance/unit, avatars, card-detail, collab, completions, grouping, i18n, layout, liquid-glass, overview-collab-arcs, pipeline, squad-stage, topology-bus-craft)
+  *.test.ts               # 204 unit & integration tests across 18 suites (grounded-command-deck-952, uiux-polish-946, orca-cli, bot-chats-close acceptance, bot-chats acceptance/unit, avatars, card-detail, collab, completions, grouping, i18n, layout, liquid-glass, overview-collab-arcs, pipeline, squad-stage, topology-bus-craft)
   panel/
     index.html            # Standalone panel entry
     app.ts                # Topology renderer, bus-node group cards, 3D tilt, theme switcher, popovers

@@ -4,6 +4,14 @@ All notable changes to `orca-bot-fleet` are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.9.1] - 2026-12-25
+
+### Fixed
+
+- **Windows `bun-aot` Runtime `orca.exe` & Mascot `resources` Root Resolution**: Added `resolveWin32OrcaResourcesDir` in `src/orca-cli.ts` and shared it with `src/avatars.ts` so plugins running under Windows `resources\runtime\bun-aot\orca-runtime.exe` resolve back to the `resources` root instead of constructing a nonexistent nested path that caused `ENOENT` failures in `resolveOrcaExecutable` and portable built-in mascot avatar loading.
+- **`ORCA_CLI_COMMAND` Default Precedence & Cross-Platform `ENOENT` Fallback**: Honored `ORCA_CLI_COMMAND` by default (after `ORCA_BIN`) in `resolveOrcaExecutable` and added existence-checked multi-candidate `ENOENT` fallback resolution across platforms (`getOrcaExecutableFallbackCandidates`, while excluding Linux `/usr/bin/orca` and `/bin/orca`).
+- **Expanded Automated Regression Coverage**: Added Windows `bun-aot` runtime and cross-platform `ENOENT` fallback tests across `src/orca-cli.test.ts` and `src/avatars.test.ts`, expanding automated coverage from 199 to **204 unit and integration tests** across **18 suites** (maintaining `engines.orca: ">=1.4.259"` and the same 4 capabilities, with zero new permissions).
+
 ## [0.9.0] - 2026-12-24
 
 ### Added
