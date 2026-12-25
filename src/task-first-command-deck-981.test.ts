@@ -260,13 +260,15 @@ class FakeElement {
     return { left: 0, top: 0, right: 120, bottom: 48, width: 120, height: 48, x: 0, y: 0, toJSON: () => ({}) } as DOMRect
   }
   matches(selector: string): boolean {
-    if (selector.startsWith('#')) {
-      return this.id === selector.slice(1)
+    const cleaned = selector.replace(/:not\(\[disabled\]\)/g, '')
+    if (cleaned !== selector && this.disabled) return false
+    if (cleaned.startsWith('#')) {
+      return this.id === cleaned.slice(1)
     }
-    if (selector.startsWith('.')) {
-      return this.classList.contains(selector.slice(1))
+    if (cleaned.startsWith('.')) {
+      return this.classList.contains(cleaned.slice(1))
     }
-    const attrMatch = selector.match(/^\[([^=\]]+)(?:="([^"]*)")?\]$/)
+    const attrMatch = cleaned.match(/^\[([^=\]]+)(?:="([^"]*)")?\]$/)
     if (attrMatch) {
       const attrName = attrMatch[1]
       let val = this.getAttribute(attrName)
@@ -276,7 +278,7 @@ class FakeElement {
       }
       return attrMatch[2] === undefined ? val !== null : val === attrMatch[2]
     }
-    return this.tagName === selector.toUpperCase()
+    return this.tagName === cleaned.toUpperCase()
   }
   querySelector(selector: string): FakeElement | null {
     return this.querySelectorAll(selector)[0] ?? null
@@ -1072,6 +1074,7 @@ describe('Route A (Item 981): Task-First Single-Page Command Panel', () => {
       raf: g.requestAnimationFrame,
       craf: g.cancelAnimationFrame,
       el: g.HTMLElement,
+      inputEl: g.HTMLInputElement,
       ro: g.ResizeObserver,
       orca: g.orca,
       active: g.__fakeActiveElement
@@ -1113,6 +1116,7 @@ describe('Route A (Item 981): Task-First Single-Page Command Panel', () => {
     const docEl = new FakeElement('html')
     ;(docEl as unknown as { lang: string }).lang = 'zh-TW'
     g.HTMLElement = FakeElement
+    g.HTMLInputElement = class FakeHtmlInputElement {}
     g.requestAnimationFrame = (cb: () => void) => {
       cb()
       return 1
@@ -1285,6 +1289,7 @@ describe('Route A (Item 981): Task-First Single-Page Command Panel', () => {
       g.requestAnimationFrame = prev.raf
       g.cancelAnimationFrame = prev.craf
       g.HTMLElement = prev.el
+      g.HTMLInputElement = prev.inputEl
       g.ResizeObserver = prev.ro
       g.orca = prev.orca
       g.__fakeActiveElement = prev.active
