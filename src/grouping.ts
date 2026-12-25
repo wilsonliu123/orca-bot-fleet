@@ -739,11 +739,18 @@ export function validateGroupSuggestionEntries(
     (g) => g.botIds.length > 0 || g.lockedBotIds.length > 0
   )
 
+  // Partition matched locked groups vs pure-new suggested groups so locked groups are never spilled
+  const lockedMatched = nonEmptySuggested.filter((g) => g.lockedBotIds.length > 0)
+  const pureNewSuggested = nonEmptySuggested.filter((g) => g.lockedBotIds.length === 0)
+
   // Ensure combined non-default groups never exceed MAX_SUGGESTED_GROUPS while keeping all locked groups
-  const availableSlotsForNew = Math.max(0, MAX_SUGGESTED_GROUPS - preservedLockedGroups.length)
-  const keptSuggested = nonEmptySuggested.slice(0, availableSlotsForNew)
-  if (nonEmptySuggested.length > availableSlotsForNew) {
-    const spilled = nonEmptySuggested.slice(availableSlotsForNew)
+  const availableSlotsForNew = Math.max(
+    0,
+    MAX_SUGGESTED_GROUPS - preservedLockedGroups.length - lockedMatched.length
+  )
+  const keptNewSet = new Set(pureNewSuggested.slice(0, availableSlotsForNew))
+  if (pureNewSuggested.length > availableSlotsForNew) {
+    const spilled = pureNewSuggested.slice(availableSlotsForNew)
     truncatedGroupCount += spilled.length
     for (const grp of spilled) {
       for (const bid of grp.botIds) {
@@ -752,6 +759,9 @@ export function validateGroupSuggestionEntries(
     }
   }
 
+  const keptSuggested = nonEmptySuggested.filter(
+    (g) => g.lockedBotIds.length > 0 || keptNewSet.has(g)
+  )
   const finalGroups: ParsedSuggestedGroup[] = [...keptSuggested, ...preservedLockedGroups]
 
   // 0 Bot Loss invariant: every live bot not assigned and not locked-kept goes to uncategorized

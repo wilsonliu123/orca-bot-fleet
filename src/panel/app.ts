@@ -1313,7 +1313,7 @@ export class BotFleetApp {
         }
       }
 
-      if (e.key === '/' && !this.searchOpen && !this.isTextInputActive()) {
+      if (e.key === '/' && !this.searchOpen && !this.aiGroupOpen && !this.isTextInputActive()) {
         e.preventDefault()
         const searchBtn = this.contentHost.querySelector<HTMLElement>('[data-search-toggle="1"]')
         this.captureOverlayFocus(searchBtn, '[data-search-toggle="1"]')

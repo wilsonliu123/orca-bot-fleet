@@ -736,6 +736,51 @@ describe('Item 993: Organize Mode Built-in AI Grouping Assistant (Copy Safe Prom
     const customGroups = applied.nextStore.groups.filter((g) => !g.isSystemDefault)
     assert.ok(customGroups.length <= 12)
     assert.equal(customGroups.length, 3, 'Empty ghost-only groups must be cleaned up on apply')
+
+    // PR Review Important #1 regression: tail matched locked group must NEVER be spilled when preservedLockedGroups >= 1 & 12 suggested groups
+    const manyBots: ClassifiableBot[] = Array.from({ length: 14 }, (_, i) => ({
+      id: `bm-${i}`,
+      dirName: `bm-${i}`,
+      name: `Bot ${i}`,
+      soulSnippet: ''
+    }))
+    let lockStore = createInitialGroupsStore(manyBots)
+    const gKeepUnmentioned = createCustomGroup(lockStore, 'Unmentioned Lock')
+    lockStore = moveBotToGroup(gKeepUnmentioned.nextStore, 'bm-12', gKeepUnmentioned.groupId!, true).nextStore
+    const gTailMatched = createCustomGroup(lockStore, 'Tail Locked Match')
+    lockStore = moveBotToGroup(gTailMatched.nextStore, 'bm-13', gTailMatched.groupId!, true).nextStore
+
+    const twelveWithTailLocked = [
+      ...Array.from({ length: 11 }, (_, i) => ({ name: `Fresh ${i}`, botIds: [`bm-${i}`] })),
+      { name: 'Tail Locked Match', botIds: ['bm-11', 'bm-13'] }
+    ]
+    const parsedCap = parseJson(JSON.stringify({ groups: twelveWithTailLocked }), manyBots, lockStore, {
+      respectLocked: true
+    })
+    assert.equal(parsedCap.ok, true)
+    const capSug = parsedCap.suggestion as {
+      groups: Array<{ id: string | null; name: string; botIds: string[]; lockedBotIds: string[] }>
+      uncategorizedBotIds: string[]
+      truncatedGroupCount: number
+    }
+    assert.equal(capSug.groups.length, 12, 'Combined preview groups must stay <= 12')
+    assert.ok(
+      capSug.groups.some((g) => g.name === 'Tail Locked Match' && g.lockedBotIds.includes('bm-13')),
+      'Tail matched locked group must stay in preview and never be spilled'
+    )
+    assert.ok(
+      capSug.groups.some((g) => g.name === 'Unmentioned Lock' && g.lockedBotIds.includes('bm-12')),
+      'Unmentioned locked group must stay in preview'
+    )
+    assert.equal(capSug.truncatedGroupCount, 1, 'Pure-new 11th group must be spilled instead of locked group')
+    assert.ok(capSug.uncategorizedBotIds.includes('bm-10'), 'Spilled pure-new group bot must route to uncategorized')
+
+    const appliedCap = applySuggestion(lockStore, parsedCap.suggestion!, manyBots)
+    const appliedNonDefault = appliedCap.nextStore.groups.filter((g) => !g.isSystemDefault)
+    assert.equal(appliedNonDefault.length, 12, 'Applied non-default groups must match preview and stay <= 12')
+    assert.equal(appliedCap.nextStore.assignments['bm-12'].groupId, gKeepUnmentioned.groupId)
+    assert.equal(appliedCap.nextStore.assignments['bm-13'].groupId, gTailMatched.groupId)
+    assert.equal(appliedCap.nextStore.assignments['bm-10'].groupId, UNCATEGORIZED_GROUP_ID)
   })
 
   it('4. Worker RPC fleet.applyGroupSuggestion: re-validates on worker side, persists atomically, returns undoToken & stats, and restores 100% via fleet.restoreGroupsStore', async () => {
@@ -923,6 +968,11 @@ describe('Item 993: Organize Mode Built-in AI Grouping Assistant (Copy Safe Prom
         closeBtn,
         'Tab on last modal focusable must wrap to first focusable inside sheet'
       )
+
+      // PR Review Important #2 regression: pressing '/' while modal is open must NOT open search overlay behind backdrop
+      copyBtn.focus()
+      env.dispatchDocKeydown('/')
+      assert.equal(root.querySelector('.bf-search-overlay'), null, 'Pressing / while AI modal is open must not open search overlay')
 
       // Step 1a: Clipboard copy success
       copyBtn.dispatchClick()
