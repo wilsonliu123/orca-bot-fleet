@@ -2167,8 +2167,10 @@ export class BotFleetApp {
     idBtn.title = msg.quickChatTooltip
 
     const avWrap = el('span', `bf-tc-avatar bf-tc-avatar--${bot.state}`)
-    avWrap.dataset.avatarBot = bot.id
-    this.populateAvatarSlot(avWrap, bot)
+    const avSlot = el('span', 'bf-tc-avatar-slot')
+    avSlot.dataset.avatarBot = bot.id
+    this.populateAvatarSlot(avSlot, bot)
+    avWrap.appendChild(avSlot)
     idBtn.appendChild(avWrap)
 
     const idText = el('span', 'bf-tc-id-text')

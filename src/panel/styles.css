@@ -3547,17 +3547,20 @@ html[data-bf-theme="glass-light"] .bf-portrait-frame {
 .bf-detail-header-top {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 12px;
   min-width: 0;
 }
 
 .bf-detail-avatar-ring {
-  width: 38px;
-  height: 38px;
-  flex: 0 0 auto;
+  width: 40px;
+  height: 40px;
+  flex: 0 0 40px;
+  flex-shrink: 0;
+  box-sizing: border-box;
   border-radius: 50%;
   padding: 2px;
   border: 1.5px solid var(--bf-border);
+  overflow: hidden;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -3591,6 +3594,8 @@ html[data-bf-theme="glass-light"] .bf-portrait-frame {
 .bf-detail-avatar-slot {
   width: 100%;
   height: 100%;
+  min-width: 0;
+  min-height: 0;
   border-radius: 50%;
   overflow: hidden;
   display: flex;
@@ -4226,6 +4231,9 @@ html[data-bf-theme="glass-light"] .bf-portrait-frame {
 .bf-detail-chip-avatar {
   width: 18px;
   height: 18px;
+  flex: 0 0 18px;
+  flex-shrink: 0;
+  box-sizing: border-box;
   border-radius: 50%;
   overflow: hidden;
   display: inline-flex;
@@ -7686,6 +7694,9 @@ html.light:not([data-bf-theme]) {
 .bf-receipt-row-av {
   width: 24px;
   height: 24px;
+  flex: 0 0 24px;
+  flex-shrink: 0;
+  box-sizing: border-box;
   border-radius: 50%;
   overflow: hidden;
   display: inline-flex;
@@ -10935,17 +10946,34 @@ html[data-bf-theme="cvd"] .bf-standby-chip.is-active {
 }
 
 .bf-tc-avatar {
-  flex: 0 0 38px;
-  width: 38px;
-  height: 38px;
-  border-radius: 10px;
+  flex: 0 0 40px;
+  flex-shrink: 0;
+  width: 40px;
+  height: 40px;
+  padding: 2px;
+  box-sizing: border-box;
+  border-radius: 11px;
   overflow: hidden;
-  display: grid;
-  place-items: center;
-  font-size: 14px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 1.5px solid var(--bf-border);
+  background: var(--bf-card-elev);
+}
+
+.bf-tc-avatar-slot {
+  width: 100%;
+  height: 100%;
+  min-width: 0;
+  min-height: 0;
+  border-radius: 7.5px;
+  overflow: hidden;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 13.5px;
   font-weight: 700;
   color: var(--bf-on-accent);
-  border: 1.5px solid var(--bf-border);
 }
 
 .bf-tc-avatar--running_needs_you,
@@ -10969,12 +10997,22 @@ html[data-bf-theme="cvd"] .bf-standby-chip.is-active {
   border-color: var(--bf-emerald, #10b981);
 }
 
-.bf-tc-avatar .bf-avatar-img,
-.bf-standby-av .bf-avatar-img {
+.bf-avatar-img,
+.bf-tc-avatar-slot img,
+.bf-standby-av img,
+.bf-detail-avatar-slot img,
+.bf-detail-mini-avatar img,
+.bf-detail-chip-avatar img,
+.bf-receipt-mini-av img,
+.bf-receipt-row-av img {
   width: 100%;
   height: 100%;
+  max-width: 100%;
+  max-height: 100%;
   object-fit: cover;
+  object-position: center;
   display: block;
+  border-radius: inherit;
 }
 
 .bf-tc-id-text {
@@ -11424,12 +11462,15 @@ html[data-bf-theme="cvd"] .bf-standby-chip.is-active {
 
 .bf-standby-av {
   flex: 0 0 28px;
+  flex-shrink: 0;
   width: 28px;
   height: 28px;
+  box-sizing: border-box;
   border-radius: 8px;
   overflow: hidden;
-  display: grid;
-  place-items: center;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   font-size: 11.5px;
   font-weight: 700;
   color: var(--bf-on-accent);

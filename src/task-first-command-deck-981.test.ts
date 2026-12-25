@@ -1295,4 +1295,197 @@ describe('Route A (Item 981): Task-First Single-Page Command Panel', () => {
       g.__fakeActiveElement = prev.active
     }
   })
+
+  it('10. Custom high-res photo avatars (512x512 PNG dataUrl): concentric clipping on active card, global .bf-avatar-img scaling across all slots, and non-overlapping detail header', async () => {
+    const css = fs.readFileSync(path.join(SRC_DIR, 'panel/styles.css'), 'utf8')
+    const appSrc = fs.readFileSync(path.join(SRC_DIR, 'panel/app.ts'), 'utf8')
+
+    // 10a. Global .bf-avatar-img rule must scale & crop custom <img> in EVERY slot (not just .bf-tc-avatar/.bf-standby-av)
+    const globalAvatarRule = css.match(/(?:^|\n)\.bf-avatar-img[\s\S]*?\{[^}]*\}/)
+    assert.ok(globalAvatarRule, 'styles.css must define a global .bf-avatar-img rule covering all avatar slots')
+    assert.match(globalAvatarRule![0], /width:\s*100%/)
+    assert.match(globalAvatarRule![0], /height:\s*100%/)
+    assert.match(globalAvatarRule![0], /object-fit:\s*cover/)
+    assert.match(globalAvatarRule![0], /object-position:\s*center/)
+    assert.match(globalAvatarRule![0], /display:\s*block/)
+    assert.match(globalAvatarRule![0], /border-radius:\s*inherit/)
+
+    // 10b. Active card avatar uses concentric outer ring (.bf-tc-avatar) + inner clip slot (.bf-tc-avatar-slot)
+    assert.ok(appSrc.includes("el('span', 'bf-tc-avatar-slot')"), 'Active card avatar must use concentric inner .bf-tc-avatar-slot')
+    const tcAvatarRule = css.match(/(?:^|\n)\.bf-tc-avatar\s*\{[^}]*\}/)
+    assert.ok(tcAvatarRule, 'Expected .bf-tc-avatar rule')
+    assert.equal(/display:\s*grid/.test(tcAvatarRule![0]), false, '.bf-tc-avatar must use flex (not grid) to prevent intrinsic <img> overflow')
+    assert.match(tcAvatarRule![0], /flex-shrink:\s*0|flex:\s*0\s+0/)
+    assert.match(tcAvatarRule![0], /overflow:\s*hidden/)
+
+    const tcSlotRule = css.match(/(?:^|\n)\.bf-tc-avatar-slot\s*\{[^}]*\}/)
+    assert.ok(tcSlotRule, 'Expected .bf-tc-avatar-slot rule')
+    assert.match(tcSlotRule![0], /overflow:\s*hidden/)
+    assert.match(tcSlotRule![0], /border-radius:/)
+
+    // 10c. Detail drawer avatar ring & slot enforce strict flex-shrink:0, overflow:hidden, and min-width:0 so 512x512 photo never overflows or overlaps title
+    const detailRingRule = css.match(/(?:^|\n)\.bf-detail-avatar-ring\s*\{[^}]*\}/)
+    assert.ok(detailRingRule, 'Expected .bf-detail-avatar-ring rule')
+    assert.match(detailRingRule![0], /overflow:\s*hidden/)
+    assert.match(detailRingRule![0], /flex-shrink:\s*0|flex:\s*0\s+0/)
+
+    const detailSlotRule = css.match(/(?:^|\n)\.bf-detail-avatar-slot\s*\{[^}]*\}/)
+    assert.ok(detailSlotRule, 'Expected .bf-detail-avatar-slot rule')
+    assert.match(detailSlotRule![0], /min-width:\s*0/)
+    assert.match(detailSlotRule![0], /min-height:\s*0/)
+    assert.match(detailSlotRule![0], /overflow:\s*hidden/)
+
+    // 10d. DOM mount with real PNG data URL (kind: 'image') across active card, standby row & detail drawer
+    const g = globalThis as Record<string, unknown>
+    const prev = {
+      doc: g.document,
+      win: g.window,
+      raf: g.requestAnimationFrame,
+      craf: g.cancelAnimationFrame,
+      el: g.HTMLElement,
+      ro: g.ResizeObserver,
+      orca: g.orca,
+      active: g.__fakeActiveElement
+    }
+
+    const samplePhotoDataUrl = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII='
+    const now = Date.now()
+    const snap = {
+      seq: 1,
+      generatedAt: now,
+      groups: [{ id: UNCATEGORIZED_GROUP_ID, name: '未分類', order: 99, isCustom: false, isSystemDefault: true }],
+      bots: [
+        makeBot({ id: 'bot-photo-active', name: 'orca pluginer', avatarKey: 'avatar.png', state: 'running', runningWorkerCount: 1 }),
+        makeBot({ id: 'bot-photo-idle', name: 'Release 发布师', avatarKey: 'avatar2.png', state: 'idle' })
+      ],
+      recentCompletions: [],
+      summary: {
+        totalBots: 2,
+        needsYouBots: 0,
+        needsYouItems: 0,
+        runningBots: 1,
+        runningWorkers: 1,
+        waitingBots: 0,
+        justFinishedBots: 0,
+        plannedBots: 0,
+        errorBots: 0
+      },
+      autoBannerVisible: false,
+      expandedGroupId: null,
+      ownerAvatarDataUrl: null,
+      theme: 'glass-dark' as const,
+      degraded: { cliUnavailable: false, walWatcherActive: true }
+    }
+
+    const docEl = new FakeElement('html')
+    ;(docEl as unknown as { lang: string }).lang = 'zh-CN'
+    g.HTMLElement = FakeElement
+    g.requestAnimationFrame = (cb: () => void) => {
+      cb()
+      return 1
+    }
+    g.cancelAnimationFrame = () => {}
+    g.ResizeObserver = class {
+      observe(): void {}
+      disconnect(): void {}
+    }
+    g.window = {
+      innerWidth: 380,
+      innerHeight: 720,
+      addEventListener() {},
+      removeEventListener() {},
+      matchMedia: () => ({ matches: true, addEventListener() {} }),
+      getSelection: () => ({ toString: () => '' })
+    }
+    g.document = {
+      documentElement: docEl,
+      visibilityState: 'visible',
+      createElement: (tag: string) => new FakeElement(tag),
+      createElementNS: (_ns: string, tag: string) => new FakeElement(tag),
+      createDocumentFragment: () => new FakeElement('#FRAGMENT'),
+      createTextNode: (t: string) => {
+        const n = new FakeElement('#TEXT')
+        n.textContent = t
+        return n
+      },
+      addEventListener() {},
+      removeEventListener() {},
+      get activeElement() {
+        return g.__fakeActiveElement ?? null
+      }
+    }
+    g.orca = {
+      locale: 'zh-CN',
+      on() {},
+      shell: { openExternal: async () => {} },
+      plugin: {
+        on() {},
+        request: async (method: string, input: { botId?: string }) => {
+          if (method === 'fleet.connect' || method === 'fleet.snapshot') return structuredClone(snap)
+          if (method === 'fleet.avatar') {
+            return {
+              botId: input?.botId ?? 'bot-photo-active',
+              avatarKey: 'avatar.png',
+              dataUrl: samplePhotoDataUrl,
+              kind: 'image',
+              initials: 'OP',
+              bgColor: '#3b82f6'
+            }
+          }
+          if (method === 'fleet.botDetail') {
+            return {
+              ok: true,
+              botId: 'bot-photo-active',
+              name: 'orca pluginer',
+              roleSummary: 'Maintainer',
+              state: 'running',
+              waitingLabel: null,
+              inProgressItems: [],
+              waitingItems: [],
+              needsYouItems: [],
+              plannedItems: [],
+              peerEdges: [],
+              recentCompletions: [],
+              generatedAt: now
+            }
+          }
+          if (method === 'fleet.botChats') {
+            return { ok: true, botId: 'bot-photo-active', canCloseChats: true, openChats: [], closedChats: [], openTotal: 2, closedTotal: 0, fetchedAt: now }
+          }
+          return { ok: true }
+        }
+      }
+    }
+
+    try {
+      const root = new FakeElement('main')
+      root.getBoundingClientRect = () =>
+        ({ left: 0, top: 0, width: 380, height: 720, right: 380, bottom: 720, x: 0, y: 0, toJSON: () => ({}) }) as DOMRect
+      const app = new BotFleetApp(root as unknown as HTMLElement)
+      app.init()
+      await new Promise((r) => setTimeout(r, 30))
+
+      const activeSlot = root.querySelector('.bf-tc-avatar-slot')
+      assert.ok(activeSlot, 'Active card must mount .bf-tc-avatar-slot')
+      assert.ok(activeSlot!.querySelector('.bf-avatar-img'), 'Active card slot must render img.bf-avatar-img')
+
+      const standbySlot = root.querySelector('.bf-standby-av')
+      assert.ok(standbySlot?.querySelector('.bf-avatar-img'), 'Standby row must render img.bf-avatar-img')
+
+      // Open detail drawer and verify circular header avatar mounts img.bf-avatar-img
+      root.querySelector('[data-open-drawer="bot-photo-active"]')?.dispatchClick()
+      await new Promise((r) => setTimeout(r, 30))
+      const detailSlot = root.querySelector('.bf-detail-avatar-slot')
+      assert.ok(detailSlot?.querySelector('.bf-avatar-img'), 'Detail drawer header must render img.bf-avatar-img')
+    } finally {
+      g.document = prev.doc
+      g.window = prev.win
+      g.requestAnimationFrame = prev.raf
+      g.cancelAnimationFrame = prev.craf
+      g.HTMLElement = prev.el
+      g.ResizeObserver = prev.ro
+      g.orca = prev.orca
+      g.__fakeActiveElement = prev.active
+    }
+  })
 })
