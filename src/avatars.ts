@@ -1,6 +1,7 @@
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
+import { resolveWin32OrcaResourcesDir } from './orca-cli.ts'
 import { type AvatarPayload, normalizeFsPath } from './protocol.ts'
 
 export const MAX_AVATAR_BYTES = 1_048_576 // 1 MiB
@@ -56,7 +57,7 @@ export function getDefaultOrcaMascotDirs(
     ]
     const roots = [
       resourcesPath ?? '',
-      execPath ? path.win32.join(path.win32.dirname(execPath), 'resources') : '',
+      execPath ? resolveWin32OrcaResourcesDir(execPath) : '',
       ...installed.map((dir) => (dir ? `${dir}\\resources` : ''))
     ].filter(Boolean)
     return [...new Set(roots.map((r) => `${r}\\app.asar.unpacked\\out\\renderer\\assets`))]

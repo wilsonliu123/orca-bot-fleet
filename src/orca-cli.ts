@@ -1,7 +1,7 @@
 import { execFile } from 'node:child_process'
 import fs from 'node:fs'
 import os from 'node:os'
-import { win32 } from 'node:path'
+import { posix, win32 } from 'node:path'
 import {
   BOT_CHAT_BATCH_CLOSE_CAP,
   normalizeBotChatCloseId,
@@ -56,16 +56,149 @@ function buildOrcaCliEnv(): Record<string, string | undefined> {
   return { ...process.env, APPDATA: win32.join(home, 'AppData', 'Roaming') }
 }
 
+export function resolveWin32OrcaResourcesDir(execPath: string): string {
+  const trimmed = execPath.trim()
+  if (!trimmed) return ''
+  const normalized = win32.normalize(trimmed)
+  const dir = win32.dirname(normalized)
+  const match = dir.match(/^(.*\\resources)(?:\\runtime(?:\\.*)?$|$)/i)
+  if (match) return match[1]
+  return win32.join(dir, 'resources')
+}
+
 export function resolveOrcaExecutable(
-  override = process.env.ORCA_BIN,
+  override = process.env.ORCA_BIN?.trim() || process.env.ORCA_CLI_COMMAND?.trim(),
   platform = process.platform,
   execPath = process.execPath
 ): string {
   if (override?.trim()) return override.trim()
   if (platform === 'win32') {
-    return win32.join(win32.dirname(execPath), 'resources', 'bin', 'orca.exe')
+    const resourcesDir = resolveWin32OrcaResourcesDir(execPath)
+    return resourcesDir ? win32.join(resourcesDir, 'bin', 'orca.exe') : 'orca.exe'
   }
   return 'orca'
+}
+
+const MAX_ANCESTOR_SEARCH_DEPTH = 4
+const LINUX_FORBIDDEN_ORCA_BINS = new Set(['/usr/bin/orca', '/bin/orca'])
+
+function getEnvCaseInsensitive(env: Record<string, string | undefined>, name: string): string {
+  const direct = env[name]?.trim()
+  if (direct) return direct
+  const upper = name.toUpperCase()
+  for (const [key, value] of Object.entries(env)) {
+    if (key.toUpperCase() === upper && value?.trim()) {
+      return value.trim()
+    }
+  }
+  return ''
+}
+
+export function getOrcaExecutableFallbackCandidates(options?: {
+  primary?: string
+  platform?: string
+  execPath?: string
+  env?: Record<string, string | undefined>
+  resourcesPath?: string
+}): string[] {
+  const env = options?.env ?? process.env
+  if (env.ORCA_BIN?.trim()) return []
+
+  const platform = options?.platform ?? process.platform
+  const execPath = options?.execPath ?? process.execPath
+  const resourcesPath =
+    options?.resourcesPath ?? (process as { resourcesPath?: string }).resourcesPath
+  const primary = options?.primary?.trim() ?? ''
+
+  const candidates: string[] = []
+  const seen = new Set<string>()
+  const normalizeKey = (value: string): string =>
+    platform === 'win32' ? win32.normalize(value).toLowerCase() : posix.normalize(value)
+
+  if (primary) {
+    seen.add(normalizeKey(primary))
+  }
+
+  const addCandidate = (raw: string | undefined): void => {
+    const trimmed = raw?.trim()
+    if (!trimmed) return
+    const normalized = platform === 'win32' ? win32.normalize(trimmed) : posix.normalize(trimmed)
+    const key = normalizeKey(normalized)
+    if (seen.has(key)) return
+    seen.add(key)
+    candidates.push(normalized)
+  }
+
+  addCandidate(env.ORCA_CLI_COMMAND)
+
+  if (platform === 'win32') {
+    const cliBinDir = env.ORCA_CLI_BIN_DIR?.trim()
+    if (cliBinDir) addCandidate(win32.join(cliBinDir, 'orca.exe'))
+
+    if (resourcesPath?.trim()) {
+      addCandidate(win32.join(resourcesPath.trim(), 'bin', 'orca.exe'))
+    }
+
+    if (execPath.trim()) {
+      let current = win32.dirname(win32.normalize(execPath.trim()))
+      for (let depth = 0; depth <= MAX_ANCESTOR_SEARCH_DEPTH; depth += 1) {
+        addCandidate(win32.join(current, 'bin', 'orca.exe'))
+        addCandidate(win32.join(current, 'resources', 'bin', 'orca.exe'))
+        const parent = win32.dirname(current)
+        if (!parent || parent === current) break
+        current = parent
+      }
+    }
+
+    const localAppData = getEnvCaseInsensitive(env, 'LOCALAPPDATA')
+    if (localAppData) {
+      addCandidate(win32.join(localAppData, 'Programs', 'orca', 'resources', 'bin', 'orca.exe'))
+    }
+
+    const programFiles = getEnvCaseInsensitive(env, 'ProgramFiles')
+    if (programFiles) {
+      addCandidate(win32.join(programFiles, 'orca', 'resources', 'bin', 'orca.exe'))
+    }
+    return candidates
+  }
+
+  if (platform === 'darwin') {
+    if (execPath.trim()) {
+      let current = posix.dirname(posix.normalize(execPath.trim()))
+      while (current) {
+        if (posix.basename(current) === 'Contents') {
+          addCandidate(posix.join(current, 'Resources', 'bin', 'orca'))
+        }
+        const parent = posix.dirname(current)
+        if (!parent || parent === current) break
+        current = parent
+      }
+    }
+    addCandidate(MAC_ORCA_BIN)
+    return candidates
+  }
+
+  if (platform === 'linux') {
+    if (execPath.trim()) {
+      let current = posix.dirname(posix.normalize(execPath.trim()))
+      for (let depth = 0; depth <= MAX_ANCESTOR_SEARCH_DEPTH; depth += 1) {
+        const directBin = posix.join(current, 'bin', 'orca')
+        if (!LINUX_FORBIDDEN_ORCA_BINS.has(posix.normalize(directBin))) {
+          addCandidate(directBin)
+        }
+        const resourcesBin = posix.join(current, 'resources', 'bin', 'orca')
+        if (!LINUX_FORBIDDEN_ORCA_BINS.has(posix.normalize(resourcesBin))) {
+          addCandidate(resourcesBin)
+        }
+        const parent = posix.dirname(current)
+        if (!parent || parent === current) break
+        current = parent
+      }
+    }
+    return candidates
+  }
+
+  return candidates
 }
 
 function isFatalCliProcessError(err: unknown, signal: AbortSignal): boolean {
@@ -148,24 +281,57 @@ function execFileJsonOnce(
   })
 }
 
+export interface ExecOrcaRuntimeDeps {
+  platform?: string
+  execPath?: string
+  env?: Record<string, string | undefined>
+  resourcesPath?: string
+  existsSync?: (target: string) => boolean
+  execFileJson?: (
+    bin: string,
+    args: readonly string[],
+    signal: AbortSignal,
+    timeoutMs: number,
+    options?: CliExecJsonOptions
+  ) => Promise<unknown>
+}
+
 export async function defaultExecOrcaJson(
   args: readonly string[],
   signal: AbortSignal,
   timeoutMs: number,
-  options?: CliExecJsonOptions
+  options?: CliExecJsonOptions,
+  runtimeDeps?: ExecOrcaRuntimeDeps
 ): Promise<unknown> {
-  const primary = resolveOrcaExecutable()
+  const env = runtimeDeps?.env ?? process.env
+  const platform = runtimeDeps?.platform ?? process.platform
+  const execPath = runtimeDeps?.execPath ?? process.execPath
+  const resourcesPath =
+    runtimeDeps?.resourcesPath ?? (process as { resourcesPath?: string }).resourcesPath
+  const existsSync = runtimeDeps?.existsSync ?? fs.existsSync
+  const execFileJson = runtimeDeps?.execFileJson ?? execFileJsonOnce
+
+  const primary = resolveOrcaExecutable(
+    env.ORCA_BIN?.trim() || env.ORCA_CLI_COMMAND?.trim() || '',
+    platform,
+    execPath
+  )
   try {
-    return await execFileJsonOnce(primary, args, signal, timeoutMs, options)
+    return await execFileJson(primary, args, signal, timeoutMs, options)
   } catch (err) {
     const code = (err as { code?: string } | null)?.code
-    if (
-      code === 'ENOENT' &&
-      primary === 'orca' &&
-      process.platform === 'darwin' &&
-      fs.existsSync(MAC_ORCA_BIN)
-    ) {
-      return await execFileJsonOnce(MAC_ORCA_BIN, args, signal, timeoutMs, options)
+    if (code === 'ENOENT' && !env.ORCA_BIN?.trim()) {
+      const candidates = getOrcaExecutableFallbackCandidates({
+        primary,
+        platform,
+        execPath,
+        env,
+        resourcesPath
+      })
+      const fallback = candidates.find((candidate) => existsSync(candidate))
+      if (fallback) {
+        return await execFileJson(fallback, args, signal, timeoutMs, options)
+      }
     }
     throw err
   }

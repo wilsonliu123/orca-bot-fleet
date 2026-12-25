@@ -100,7 +100,17 @@ declare module 'node:os' {
 }
 
 declare module 'node:path' {
-  export const win32: { dirname: typeof dirname; join: typeof join }
+  export const win32: {
+    dirname: typeof dirname
+    join: typeof join
+    normalize: typeof normalize
+  }
+  export const posix: {
+    basename: typeof basename
+    dirname: typeof dirname
+    join: typeof join
+    normalize: typeof normalize
+  }
   export const sep: string
   export function join(...paths: string[]): string
   export function resolve(...paths: string[]): string
@@ -109,7 +119,10 @@ declare module 'node:path' {
   export function basename(path: string, suffix?: string): string
   export function extname(path: string): string
   export function dirname(path: string): string
+  export function normalize(path: string): string
   const pathDefault: {
+    win32: typeof win32
+    posix: typeof posix
     sep: string
     join: typeof join
     resolve: typeof resolve
@@ -118,6 +131,7 @@ declare module 'node:path' {
     basename: typeof basename
     extname: typeof extname
     dirname: typeof dirname
+    normalize: typeof normalize
   }
   export default pathDefault
 }
