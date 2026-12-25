@@ -1253,15 +1253,22 @@ export class BotFleetApp {
       }
     }
 
-    // Highlight reciprocal collab rows / port pills pointing back to ownerId
+    // Highlight reciprocal collab rows inside peerCard AND sibling Mode 2 port pills owned by pid
+    const allPortPills = Array.from(
+      this.contentHost.querySelectorAll<HTMLElement>('.bf-collab-port-pill')
+    )
     for (const pid of uniquePeers) {
       const peerCard = this.contentHost.querySelector<HTMLElement>(
         `[data-bot-card="${escapeCssAttrValue(pid)}"]`
       )
-      if (!peerCard) continue
-      const peerCollabs = Array.from(
-        peerCard.querySelectorAll<HTMLElement>('.bf-tc-collab-btn, .bf-collab-port-pill')
-      )
+      const peerCollabs: HTMLElement[] = peerCard
+        ? Array.from(peerCard.querySelectorAll<HTMLElement>('.bf-tc-collab-btn'))
+        : []
+      for (const pill of allPortPills) {
+        if (pill.dataset.collabOwner === pid) {
+          peerCollabs.push(pill)
+        }
+      }
       for (const cBtn of peerCollabs) {
         const listed = (cBtn.dataset.collabPeers || cBtn.dataset.collabPeer || '')
           .split(',')

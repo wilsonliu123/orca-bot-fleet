@@ -410,14 +410,15 @@ export function buildDeckClusters(
     return depth
   }
 
-  let detached = true
-  while (detached) {
-    detached = false
-    for (const botId of [...parentOf.keys()]) {
-      if (computeDepth(botId) > MAX_INDENT_DEPTH) {
-        parentOf.delete(botId)
-        detached = true
-      }
+  // Peel strictly the shallowest overflow layer (depth === MAX_INDENT_DEPTH + 1) per wave
+  // so >= 5-node relay chains produce identical topology regardless of allBots input order.
+  while (true) {
+    const overflowIds = [...parentOf.keys()].filter(
+      (botId) => computeDepth(botId) === MAX_INDENT_DEPTH + 1
+    )
+    if (overflowIds.length === 0) break
+    for (const botId of overflowIds) {
+      parentOf.delete(botId)
     }
   }
 

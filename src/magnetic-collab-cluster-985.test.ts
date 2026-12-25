@@ -521,6 +521,45 @@ describe('Item 985: Magnetic Nested Collab Cluster (No-Pod-Box Persistent Hierar
     assert.equal(branchC.children.length, 1)
     assert.equal(branchC.children[0].kind, 'port', 'Depth 3 target D must downgrade to Mode 2 coupling port')
     assert.equal(branchC.children[0].peerBot.id, 'd')
+
+    // 2c. 5-node relay chain A -> B -> C -> D -> E is 100% invariant under forward vs reversed allBots order
+    const eDE = makePairEdges({ id: 'd', name: 'D' }, { id: 'e', name: 'E' }, 'Step 4', 'c-4', 'pending', now - 4_000)
+    const dRelay = makeBot({ id: 'd', name: 'D', state: 'waiting', peerEdges: [eCD.inEdge, eDE.outEdge] })
+    const eLeaf = makeBot({ id: 'e', name: 'E', state: 'running', peerEdges: [eDE.inEdge] })
+    const forward5 = buildDeckClusters([a, b, c, dRelay, eLeaf], { selectedGroupFilter: null, statusFilter: 'all', nowMs: now })
+    const reverse5 = buildDeckClusters([eLeaf, dRelay, c, b, a], { selectedGroupFilter: null, statusFilter: 'all', nowMs: now })
+
+    const serializeTopology = (res: ReturnType<typeof buildDeckClusters>) =>
+      res.clusters
+        .map((cl) => ({
+          lead: cl.lead.id,
+          branches: cl.branches.map((br) => ({
+            id: br.peerBot.id,
+            kind: br.kind,
+            depth: br.depth,
+            children:
+              br.kind === 'subcard'
+                ? br.children.map((ch) => ({
+                    id: ch.peerBot.id,
+                    kind: ch.kind,
+                    depth: ch.depth,
+                    children: ch.kind === 'subcard' ? ch.children.map((gc) => `${gc.kind}:${gc.peerBot.id}`) : []
+                  }))
+                : []
+          }))
+        }))
+        .sort((x, y) => x.lead.localeCompare(y.lead))
+
+    assert.deepEqual(
+      serializeTopology(forward5),
+      serializeTopology(reverse5),
+      '5-node relay chain topology must be identical regardless of allBots input order'
+    )
+    const clusterD = reverse5.clusters.find((cl) => cl.lead.id === 'd')!
+    assert.ok(clusterD, 'Detached depth-3 node D becomes its own lead cluster')
+    assert.equal(clusterD.branches.length, 1)
+    assert.equal(clusterD.branches[0].kind, 'subcard')
+    assert.equal(clusterD.branches[0].peerBot.id, 'e', 'E docks as depth-1 subcard under D even in reversed input order')
   })
 
   it('3. Cross-group filter consistency, [🔔]/[⚠] parent-preserving filter, and atomic 2-column masonry distribution', () => {
@@ -725,6 +764,22 @@ describe('Item 985: Magnetic Nested Collab Cluster (No-Pod-Box Persistent Hierar
       assert.equal(prFullCard.classList.contains('is-peer-spotlight'), true, 'Hovering port pill must spotlight distant shared-pr card')
       portPill.dispatchEventWithBubble('pointerout', { relatedTarget: null })
       assert.equal(prFullCard.classList.contains('is-peer-spotlight'), false)
+
+      // Reverse Peer Spotlight: hovering/focusing shared-pr inbound .bf-tc-collab-btn lights up sibling .bf-collab-port-pill!
+      const prInboundBtn = prFullCard.querySelector('.bf-tc-collab-btn')!
+      assert.ok(prInboundBtn)
+      prInboundBtn.dispatchEventWithBubble('pointerover', { pointerType: 'mouse' })
+      assert.equal(
+        portPill.classList.contains('is-peer-collab-match'),
+        true,
+        'Reverse Peer Spotlight from shared-pr card must illuminate lead Mode 2 .bf-collab-port-pill'
+      )
+      prInboundBtn.dispatchEventWithBubble('pointerout', { relatedTarget: null })
+      assert.equal(portPill.classList.contains('is-peer-collab-match'), false)
+      prInboundBtn.dispatchEventWithBubble('focusin')
+      assert.equal(portPill.classList.contains('is-peer-collab-match'), true)
+      prInboundBtn.dispatchEventWithBubble('focusout', { relatedTarget: null })
+      assert.equal(portPill.classList.contains('is-peer-collab-match'), false)
 
       // Organize mode: subcards render ⋯ move button in-place without dismantling cluster!
       root.querySelector('[data-more-menu="1"]')?.dispatchClick()

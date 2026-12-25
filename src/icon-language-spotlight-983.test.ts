@@ -644,12 +644,14 @@ describe('Item 983: Icon-as-Language (Zero Prose Clutter) & Bidirectional Peer S
       assert.equal(prCard.classList.contains('is-peer-spotlight'), false)
       assert.equal(prCollab.classList.contains('is-peer-collab-match'), false)
 
-      // Keyboard focusin / focusout triggers and clears spotlight identically
+      // Keyboard focusin / focusout triggers and clears spotlight identically (including reverse match on sibling port pill!)
       prCollab.dispatchEventWithBubble('focusin')
       assert.equal(prCard.classList.contains('is-peer-spotlight'), true)
       assert.equal(leadCard.classList.contains('is-peer-spotlight'), true)
+      assert.equal(prPortPill.classList.contains('is-peer-collab-match'), true, 'Reverse focusin must illuminate sibling Mode 2 port pill')
       prCollab.dispatchEventWithBubble('focusout', { relatedTarget: null })
       assert.equal(deckBody.classList.contains('has-peer-spotlight'), false)
+      assert.equal(prPortPill.classList.contains('is-peer-collab-match'), false)
 
       // 3h. Bottom receipt dock & tray: zero prose filler, CheckSvg + mini-avatars + count + summary, tray has CheckDoubleSvg & WindowsStackSvg
       const dock = root.querySelector('[data-receipt-dock="1"]')!
