@@ -276,5 +276,22 @@ export const de: UiMessages = {
   cardCollabInbound: (peer, topic) => `Hilft ${peer}${topic ? ` · ${topic}` : ''}`,
   cardUnreadCompletionChip: 'Fertig',
   detailCloseTooltip: 'Schließen (Esc)',
-  detailChatsProtectedHome: 'Der Hauptchat ist geschützt und kann nicht geschlossen werden'
+  detailChatsProtectedHome: 'Der Hauptchat ist geschützt und kann nicht geschlossen werden',
+  aiGroupBtnShort: 'KI',
+  aiGroupTriggerTooltip: 'KI-Gruppierungsassistent',
+  aiGroupTitle: 'KI-Gruppierung',
+  aiGroupCopyPrompt: 'Prompt kopieren',
+  aiGroupCopied: 'Kopiert',
+  aiGroupInspectPrompt: 'Prompt anzeigen',
+  aiGroupCopyFallbackHint: 'Mit ⌘C / Strg+C kopieren',
+  aiGroupPastePlaceholder: 'KI-Antwort einfügen (JSON oder Volltext)…',
+  aiGroupKeepLocked: (count) => `Gesperrte behalten (${count})`,
+  aiGroupApply: 'Anwenden',
+  aiGroupCancel: 'Abbrechen',
+  aiGroupPreviewSummary: (groups, moved) => `${groups} Gruppen · ${moved} verschoben`,
+  aiGroupErrInvalidJson: 'Kein gültiges JSON gefunden',
+  aiGroupErrMissingGroups: 'Nicht-leeres „groups“-Array fehlt',
+  aiGroupErrNoValidGroups: 'Keine gültigen Gruppennamen',
+  aiGroupErrNoMatchingBots: 'Keine passenden Bots gefunden',
+  toastAiGroupApplied: (groups, moved) => `KI-Gruppen angewendet (${groups} Gruppen, ${moved} verschoben)`
 }

@@ -38,13 +38,15 @@ import {
   upsertRecentCompletion
 } from './completions.ts'
 import {
+  applyGroupSuggestion,
   createCustomGroup,
   deleteGroup,
   moveBotToGroup,
   recomputeUnlockedBots,
   reconcileGroupsStore,
   renameGroup,
-  unlockBot
+  unlockBot,
+  validateGroupSuggestionEntries
 } from './grouping.ts'
 import {
   BoundedCliRunner,
@@ -66,6 +68,7 @@ import {
   switchTerminalLocal
 } from './orca-cli.ts'
 import {
+  type ApplyGroupSuggestionResult,
   type AvatarPayload,
   type BotChatState,
   type BotState,
@@ -3091,6 +3094,45 @@ export class FleetEngine {
         this.markGroupsDirty()
         return { ok: true, snapshot: this.buildSnapshot(), undoToken: previousStore }
       })
+    )
+
+    this.disposables.push(
+      this.orca.panels.handle(
+        'fleet.applyGroupSuggestion',
+        async (input): Promise<ApplyGroupSuggestionResult> => {
+          const liveBots = [...this.botsById.values()].map((b) => b.meta)
+          const respectLocked = input?.respectLocked ?? true
+          const validated = validateGroupSuggestionEntries(
+            input?.groups,
+            liveBots,
+            this.groupsStore,
+            { respectLocked }
+          )
+          if (!validated.ok) {
+            return {
+              ok: false,
+              snapshot: this.buildSnapshot(),
+              error: `Invalid group suggestion: ${validated.errorCode}`,
+              errorCode: validated.errorCode
+            }
+          }
+          const { nextStore, previousStore, stats } = applyGroupSuggestion(
+            this.groupsStore,
+            validated.suggestion,
+            liveBots,
+            { respectLocked }
+          )
+          this.groupsStore = nextStore
+          await this.persistGroupsStore()
+          this.markGroupsDirty()
+          return {
+            ok: true,
+            snapshot: this.buildSnapshot(),
+            undoToken: previousStore,
+            stats
+          }
+        }
+      )
     )
 
     this.disposables.push(

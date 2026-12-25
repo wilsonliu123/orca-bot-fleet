@@ -274,5 +274,22 @@ export const tr: UiMessages = {
   cardCollabInbound: (peer, topic) => `${peer} destekleniyor${topic ? ` · ${topic}` : ''}`,
   cardUnreadCompletionChip: 'Bitti',
   detailCloseTooltip: 'Kapat (Esc)',
-  detailChatsProtectedHome: 'Ana sohbet korumalıdır ve kapatılamaz'
+  detailChatsProtectedHome: 'Ana sohbet korumalıdır ve kapatılamaz',
+  aiGroupBtnShort: 'AI',
+  aiGroupTriggerTooltip: 'AI Gruplama Yardımcısı',
+  aiGroupTitle: 'AI Gruplama',
+  aiGroupCopyPrompt: 'İstemi kopyala',
+  aiGroupCopied: 'Kopyalandı',
+  aiGroupInspectPrompt: 'İstemi göster',
+  aiGroupCopyFallbackHint: '⌘C / Ctrl+C ile kopyala',
+  aiGroupPastePlaceholder: 'AI yanıtını yapıştırın (JSON veya metin)…',
+  aiGroupKeepLocked: (count) => `Kilitlileri koru (${count})`,
+  aiGroupApply: 'Uygula',
+  aiGroupCancel: 'İptal',
+  aiGroupPreviewSummary: (groups, moved) => `${groups} grup · ${moved} taşındı`,
+  aiGroupErrInvalidJson: 'Geçerli JSON bulunamadı',
+  aiGroupErrMissingGroups: 'Boş olmayan "groups" dizisi eksik',
+  aiGroupErrNoValidGroups: 'Geçerli grup adı yok',
+  aiGroupErrNoMatchingBots: 'Eşleşen bot bulunamadı',
+  toastAiGroupApplied: (groups, moved) => `AI grupları uygulandı (${groups} grup, ${moved} taşındı)`
 }

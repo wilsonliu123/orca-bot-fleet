@@ -274,5 +274,22 @@ export const ja: UiMessages = {
   cardCollabInbound: (peer, topic) => `${peer} を支援中${topic ? ` · ${topic}` : ''}`,
   cardUnreadCompletionChip: '完了',
   detailCloseTooltip: '閉じる (Esc)',
-  detailChatsProtectedHome: 'メインチャットは保護されているため閉じられません'
+  detailChatsProtectedHome: 'メインチャットは保護されているため閉じられません',
+  aiGroupBtnShort: 'AI',
+  aiGroupTriggerTooltip: 'AI グループ分けアシスタント',
+  aiGroupTitle: 'AI グループ分け',
+  aiGroupCopyPrompt: 'プロンプトをコピー',
+  aiGroupCopied: 'コピー済み',
+  aiGroupInspectPrompt: 'プロンプトを表示',
+  aiGroupCopyFallbackHint: '⌘C / Ctrl+C でコピー',
+  aiGroupPastePlaceholder: 'AI の返信を貼り付け（JSON または全文）…',
+  aiGroupKeepLocked: (count) => `ロック済みを保持 (${count})`,
+  aiGroupApply: '適用',
+  aiGroupCancel: 'キャンセル',
+  aiGroupPreviewSummary: (groups, moved) => `${groups} グループ · 移動 ${moved}`,
+  aiGroupErrInvalidJson: '有効な JSON が見つかりません',
+  aiGroupErrMissingGroups: '空でない groups 配列が必要です',
+  aiGroupErrNoValidGroups: '有効なグループ名がありません',
+  aiGroupErrNoMatchingBots: '一致する Bot が見つかりません',
+  toastAiGroupApplied: (groups, moved) => `AI グループを適用（${groups} グループ・${moved} 件移動）`
 }

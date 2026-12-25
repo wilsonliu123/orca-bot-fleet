@@ -818,6 +818,59 @@ export function createOrganizeGridSvg(className: string): SVGSVGElement {
 }
 
 /**
+ * Item 993: Crisp 4-point sparkle + companion micro-star for Organize Mode AI Grouping trigger.
+ */
+export function createSparkleSvg(className: string): SVGSVGElement {
+  const svg = svgEl('svg')
+  svg.setAttribute('class', className)
+  svg.setAttribute('viewBox', '0 0 24 24')
+  svg.setAttribute('fill', 'none')
+  svg.setAttribute('stroke', 'currentColor')
+  svg.setAttribute('stroke-width', '1.9')
+  svg.setAttribute('stroke-linecap', 'round')
+  svg.setAttribute('stroke-linejoin', 'round')
+  svg.setAttribute('aria-hidden', 'true')
+
+  const mainStar = svgEl('path')
+  mainStar.setAttribute(
+    'd',
+    'M10.5 3.2L12.3 8.7L17.8 10.5L12.3 12.3L10.5 17.8L8.7 12.3L3.2 10.5L8.7 8.7Z'
+  )
+  const miniStar = svgEl('path')
+  miniStar.setAttribute('d', 'M18.2 14.4L19 16.8L21.4 17.6L19 18.4L18.2 20.8L17.4 18.4L15 17.6L17.4 16.8Z')
+  svg.appendChild(mainStar)
+  svg.appendChild(miniStar)
+  return svg
+}
+
+/**
+ * Item 993: Minimal overlapping-sheets copy icon for copying the safe AI grouping prompt.
+ */
+export function createCopySvg(className: string): SVGSVGElement {
+  const svg = svgEl('svg')
+  svg.setAttribute('class', className)
+  svg.setAttribute('viewBox', '0 0 24 24')
+  svg.setAttribute('fill', 'none')
+  svg.setAttribute('stroke', 'currentColor')
+  svg.setAttribute('stroke-width', '1.95')
+  svg.setAttribute('stroke-linecap', 'round')
+  svg.setAttribute('stroke-linejoin', 'round')
+  svg.setAttribute('aria-hidden', 'true')
+
+  const front = svgEl('rect')
+  front.setAttribute('x', '9')
+  front.setAttribute('y', '9')
+  front.setAttribute('width', '11')
+  front.setAttribute('height', '11')
+  front.setAttribute('rx', '2')
+  const back = svgEl('path')
+  back.setAttribute('d', 'M5 15H4.8A1.8 1.8 0 0 1 3 13.2V4.8A1.8 1.8 0 0 1 4.8 3h8.4A1.8 1.8 0 0 1 15 4.8V5')
+  svg.appendChild(back)
+  svg.appendChild(front)
+  return svg
+}
+
+/**
  * Item 987 (Plan A): Tilted enamel mini Santa hat for top-level non-error active card avatars.
  * Strictly zero blur / zero animation; theme tokens drive solid enamel, terminal wireframe, and CVD AAA black/white/ice-cyan.
  */
@@ -943,8 +996,8 @@ export function createCollabElbowSvg(options: {
   const w = isDepth2 ? (narrow ? 14 : 16) : narrow ? 18 : 22
   const trunkX = isDepth2 ? (narrow ? 7 : 8) : narrow ? 9 : 11
   const radius = isDepth2 ? (narrow ? 4 : 5) : narrow ? 5 : 6
-  const targetY = kind === 'port' ? 20 : kind === 'fold' ? 18 : 25
-  const h = kind === 'port' ? 28 : kind === 'fold' ? 26 : 30
+  const targetY = kind === 'port' ? 20 : kind === 'fold' ? 18 : 29
+  const h = kind === 'port' ? 28 : kind === 'fold' ? 26 : 35
 
   const svg = svgEl('svg')
   svg.setAttribute(

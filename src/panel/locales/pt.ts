@@ -276,5 +276,22 @@ export const pt: UiMessages = {
   cardCollabInbound: (peer, topic) => `Apoiando ${peer}${topic ? ` · ${topic}` : ''}`,
   cardUnreadCompletionChip: 'Feito',
   detailCloseTooltip: 'Fechar (Esc)',
-  detailChatsProtectedHome: 'O chat principal está protegido e não pode ser fechado'
+  detailChatsProtectedHome: 'O chat principal está protegido e não pode ser fechado',
+  aiGroupBtnShort: 'IA',
+  aiGroupTriggerTooltip: 'Assistente de agrupamento IA',
+  aiGroupTitle: 'Agrupamento IA',
+  aiGroupCopyPrompt: 'Copiar prompt',
+  aiGroupCopied: 'Copiado',
+  aiGroupInspectPrompt: 'Ver prompt',
+  aiGroupCopyFallbackHint: 'Pressione ⌘C / Ctrl+C',
+  aiGroupPastePlaceholder: 'Cole a resposta da IA (JSON ou texto)…',
+  aiGroupKeepLocked: (count) => `Manter bloqueados (${count})`,
+  aiGroupApply: 'Aplicar',
+  aiGroupCancel: 'Cancelar',
+  aiGroupPreviewSummary: (groups, moved) => `${groups} grupos · ${moved} movidos`,
+  aiGroupErrInvalidJson: 'Nenhum JSON válido encontrado',
+  aiGroupErrMissingGroups: 'Array "groups" não vazio ausente',
+  aiGroupErrNoValidGroups: 'Nenhum nome de grupo válido',
+  aiGroupErrNoMatchingBots: 'Nenhum bot correspondente encontrado',
+  toastAiGroupApplied: (groups, moved) => `Grupos IA aplicados (${groups} grupos, ${moved} movidos)`
 }

@@ -277,5 +277,22 @@ export const en: UiMessages = {
   cardCollabInbound: (peer, topic) => `Helping ${peer}${topic ? ` · ${topic}` : ''}`,
   cardUnreadCompletionChip: 'Done',
   detailCloseTooltip: 'Close (Esc)',
-  detailChatsProtectedHome: 'Main chat is protected and cannot be closed'
+  detailChatsProtectedHome: 'Main chat is protected and cannot be closed',
+  aiGroupBtnShort: 'AI',
+  aiGroupTriggerTooltip: 'AI Grouping Assistant',
+  aiGroupTitle: 'AI Grouping',
+  aiGroupCopyPrompt: 'Copy prompt',
+  aiGroupCopied: 'Copied',
+  aiGroupInspectPrompt: 'View prompt',
+  aiGroupCopyFallbackHint: 'Press ⌘C / Ctrl+C',
+  aiGroupPastePlaceholder: 'Paste AI reply (JSON or full text)…',
+  aiGroupKeepLocked: (count) => `Keep locked (${count})`,
+  aiGroupApply: 'Apply',
+  aiGroupCancel: 'Cancel',
+  aiGroupPreviewSummary: (groups, moved) => `${groups} groups · ${moved} moved`,
+  aiGroupErrInvalidJson: 'No valid JSON found in reply',
+  aiGroupErrMissingGroups: 'Missing non-empty "groups" array',
+  aiGroupErrNoValidGroups: 'No valid group names found',
+  aiGroupErrNoMatchingBots: 'No matching bots found in reply',
+  toastAiGroupApplied: (groups, moved) => `Applied AI groups (${groups} groups, ${moved} moved)`
 }

@@ -273,5 +273,22 @@ export const zhCN: UiMessages = {
   cardCollabInbound: (peer, topic) => `协助 ${peer}${topic ? ` · ${topic}` : ''}`,
   cardUnreadCompletionChip: '新完成',
   detailCloseTooltip: '关闭 (Esc)',
-  detailChatsProtectedHome: '主对话受保护，无法关闭'
+  detailChatsProtectedHome: '主对话受保护，无法关闭',
+  aiGroupBtnShort: 'AI 分组',
+  aiGroupTriggerTooltip: 'AI 分组助手',
+  aiGroupTitle: 'AI 分组助手',
+  aiGroupCopyPrompt: '复制提词',
+  aiGroupCopied: '已复制',
+  aiGroupInspectPrompt: '查看提词',
+  aiGroupCopyFallbackHint: '按 ⌘C / Ctrl+C 复制',
+  aiGroupPastePlaceholder: '粘贴 AI 回复（JSON 或全文均可）…',
+  aiGroupKeepLocked: (count) => `保留已锁定 (${count})`,
+  aiGroupApply: '应用',
+  aiGroupCancel: '取消',
+  aiGroupPreviewSummary: (groups, moved) => `${groups} 组 · 移动 ${moved}`,
+  aiGroupErrInvalidJson: '未检测到有效 JSON 回复',
+  aiGroupErrMissingGroups: '缺少非空的 groups 数组',
+  aiGroupErrNoValidGroups: '没有有效的分组名称',
+  aiGroupErrNoMatchingBots: '回复中未找到当前 Bot',
+  toastAiGroupApplied: (groups, moved) => `已应用 AI 分组（${groups} 组，移动 ${moved} 位）`
 }

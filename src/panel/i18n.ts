@@ -321,6 +321,24 @@ export interface UiMessages {
   cardUnreadCompletionChip: string
   detailCloseTooltip: string
   detailChatsProtectedHome: string
+  // Item 993: Organize Mode AI Grouping Assistant
+  aiGroupBtnShort: string
+  aiGroupTriggerTooltip: string
+  aiGroupTitle: string
+  aiGroupCopyPrompt: string
+  aiGroupCopied: string
+  aiGroupInspectPrompt: string
+  aiGroupCopyFallbackHint: string
+  aiGroupPastePlaceholder: string
+  aiGroupKeepLocked: (count: number) => string
+  aiGroupApply: string
+  aiGroupCancel: string
+  aiGroupPreviewSummary: (groups: number, moved: number) => string
+  aiGroupErrInvalidJson: string
+  aiGroupErrMissingGroups: string
+  aiGroupErrNoValidGroups: string
+  aiGroupErrNoMatchingBots: string
+  toastAiGroupApplied: (groups: number, moved: number) => string
 }
 
 export const MESSAGES: Record<LocaleCode, UiMessages> = {

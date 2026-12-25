@@ -274,5 +274,22 @@ export const ru: UiMessages = {
   cardCollabInbound: (peer, topic) => `Помогает ${peer}${topic ? ` · ${topic}` : ''}`,
   cardUnreadCompletionChip: 'Готово',
   detailCloseTooltip: 'Закрыть (Esc)',
-  detailChatsProtectedHome: 'Основной чат защищён и не может быть закрыт'
+  detailChatsProtectedHome: 'Основной чат защищён и не может быть закрыт',
+  aiGroupBtnShort: 'ИИ',
+  aiGroupTriggerTooltip: 'ИИ-помощник группировки',
+  aiGroupTitle: 'ИИ-группировка',
+  aiGroupCopyPrompt: 'Копировать промпт',
+  aiGroupCopied: 'Скопировано',
+  aiGroupInspectPrompt: 'Показать промпт',
+  aiGroupCopyFallbackHint: 'Нажмите ⌘C / Ctrl+C',
+  aiGroupPastePlaceholder: 'Вставьте ответ ИИ (JSON или текст)…',
+  aiGroupKeepLocked: (count) => `Сохранить закреплённые (${count})`,
+  aiGroupApply: 'Применить',
+  aiGroupCancel: 'Отмена',
+  aiGroupPreviewSummary: (groups, moved) => `${groups} групп · перенесено ${moved}`,
+  aiGroupErrInvalidJson: 'Корректный JSON не найден',
+  aiGroupErrMissingGroups: 'Отсутствует непустой массив groups',
+  aiGroupErrNoValidGroups: 'Нет корректных названий групп',
+  aiGroupErrNoMatchingBots: 'Подходящие боты не найдены',
+  toastAiGroupApplied: (groups, moved) => `ИИ-группы применены (${groups} групп, перенесено ${moved})`
 }

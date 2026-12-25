@@ -781,9 +781,9 @@ describe('Item 983: Icon-as-Language (Zero Prose Clutter) & Bidirectional Peer S
       assert.ok(globalAvatarRule![0].includes(sel), `Global avatar cover rule must include ${sel}`)
     }
 
-    // Standby row height is 36px compact nameplate
+    // Standby row height is 46px (Item 994 Plan A: 34px crisp portrait avatar + breathing room)
     const sbRowRule = css.match(/(?:^|\n)\.bf-standby-row\s*\{[^}]*\}/)
-    assert.ok(sbRowRule && /height:\s*36px/.test(sbRowRule[0]), '.bf-standby-row must be 36px tall')
+    assert.ok(sbRowRule && /height:\s*46px/.test(sbRowRule[0]), '.bf-standby-row must be 46px tall')
 
     // Peer spotlight dimmed opacity must never drop below 0.75
     const dimRule = css.match(/\.bf-deck-body\.has-peer-spotlight[\s\S]*?\{[^}]*\}/)

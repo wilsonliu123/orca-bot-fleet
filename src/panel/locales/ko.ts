@@ -274,5 +274,22 @@ export const ko: UiMessages = {
   cardCollabInbound: (peer, topic) => `${peer} 지원 중${topic ? ` · ${topic}` : ''}`,
   cardUnreadCompletionChip: '완료',
   detailCloseTooltip: '닫기 (Esc)',
-  detailChatsProtectedHome: '메인 채팅은 보호되어 닫을 수 없습니다'
+  detailChatsProtectedHome: '메인 채팅은 보호되어 닫을 수 없습니다',
+  aiGroupBtnShort: 'AI',
+  aiGroupTriggerTooltip: 'AI 그룹 도우미',
+  aiGroupTitle: 'AI 그룹 도우미',
+  aiGroupCopyPrompt: '프롬프트 복사',
+  aiGroupCopied: '복사됨',
+  aiGroupInspectPrompt: '프롬프트 보기',
+  aiGroupCopyFallbackHint: '⌘C / Ctrl+C로 복사',
+  aiGroupPastePlaceholder: 'AI 응답 붙여넣기 (JSON 또는 전체 텍스트)…',
+  aiGroupKeepLocked: (count) => `잠긴 항목 유지 (${count})`,
+  aiGroupApply: '적용',
+  aiGroupCancel: '취소',
+  aiGroupPreviewSummary: (groups, moved) => `${groups}개 그룹 · 이동 ${moved}`,
+  aiGroupErrInvalidJson: '유효한 JSON을 찾을 수 없습니다',
+  aiGroupErrMissingGroups: '비어 있지 않은 groups 배열이 필요합니다',
+  aiGroupErrNoValidGroups: '유효한 그룹 이름이 없습니다',
+  aiGroupErrNoMatchingBots: '일치하는 Bot이 없습니다',
+  toastAiGroupApplied: (groups, moved) => `AI 그룹 적용됨 (${groups}개 그룹, ${moved}개 이동)`
 }

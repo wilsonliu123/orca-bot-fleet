@@ -14,8 +14,10 @@ import {
   type FleetTheme,
   type FleetWorkerNode,
   type FocusResult,
+  type GroupSuggestionErrorCode,
   JUST_FINISHED_FADE_WINDOW_MS,
   JUST_FINISHED_TTL_MS,
+  type ParseGroupSuggestionResult,
   getBotStatePriority,
   isBotActiveState,
   isSafeExternalUrl,
@@ -26,6 +28,12 @@ import {
   coalesceCompletionsByBot,
   filterSettledCompletions
 } from '../completions.ts'
+import {
+  UNCATEGORIZED_GROUP_ID,
+  applyGroupSuggestion,
+  buildGroupingSuggestionPrompt,
+  parseGroupSuggestionJson
+} from '../grouping.ts'
 import {
   type LocaleCode,
   type UiMessages,
@@ -41,16 +49,19 @@ import {
   createCheckSvg,
   createChevronUpSvg,
   createCollabElbowSvg,
+  createCopySvg,
   createFestiveFlakeSvg,
   createFestiveGiftSvg,
   createFestiveHatSvg,
   createGearSvg,
   createHourglassSvg,
   createLiquidGlassDefsSvg,
+  createLockSvg,
   createOrganizeGridSvg,
   createPencilSvg,
   createPlannedSvg,
   createReplyAssistSvg,
+  createSparkleSvg,
   createStandbyIconSvg,
   createThemeIconSvg,
   createTrashSvg,
@@ -268,7 +279,7 @@ export function computeOffViewportDirection(
  * balances left/right column heights without leaving dead vertical whitespace gaps.
  */
 export function estimateTaskCardWeight(bot: FleetBotNode): number {
-  let h = 62 // header + card padding
+  let h = 72 // header (46px avatar) + card padding
   const nyShown = Math.min(2, bot.needsYouItems.length)
   for (let i = 0; i < nyShown; i += 1) {
     const ny = bot.needsYouItems[i]
@@ -637,6 +648,14 @@ export class BotFleetApp {
   private filterNeedsYouOnly = false
   private filterErrorOnly = false
   private organizeMode = false
+  private aiGroupOpen = false
+  private aiGroupNeedsFocus = false
+  private aiGroupDraftText = ''
+  private aiGroupRespectLocked = true
+  private aiGroupPromptExpanded = false
+  private aiGroupCopyStatus: 'idle' | 'copied' | 'fallback' = 'idle'
+  private aiGroupCopyTimer: ReturnType<typeof setTimeout> | null = null
+  private aiGroupSubmitting = false
   private searchOpen = false
   private searchQuery = ''
   private theme: FleetTheme = 'follow'
@@ -779,6 +798,7 @@ export class BotFleetApp {
   destroy(): void {
     this.clearFestiveExpiryTimer()
     this.clearFadeTimers()
+    this.resetAiGroupState()
     if (this.heartbeatTimer) {
       clearInterval(this.heartbeatTimer)
       this.heartbeatTimer = null
@@ -887,7 +907,22 @@ export class BotFleetApp {
     if (hasActiveTextSelection()) return true
     if (this.isTextInputActive()) return true
     if (this.popover?.inlineInputOpen) return true
+    if (this.aiGroupOpen) return true
     return false
+  }
+
+  private resetAiGroupState(): void {
+    this.aiGroupOpen = false
+    this.aiGroupNeedsFocus = false
+    this.aiGroupDraftText = ''
+    this.aiGroupRespectLocked = true
+    this.aiGroupPromptExpanded = false
+    this.aiGroupCopyStatus = 'idle'
+    this.aiGroupSubmitting = false
+    if (this.aiGroupCopyTimer !== null) {
+      clearTimeout(this.aiGroupCopyTimer)
+      this.aiGroupCopyTimer = null
+    }
   }
 
   private flushDeferredRenderIfReady(): void {
@@ -1219,7 +1254,37 @@ export class BotFleetApp {
       if (this.cardDetail.handleKeyDown(e)) {
         return
       }
+      if (this.aiGroupOpen && e.key === 'Tab') {
+        const sheet = this.contentHost.querySelector<HTMLElement>('.bf-ai-group-sheet')
+        if (sheet) {
+          const focusables = Array.from(
+            sheet.querySelectorAll<HTMLElement>(
+              'button:not([disabled]), textarea:not([disabled]), input:not([disabled]), [tabindex]:not([tabindex="-1"])'
+            )
+          ).filter((node) => !node.hidden)
+          if (focusables.length > 0) {
+            const active = document.activeElement as HTMLElement | null
+            const idx = active ? focusables.indexOf(active) : -1
+            if (e.shiftKey) {
+              if (idx <= 0) {
+                e.preventDefault()
+                focusables[focusables.length - 1]?.focus()
+              }
+            } else if (idx === -1 || idx >= focusables.length - 1) {
+              e.preventDefault()
+              focusables[0]?.focus()
+            }
+          }
+          return
+        }
+      }
       if (e.key === 'Escape') {
+        if (this.aiGroupOpen) {
+          this.resetAiGroupState()
+          this.render()
+          this.restoreOverlayFocus()
+          return
+        }
         if (this.popover) {
           this.popover = null
           this.popoverNeedsFocus = false
@@ -2056,6 +2121,10 @@ export class BotFleetApp {
       if (popEl) frag.appendChild(popEl)
     }
 
+    if (this.organizeMode && this.aiGroupOpen) {
+      frag.appendChild(this.buildAiGroupSheet(snap, locale, msg))
+    }
+
     if (this.undoState) {
       frag.appendChild(this.buildUndoToast(this.undoState, msg))
     }
@@ -2070,7 +2139,14 @@ export class BotFleetApp {
     this.cardDetail.syncGhostSlot()
     this.scheduleJustFinishedFadeOuts(snap.bots)
 
-    if (this.searchOpen) {
+    if (this.organizeMode && this.aiGroupOpen && this.aiGroupNeedsFocus) {
+      this.aiGroupNeedsFocus = false
+      const sheet = this.contentHost.querySelector<HTMLElement>('.bf-ai-group-sheet')
+      const firstFocus = sheet?.querySelector<HTMLElement>(
+        '[data-ai-group-copy="1"], [data-ai-group-paste="1"]'
+      )
+      firstFocus?.focus()
+    } else if (this.searchOpen) {
       const input = this.contentHost.querySelector<HTMLInputElement>('.bf-search-input')
       input?.focus()
     } else if (this.popover?.inlineInputOpen) {
@@ -2120,6 +2196,37 @@ export class BotFleetApp {
       modeLead.appendChild(createOrganizeGridSvg('bf-topbar-svg'))
       modeLead.appendChild(el('span', '', msg.moreMenuOrganizeGroups))
       left.appendChild(modeLead)
+
+      const aiBtn = el(
+        'button',
+        `bf-btn bf-btn-ai-group${this.aiGroupOpen ? ' is-active' : ''}`
+      )
+      aiBtn.type = 'button'
+      aiBtn.dataset.aiGroupOpen = '1'
+      aiBtn.title = msg.aiGroupTriggerTooltip
+      aiBtn.setAttribute('aria-label', msg.aiGroupTriggerTooltip)
+      aiBtn.setAttribute('aria-expanded', String(this.aiGroupOpen))
+      aiBtn.appendChild(createSparkleSvg('bf-topbar-svg'))
+      aiBtn.appendChild(el('span', '', msg.aiGroupBtnShort))
+      aiBtn.addEventListener('click', (e) => {
+        e.stopPropagation()
+        this.popover = null
+        if (this.aiGroupOpen) {
+          this.resetAiGroupState()
+        } else {
+          this.captureOverlayFocus(aiBtn, '[data-ai-group-open="1"]')
+          this.aiGroupOpen = true
+          this.aiGroupNeedsFocus = true
+          this.aiGroupDraftText = ''
+          this.aiGroupRespectLocked = true
+          this.aiGroupPromptExpanded = false
+          this.aiGroupCopyStatus = 'idle'
+          this.aiGroupSubmitting = false
+        }
+        this.render()
+      })
+      right.appendChild(aiBtn)
+
       const doneBtn = el('button', 'bf-btn is-active bf-btn-done')
       doneBtn.type = 'button'
       doneBtn.title = msg.done
@@ -2129,6 +2236,7 @@ export class BotFleetApp {
       doneBtn.addEventListener('click', () => {
         this.organizeMode = false
         this.popover = null
+        this.resetAiGroupState()
         this.render()
       })
       right.appendChild(doneBtn)
@@ -4309,6 +4417,396 @@ export class BotFleetApp {
     form.appendChild(input)
     form.appendChild(okBtn)
     return form
+  }
+
+  private buildStoreFromSnapshot(snap: FleetSnapshot): FleetGroupsStoreV1 {
+    const assignments: FleetGroupsStoreV1['assignments'] = {}
+    for (const bot of snap.bots) {
+      assignments[bot.id] = { groupId: bot.groupId, locked: bot.groupLocked }
+    }
+    return {
+      version: 1,
+      groups: snap.groups.map((g) => ({ ...g })),
+      assignments,
+      autoBannerDismissed: !snap.autoBannerVisible,
+      expandedGroupId: snap.expandedGroupId
+    }
+  }
+
+  private formatAiGroupError(code: GroupSuggestionErrorCode, msg: UiMessages): string {
+    switch (code) {
+      case 'missing_groups':
+        return msg.aiGroupErrMissingGroups
+      case 'no_valid_groups':
+        return msg.aiGroupErrNoValidGroups
+      case 'no_matching_bots':
+        return msg.aiGroupErrNoMatchingBots
+      case 'invalid_json':
+      case 'empty_input':
+      default:
+        return msg.aiGroupErrInvalidJson
+    }
+  }
+
+  private buildAiGroupSheet(
+    snap: FleetSnapshot,
+    locale: LocaleCode,
+    msg: UiMessages
+  ): HTMLElement {
+    const backdrop = el('div', 'bf-ai-group-backdrop')
+    backdrop.addEventListener('click', (e) => {
+      if (e.target === backdrop) {
+        this.resetAiGroupState()
+        this.render()
+        this.restoreOverlayFocus()
+      }
+    })
+
+    const sheet = el('div', 'bf-ai-group-sheet')
+    sheet.setAttribute('role', 'dialog')
+    sheet.setAttribute('aria-modal', 'true')
+    sheet.setAttribute('aria-label', msg.aiGroupTitle)
+    sheet.addEventListener('click', (e) => e.stopPropagation())
+
+    const safePrompt = buildGroupingSuggestionPrompt(snap.bots, locale)
+    const currentStore = this.buildStoreFromSnapshot(snap)
+    const botById = new Map(snap.bots.map((b) => [b.id, b]))
+    const lockedCount = snap.bots.filter((b) => b.groupLocked).length
+
+    // Header
+    const head = el('div', 'bf-ai-group-head')
+    const headLead = el('div', 'bf-ai-group-head-lead')
+    headLead.appendChild(createSparkleSvg('bf-ai-head-svg'))
+    headLead.appendChild(el('span', 'bf-ai-group-title', msg.aiGroupTitle))
+    headLead.appendChild(el('span', 'bf-ai-count-pill bf-tabular-nums', String(snap.bots.length)))
+    head.appendChild(headLead)
+
+    const closeBtn = el('button', 'bf-icon-btn bf-ai-close-btn', '×')
+    closeBtn.type = 'button'
+    closeBtn.dataset.aiGroupClose = '1'
+    closeBtn.title = msg.detailCloseTooltip
+    closeBtn.setAttribute('aria-label', msg.aiGroupCancel)
+    closeBtn.addEventListener('click', () => {
+      this.resetAiGroupState()
+      this.render()
+      this.restoreOverlayFocus()
+    })
+    head.appendChild(closeBtn)
+    sheet.appendChild(head)
+
+    // Body
+    const body = el('div', 'bf-ai-group-body')
+
+    // Step 1: Copy safe prompt + inspect toggle + fallback readonly textarea
+    const step1Row = el('div', 'bf-ai-step-row')
+    step1Row.appendChild(el('span', 'bf-ai-step-num bf-tabular-nums', '1'))
+
+    const copyBtn = el(
+      'button',
+      `bf-btn bf-ai-copy-btn${this.aiGroupCopyStatus === 'copied' ? ' is-copied' : ''}`
+    )
+    copyBtn.type = 'button'
+    copyBtn.dataset.aiGroupCopy = '1'
+    const renderCopyBtnContents = () => {
+      const isCopied = this.aiGroupCopyStatus === 'copied'
+      copyBtn.classList.toggle('is-copied', isCopied)
+      copyBtn.replaceChildren(
+        isCopied ? createCheckSvg('bf-ai-btn-svg', false) : createCopySvg('bf-ai-btn-svg'),
+        el('span', '', isCopied ? msg.aiGroupCopied : msg.aiGroupCopyPrompt)
+      )
+    }
+    renderCopyBtnContents()
+
+    const inspectBtn = el('button', 'bf-icon-btn bf-ai-inspect-btn', '</>')
+    inspectBtn.type = 'button'
+    inspectBtn.dataset.aiGroupTogglePrompt = '1'
+    inspectBtn.title = msg.aiGroupInspectPrompt
+    inspectBtn.setAttribute('aria-label', msg.aiGroupInspectPrompt)
+    inspectBtn.setAttribute('aria-expanded', String(this.aiGroupPromptExpanded))
+
+    const fallbackHint = el('span', 'bf-ai-copy-hint', msg.aiGroupCopyFallbackHint)
+    fallbackHint.hidden = this.aiGroupCopyStatus !== 'fallback'
+
+    const promptWrap = el('div', 'bf-ai-prompt-wrap')
+    const renderPromptBox = (autoSelect = false) => {
+      const open = this.aiGroupPromptExpanded || this.aiGroupCopyStatus === 'fallback'
+      inspectBtn.setAttribute('aria-expanded', String(open))
+      fallbackHint.hidden = this.aiGroupCopyStatus !== 'fallback'
+      if (!open) {
+        promptWrap.replaceChildren()
+        return
+      }
+      let box = promptWrap.querySelector<HTMLTextAreaElement>('.bf-ai-prompt-box')
+      if (!box) {
+        box = el('textarea', 'bf-ai-prompt-box')
+        box.readOnly = true
+        box.rows = 4
+        box.value = safePrompt
+        box.setAttribute('aria-label', msg.aiGroupInspectPrompt)
+        promptWrap.replaceChildren(box)
+      }
+      if (autoSelect) {
+        box.focus()
+        if (typeof box.select === 'function') box.select()
+      }
+    }
+
+    copyBtn.addEventListener('click', () => {
+      const triggerFallback = () => {
+        this.aiGroupCopyStatus = 'fallback'
+        this.aiGroupPromptExpanded = true
+        renderCopyBtnContents()
+        renderPromptBox(true)
+      }
+      const clip = typeof navigator !== 'undefined' ? navigator.clipboard : undefined
+      if (!clip || typeof clip.writeText !== 'function') {
+        triggerFallback()
+        return
+      }
+      void clip.writeText(safePrompt).then(
+        () => {
+          this.aiGroupCopyStatus = 'copied'
+          renderCopyBtnContents()
+          fallbackHint.hidden = true
+          if (this.aiGroupCopyTimer !== null) clearTimeout(this.aiGroupCopyTimer)
+          this.aiGroupCopyTimer = setTimeout(() => {
+            this.aiGroupCopyTimer = null
+            if (this.aiGroupCopyStatus === 'copied') {
+              this.aiGroupCopyStatus = 'idle'
+              renderCopyBtnContents()
+            }
+          }, 2000)
+        },
+        () => {
+          triggerFallback()
+        }
+      )
+    })
+
+    inspectBtn.addEventListener('click', () => {
+      this.aiGroupPromptExpanded = !this.aiGroupPromptExpanded
+      if (!this.aiGroupPromptExpanded && this.aiGroupCopyStatus === 'fallback') {
+        this.aiGroupCopyStatus = 'idle'
+      }
+      renderPromptBox(false)
+    })
+
+    step1Row.appendChild(copyBtn)
+    step1Row.appendChild(inspectBtn)
+    step1Row.appendChild(fallbackHint)
+    body.appendChild(step1Row)
+    renderPromptBox(false)
+    body.appendChild(promptWrap)
+
+    // Step 2: Paste box + keep-locked toggle + live deterministic preview
+    const step2Row = el('div', 'bf-ai-step-row bf-ai-step-row--paste')
+    step2Row.appendChild(el('span', 'bf-ai-step-num bf-tabular-nums', '2'))
+
+    let latestParsed: ParseGroupSuggestionResult | null = null
+    const previewHost = el('div', 'bf-ai-preview-host')
+    const pasteInput = el('textarea', 'bf-ai-paste-input')
+    pasteInput.rows = 4
+    pasteInput.placeholder = msg.aiGroupPastePlaceholder
+    pasteInput.value = this.aiGroupDraftText
+    pasteInput.dataset.aiGroupPaste = '1'
+    pasteInput.setAttribute('aria-label', msg.aiGroupPastePlaceholder)
+
+    const applyBtn = el('button', 'bf-btn is-active bf-ai-apply-btn')
+    applyBtn.type = 'button'
+    applyBtn.dataset.aiGroupApply = '1'
+    applyBtn.appendChild(createCheckSvg('bf-ai-btn-svg', false))
+    applyBtn.appendChild(el('span', '', msg.aiGroupApply))
+
+    const updatePreview = () => {
+      const trimmed = this.aiGroupDraftText.trim()
+      if (!trimmed) {
+        latestParsed = null
+        applyBtn.disabled = true
+        pasteInput.removeAttribute('aria-invalid')
+        pasteInput.removeAttribute('aria-describedby')
+        pasteInput.classList.remove('is-invalid')
+        previewHost.replaceChildren()
+        return
+      }
+      const parsed = parseGroupSuggestionJson(this.aiGroupDraftText, snap.bots, currentStore, {
+        respectLocked: this.aiGroupRespectLocked
+      })
+      latestParsed = parsed
+
+      if (!parsed.ok) {
+        applyBtn.disabled = true
+        pasteInput.setAttribute('aria-invalid', 'true')
+        pasteInput.setAttribute('aria-describedby', 'bf-ai-paste-error')
+        pasteInput.classList.add('is-invalid')
+        const errBar = el('div', 'bf-ai-status bf-ai-status--error')
+        errBar.id = 'bf-ai-paste-error'
+        errBar.setAttribute('role', 'alert')
+        errBar.appendChild(createAlertTriangleSvg('bf-ai-status-svg'))
+        errBar.appendChild(el('span', '', this.formatAiGroupError(parsed.errorCode, msg)))
+        previewHost.replaceChildren(errBar)
+        return
+      }
+
+      pasteInput.setAttribute('aria-invalid', 'false')
+      pasteInput.removeAttribute('aria-describedby')
+      pasteInput.classList.remove('is-invalid')
+      applyBtn.disabled = this.aiGroupSubmitting
+      const previewApply = applyGroupSuggestion(currentStore, parsed.suggestion, snap.bots, {
+        respectLocked: this.aiGroupRespectLocked
+      })
+
+      const frag = document.createDocumentFragment()
+      const okBar = el('div', 'bf-ai-status bf-ai-status--ok bf-tabular-nums')
+      okBar.appendChild(createCheckSvg('bf-ai-status-svg', false))
+      okBar.appendChild(
+        el(
+          'span',
+          '',
+          msg.aiGroupPreviewSummary(
+            previewApply.stats.groupCount,
+            previewApply.stats.movedCount
+          )
+        )
+      )
+      frag.appendChild(okBar)
+
+      const list = el('div', 'bf-ai-preview')
+      for (const grp of parsed.suggestion.groups) {
+        const card = el('div', 'bf-ai-preview-group')
+        const grpHead = el('div', 'bf-ai-preview-group-head')
+        grpHead.appendChild(el('span', 'bf-ai-preview-group-name', grp.name))
+        const total = grp.botIds.length + grp.lockedBotIds.length
+        grpHead.appendChild(el('span', 'bf-ai-count-pill bf-tabular-nums', String(total)))
+        card.appendChild(grpHead)
+
+        const members = el('div', 'bf-ai-preview-members')
+        for (const bid of grp.lockedBotIds) {
+          const chip = el('span', 'bf-ai-member-chip is-locked')
+          chip.appendChild(createLockSvg('bf-ai-lock-svg'))
+          chip.appendChild(el('span', '', botById.get(bid)?.name ?? bid))
+          members.appendChild(chip)
+        }
+        for (const bid of grp.botIds) {
+          members.appendChild(el('span', 'bf-ai-member-chip', botById.get(bid)?.name ?? bid))
+        }
+        card.appendChild(members)
+        list.appendChild(card)
+      }
+
+      const lockedUncatIds = this.aiGroupRespectLocked
+        ? snap.bots
+            .filter((b) => b.groupLocked && b.groupId === UNCATEGORIZED_GROUP_ID)
+            .map((b) => b.id)
+        : []
+      const allUncatCount = parsed.suggestion.uncategorizedBotIds.length + lockedUncatIds.length
+      if (allUncatCount > 0) {
+        const uncatCard = el('div', 'bf-ai-preview-group bf-ai-preview-group--uncat')
+        const uHead = el('div', 'bf-ai-preview-group-head')
+        uHead.appendChild(el('span', 'bf-ai-preview-group-name', msg.defaultGroupUncategorized))
+        uHead.appendChild(el('span', 'bf-ai-count-pill bf-tabular-nums', String(allUncatCount)))
+        uncatCard.appendChild(uHead)
+        const uMembers = el('div', 'bf-ai-preview-members')
+        for (const bid of lockedUncatIds) {
+          const chip = el('span', 'bf-ai-member-chip is-locked')
+          chip.appendChild(createLockSvg('bf-ai-lock-svg'))
+          chip.appendChild(el('span', '', botById.get(bid)?.name ?? bid))
+          uMembers.appendChild(chip)
+        }
+        for (const bid of parsed.suggestion.uncategorizedBotIds) {
+          uMembers.appendChild(el('span', 'bf-ai-member-chip', botById.get(bid)?.name ?? bid))
+        }
+        uncatCard.appendChild(uMembers)
+        list.appendChild(uncatCard)
+      }
+
+      frag.appendChild(list)
+      previewHost.replaceChildren(frag)
+    }
+
+    if (lockedCount > 0) {
+      const lockToggle = el('label', 'bf-ai-lock-toggle')
+      const checkbox = el('input', 'bf-ai-lock-checkbox')
+      checkbox.type = 'checkbox'
+      checkbox.checked = this.aiGroupRespectLocked
+      checkbox.dataset.aiGroupKeepLocked = '1'
+      checkbox.addEventListener('change', () => {
+        this.aiGroupRespectLocked = checkbox.checked
+        updatePreview()
+      })
+      lockToggle.appendChild(checkbox)
+      lockToggle.appendChild(createLockSvg('bf-ai-lock-svg'))
+      lockToggle.appendChild(el('span', '', msg.aiGroupKeepLocked(lockedCount)))
+      step2Row.appendChild(lockToggle)
+    }
+    body.appendChild(step2Row)
+
+    pasteInput.addEventListener('input', () => {
+      this.aiGroupDraftText = pasteInput.value
+      updatePreview()
+    })
+    body.appendChild(pasteInput)
+    body.appendChild(previewHost)
+    sheet.appendChild(body)
+
+    // Footer: Cancel + Apply
+    const foot = el('div', 'bf-ai-group-foot')
+    const cancelBtn = el('button', 'bf-btn', msg.aiGroupCancel)
+    cancelBtn.type = 'button'
+    cancelBtn.dataset.aiGroupCancel = '1'
+    cancelBtn.addEventListener('click', () => {
+      this.resetAiGroupState()
+      this.render()
+      this.restoreOverlayFocus()
+    })
+
+    applyBtn.addEventListener('click', () => {
+      if (!latestParsed || !latestParsed.ok || this.aiGroupSubmitting) return
+      this.aiGroupSubmitting = true
+      applyBtn.disabled = true
+      const payloadGroups = latestParsed.suggestion.groups.map((g) => ({
+        name: g.name,
+        botIds: [...g.botIds, ...g.lockedBotIds]
+      }))
+      const respectLocked = this.aiGroupRespectLocked
+      void orca.plugin
+        .request('fleet.applyGroupSuggestion', {
+          groups: payloadGroups,
+          respectLocked
+        })
+        .then(
+          (res) => {
+            this.aiGroupSubmitting = false
+            if (res.ok) {
+              this.snapshot = res.snapshot
+              this.resetAiGroupState()
+              const gCount = res.stats?.groupCount ?? payloadGroups.length
+              const mCount = res.stats?.movedCount ?? 0
+              this.showUndoToast(msg.toastAiGroupApplied(gCount, mCount), res.undoToken)
+            } else {
+              applyBtn.disabled = false
+              const errBar = el('div', 'bf-ai-status bf-ai-status--error')
+              errBar.setAttribute('role', 'alert')
+              errBar.appendChild(createAlertTriangleSvg('bf-ai-status-svg'))
+              errBar.appendChild(
+                el('span', '', this.formatAiGroupError(res.errorCode ?? 'invalid_json', msg))
+              )
+              previewHost.replaceChildren(errBar)
+            }
+          },
+          () => {
+            this.aiGroupSubmitting = false
+            applyBtn.disabled = false
+          }
+        )
+    })
+
+    updatePreview()
+    foot.appendChild(cancelBtn)
+    foot.appendChild(applyBtn)
+    sheet.appendChild(foot)
+
+    backdrop.appendChild(sheet)
+    return backdrop
   }
 
   private buildUndoToast(undo: UndoState, msg: UiMessages): HTMLElement {
