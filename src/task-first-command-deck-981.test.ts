@@ -205,6 +205,43 @@ class FakeElement {
       arr.filter((f) => f !== fn)
     )
   }
+  closest(selector: string): FakeElement | null {
+    let cur: FakeElement | null = this
+    while (cur) {
+      if (cur.matches(selector)) return cur
+      cur = cur.parentElement
+    }
+    return null
+  }
+  dispatchEventWithBubble(
+    type: string,
+    extra: Record<string, unknown> = {},
+    docListeners?: Map<string, Array<(ev: unknown) => void>>
+  ): void {
+    let stopped = false
+    const ev = {
+      target: this,
+      currentTarget: this,
+      preventDefault() {},
+      stopPropagation() {
+        stopped = true
+      },
+      ...extra
+    }
+    let cur: FakeElement | null = this
+    while (cur && !stopped) {
+      ev.currentTarget = cur
+      for (const fn of cur.listeners.get(type) ?? []) {
+        fn(ev)
+      }
+      cur = cur.parentElement
+    }
+    if (!stopped && docListeners) {
+      for (const fn of docListeners.get(type) ?? []) {
+        fn(ev)
+      }
+    }
+  }
   dispatchClick(): void {
     for (const fn of this.listeners.get('click') ?? []) {
       fn({
@@ -1025,5 +1062,232 @@ describe('Route A (Item 981): Task-First Single-Page Command Panel', () => {
     assert.equal(right[0].id, 'short1', '#2 urgency card stays top-right')
     assert.equal(right[1].id, 'short2', '#3 card fills under shorter right column instead of leaving vertical gap')
     assert.ok(right.length >= 2, 'Right column must stack shorter cards to balance tall left card')
+  })
+
+  it('9. PR review regressions: organize-mode click bubbling keeps bot-menu open, More menu ArrowDown traverses all items without double-skip, and stale async task jump cannot close a newly opened drawer', async () => {
+    const g = globalThis as Record<string, unknown>
+    const prev = {
+      doc: g.document,
+      win: g.window,
+      raf: g.requestAnimationFrame,
+      craf: g.cancelAnimationFrame,
+      el: g.HTMLElement,
+      ro: g.ResizeObserver,
+      orca: g.orca,
+      active: g.__fakeActiveElement
+    }
+
+    const docListeners = new Map<string, Array<(ev: unknown) => void>>()
+    const now = Date.now()
+    const snap = {
+      seq: 1,
+      generatedAt: now,
+      groups: [
+        { id: UNCATEGORIZED_GROUP_ID, name: '未分類', order: 99, isCustom: false, isSystemDefault: true }
+      ],
+      bots: [
+        makeBot({ id: 'bot-a', name: 'Bot A', state: 'running', runningWorkerCount: 1 }),
+        makeBot({ id: 'bot-b', name: 'Bot B', state: 'idle' })
+      ],
+      recentCompletions: [
+        makeCompletion({ id: 'rc-a', botId: 'bot-b', botName: 'Bot B', completedAt: now - 60_000, readAt: now - 10_000 })
+      ],
+      summary: {
+        totalBots: 2,
+        needsYouBots: 0,
+        needsYouItems: 0,
+        runningBots: 1,
+        runningWorkers: 1,
+        waitingBots: 0,
+        justFinishedBots: 0,
+        plannedBots: 0,
+        errorBots: 0
+      },
+      autoBannerVisible: false,
+      expandedGroupId: null,
+      ownerAvatarDataUrl: null,
+      theme: 'follow' as const,
+      degraded: { cliUnavailable: false, walWatcherActive: true }
+    }
+
+    const docEl = new FakeElement('html')
+    ;(docEl as unknown as { lang: string }).lang = 'zh-TW'
+    g.HTMLElement = FakeElement
+    g.requestAnimationFrame = (cb: () => void) => {
+      cb()
+      return 1
+    }
+    g.cancelAnimationFrame = () => {}
+    g.ResizeObserver = class {
+      observe(): void {}
+      disconnect(): void {}
+    }
+    g.window = {
+      innerWidth: 380,
+      innerHeight: 720,
+      addEventListener() {},
+      removeEventListener() {},
+      matchMedia: () => ({ matches: true, addEventListener() {} }),
+      getSelection: () => ({ toString: () => '' })
+    }
+    g.document = {
+      documentElement: docEl,
+      visibilityState: 'visible',
+      createElement: (tag: string) => new FakeElement(tag),
+      createElementNS: (_ns: string, tag: string) => new FakeElement(tag),
+      createDocumentFragment: () => new FakeElement('#FRAGMENT'),
+      createTextNode: (t: string) => {
+        const n = new FakeElement('#TEXT')
+        n.textContent = t
+        return n
+      },
+      addEventListener: (type: string, fn: (ev: unknown) => void) => {
+        const arr = docListeners.get(type) ?? []
+        arr.push(fn)
+        docListeners.set(type, arr)
+      },
+      removeEventListener() {},
+      get activeElement() {
+        return g.__fakeActiveElement ?? null
+      }
+    }
+    g.orca = {
+      locale: 'zh-TW',
+      on() {},
+      shell: { openExternal: async () => {} },
+      plugin: {
+        on() {},
+        request: async (method: string) => {
+          if (method === 'fleet.connect' || method === 'fleet.snapshot') return structuredClone(snap)
+          return { ok: true }
+        }
+      }
+    }
+
+    try {
+      const root = new FakeElement('main')
+      root.getBoundingClientRect = () =>
+        ({ left: 0, top: 0, width: 380, height: 720, right: 380, bottom: 720, x: 0, y: 0, toJSON: () => ({}) }) as DOMRect
+      const app = new BotFleetApp(root as unknown as HTMLElement)
+      app.init()
+      await new Promise((r) => setTimeout(r, 25))
+
+      // 9a. Open More menu and traverse ALL 7 items (5 themes + Organize + Recent completions) with ArrowDown bubbling
+      const moreBtn = root.querySelector('[data-more-menu="1"]')!
+      moreBtn.dispatchEventWithBubble('click', {}, docListeners)
+      const popover = root.querySelector('.bf-more-menu')
+      assert.ok(popover, 'More menu must open')
+      const focusOrder: string[] = []
+      const allMenuItems = popover!.querySelectorAll('.bf-theme-item, .bf-menu-item')
+      assert.equal(allMenuItems.length, 7, 'Expected 5 theme items + Organize + Recent completions')
+      allMenuItems[0].focus()
+      focusOrder.push(allMenuItems[0].dataset.themeOption || allMenuItems[0].className)
+      for (let step = 0; step < 6; step += 1) {
+        const cur = g.__fakeActiveElement as FakeElement
+        cur.dispatchEventWithBubble('keydown', { key: 'ArrowDown' }, docListeners)
+        const next = g.__fakeActiveElement as FakeElement
+        focusOrder.push(
+          next.dataset.themeOption ||
+            (next.dataset.moreOrganize ? 'organize' : next.dataset.moreCompletions ? 'completions' : 'other')
+        )
+      }
+      assert.deepEqual(
+        focusOrder,
+        ['follow', 'glass-light', 'glass-dark', 'terminal', 'cvd', 'organize', 'completions'],
+        'ArrowDown inside More menu must step cleanly 1-by-1 without double-skipping or trapping in themes'
+      )
+
+      // 9b. Enter Organize Mode -> click active card & standby row WITH full bubbling to document -> bot-menu stays open!
+      const orgBtn = root.querySelector('[data-more-organize="1"]')!
+      orgBtn.dispatchEventWithBubble('click', {}, docListeners)
+      assert.ok(root.classList.contains('is-organize'), 'Must enter organize mode')
+
+      const activeIdBtn = root.querySelector('.bf-tc-identity')!
+      activeIdBtn.dispatchEventWithBubble('click', {}, docListeners)
+      assert.ok(
+        root.querySelector('.bf-popover'),
+        'Clicking active card in organize mode must stopPropagation so bot-menu stays open'
+      )
+
+      // Close popover via document click, then click standby bot row with bubbling
+      root.dispatchEventWithBubble('click', {}, docListeners)
+      assert.equal(root.querySelector('.bf-popover'), null)
+      const standbyBtn = root.querySelector('.bf-standby-main')!
+      standbyBtn.dispatchEventWithBubble('click', {}, docListeners)
+      assert.ok(
+        root.querySelector('.bf-popover'),
+        'Clicking standby bot row in organize mode must stopPropagation so bot-menu stays open'
+      )
+
+      // 9c. Stale async task jump on Bot A must NEVER close a newly opened Bot B drawer
+      let resolveSlowFocus!: (val: { ok: boolean; method: 'bot.chats.open' }) => void
+      const botA = makeBot({
+        id: 'bot-a',
+        name: 'Bot A',
+        state: 'needs_you',
+        needsYouCount: 1,
+        needsYouItems: [{ uid: 'ny-a', number: 1, title: 'Slow jump', question: 'Q?', chatId: 'c-a', chatKind: 'item', prLink: null }]
+      })
+      const botB = makeBot({ id: 'bot-b', name: 'Bot B', state: 'idle' })
+      const detailHost = new FakeElement('div')
+      const trigger = new FakeElement('button')
+      const ctrl = new CardDetailController(detailHost as unknown as HTMLElement, {
+        getViewportSize: () => ({ width: 380, height: 720 }),
+        getShellRect: () => ({ left: 0, top: 0, width: 380, height: 720, right: 380, bottom: 720 }) as DOMRect,
+        getLocaleAndMsg: () => ({ locale: 'zh-TW', msg: getMessages('zh-TW') }),
+        getBotById: (id) => (id === 'bot-a' ? botA : botB),
+        getGroupById: () => undefined,
+        getSquadGraph: () => buildSquadGraph([botA, botB]),
+        fetchBotDetail: async (id) => ({
+          ok: true,
+          botId: id,
+          name: id === 'bot-a' ? 'Bot A' : 'Bot B',
+          roleSummary: '',
+          state: id === 'bot-a' ? 'needs_you' : 'idle',
+          waitingLabel: null,
+          inProgressItems: [],
+          waitingItems: [],
+          needsYouItems: id === 'bot-a' ? botA.needsYouItems : [],
+          plannedItems: [],
+          peerEdges: [],
+          recentCompletions: [],
+          generatedAt: now
+        }),
+        populateAvatarSlot: () => {},
+        onFocusBot: () => {},
+        onFocusWorker: () => {},
+        onFocusNeedsYou: () =>
+          new Promise((resolve) => {
+            resolveSlowFocus = resolve
+          }),
+        onFocusPeerCollab: () => {},
+        findOriginCardElement: () => trigger as unknown as HTMLElement,
+        prefersReducedMotion: () => true
+      })
+
+      ctrl.open(botA, trigger as unknown as HTMLElement, { initialTab: 'tasks' })
+      await new Promise((r) => setTimeout(r, 20))
+      const goBtn = detailHost.querySelector('.bf-detail-ny-cta')!
+      goBtn.dispatchClick()
+
+      // Before slow IPC resolves, user opens Bot B's drawer!
+      ctrl.open(botB, trigger as unknown as HTMLElement, { initialTab: 'tasks' })
+      assert.equal(ctrl.getOpenBotId(), 'bot-b')
+
+      // Now Bot A's stale IPC resolves { ok: true }
+      resolveSlowFocus({ ok: true, method: 'bot.chats.open' })
+      await new Promise((r) => setTimeout(r, 40))
+      assert.equal(ctrl.isOpen(), true, 'Stale async focus completion from Bot A must NOT close Bot B drawer')
+      assert.equal(ctrl.getOpenBotId(), 'bot-b')
+    } finally {
+      g.document = prev.doc
+      g.window = prev.win
+      g.requestAnimationFrame = prev.raf
+      g.cancelAnimationFrame = prev.craf
+      g.HTMLElement = prev.el
+      g.ResizeObserver = prev.ro
+      g.orca = prev.orca
+      g.__fakeActiveElement = prev.active
+    }
   })
 })

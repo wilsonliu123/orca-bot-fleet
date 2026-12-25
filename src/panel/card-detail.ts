@@ -825,8 +825,17 @@ export class CardDetailController {
   private async runTaskFocusAndClose(
     invoke: () => FocusResult | void | Promise<FocusResult | void>
   ): Promise<void> {
+    const originOverlay = this.overlayEl
+    if (!originOverlay) return
     try {
       const res = await invoke()
+      if (
+        this.overlayEl !== originOverlay ||
+        this.state.phase === 'closed' ||
+        this.state.phase === 'closing'
+      ) {
+        return
+      }
       if (res && typeof res === 'object' && 'ok' in res && res.ok === false) {
         return
       }

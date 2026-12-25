@@ -590,6 +590,10 @@ describe('card-detail: dynamic Stat Strip, Planned promotion, FLIP geometry, Esc
       // Wait microtask for first failing fetch
       await new Promise((r) => setTimeout(r, 15))
       assert.equal(ctrl.getState().loadState, 'error')
+      assert.ok(
+        host.querySelector('.bf-detail-cta-primary'),
+        'Main Chat primary CTA must remain mounted during degraded RPC error state'
+      )
 
       // Retry button recovers cleanly
       const retryBtn = host.querySelector('.bf-detail-retry-btn')

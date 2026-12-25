@@ -452,10 +452,18 @@ export interface BuildThemeMenuOptions {
   onSelect: (theme: FleetTheme) => void
   onFocusIndexChange?: (idx: number) => void
   onEscape?: () => void
+  handleArrowNavigation?: boolean
 }
 
 export function buildThemeMenuElement(options: BuildThemeMenuOptions): HTMLElement {
-  const { activeTheme, msg, onSelect, onFocusIndexChange, onEscape } = options
+  const {
+    activeTheme,
+    msg,
+    onSelect,
+    onFocusIndexChange,
+    onEscape,
+    handleArrowNavigation = true
+  } = options
   const menu = el('div', 'bf-theme-menu')
   menu.setAttribute('role', 'menu')
   menu.setAttribute('aria-label', msg.themeMenuAriaLabel)
@@ -487,22 +495,26 @@ export function buildThemeMenuElement(options: BuildThemeMenuOptions): HTMLEleme
     })
 
     btn.addEventListener('keydown', (e) => {
-      if (e.key === 'ArrowDown') {
+      if (handleArrowNavigation && e.key === 'ArrowDown') {
         e.preventDefault()
+        e.stopPropagation()
         const next = (idx + 1) % items.length
         onFocusIndexChange?.(next)
         buttons[next]?.focus()
-      } else if (e.key === 'ArrowUp') {
+      } else if (handleArrowNavigation && e.key === 'ArrowUp') {
         e.preventDefault()
+        e.stopPropagation()
         const prev = (idx - 1 + items.length) % items.length
         onFocusIndexChange?.(prev)
         buttons[prev]?.focus()
-      } else if (e.key === 'Home') {
+      } else if (handleArrowNavigation && e.key === 'Home') {
         e.preventDefault()
+        e.stopPropagation()
         onFocusIndexChange?.(0)
         buttons[0]?.focus()
-      } else if (e.key === 'End') {
+      } else if (handleArrowNavigation && e.key === 'End') {
         e.preventDefault()
+        e.stopPropagation()
         const last = items.length - 1
         onFocusIndexChange?.(last)
         buttons[last]?.focus()
@@ -2164,9 +2176,10 @@ export class BotFleetApp {
     idText.appendChild(this.buildStatusBadge(bot, msg))
     idBtn.appendChild(idText)
 
-    idBtn.addEventListener('click', () => {
+    idBtn.addEventListener('click', (e) => {
       if (hasActiveTextSelection()) return
       if (this.organizeMode) {
+        e.stopPropagation()
         const r = idBtn.getBoundingClientRect()
         const shell = this.root.getBoundingClientRect()
         this.captureOverlayFocus(idBtn)
@@ -2494,9 +2507,10 @@ export class BotFleetApp {
       }
       mainBtn.appendChild(nameCol)
 
-      mainBtn.addEventListener('click', () => {
+      mainBtn.addEventListener('click', (e) => {
         if (hasActiveTextSelection()) return
         if (this.organizeMode) {
+          e.stopPropagation()
           const r = mainBtn.getBoundingClientRect()
           const shell = this.root.getBoundingClientRect()
           this.captureOverlayFocus(mainBtn)
@@ -2856,6 +2870,7 @@ export class BotFleetApp {
       const themeList = buildThemeMenuElement({
         activeTheme: this.theme,
         msg,
+        handleArrowNavigation: false,
         onSelect: (t) => {
           this.popover = null
           void this.selectTheme(t)
