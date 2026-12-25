@@ -273,5 +273,6 @@ export const ru: UiMessages = {
   cardCollabOutbound: (peer, topic) => `Ожидает ${peer}${topic ? ` · ${topic}` : ''}`,
   cardCollabInbound: (peer, topic) => `Помогает ${peer}${topic ? ` · ${topic}` : ''}`,
   cardUnreadCompletionChip: 'Готово',
-  detailCloseTooltip: 'Закрыть (Esc)'
+  detailCloseTooltip: 'Закрыть (Esc)',
+  detailChatsProtectedHome: 'Основной чат защищён и не может быть закрыт'
 }

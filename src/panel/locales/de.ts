@@ -275,5 +275,6 @@ export const de: UiMessages = {
   cardCollabOutbound: (peer, topic) => `Wartet auf ${peer}${topic ? ` · ${topic}` : ''}`,
   cardCollabInbound: (peer, topic) => `Hilft ${peer}${topic ? ` · ${topic}` : ''}`,
   cardUnreadCompletionChip: 'Fertig',
-  detailCloseTooltip: 'Schließen (Esc)'
+  detailCloseTooltip: 'Schließen (Esc)',
+  detailChatsProtectedHome: 'Der Hauptchat ist geschützt und kann nicht geschlossen werden'
 }

@@ -273,5 +273,6 @@ export const ko: UiMessages = {
   cardCollabOutbound: (peer, topic) => `${peer} 대기 중${topic ? ` · ${topic}` : ''}`,
   cardCollabInbound: (peer, topic) => `${peer} 지원 중${topic ? ` · ${topic}` : ''}`,
   cardUnreadCompletionChip: '완료',
-  detailCloseTooltip: '닫기 (Esc)'
+  detailCloseTooltip: '닫기 (Esc)',
+  detailChatsProtectedHome: '메인 채팅은 보호되어 닫을 수 없습니다'
 }

@@ -821,15 +821,12 @@ describe('Item 946 UI/UX Polish — Packages 2, 3 & 4 (Scheme A)', () => {
       await new Promise((r) => setTimeout(r, 15))
       assert.equal(busyHost.querySelector('.bf-detail-stats'), null, 'Item 952 replaces redundant 52px Stat Strip with integrated tab counts')
       const tasksTab = busyHost.querySelector('[data-detail-tab="tasks"]')!
-      assert.ok(tasksTab.querySelector('.bf-detail-tab-ny'), 'Tasks tab must surface ▲M Needs-you badge')
-      const roleEl = busyHost.querySelector('.bf-detail-role')!
-      assert.equal(roleEl.classList.contains('is-collapsed'), true)
-      assert.equal(roleEl.getAttribute('role'), 'button')
-      roleEl.focus()
-      roleEl.dispatchClick()
-      const expandedRoleEl = busyHost.querySelector('.bf-detail-role')!
-      assert.equal(expandedRoleEl.classList.contains('is-expanded'), true)
-      assert.equal(expandedRoleEl.focused, true, 'Toggling role summary must preserve focus on .bf-detail-role')
+      assert.ok(tasksTab.querySelector('.bf-detail-tab-ny'), 'Tasks tab must surface Bell+M Needs-you badge')
+      // Item 983: grey multi-line .bf-detail-role removed; role summary lives on compact ⓘ info icon tooltip
+      assert.equal(busyHost.querySelector('.bf-detail-role'), null, 'Item 983 removes .bf-detail-role prose block')
+      const infoBtn = busyHost.querySelector('.bf-detail-info-icon')!
+      assert.ok(infoBtn, 'Item 983 renders low-key ⓘ info icon carrying roleSummary tooltip')
+      assert.ok(infoBtn.title.length > 0 && (infoBtn.getAttribute('aria-label') ?? '').length > 0)
     } finally {
       ;(globalThis as Record<string, unknown>).document = prevDoc
       ;(globalThis as Record<string, unknown>).requestAnimationFrame = prevRaf

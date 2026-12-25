@@ -273,5 +273,6 @@ export const tr: UiMessages = {
   cardCollabOutbound: (peer, topic) => `${peer} bekleniyor${topic ? ` · ${topic}` : ''}`,
   cardCollabInbound: (peer, topic) => `${peer} destekleniyor${topic ? ` · ${topic}` : ''}`,
   cardUnreadCompletionChip: 'Bitti',
-  detailCloseTooltip: 'Kapat (Esc)'
+  detailCloseTooltip: 'Kapat (Esc)',
+  detailChatsProtectedHome: 'Ana sohbet korumalıdır ve kapatılamaz'
 }

@@ -273,5 +273,6 @@ export const ja: UiMessages = {
   cardCollabOutbound: (peer, topic) => `${peer} を待機中${topic ? ` · ${topic}` : ''}`,
   cardCollabInbound: (peer, topic) => `${peer} を支援中${topic ? ` · ${topic}` : ''}`,
   cardUnreadCompletionChip: '完了',
-  detailCloseTooltip: '閉じる (Esc)'
+  detailCloseTooltip: '閉じる (Esc)',
+  detailChatsProtectedHome: 'メインチャットは保護されているため閉じられません'
 }

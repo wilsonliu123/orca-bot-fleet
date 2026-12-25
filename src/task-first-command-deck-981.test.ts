@@ -657,9 +657,9 @@ describe('Route A (Item 981): Task-First Single-Page Command Panel', () => {
       )
     }
 
-    // Terminal dock uses UNREAD rather than NEW
-    assert.equal(appSrc.includes('DONE · ${unread} NEW'), false, 'Terminal dock must use UNREAD, not NEW')
-    assert.ok(appSrc.includes('UNREAD'), 'Terminal dock must use UNREAD wording')
+    // Item 983 unifies Terminal dock with icon-first dock (zero DONE/NEW/UNREAD filler prose)
+    assert.equal(appSrc.includes('DONE · ${unread} NEW'), false, 'Terminal dock must not use legacy NEW prose')
+    assert.equal(appSrc.includes('DONE · ${unread} UNREAD'), false, 'Item 983 removes Terminal dock prose filler')
   })
 
   it('6. 11-locale de-jargonization: zero SIPX, zero 完成回執/receipt, zero broken YOU filter hint, accurate en wide completion count', () => {

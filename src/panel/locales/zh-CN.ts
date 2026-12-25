@@ -272,5 +272,6 @@ export const zhCN: UiMessages = {
   cardCollabOutbound: (peer, topic) => `等待 ${peer}${topic ? ` · ${topic}` : ''}`,
   cardCollabInbound: (peer, topic) => `协助 ${peer}${topic ? ` · ${topic}` : ''}`,
   cardUnreadCompletionChip: '新完成',
-  detailCloseTooltip: '关闭 (Esc)'
+  detailCloseTooltip: '关闭 (Esc)',
+  detailChatsProtectedHome: '主对话受保护，无法关闭'
 }

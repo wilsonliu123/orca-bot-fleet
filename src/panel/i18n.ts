@@ -320,6 +320,7 @@ export interface UiMessages {
   cardCollabInbound: (peer: string, topic: string) => string
   cardUnreadCompletionChip: string
   detailCloseTooltip: string
+  detailChatsProtectedHome: string
 }
 
 export const MESSAGES: Record<LocaleCode, UiMessages> = {

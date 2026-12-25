@@ -35,17 +35,23 @@ import {
 } from './i18n.ts'
 import { getVisibleWorkersForBot } from './layout.ts'
 import {
+  createAlertTriangleSvg,
   createBellSvg,
+  createCheckDoubleSvg,
   createCheckSvg,
   createChevronUpSvg,
-  createErrorSvg,
   createGearSvg,
   createHourglassSvg,
   createLiquidGlassDefsSvg,
+  createOrganizeGridSvg,
   createPencilSvg,
   createPlannedSvg,
+  createReplyAssistSvg,
+  createStandbyIconSvg,
+  createThemeIconSvg,
   createTrashSvg,
   createUnlockSvg,
+  createWindowsStackSvg,
   svgEl
 } from './svg-icons.ts'
 import {
@@ -216,6 +222,29 @@ export function computeJustFinishedFadeDelayMs(
  */
 export function computeTaskDeckColumns(viewportWidth: number): 1 | 2 {
   return viewportWidth >= WIDE_TWO_COL_BREAKPOINT ? 2 : 1
+}
+
+/**
+ * Item 983: Standby compact nameplate responsive columns:
+ * < 460px -> 1 col, 460..719px -> 2 cols, >= 720px -> 3 cols.
+ */
+export function computeStandbyColumns(viewportWidth: number): 1 | 2 | 3 {
+  if (viewportWidth >= 720) return 3
+  if (viewportWidth >= 460) return 2
+  return 1
+}
+
+/**
+ * Determines whether a target peer card is scrolled above, below, or inside the deck viewport.
+ */
+export function computeOffViewportDirection(
+  cardRect: { top: number; bottom: number; height: number },
+  containerRect: { top: number; bottom: number; height: number }
+): 'above' | 'below' | 'visible' {
+  if (containerRect.height <= 0 || cardRect.height <= 0) return 'visible'
+  if (cardRect.bottom <= containerRect.top + 8) return 'above'
+  if (cardRect.top >= containerRect.bottom - 8) return 'below'
+  return 'visible'
 }
 
 /**
@@ -593,6 +622,7 @@ export class BotFleetApp {
   private deferredRenderPending = false
   private isPointerDown = false
   private lastDeckScrollTop = 0
+  private activeSpotlight: { ownerId: string; peerIds: string[] } | null = null
 
   constructor(root: HTMLElement) {
     this.root = root
@@ -1119,6 +1149,167 @@ export class BotFleetApp {
       setTimeout(() => this.flushDeferredRenderIfReady(), 0)
     })
     window.addEventListener('blur', clearPointerDown)
+
+    // Item 983: Delegated bidirectional Hover & Keyboard Focus Peer Spotlight
+    this.contentHost.addEventListener('pointerover', (e) => {
+      const pe = e as PointerEvent
+      if (pe.pointerType === 'touch') return
+      if (!this.isFinePointerHoverEnv()) return
+      const btn = (e.target as HTMLElement | null)?.closest<HTMLElement>('.bf-tc-collab-btn')
+      if (!btn) return
+      this.activatePeerSpotlightFromElement(btn)
+    })
+    this.contentHost.addEventListener('pointerout', (e) => {
+      const btn = (e.target as HTMLElement | null)?.closest<HTMLElement>('.bf-tc-collab-btn')
+      if (!btn) return
+      const rel = (e as PointerEvent).relatedTarget as HTMLElement | null
+      if (rel && btn.contains(rel)) return
+      const focused = document.activeElement instanceof HTMLElement ? document.activeElement : null
+      if (focused && focused.closest('.bf-tc-collab-btn') === btn) return
+      this.clearPeerSpotlight()
+    })
+    this.contentHost.addEventListener('focusin', (e) => {
+      const btn = (e.target as HTMLElement | null)?.closest<HTMLElement>('.bf-tc-collab-btn')
+      if (!btn) return
+      this.activatePeerSpotlightFromElement(btn)
+    })
+    this.contentHost.addEventListener('focusout', (e) => {
+      const btn = (e.target as HTMLElement | null)?.closest<HTMLElement>('.bf-tc-collab-btn')
+      if (!btn) return
+      const rel = (e as FocusEvent).relatedTarget as HTMLElement | null
+      if (rel && rel.closest('.bf-tc-collab-btn')) return
+      this.clearPeerSpotlight()
+    })
+  }
+
+  private isFinePointerHoverEnv(): boolean {
+    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return true
+    try {
+      const q = window.matchMedia('(hover: hover) and (pointer: fine)')
+      return q ? q.matches !== false : true
+    } catch {
+      return true
+    }
+  }
+
+  private activatePeerSpotlightFromElement(btn: HTMLElement): void {
+    const ownerId = btn.dataset.collabOwner || ''
+    const rawPeers = btn.dataset.collabPeers || btn.dataset.collabPeer || ''
+    const peerIds = rawPeers
+      .split(',')
+      .map((s) => s.trim())
+      .filter(Boolean)
+    if (!ownerId || peerIds.length === 0) return
+    if (
+      this.activeSpotlight &&
+      this.activeSpotlight.ownerId === ownerId &&
+      this.activeSpotlight.peerIds.length === peerIds.length &&
+      this.activeSpotlight.peerIds.every((id, i) => id === peerIds[i])
+    ) {
+      return
+    }
+    this.applyPeerSpotlight(ownerId, peerIds)
+  }
+
+  applyPeerSpotlight(ownerId: string, peerIds: readonly string[]): void {
+    this.clearPeerSpotlight()
+    const uniquePeers = [...new Set(peerIds.filter(Boolean))]
+    if (!ownerId || uniquePeers.length === 0) return
+
+    this.activeSpotlight = { ownerId, peerIds: uniquePeers }
+    this.root.classList.add('has-peer-spotlight')
+    const deckBody = this.contentHost.querySelector<HTMLElement>('.bf-deck-body')
+    deckBody?.classList.add('has-peer-spotlight')
+
+    const markIds = [ownerId, ...uniquePeers]
+    for (const id of markIds) {
+      const cardEl = this.contentHost.querySelector<HTMLElement>(
+        `[data-bot-card="${escapeCssAttrValue(id)}"]`
+      )
+      if (cardEl) {
+        cardEl.classList.add('is-peer-spotlight')
+      }
+    }
+
+    // Highlight reciprocal collab rows inside target peer cards pointing back to ownerId
+    for (const pid of uniquePeers) {
+      const peerCard = this.contentHost.querySelector<HTMLElement>(
+        `[data-bot-card="${escapeCssAttrValue(pid)}"]`
+      )
+      if (!peerCard) continue
+      const peerCollabs = Array.from(peerCard.querySelectorAll<HTMLElement>('.bf-tc-collab-btn'))
+      for (const cBtn of peerCollabs) {
+        const listed = (cBtn.dataset.collabPeers || cBtn.dataset.collabPeer || '')
+          .split(',')
+          .map((s) => s.trim())
+        if (listed.includes(ownerId)) {
+          cBtn.classList.add('is-peer-collab-match')
+        }
+      }
+    }
+
+    // Off-viewport Edge Peer Beacon (when target peer card is scrolled above or below deck viewport)
+    if (deckBody && this.snapshot) {
+      const bodyRect = deckBody.getBoundingClientRect()
+      let abovePeerId: string | null = null
+      let belowPeerId: string | null = null
+      for (const pid of uniquePeers) {
+        const peerCard = this.contentHost.querySelector<HTMLElement>(
+          `[data-bot-card="${escapeCssAttrValue(pid)}"]`
+        )
+        if (!peerCard) continue
+        const dir = computeOffViewportDirection(peerCard.getBoundingClientRect(), bodyRect)
+        if (dir === 'above' && !abovePeerId) abovePeerId = pid
+        else if (dir === 'below' && !belowPeerId) belowPeerId = pid
+      }
+      if (abovePeerId) {
+        const beacon = this.buildPeerBeaconElement(abovePeerId, 'above', this.snapshot)
+        if (beacon) this.contentHost.appendChild(beacon)
+      }
+      if (belowPeerId) {
+        const beacon = this.buildPeerBeaconElement(belowPeerId, 'below', this.snapshot)
+        if (beacon) this.contentHost.appendChild(beacon)
+      }
+    }
+  }
+
+  private buildPeerBeaconElement(
+    peerBotId: string,
+    position: 'above' | 'below',
+    snap: FleetSnapshot
+  ): HTMLElement | null {
+    const peerBot = snap.bots.find((b) => b.id === peerBotId)
+    if (!peerBot) return null
+    const beacon = el(
+      'div',
+      `bf-peer-beacon bf-peer-beacon--${position === 'above' ? 'top' : 'bottom'}`
+    )
+    beacon.dataset.peerBeacon = peerBot.id
+    beacon.dataset.peerBeaconDir = position
+    beacon.setAttribute('aria-hidden', 'true')
+    beacon.appendChild(el('span', 'bf-peer-beacon-arrow', position === 'above' ? '▴' : '▾'))
+    const av = el('span', 'bf-peer-beacon-av')
+    av.dataset.avatarBot = peerBot.id
+    this.populateAvatarSlot(av, peerBot)
+    beacon.appendChild(av)
+    beacon.appendChild(el('span', 'bf-peer-beacon-name', peerBot.name))
+    return beacon
+  }
+
+  clearPeerSpotlight(): void {
+    this.activeSpotlight = null
+    this.root.classList.remove('has-peer-spotlight')
+    const deckBody = this.contentHost.querySelector<HTMLElement>('.bf-deck-body')
+    deckBody?.classList.remove('has-peer-spotlight')
+    for (const node of Array.from(this.contentHost.querySelectorAll('.is-peer-spotlight'))) {
+      node.classList.remove('is-peer-spotlight')
+    }
+    for (const node of Array.from(this.contentHost.querySelectorAll('.is-peer-collab-match'))) {
+      node.classList.remove('is-peer-collab-match')
+    }
+    for (const beacon of Array.from(this.contentHost.querySelectorAll('.bf-peer-beacon'))) {
+      beacon.remove()
+    }
   }
 
   private setExclusivePopover(next: PopoverState | null, focusMenu = true): void {
@@ -1393,16 +1584,22 @@ export class BotFleetApp {
     return filterSettledCompletions(snap.recentCompletions ?? [], snap.bots)
   }
 
+  private getUnreadCompletionsForBot(
+    snap: FleetSnapshot,
+    botId: string
+  ): FleetRecentCompletion[] {
+    const items = (snap.recentCompletions ?? []).filter(
+      (c) => c.botId === botId && c.readAt === null
+    )
+    items.sort((a, b) => b.completedAt - a.completedAt)
+    return items
+  }
+
   private getLatestUnreadCompletionForBot(
     snap: FleetSnapshot,
     botId: string
   ): FleetRecentCompletion | null {
-    const items = (snap.recentCompletions ?? []).filter(
-      (c) => c.botId === botId && c.readAt === null
-    )
-    if (items.length === 0) return null
-    items.sort((a, b) => b.completedAt - a.completedAt)
-    return items[0]
+    return this.getUnreadCompletionsForBot(snap, botId)[0] ?? null
   }
 
   private async markCompletionRead(target: { id?: string; botId?: string }): Promise<void> {
@@ -1608,6 +1805,7 @@ export class BotFleetApp {
   }
 
   render(): void {
+    this.clearPeerSpotlight()
     const existingBody = this.contentHost.querySelector<HTMLElement>('.bf-deck-body')
     if (existingBody) {
       this.lastDeckScrollTop = existingBody.scrollTop
@@ -1742,9 +1940,16 @@ export class BotFleetApp {
     const activeCount = snap.bots.filter((b) => isBotActiveState(b.state)).length
 
     if (this.organizeMode) {
-      left.appendChild(el('span', 'bf-topbar-mode-title', msg.moreMenuOrganizeGroups))
-      const doneBtn = el('button', 'bf-btn is-active', msg.done)
+      const modeLead = el('span', 'bf-topbar-mode-title')
+      modeLead.appendChild(createOrganizeGridSvg('bf-topbar-svg'))
+      modeLead.appendChild(el('span', '', msg.moreMenuOrganizeGroups))
+      left.appendChild(modeLead)
+      const doneBtn = el('button', 'bf-btn is-active bf-btn-done')
       doneBtn.type = 'button'
+      doneBtn.title = msg.done
+      doneBtn.setAttribute('aria-label', msg.done)
+      doneBtn.appendChild(createCheckSvg('bf-topbar-svg', false))
+      doneBtn.appendChild(el('span', '', msg.done))
       doneBtn.addEventListener('click', () => {
         this.organizeMode = false
         this.popover = null
@@ -1757,12 +1962,15 @@ export class BotFleetApp {
     }
 
     if (activeCount === 0 && !this.filterNeedsYouOnly && !this.filterErrorOnly) {
+      const standbyLabel = msg.topbarAllStandby(snap.bots.length)
       const calm = el('span', 'bf-topbar-calm bf-tabular-nums')
-      calm.appendChild(el('span', 'bf-dot bf-dot--muted'))
-      calm.appendChild(el('span', '', msg.topbarAllStandby(snap.bots.length)))
+      calm.title = standbyLabel
+      calm.setAttribute('aria-label', standbyLabel)
+      calm.appendChild(createStandbyIconSvg('bf-topbar-svg bf-topbar-svg--muted'))
+      calm.appendChild(el('span', '', String(snap.bots.length)))
       left.appendChild(calm)
     } else {
-      // Explicit human-readable Needs-you filter chip
+      // Icon-first Needs-you filter chip: [BellSvg N]
       if (nyCount > 0 || this.filterNeedsYouOnly) {
         const nyBtn = el(
           'button',
@@ -1771,10 +1979,12 @@ export class BotFleetApp {
         nyBtn.type = 'button'
         nyBtn.dataset.filterNy = '1'
         nyBtn.setAttribute('aria-pressed', String(this.filterNeedsYouOnly))
-        nyBtn.title = this.filterNeedsYouOnly ? msg.hubTooltipShowAll : msg.hubTooltipFilterNy
-        nyBtn.appendChild(el('span', 'bf-filter-chip-glyph', '▲'))
+        const nyAria = msg.filterNeedsYouChipLabel(nyCount)
+        nyBtn.title = this.filterNeedsYouOnly ? msg.hubTooltipShowAll : `${nyAria} — ${msg.hubTooltipFilterNy}`
+        nyBtn.setAttribute('aria-label', nyAria)
+        nyBtn.appendChild(createBellSvg('bf-topbar-svg bf-topbar-svg--ny', false))
         nyBtn.appendChild(
-          el('span', 'bf-filter-chip-text bf-tabular-nums', msg.filterNeedsYouChipLabel(nyCount))
+          el('span', 'bf-filter-chip-text bf-tabular-nums', String(nyCount))
         )
         nyBtn.addEventListener('click', () => {
           this.filterNeedsYouOnly = !this.filterNeedsYouOnly
@@ -1789,7 +1999,7 @@ export class BotFleetApp {
         left.appendChild(nyBtn)
       }
 
-      // Explicit Error filter chip (surfaces broken bots directly in topbar!)
+      // Icon-first Error filter chip: [AlertTriangleSvg N]
       if (errorCount > 0 || this.filterErrorOnly) {
         const errBtn = el(
           'button',
@@ -1798,9 +2008,12 @@ export class BotFleetApp {
         errBtn.type = 'button'
         errBtn.dataset.filterError = '1'
         errBtn.setAttribute('aria-pressed', String(this.filterErrorOnly))
-        errBtn.appendChild(el('span', 'bf-filter-chip-glyph', '!'))
+        const errAria = msg.filterErrorChipLabel(errorCount)
+        errBtn.title = this.filterErrorOnly ? msg.hubTooltipShowAll : errAria
+        errBtn.setAttribute('aria-label', errAria)
+        errBtn.appendChild(createAlertTriangleSvg('bf-topbar-svg bf-topbar-svg--error'))
         errBtn.appendChild(
-          el('span', 'bf-filter-chip-text bf-tabular-nums', msg.filterErrorChipLabel(errorCount))
+          el('span', 'bf-filter-chip-text bf-tabular-nums', String(errorCount))
         )
         errBtn.addEventListener('click', () => {
           this.filterErrorOnly = !this.filterErrorOnly
@@ -1815,23 +2028,22 @@ export class BotFleetApp {
         left.appendChild(errBtn)
       }
 
-      // Running summary pill
+      // Icon-first Running metric: [GearSvg N]
       if (runCount > 0) {
-        const runPill = el('span', 'bf-summary-pill')
+        const runPill = el('span', 'bf-summary-pill bf-summary-pill--icon')
+        runPill.title = msg.topbarRunningSummary(runCount)
         runPill.setAttribute('aria-label', msg.summaryAriaLabel(nyCount, runCount))
         const runSpan = el('span', 'bf-summary-run bf-tabular-nums')
-        if (this.theme === 'cvd') {
-          runSpan.appendChild(el('span', 'bf-summary-cvd-glyph bf-summary-cvd-glyph--blue', '●'))
-        } else {
-          runSpan.appendChild(el('span', 'bf-dot bf-dot--blue'))
-        }
-        runSpan.appendChild(document.createTextNode(msg.topbarRunningSummary(runCount)))
+        runSpan.appendChild(createGearSvg('bf-topbar-svg bf-topbar-svg--blue'))
+        runSpan.appendChild(el('span', '', String(runCount)))
         runPill.appendChild(runSpan)
         left.appendChild(runPill)
       } else if (nyCount === 0 && errorCount === 0) {
         const calm = el('span', 'bf-topbar-calm bf-tabular-nums')
-        calm.appendChild(el('span', 'bf-dot bf-dot--blue'))
-        calm.appendChild(el('span', '', `${activeCount} / ${snap.bots.length}`))
+        calm.title = `${activeCount} / ${snap.bots.length}`
+        calm.setAttribute('aria-label', `${activeCount} / ${snap.bots.length}`)
+        calm.appendChild(createGearSvg('bf-topbar-svg bf-topbar-svg--blue'))
+        calm.appendChild(el('span', '', `${activeCount}/${snap.bots.length}`))
         left.appendChild(calm)
       }
     }
@@ -2104,48 +2316,117 @@ export class BotFleetApp {
     return grid
   }
 
+  private buildDrawerIconButton(
+    bot: FleetBotNode,
+    cachedChats: number | null,
+    baseClass: string,
+    msg: UiMessages
+  ): HTMLButtonElement {
+    const hasMulti = cachedChats !== null && cachedChats >= 2
+    const drawerBtn = el(
+      'button',
+      `${baseClass} bf-tabular-nums${hasMulti ? ' has-multi' : ' is-quiet'}`
+    )
+    drawerBtn.type = 'button'
+    drawerBtn.dataset.openDrawer = bot.id
+    const chatsSummary = msg.cardDrawerButton(cachedChats)
+    drawerBtn.title = `${msg.detailDialogAriaLabel(bot.name)} (${chatsSummary})`
+    drawerBtn.setAttribute('aria-label', `${bot.name} · ${chatsSummary}`)
+    drawerBtn.appendChild(createWindowsStackSvg('bf-win-stack-svg'))
+    if (hasMulti) {
+      drawerBtn.appendChild(el('span', 'bf-win-stack-count', String(cachedChats)))
+    }
+    drawerBtn.addEventListener('click', (e) => {
+      e.stopPropagation()
+      this.openBotDetail(bot, drawerBtn, { initialTab: 'chats' })
+    })
+    return drawerBtn
+  }
+
+  private getPeerStateDotTone(state: FleetBotNode['state'] | undefined): string {
+    if (state === 'needs_you' || state === 'running_needs_you') return 'amber'
+    if (state === 'error') return 'error'
+    if (state === 'running') return 'blue'
+    if (state === 'waiting') return 'waiting'
+    if (state === 'just_finished') return 'emerald'
+    return 'idle'
+  }
+
   private buildStatusBadge(bot: FleetBotNode, msg: UiMessages): HTMLElement {
-    const isCvd = this.theme === 'cvd'
+    const group = el('span', 'bf-tc-status-group')
     const st = bot.state
-    let glyph = '●'
-    let label = msg.badgeRunning
-    let tone = 'running'
 
     if (st === 'running_needs_you' || st === 'needs_you') {
-      glyph = '▲'
-      tone = 'needs-you'
       const cnt = Math.max(1, bot.needsYouCount)
-      label = isCvd ? `${msg.cvdBadgeNeedsYou} ${cnt}` : `${msg.badgeNeedsYou} ${cnt}`
-    } else if (st === 'error') {
-      glyph = '!'
-      tone = 'error'
-      label = isCvd ? msg.cvdBadgeError : msg.badgeError
-    } else if (st === 'running') {
-      glyph = '●'
-      tone = 'running'
-      const cnt = Math.max(1, bot.runningWorkerCount)
-      label = msg.badgeRunningCount(cnt)
-    } else if (st === 'waiting') {
-      glyph = '◆'
-      tone = 'waiting'
-      label = isCvd ? msg.cvdBadgeWaiting : msg.badgeWaiting
-    } else if (st === 'just_finished') {
-      glyph = '✓'
-      tone = 'done'
-      label = isCvd ? msg.cvdBadgeDone : msg.badgeJustFinished
-    } else if (st === 'planned') {
-      glyph = '□'
-      tone = 'planned'
-      const cnt = Math.max(1, bot.plannedCount)
-      label = isCvd ? `${msg.cvdBadgePlanned} ${cnt}` : msg.badgePlannedCount(cnt)
+      const label = `${msg.badgeNeedsYou} ${cnt}`
+      const badge = el('span', 'bf-tc-status bf-tc-status--needs-you bf-tabular-nums')
+      badge.title = label
+      badge.setAttribute('aria-label', label)
+      badge.appendChild(createBellSvg('bf-tc-status-svg', false))
+      badge.appendChild(el('span', 'bf-tc-status-count', String(cnt)))
+      group.appendChild(badge)
+
+      if (st === 'running_needs_you' && bot.runningWorkerCount > 0) {
+        const runLabel = msg.badgeRunningCount(bot.runningWorkerCount)
+        const runBadge = el('span', 'bf-tc-status bf-tc-status--running bf-tabular-nums')
+        runBadge.title = runLabel
+        runBadge.setAttribute('aria-label', runLabel)
+        runBadge.appendChild(createGearSvg('bf-tc-status-svg'))
+        runBadge.appendChild(el('span', 'bf-tc-status-count', String(bot.runningWorkerCount)))
+        group.appendChild(runBadge)
+      }
+      return group
     }
 
-    const badge = el('span', `bf-tc-status bf-tc-status--${tone} bf-tabular-nums`)
-    const glyphEl = el('span', 'bf-tc-status-glyph', glyph)
-    glyphEl.setAttribute('aria-hidden', 'true')
-    badge.appendChild(glyphEl)
-    badge.appendChild(el('span', 'bf-tc-status-label', label))
-    return badge
+    if (st === 'error') {
+      const badge = el('span', 'bf-tc-status bf-tc-status--error')
+      badge.title = msg.badgeError
+      badge.setAttribute('aria-label', msg.badgeError)
+      badge.appendChild(createAlertTriangleSvg('bf-tc-status-svg'))
+      group.appendChild(badge)
+      return group
+    }
+
+    if (st === 'running') {
+      const cnt = Math.max(1, bot.runningWorkerCount)
+      const label = msg.badgeRunningCount(cnt)
+      const badge = el('span', 'bf-tc-status bf-tc-status--running bf-tabular-nums')
+      badge.title = label
+      badge.setAttribute('aria-label', label)
+      badge.appendChild(createGearSvg('bf-tc-status-svg'))
+      badge.appendChild(el('span', 'bf-tc-status-count', String(cnt)))
+      group.appendChild(badge)
+      return group
+    }
+
+    if (st === 'waiting') {
+      const label = bot.waitingLabel ? msg.badgeWaitingTarget(bot.waitingLabel) : msg.badgeWaiting
+      const badge = el('span', 'bf-tc-status bf-tc-status--waiting')
+      badge.title = label
+      badge.setAttribute('aria-label', label)
+      badge.appendChild(createHourglassSvg('bf-tc-status-svg', false))
+      group.appendChild(badge)
+      return group
+    }
+
+    if (st === 'just_finished') {
+      const badge = el('span', 'bf-tc-status bf-tc-status--done')
+      badge.title = msg.badgeJustFinished
+      badge.setAttribute('aria-label', msg.badgeJustFinished)
+      badge.appendChild(createCheckSvg('bf-tc-status-svg', false))
+      group.appendChild(badge)
+      return group
+    }
+
+    const cnt = Math.max(1, bot.plannedCount)
+    const label = msg.badgePlannedCount(cnt)
+    const badge = el('span', 'bf-tc-status bf-tc-status--planned bf-tabular-nums')
+    badge.title = label
+    badge.setAttribute('aria-label', label)
+    badge.appendChild(createPlannedSvg('bf-tc-status-svg'))
+    badge.appendChild(el('span', 'bf-tc-status-count', String(cnt)))
+    group.appendChild(badge)
+    return group
   }
 
   private buildTaskCard(
@@ -2221,20 +2502,9 @@ export class BotFleetApp {
     }
 
     const cachedChats = this.openChatsCountCache.get(bot.id) ?? null
-    const drawerBtn = el(
-      'button',
-      'bf-tc-drawer-btn bf-tabular-nums',
-      msg.cardDrawerButton(cachedChats)
+    headerActions.appendChild(
+      this.buildDrawerIconButton(bot, cachedChats, 'bf-tc-drawer-btn', msg)
     )
-    drawerBtn.type = 'button'
-    drawerBtn.dataset.openDrawer = bot.id
-    drawerBtn.title = msg.detailDialogAriaLabel(bot.name)
-    drawerBtn.setAttribute('aria-label', `${bot.name} · ${msg.cardDrawerButton(cachedChats)}`)
-    drawerBtn.addEventListener('click', (e) => {
-      e.stopPropagation()
-      this.openBotDetail(bot, drawerBtn, { initialTab: 'chats' })
-    })
-    headerActions.appendChild(drawerBtn)
 
     header.appendChild(headerActions)
     card.appendChild(header)
@@ -2243,7 +2513,7 @@ export class BotFleetApp {
     const body = el('div', 'bf-tc-body')
     let hasBodyContent = false
 
-    // 2A. Needs You callout blocks (Title + Full Question — NEVER drop question!)
+    // 2A. Needs You callout blocks (Title + Full Question — NEVER drop question! Zero repeated '去拍板' text)
     if (bot.needsYouItems.length > 0) {
       hasBodyContent = true
       const nyLimit = 2
@@ -2253,6 +2523,8 @@ export class BotFleetApp {
         const nyBtn = el('button', 'bf-tc-ny-btn')
         nyBtn.type = 'button'
         nyBtn.dataset.needsYouUid = ny.uid
+        nyBtn.title = `${ny.title} — ${msg.detailGoDecide}`
+        nyBtn.setAttribute('aria-label', `${ny.title} — ${msg.detailGoDecide}`)
 
         const nyText = el('span', 'bf-tc-ny-text')
         nyText.appendChild(el('span', 'bf-tc-ny-title', ny.title))
@@ -2260,7 +2532,9 @@ export class BotFleetApp {
           nyText.appendChild(el('span', 'bf-tc-ny-question', ny.question.trim()))
         }
         nyBtn.appendChild(nyText)
-        nyBtn.appendChild(el('span', 'bf-tc-ny-cta', msg.detailGoDecide))
+        const nyArrow = el('span', 'bf-tc-ny-cta', '↗')
+        nyArrow.setAttribute('aria-hidden', 'true')
+        nyBtn.appendChild(nyArrow)
 
         nyBtn.addEventListener('click', () => {
           if (hasActiveTextSelection()) return
@@ -2284,9 +2558,14 @@ export class BotFleetApp {
 
       const extraNy = Math.max(bot.needsYouCount, bot.needsYouItems.length) - shownNy.length
       if (extraNy > 0) {
-        const moreNy = el('button', 'bf-tc-more-btn bf-tabular-nums', msg.cardMoreNeedsYou(extraNy))
+        const moreNyLabel = msg.cardMoreNeedsYou(extraNy)
+        const moreNy = el('button', 'bf-tc-more-btn bf-tc-more-btn--ny bf-tabular-nums')
         moreNy.type = 'button'
         moreNy.dataset.openTasksDrawer = bot.id
+        moreNy.title = moreNyLabel
+        moreNy.setAttribute('aria-label', moreNyLabel)
+        moreNy.appendChild(createBellSvg('bf-tc-more-svg', false))
+        moreNy.appendChild(el('span', '', `+${extraNy}`))
         moreNy.addEventListener('click', (e) => {
           e.stopPropagation()
           this.openBotDetail(bot, moreNy, { initialTab: 'tasks', focusFirstNeedsYouCta: true })
@@ -2314,7 +2593,7 @@ export class BotFleetApp {
         const iconSlot = el('span', 'bf-tc-task-icon')
         iconSlot.setAttribute('aria-hidden', 'true')
         if (wk.state === 'failed') {
-          iconSlot.appendChild(createErrorSvg('bf-tc-svg bf-tc-svg--error'))
+          iconSlot.appendChild(createAlertTriangleSvg('bf-tc-svg bf-tc-svg--error'))
         } else if (wk.state === 'blocked') {
           iconSlot.appendChild(createBellSvg('bf-tc-svg bf-tc-svg--amber', false))
         } else if (wk.state === 'working') {
@@ -2351,9 +2630,14 @@ export class BotFleetApp {
 
       const extraWorkers = visibleWorkers.length - shownWorkers.length
       if (extraWorkers > 0) {
-        const moreTasks = el('button', 'bf-tc-more-btn bf-tabular-nums', msg.cardMoreTasks(extraWorkers))
+        const moreTasksLabel = msg.cardMoreTasks(extraWorkers)
+        const moreTasks = el('button', 'bf-tc-more-btn bf-tabular-nums')
         moreTasks.type = 'button'
         moreTasks.dataset.openTasksDrawer = bot.id
+        moreTasks.title = moreTasksLabel
+        moreTasks.setAttribute('aria-label', moreTasksLabel)
+        moreTasks.appendChild(createGearSvg('bf-tc-more-svg'))
+        moreTasks.appendChild(el('span', '', `+${extraWorkers}`))
         moreTasks.addEventListener('click', (e) => {
           e.stopPropagation()
           this.openBotDetail(bot, moreTasks, { initialTab: 'tasks' })
@@ -2399,13 +2683,16 @@ export class BotFleetApp {
       body.appendChild(doneBtn)
     } else if (bot.state === 'planned' && bot.plannedCount > 0) {
       hasBodyContent = true
-      const planBtn = el('button', 'bf-tc-task-btn bf-tc-task-btn--planned')
+      const planLabel = msg.sealPlannedAriaLabel(bot.plannedCount)
+      const planBtn = el('button', 'bf-tc-task-btn bf-tc-task-btn--planned bf-tabular-nums')
       planBtn.type = 'button'
+      planBtn.title = planLabel
+      planBtn.setAttribute('aria-label', planLabel)
       const iconSlot = el('span', 'bf-tc-task-icon')
       iconSlot.setAttribute('aria-hidden', 'true')
       iconSlot.appendChild(createPlannedSvg('bf-tc-svg bf-tc-svg--planned'))
       planBtn.appendChild(iconSlot)
-      planBtn.appendChild(el('span', 'bf-tc-task-title', msg.sealPlannedAriaLabel(bot.plannedCount)))
+      planBtn.appendChild(el('span', 'bf-tc-task-title', String(bot.plannedCount)))
       planBtn.appendChild(el('span', 'bf-tc-task-arrow', '↗'))
       planBtn.addEventListener('click', () => {
         if (hasActiveTextSelection()) return
@@ -2414,28 +2701,97 @@ export class BotFleetApp {
       body.appendChild(planBtn)
     }
 
-    // 2C. Single-Line Cross-Bot Collaboration Row (replaces Squad solar system & dashed arc rail!)
+    // 2C. Item 983: Icon + Peer Mini-Avatar Cross-Bot Collaboration Row + Hover Peer Spotlight hooks
     const activeEdges = this.selectActivePeerEdges(bot)
     if (activeEdges.length > 0) {
       hasBodyContent = true
       const primaryEdge = activeEdges[0]
       const peerName = primaryEdge.peerBotName.trim()
-      const label =
-        primaryEdge.direction === 'outbound'
-          ? msg.cardCollabOutbound(peerName, primaryEdge.topicShort)
-          : msg.cardCollabInbound(peerName, primaryEdge.topicShort)
+      const allPeerIds = [...new Set(activeEdges.map((e) => e.peerBotId))]
+      const fullAriaParts = activeEdges.map((e) =>
+        e.direction === 'outbound'
+          ? msg.cardCollabOutbound(e.peerBotName.trim(), e.topicShort)
+          : msg.cardCollabInbound(e.peerBotName.trim(), e.topicShort)
+      )
+      const fullTooltip = fullAriaParts.join(' · ')
 
-      const collabBtn = el('button', 'bf-tc-collab-btn')
+      const collabBtn = el(
+        'button',
+        `bf-tc-collab-btn bf-tc-collab-btn--${primaryEdge.direction}`
+      )
       collabBtn.type = 'button'
+      collabBtn.dataset.collabOwner = bot.id
       collabBtn.dataset.collabPeer = primaryEdge.peerBotId
-      collabBtn.title = label
-      collabBtn.appendChild(el('span', 'bf-tc-collab-glyph', '⇄'))
-      collabBtn.appendChild(el('span', 'bf-tc-collab-text', label))
-      if (activeEdges.length > 1) {
+      collabBtn.dataset.collabPeers = allPeerIds.join(',')
+      collabBtn.dataset.collabDir = primaryEdge.direction
+      collabBtn.title = fullTooltip
+      collabBtn.setAttribute('aria-label', fullTooltip)
+
+      const dirSlot = el('span', 'bf-tc-collab-dir')
+      dirSlot.setAttribute('aria-hidden', 'true')
+      if (primaryEdge.direction === 'outbound') {
+        dirSlot.appendChild(createHourglassSvg('bf-tc-collab-dir-svg bf-tc-collab-dir--out', false))
+      } else {
+        dirSlot.appendChild(createReplyAssistSvg('bf-tc-collab-dir-svg bf-tc-collab-dir--in'))
+      }
+      collabBtn.appendChild(dirSlot)
+
+      const primaryPeerBot = snap.bots.find((b) => b.id === primaryEdge.peerBotId)
+      const avWrap = el('span', 'bf-tc-collab-av-wrap')
+      avWrap.setAttribute('aria-hidden', 'true')
+      const avSlot = el('span', 'bf-tc-collab-av')
+      if (primaryPeerBot) {
+        avSlot.dataset.avatarBot = primaryPeerBot.id
+        this.populateAvatarSlot(avSlot, primaryPeerBot)
+      } else {
+        avSlot.style.background = pickColor(primaryEdge.peerBotId)
+        avSlot.textContent = computeInitials(peerName)
+      }
+      avWrap.appendChild(avSlot)
+      const peerTone = this.getPeerStateDotTone(primaryPeerBot?.state)
+      avWrap.appendChild(el('span', `bf-tc-collab-dot bf-tc-collab-dot--${peerTone}`))
+      collabBtn.appendChild(avWrap)
+
+      const displayTopic = primaryEdge.topicShort.trim() || peerName
+      collabBtn.appendChild(el('span', 'bf-tc-collab-text', displayTopic))
+
+      // Secondary peer mini-avatar stack (up to 2 peers + pure numeric +N if >= 3 secondary peers)
+      const secondaryEdges: FleetPeerEdge[] = []
+      const seenPeers = new Set<string>([primaryEdge.peerBotId])
+      for (const edge of activeEdges.slice(1)) {
+        if (seenPeers.has(edge.peerBotId)) continue
+        seenPeers.add(edge.peerBotId)
+        secondaryEdges.push(edge)
+      }
+      if (secondaryEdges.length > 0) {
+        const stack = el('span', 'bf-tc-collab-stack')
+        stack.setAttribute('aria-hidden', 'true')
+        for (const extra of secondaryEdges.slice(0, 2)) {
+          const extraBot = snap.bots.find((b) => b.id === extra.peerBotId)
+          const mini = el('span', 'bf-tc-collab-stack-av')
+          mini.title = extra.peerBotName.trim()
+          if (extraBot) {
+            mini.dataset.avatarBot = extraBot.id
+            this.populateAvatarSlot(mini, extraBot)
+          } else {
+            mini.style.background = pickColor(extra.peerBotId)
+            mini.textContent = computeInitials(extra.peerBotName)
+          }
+          stack.appendChild(mini)
+        }
+        if (secondaryEdges.length > 2) {
+          stack.appendChild(
+            el('span', 'bf-tc-collab-more bf-tabular-nums', `+${secondaryEdges.length - 2}`)
+          )
+        }
+        collabBtn.appendChild(stack)
+      } else if (activeEdges.length > 1) {
+        // Multiple topics with the same peer
         collabBtn.appendChild(
           el('span', 'bf-tc-collab-more bf-tabular-nums', `+${activeEdges.length - 1}`)
         )
       }
+
       collabBtn.appendChild(el('span', 'bf-tc-collab-arrow', '↗'))
       collabBtn.addEventListener('click', () => {
         if (hasActiveTextSelection()) return
@@ -2470,44 +2826,49 @@ export class BotFleetApp {
   private buildStandbySection(
     idleBots: readonly FleetBotNode[],
     snap: FleetSnapshot,
-    cols: 1 | 2,
+    _cols: 1 | 2,
     isAllIdle: boolean,
     msg: UiMessages
   ): HTMLElement {
+    const standbyCols = computeStandbyColumns(this.width)
+    const secTitle = msg.standbyShelfTitle(idleBots.length)
     const sec = el('section', `bf-standby-section${isAllIdle ? ' is-all-idle' : ''}`)
-    sec.setAttribute('aria-label', msg.standbyShelfTitle(idleBots.length))
+    sec.setAttribute('aria-label', secTitle)
 
     if (!isAllIdle) {
-      const header = el('div', 'bf-standby-header')
-      header.appendChild(
-        el('h2', 'bf-standby-title bf-tabular-nums', msg.standbyShelfTitle(idleBots.length))
-      )
-      sec.appendChild(header)
+      const divider = el('div', 'bf-standby-divider')
+      const chip = el('span', 'bf-standby-divider-chip bf-tabular-nums')
+      chip.title = secTitle
+      chip.setAttribute('aria-label', secTitle)
+      chip.appendChild(createStandbyIconSvg('bf-standby-divider-svg'))
+      chip.appendChild(el('span', '', String(idleBots.length)))
+      divider.appendChild(chip)
+      sec.appendChild(divider)
     }
 
-    const list = el('div', `bf-standby-list bf-standby-list--cols-${cols}`)
+    const list = el('div', `bf-standby-list bf-standby-list--cols-${standbyCols}`)
+    list.dataset.standbyCols = String(standbyCols)
     for (const bot of idleBots) {
-      const latestUnread = this.getLatestUnreadCompletionForBot(snap, bot.id)
+      const unreadItems = this.getUnreadCompletionsForBot(snap, bot.id)
+      const latestUnread = unreadItems[0] ?? null
       const row = el('div', `bf-standby-row${latestUnread ? ' has-unread' : ''}`)
+      row.dataset.botCard = bot.id
 
-      // Primary action: click Bot body -> direct jump to Main Chat
+      // Primary action: click Bot body -> direct jump to Main Chat (zero grey specialty prose!)
       const mainBtn = el('button', 'bf-standby-main')
       mainBtn.type = 'button'
       mainBtn.dataset.botId = bot.id
       mainBtn.setAttribute('aria-label', msg.idleTileAriaLabel(bot.name))
-      mainBtn.title = msg.quickChatTooltip
+      mainBtn.title = bot.specialty
+        ? `${bot.name} — ${bot.specialty}`
+        : `${bot.name} — ${msg.quickChatTooltip}`
 
       const av = el('span', 'bf-standby-av')
       av.dataset.avatarBot = bot.id
       this.populateAvatarSlot(av, bot)
       mainBtn.appendChild(av)
 
-      const nameCol = el('span', 'bf-standby-info')
-      nameCol.appendChild(el('span', 'bf-standby-name', bot.name))
-      if (bot.specialty) {
-        nameCol.appendChild(el('span', 'bf-standby-sub', bot.specialty))
-      }
-      mainBtn.appendChild(nameCol)
+      mainBtn.appendChild(el('span', 'bf-standby-name', bot.name))
 
       mainBtn.addEventListener('click', (e) => {
         if (hasActiveTextSelection()) return
@@ -2529,20 +2890,18 @@ export class BotFleetApp {
       })
       row.appendChild(mainBtn)
 
-      // Fix Interaction Break #2: independent clickable emerald badge for unread completion
+      // Independent clickable emerald icon badge: [CheckSvg] or [CheckSvg N] when >= 2 unread
       if (latestUnread) {
-        const unreadBtn = el('button', 'bf-standby-unread-btn')
+        const unreadBtn = el('button', 'bf-standby-unread-btn bf-tabular-nums')
         unreadBtn.type = 'button'
         unreadBtn.dataset.unreadCompletion = latestUnread.id
-        unreadBtn.title = latestUnread.summary || msg.idleUnreadDotTooltip
-        unreadBtn.setAttribute(
-          'aria-label',
-          `${bot.name}: ${latestUnread.summary || msg.idleUnreadDotTooltip}`
-        )
-        unreadBtn.appendChild(el('span', 'bf-standby-unread-dot', this.theme === 'cvd' ? '✓' : ''))
-        unreadBtn.appendChild(
-          el('span', 'bf-standby-unread-label', msg.cardUnreadCompletionChip)
-        )
+        const preview = latestUnread.summary || msg.idleUnreadDotTooltip
+        unreadBtn.title = preview
+        unreadBtn.setAttribute('aria-label', `${bot.name}: ${preview}`)
+        unreadBtn.appendChild(createCheckSvg('bf-standby-unread-svg', false))
+        if (unreadItems.length >= 2) {
+          unreadBtn.appendChild(el('span', 'bf-standby-unread-count', String(unreadItems.length)))
+        }
         unreadBtn.addEventListener('click', (e) => {
           e.stopPropagation()
           if (hasActiveTextSelection()) return
@@ -2551,22 +2910,11 @@ export class BotFleetApp {
         row.appendChild(unreadBtn)
       }
 
-      // Secondary action: explicit [視窗] button -> flat Detail Drawer on Chats tab (never eats unread dot)
+      // Secondary action: icon-only quiet [❐] for <=1/uncached, [❐ N] for >=2 cached windows
       const cachedChats = this.openChatsCountCache.get(bot.id) ?? null
-      const drawerBtn = el(
-        'button',
-        'bf-standby-drawer-btn bf-tabular-nums',
-        msg.cardDrawerButton(cachedChats)
+      row.appendChild(
+        this.buildDrawerIconButton(bot, cachedChats, 'bf-standby-drawer-btn', msg)
       )
-      drawerBtn.type = 'button'
-      drawerBtn.dataset.openDrawer = bot.id
-      drawerBtn.title = msg.detailDialogAriaLabel(bot.name)
-      drawerBtn.setAttribute('aria-label', `${bot.name} · ${msg.cardDrawerButton(cachedChats)}`)
-      drawerBtn.addEventListener('click', (e) => {
-        e.stopPropagation()
-        this.openBotDetail(bot, drawerBtn, { initialTab: 'chats' })
-      })
-      row.appendChild(drawerBtn)
 
       list.appendChild(row)
     }
@@ -2642,13 +2990,17 @@ export class BotFleetApp {
     msg: UiMessages
   ): HTMLElement {
     const coalesced = coalesceCompletionsByBot(settled)
+    const unreadGroups = coalesced.filter((g) => g.hasUnread)
+    const displayGroups = unreadGroups.length > 0 ? unreadGroups : coalesced
     const total = settled.length
     const unread = settled.filter((c) => c.readAt === null).length
     const isUnread = unread > 0
     const isOpen = this.popover?.kind === 'receipt-tray'
     const isWide = this.width >= 420
-    const isTerminal = this.theme === 'terminal'
-    const arrow = isOpen ? '▾' : '▴'
+
+    const latestItem = displayGroups[0]?.latest ?? settled[0]
+    const summaryText = latestItem?.summary || msg.receiptFallbackSummary
+    const dockAria = msg.receiptDockAriaLabel(total, unread)
 
     const btn = el(
       'button',
@@ -2656,62 +3008,20 @@ export class BotFleetApp {
     )
     btn.type = 'button'
     btn.dataset.receiptDock = '1'
+    btn.title = `${dockAria} — ${summaryText}`
     btn.setAttribute('aria-expanded', String(isOpen))
     btn.setAttribute('aria-controls', 'bf-receipt-tray')
-    btn.setAttribute('aria-label', msg.receiptDockAriaLabel(total, unread))
+    btn.setAttribute('aria-label', dockAria)
 
-    if (isTerminal) {
-      // Unified UNREAD terminology across themes
-      const label = isUnread
-        ? `[✓ ${total} DONE · ${unread} UNREAD ${arrow}]`
-        : `[✓ ${total} DONE ${arrow}]`
-      btn.appendChild(el('span', 'bf-receipt-dock-text bf-tabular-nums', label))
-    } else {
-      btn.appendChild(this.buildReceiptAvatarStack(snap, coalesced, isWide ? 3 : 2))
-      const checkEl = el('span', 'bf-receipt-dock-check', '✓')
-      checkEl.setAttribute('aria-hidden', 'true')
-      btn.appendChild(checkEl)
-
-      if (isWide) {
-        const latestGroup = coalesced[0]
-        const latestItem = latestGroup?.latest
-        const leadText =
-          total === 1 && latestGroup
-            ? msg.receiptDockWideLeadSingle(latestGroup.botName)
-            : msg.receiptDockWideLeadMulti(latestGroup?.botName ?? '', total)
-        const summaryText = latestItem?.summary || msg.receiptFallbackSummary
-        const relTime = latestItem
-          ? formatRelativeTime(latestItem.completedAt, Date.now(), msg)
-          : ''
-        const wideBody = el('span', 'bf-receipt-dock-text bf-tabular-nums')
-        wideBody.appendChild(el('span', 'bf-receipt-dock-lead', leadText))
-        if (isUnread) {
-          wideBody.appendChild(el('span', 'bf-receipt-dock-sep', '\u00a0·\u00a0'))
-          wideBody.appendChild(
-            el('span', 'bf-receipt-dock-unread', msg.receiptSectionUnread(unread))
-          )
-        }
-        wideBody.appendChild(el('span', 'bf-receipt-dock-sep', '\u00a0·\u00a0'))
-        wideBody.appendChild(
-          el(
-            'span',
-            'bf-receipt-dock-summary',
-            `${msg.receiptDockLatestPrefix}${summaryText}${relTime ? ` (${relTime})` : ''}`
-          )
-        )
-        btn.appendChild(wideBody)
-        const cta = el('span', 'bf-receipt-dock-cta')
-        cta.appendChild(el('span', '', msg.receiptDockViewLabel))
-        cta.appendChild(createChevronUpSvg('bf-receipt-dock-chevron'))
-        btn.appendChild(cta)
-      } else {
-        const narrowText = isUnread
-          ? msg.receiptDockNarrowUnread(total, unread)
-          : msg.receiptDockNarrowRead(total)
-        btn.appendChild(el('span', 'bf-receipt-dock-text bf-tabular-nums', narrowText))
-        btn.appendChild(createChevronUpSvg('bf-receipt-dock-chevron'))
-      }
-    }
+    // Unified icon-first dock across all 5 themes (including Terminal):
+    // [ CheckSvg | unread Bot mini-avatar stack | unreadCount | latest summary… | ChevronUpSvg ]
+    btn.appendChild(createCheckSvg('bf-receipt-dock-check-svg', false))
+    btn.appendChild(this.buildReceiptAvatarStack(snap, displayGroups, isWide ? 3 : 2))
+    btn.appendChild(
+      el('span', 'bf-receipt-dock-count bf-tabular-nums', String(isUnread ? unread : total))
+    )
+    btn.appendChild(el('span', 'bf-receipt-dock-summary', summaryText))
+    btn.appendChild(createChevronUpSvg('bf-receipt-dock-chevron'))
 
     btn.addEventListener('click', (e) => {
       e.stopPropagation()
@@ -2767,24 +3077,33 @@ export class BotFleetApp {
       for (const bot of matches.slice(0, 12)) {
         const row = el('button', 'bf-search-item')
         row.type = 'button'
+        if (bot.specialty) {
+          row.title = `${bot.name} — ${bot.specialty}`
+        }
 
         const left = el('span', 'bf-search-item-lead')
-        const dot = el('span', `bf-search-status-dot bf-search-status-dot--${bot.state}`)
-        dot.setAttribute('aria-hidden', 'true')
-        left.appendChild(dot)
+        const av = el('span', 'bf-search-av')
+        av.dataset.avatarBot = bot.id
+        this.populateAvatarSlot(av, bot)
+        left.appendChild(av)
 
         const textWrap = el('span', 'bf-search-item-text')
         textWrap.appendChild(el('span', 'bf-search-item-name', bot.name))
+        // Never fall back to grey bot.specialty prose in search results!
         const preview =
           bot.needsYouItems[0]?.title ||
           bot.workers[0]?.taskTitle ||
-          (showGroupSub ? grpName.get(bot.groupId) : bot.specialty) ||
+          (showGroupSub ? grpName.get(bot.groupId) : '') ||
           ''
         if (preview) {
           textWrap.appendChild(el('span', 'bf-search-item-sub', preview))
         }
         left.appendChild(textWrap)
         row.appendChild(left)
+
+        if (isBotActiveState(bot.state)) {
+          row.appendChild(this.buildStatusBadge(bot, msg))
+        }
 
         row.addEventListener('click', () => {
           this.searchOpen = false
@@ -2868,7 +3187,10 @@ export class BotFleetApp {
       box.style.right = '8px'
       box.style.top = '40px'
 
-      box.appendChild(el('div', 'bf-popover-title', msg.moreMenuThemeSection))
+      const themeTitle = el('div', 'bf-popover-title bf-popover-title--icon')
+      themeTitle.appendChild(createThemeIconSvg(this.theme, 'bf-menu-icon'))
+      themeTitle.appendChild(el('span', '', msg.moreMenuThemeSection))
+      box.appendChild(themeTitle)
       const themeList = buildThemeMenuElement({
         activeTheme: this.theme,
         msg,
@@ -2888,9 +3210,10 @@ export class BotFleetApp {
 
       box.appendChild(el('div', 'bf-popover-sep'))
 
-      const orgItem = el('button', 'bf-menu-item', msg.moreMenuOrganizeGroups)
-      orgItem.type = 'button'
-      orgItem.setAttribute('role', 'menuitem')
+      const orgItem = makeIconMenuBtn(
+        msg.moreMenuOrganizeGroups,
+        createOrganizeGridSvg('bf-menu-icon')
+      )
       orgItem.dataset.moreOrganize = '1'
       orgItem.addEventListener('click', () => {
         this.popover = null
@@ -2900,13 +3223,11 @@ export class BotFleetApp {
       box.appendChild(orgItem)
 
       if (settledCompletions.length > 0) {
-        const compItem = el(
-          'button',
-          'bf-menu-item bf-tabular-nums',
-          msg.moreMenuRecentCompletions(settledCompletions.length)
+        const compItem = makeIconMenuBtn(
+          msg.moreMenuRecentCompletions(settledCompletions.length),
+          createCheckSvg('bf-menu-icon', false),
+          'bf-tabular-nums'
         )
-        compItem.type = 'button'
-        compItem.setAttribute('role', 'menuitem')
         compItem.dataset.moreCompletions = '1'
         compItem.addEventListener('click', (e) => {
           e.stopPropagation()
@@ -3058,14 +3379,20 @@ export class BotFleetApp {
     box.style.maxHeight = `${maxTrayH}px`
 
     const header = el('div', 'bf-receipt-tray-header')
-    header.appendChild(
-      el('span', 'bf-receipt-tray-title bf-tabular-nums', msg.receiptTrayTitle(settled.length))
-    )
+    const trayTitle = el('span', 'bf-receipt-tray-title bf-tabular-nums')
+    trayTitle.title = msg.receiptTrayTitle(settled.length)
+    trayTitle.setAttribute('aria-label', msg.receiptTrayTitle(settled.length))
+    trayTitle.appendChild(createCheckSvg('bf-receipt-tray-check-svg', false))
+    trayTitle.appendChild(el('span', '', String(settled.length)))
+    header.appendChild(trayTitle)
 
     const headerActions = el('div', 'bf-receipt-tray-actions')
     if (unreadTotal > 0) {
-      const markAllBtn = el('button', 'bf-receipt-mark-all-btn', msg.receiptMarkAllRead)
+      const markAllBtn = el('button', 'bf-receipt-mark-all-btn bf-receipt-icon-btn')
       markAllBtn.type = 'button'
+      markAllBtn.title = msg.receiptMarkAllRead
+      markAllBtn.setAttribute('aria-label', msg.receiptMarkAllRead)
+      markAllBtn.appendChild(createCheckDoubleSvg('bf-receipt-action-svg'))
       markAllBtn.addEventListener('click', (e) => {
         e.stopPropagation()
         void this.markAllCompletionsRead()
@@ -3091,7 +3418,6 @@ export class BotFleetApp {
     const listEl = el('div', 'bf-receipt-tray-list')
     const unreadGroups = coalesced.filter((g) => g.hasUnread)
     const readGroups = coalesced.filter((g) => !g.hasUnread)
-    const showSectionHeaders = unreadGroups.length > 0 && readGroups.length > 0
     const nowMs = Date.now()
 
     const renderGroup = (grp: CoalescedBotCompletions): void => {
@@ -3105,33 +3431,8 @@ export class BotFleetApp {
       }
     }
 
-    if (unreadGroups.length > 0) {
-      if (showSectionHeaders) {
-        const unreadItemCount = unreadGroups.reduce((sum, g) => sum + g.unreadCount, 0)
-        listEl.appendChild(
-          el(
-            'div',
-            'bf-receipt-section-divider bf-tabular-nums',
-            msg.receiptSectionUnread(unreadItemCount)
-          )
-        )
-      }
-      for (const grp of unreadGroups) renderGroup(grp)
-    }
-
-    if (readGroups.length > 0) {
-      if (showSectionHeaders) {
-        const readItemCount = readGroups.reduce((sum, g) => sum + g.totalCount, 0)
-        listEl.appendChild(
-          el(
-            'div',
-            'bf-receipt-section-divider bf-tabular-nums',
-            msg.receiptSectionRead(readItemCount)
-          )
-        )
-      }
-      for (const grp of readGroups) renderGroup(grp)
-    }
+    for (const grp of unreadGroups) renderGroup(grp)
+    for (const grp of readGroups) renderGroup(grp)
 
     box.appendChild(listEl)
     return box
@@ -3307,9 +3608,11 @@ export class BotFleetApp {
 
     const actions = el('div', 'bf-receipt-row-actions')
     if (bot) {
-      const detailBtn = el('button', 'bf-receipt-act-btn', msg.receiptDetailTooltip)
+      const detailBtn = el('button', 'bf-receipt-act-btn bf-receipt-detail-btn')
       detailBtn.type = 'button'
       detailBtn.title = msg.receiptDetailTooltip
+      detailBtn.setAttribute('aria-label', `${item.botName} · ${msg.receiptDetailTooltip}`)
+      detailBtn.appendChild(createWindowsStackSvg('bf-receipt-detail-svg'))
       detailBtn.addEventListener('click', (e) => {
         e.stopPropagation()
         this.popover = null

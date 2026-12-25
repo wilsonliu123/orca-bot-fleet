@@ -516,7 +516,8 @@ describe('card-detail: dynamic Stat Strip, Planned promotion, FLIP geometry, Esc
     assert.equal(tfCore.sx, tfCore.scale)
 
     const grp: FleetGroup = { id: 'grp-project', name: '專案維護', order: 0, isCustom: false }
-    assert.deepEqual(deriveAttributePills(makeBot(), grp, 'en'), ['Projects', 'codex'])
+    // Item 983 removes low-signal engine pill ('codex') and keeps only non-default group badge
+    assert.deepEqual(deriveAttributePills(makeBot(), grp, 'en'), ['Projects'])
     assert.equal(buildWorkingTasks(makeDetail(), makeBot()).length, 0)
   })
 
