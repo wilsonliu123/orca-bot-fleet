@@ -656,11 +656,11 @@ describe('layout: responsive single-screen geometry across 18/30/50 bots and 340
     assert.deepEqual(sipxNode?.memberStates, [
       'running_needs_you',
       'needs_you',
+      'error',
       'running',
       'waiting',
       'just_finished',
       'planned',
-      'error',
       'idle'
     ])
 

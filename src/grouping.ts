@@ -3,10 +3,6 @@ import type { FleetGroup, FleetGroupAssignment, FleetGroupsStoreV1 } from './pro
 export const UNCATEGORIZED_GROUP_ID = 'grp-uncategorized'
 
 export const DEFAULT_GROUPS: readonly FleetGroup[] = [
-  { id: 'grp-sipx', name: 'SIPX 專案線', order: 0, isCustom: false },
-  { id: 'grp-project', name: '專案維護', order: 1, isCustom: false },
-  { id: 'grp-staff', name: '跨專案幕僚', order: 2, isCustom: false },
-  { id: 'grp-bridge', name: '群組橋接', order: 3, isCustom: false },
   { id: UNCATEGORIZED_GROUP_ID, name: '未分類', order: 99, isCustom: false, isSystemDefault: true }
 ]
 
@@ -18,106 +14,10 @@ export interface ClassifiableBot {
   specialty?: string
 }
 
-interface ClassificationRule {
-  groupId: string
-  patterns: readonly RegExp[]
-}
-
-const CLASSIFICATION_RULES: readonly ClassificationRule[] = [
-  {
-    groupId: 'grp-bridge',
-    patterns: [
-      /ailepro\s*橋接/i,
-      /ailepro\s*桥接/i,
-      /bots\s*乐园/i,
-      /bots\s*樂園/i,
-      /群組連線/i,
-      /群组连线/i,
-      /對話機器人/i,
-      /对话机器人/i
-    ]
-  },
-  {
-    groupId: 'grp-sipx',
-    patterns: [
-      /\bsipx\b/i,
-      /ai3-sipx/i,
-      /origin-sipx/i,
-      /sipx-next/i,
-      /original-sipxer/i,
-      /ip-pbx/i,
-      /hackcoder/i
-    ]
-  },
-  {
-    groupId: 'grp-staff',
-    patterns: [
-      /\bevaluator\b/i,
-      /pr\s*审查/i,
-      /pr\s*審查/i,
-      /ui\/ux/i,
-      /ut\s*developer/i,
-      /單元測試/i,
-      /单元测试/i,
-      /bot\s*训练师/i,
-      /bot\s*訓練師/i,
-      /hacker-test/i,
-      /安全審計/i,
-      /安全审计/i,
-      /appsec/i,
-      /chief\s*of\s*staff/i,
-      /艦隊運維/i,
-      /舰队运维/i,
-      /跨專案/i,
-      /跨项目/i,
-      /workflow\s*skill/i,
-      /team-skills/i,
-      /個人助理/i,
-      /个人助理/i
-    ]
-  },
-  {
-    groupId: 'grp-project',
-    patterns: [
-      /orca-token-used/i,
-      /orca-bot-fleet/i,
-      /orca\s*插件/i,
-      /pluginer/i,
-      /插件开发/i,
-      /插件開發/i,
-      /qbibotlive/i,
-      /qbiagent/i,
-      /sonamesh/i,
-      /monitor-agent/i,
-      /ailepro-rn/i,
-      /gitlab\s*專案/i,
-      /gitlab\s*项目/i,
-      /只负责\s*`?[a-z0-9_-]+`?\s*仓库/i,
-      /維護.*專案/i,
-      /维护.*项目/i
-    ]
-  }
-]
-
 export function classifyBotDeterministic(
-  bot: ClassifiableBot,
-  availableGroupIds?: ReadonlySet<string>
+  _bot: ClassifiableBot,
+  _availableGroupIds?: ReadonlySet<string>
 ): string {
-  // Prioritize identity & opening role definition before later collaboration notes (e.g. mentions of @Evaluator / @PR)
-  const primaryHaystack = `${bot.name}\n${bot.dirName}\n${bot.specialty ?? ''}\n${bot.soulSnippet.slice(0, 280)}`
-  for (const rule of CLASSIFICATION_RULES) {
-    if (availableGroupIds && !availableGroupIds.has(rule.groupId)) continue
-    if (rule.patterns.some((pattern) => pattern.test(primaryHaystack))) {
-      return rule.groupId
-    }
-  }
-  const fullHaystack = `${primaryHaystack}\n${bot.soulSnippet}`
-  for (const rule of CLASSIFICATION_RULES) {
-    if (availableGroupIds && !availableGroupIds.has(rule.groupId)) continue
-    if (rule.patterns.some((pattern) => pattern.test(fullHaystack))) {
-      return rule.groupId
-    }
-  }
   return UNCATEGORIZED_GROUP_ID
 }
 
@@ -191,7 +91,7 @@ export function createInitialGroupsStore(bots: readonly ClassifiableBot[]): Flee
     version: 1,
     groups,
     assignments,
-    autoBannerDismissed: false,
+    autoBannerDismissed: true,
     expandedGroupId: null
   }
 }

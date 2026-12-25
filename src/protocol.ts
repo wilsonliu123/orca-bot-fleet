@@ -207,6 +207,7 @@ export interface FleetSummaryCounts {
   waitingBots: number
   justFinishedBots: number
   plannedBots: number
+  errorBots: number
 }
 
 export interface FleetSnapshot {
@@ -366,15 +367,15 @@ export function getBotStatePriority(state: BotState): number {
       return 0
     case 'needs_you':
       return 1
-    case 'running':
-      return 2
-    case 'waiting':
-      return 3
-    case 'just_finished':
-      return 4
-    case 'planned':
-      return 5
     case 'error':
+      return 2
+    case 'running':
+      return 3
+    case 'waiting':
+      return 4
+    case 'just_finished':
+      return 5
+    case 'planned':
       return 6
     case 'idle':
       return 7
@@ -389,6 +390,7 @@ export function computeSummary(bots: readonly FleetBotNode[]): FleetSummaryCount
   let waitingBots = 0
   let justFinishedBots = 0
   let plannedBots = 0
+  let errorBots = 0
 
   for (const bot of bots) {
     if (bot.state === 'needs_you' || bot.state === 'running_needs_you') {
@@ -407,6 +409,9 @@ export function computeSummary(bots: readonly FleetBotNode[]): FleetSummaryCount
     if (bot.state === 'planned') {
       plannedBots += 1
     }
+    if (bot.state === 'error') {
+      errorBots += 1
+    }
     runningWorkers += bot.runningWorkerCount
   }
 
@@ -418,7 +423,8 @@ export function computeSummary(bots: readonly FleetBotNode[]): FleetSummaryCount
     runningWorkers,
     waitingBots,
     justFinishedBots,
-    plannedBots
+    plannedBots,
+    errorBots
   }
 }
 

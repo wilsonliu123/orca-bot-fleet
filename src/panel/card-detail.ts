@@ -39,7 +39,6 @@ import {
   createBellSvg,
   createCheckSvg,
   createErrorSvg,
-  createFlipBackSvg,
   createGearSvg,
   createHourglassSvg,
   createPlannedSvg
@@ -545,7 +544,7 @@ export function deriveAttributePills(
   locale: LocaleCode
 ): string[] {
   const pills: string[] = []
-  if (group) {
+  if (group && !group.isSystemDefault) {
     const groupName = getLocalizedGroupName(group, locale).trim()
     if (groupName) pills.push(groupName)
   }
@@ -598,18 +597,27 @@ export interface CardDetailCallbacks {
     includeClosed?: boolean
   ) => Promise<FleetCloseBotChatsResponse>
   populateAvatarSlot: (slot: HTMLElement, bot: FleetBotNode) => void
-  onFocusBot: (bot: FleetBotNode) => void
+  onFocusBot: (bot: FleetBotNode) => FocusResult | void | Promise<FocusResult | void>
   onFocusBotChat?: (
     botId: string,
     chatId: string,
     options?: { focus?: boolean }
   ) => Promise<FocusResult | void>
-  onFocusWorker: (botId: string, workerId: string) => void
-  onFocusNeedsYou: (botId: string, itemUid?: string, chatId?: string | null) => void
-  onFocusPeerCollab: (helperBotId: string, targetChatId?: string | null, topicShort?: string | null) => void
-  onFocusCompletion?: (completionId: string) => void
+  onFocusWorker: (botId: string, workerId: string) => FocusResult | void | Promise<FocusResult | void>
+  onFocusNeedsYou: (
+    botId: string,
+    itemUid?: string,
+    chatId?: string | null
+  ) => FocusResult | void | Promise<FocusResult | void>
+  onFocusPeerCollab: (
+    helperBotId: string,
+    targetChatId?: string | null,
+    topicShort?: string | null
+  ) => FocusResult | void | Promise<FocusResult | void>
+  onFocusCompletion?: (completionId: string) => FocusResult | void | Promise<FocusResult | void>
   onOpenExternalPr?: (url: string, completionId?: string) => void
-  onOpenSquadView: (leadBotId: string) => void
+  onOpenSquadView?: (leadBotId: string) => void
+  onChatsCountUpdated?: (botId: string, openTotal: number) => void
   findOriginCardElement: (botId: string) => HTMLElement | null
   prefersReducedMotion: () => boolean
   isCvdTheme?: () => boolean
@@ -766,7 +774,7 @@ export class CardDetailController {
   }
 
   /**
-   * Closes the detail modal with 320ms mirror flight back to Ghost Slot and restores focus.
+   * Closes the flat detail sheet and restores focus to the trigger control.
    */
   close(): void {
     if (this.state.phase === 'closed' || this.state.phase === 'closing') return
@@ -774,59 +782,27 @@ export class CardDetailController {
     this.state = { ...this.state, phase: 'closing' }
 
     const botId = this.state.botId
-    // Refresh live origin rect if the card is still mounted in the underlying stage
     const liveCard = botId ? this.cb.findOriginCardElement(botId) : null
     if (liveCard) {
-      const shellRect = this.cb.getShellRect()
-      const r = liveCard.getBoundingClientRect()
-      this.originRect = {
-        x: r.left - shellRect.left,
-        y: r.top - shellRect.top,
-        w: r.width,
-        h: r.height
-      }
       this.returnFocusEl = liveCard
     }
 
     const overlay = this.overlayEl
     const flight = this.flightEl
-    const flipper = this.flipperEl
-    if (!overlay || !flight || !flipper) {
+    if (!overlay || !flight) {
       this.finishCloseCleanup()
       return
     }
 
     const reduced = this.cb.prefersReducedMotion()
+    this.ghostEl?.classList.remove('is-ghost-slot')
+    overlay.classList.remove('is-open', 'is-content-ready')
+    overlay.classList.add(reduced ? 'is-closing-reduced' : 'is-closing')
+
     if (reduced) {
-      overlay.classList.remove('is-open')
-      overlay.classList.add('is-closing-reduced')
       this.closeTimer = setTimeout(() => this.finishCloseCleanup(), REDUCED_CLOSE_DURATION_MS + 20)
       return
     }
-
-    const { width, height } = this.cb.getViewportSize()
-    const targetRect = computeDetailCardRect(width, height)
-    const tf = computeFlipTransform(this.originRect, targetRect)
-
-    // Dynamically attach will-change ONLY for flight duration, cleared on finish
-    flight.style.willChange = 'transform, opacity'
-    flipper.style.willChange = 'transform'
-    overlay.classList.remove('is-open', 'is-content-ready')
-    overlay.classList.add('is-closing')
-
-    requestAnimationFrame(() => {
-      if (this.overlayEl !== overlay || this.state.phase !== 'closing') return
-      // Strictly uniform scale3d(scale, scale, 1) prevents any aspect-ratio portrait stretching
-      flight.style.transform = `translate3d(${tf.dx}px, ${tf.dy}px, 0) scale3d(${tf.scale}, ${tf.scale}, 1)`
-      flipper.style.transform = 'rotateY(0deg)'
-    })
-
-    // Smoothly release Ghost Slot right past 90deg midpoint so the real card fades in seamlessly underneath
-    this.closeHandoverTimer = setTimeout(() => {
-      this.closeHandoverTimer = null
-      if (this.overlayEl !== overlay || this.state.phase !== 'closing') return
-      this.ghostEl?.classList.remove('is-ghost-slot')
-    }, 120)
 
     let done = false
     const complete = () => {
@@ -838,12 +814,26 @@ export class CardDetailController {
     }
     const onCloseTransitionEnd: EventListener = (ev) => {
       const te = ev as TransitionEvent
-      if (te.target !== flipper) return
-      if (te.propertyName && te.propertyName !== 'transform') return
+      if (te.target !== flight) return
+      if (te.propertyName && te.propertyName !== 'transform' && te.propertyName !== 'opacity') return
       complete()
     }
-    this.setTransitionListener(flipper, onCloseTransitionEnd)
-    this.closeTimer = setTimeout(complete, FLIP_CLOSE_DURATION_MS + 80)
+    this.setTransitionListener(flight, onCloseTransitionEnd)
+    this.closeTimer = setTimeout(complete, 220)
+  }
+
+  private async runTaskFocusAndClose(
+    invoke: () => FocusResult | void | Promise<FocusResult | void>
+  ): Promise<void> {
+    try {
+      const res = await invoke()
+      if (res && typeof res === 'object' && 'ok' in res && res.ok === false) {
+        return
+      }
+      this.close()
+    } catch {
+      // Keep drawer open if invocation throws
+    }
   }
 
   /**
@@ -1215,7 +1205,7 @@ export class CardDetailController {
 
     const overlay = el(
       'div',
-      `bf-detail-overlay${reduced ? ' is-reduced' : ''}`
+      `bf-detail-overlay bf-detail-overlay--flat${reduced ? ' is-reduced' : ''}`
     )
 
     const scrim = el('div', 'bf-detail-scrim')
@@ -1225,29 +1215,19 @@ export class CardDetailController {
     })
     overlay.appendChild(scrim)
 
-    const stage = el('div', 'bf-detail-stage')
+    const stage = el('div', 'bf-detail-stage bf-detail-stage--flat')
 
-    const flight = el('div', 'bf-detail-flight')
+    const flight = el('div', 'bf-detail-flight bf-detail-sheet-flight')
     flight.style.left = `${targetRect.x}px`
     flight.style.top = `${targetRect.y}px`
     flight.style.width = `${targetRect.w}px`
     flight.style.height = `${targetRect.h}px`
 
-    const flipper = el('div', 'bf-detail-flipper')
-
-    // Front face clone (visible 0deg -> 90deg during 3D flight)
-    const frontFace = el('div', `bf-detail-face bf-detail-face--front bf-bot-card--${bot.state}`)
-    const frontChrome = el('div', 'bf-detail-front-chrome')
-    const frontPortrait = el('div', 'bf-detail-front-portrait')
-    frontPortrait.dataset.avatarBot = bot.id
-    this.cb.populateAvatarSlot(frontPortrait, bot)
-    frontChrome.appendChild(frontPortrait)
-    frontChrome.appendChild(el('div', 'bf-detail-front-name', bot.name))
-    frontFace.appendChild(frontChrome)
-    frontFace.appendChild(el('div', 'bf-detail-holo-sweep'))
-
-    // Back face (180deg) — real dialog container with Header + Body + Footer
-    const backFace = el('section', `bf-detail-face bf-detail-face--back bf-detail-state--${bot.state}`)
+    // Flat sheet dialog container (zero 3D flip / front-face clone / holo sweep)
+    const backFace = el(
+      'section',
+      `bf-detail-face bf-detail-face--back bf-detail-sheet bf-detail-state--${bot.state}`
+    )
     backFace.setAttribute('role', 'dialog')
     backFace.setAttribute('aria-modal', 'true')
     backFace.setAttribute('aria-label', msg.detailDialogAriaLabel(bot.name))
@@ -1271,15 +1251,13 @@ export class CardDetailController {
     backFace.appendChild(feedbackHost)
     backFace.appendChild(footer)
 
-    flipper.appendChild(frontFace)
-    flipper.appendChild(backFace)
-    flight.appendChild(flipper)
+    flight.appendChild(backFace)
     stage.appendChild(flight)
     overlay.appendChild(stage)
 
     this.overlayEl = overlay
     this.flightEl = flight
-    this.flipperEl = flipper
+    this.flipperEl = null
     this.backFaceEl = backFace
     this.headerEl = header
     this.bodyEl = body
@@ -1297,9 +1275,8 @@ export class CardDetailController {
   private startOpenAnimation(): void {
     const overlay = this.overlayEl
     const flight = this.flightEl
-    const flipper = this.flipperEl
     const backFace = this.backFaceEl
-    if (!overlay || !flight || !flipper || !backFace) return
+    if (!overlay || !flight || !backFace) return
 
     const reduced = this.cb.prefersReducedMotion()
     if (reduced) {
@@ -1313,37 +1290,10 @@ export class CardDetailController {
       return
     }
 
-    const { width, height } = this.cb.getViewportSize()
-    const targetRect = computeDetailCardRect(width, height)
-    const tf = computeFlipTransform(this.originRect, targetRect)
-
-    // Start inverted at origin card's exact center & UNIFORM scale, attach will-change ONLY for flight
-    flight.style.transition = 'none'
-    flipper.style.transition = 'none'
-    flight.style.willChange = 'transform'
-    flipper.style.willChange = 'transform'
-    flight.style.transform = `translate3d(${tf.dx}px, ${tf.dy}px, 0) scale3d(${tf.scale}, ${tf.scale}, 1)`
-    flipper.style.transform = 'rotateY(0deg)'
-
-    // Force single layout read so browser commits inverted start frame
-    void flight.offsetWidth
-
     this.openRafId = requestAnimationFrame(() => {
       this.openRafId = null
       if (this.overlayEl !== overlay || this.state.phase !== 'opening') return
-      flight.style.transition = ''
-      flipper.style.transition = ''
-      overlay.classList.add('is-open')
-      flight.style.transform = 'translate3d(0px, 0px, 0px) scale3d(1, 1, 1)'
-      flipper.style.transform = 'rotateY(180deg)'
-
-      // Reveal back-face inner content at 130ms (just past 90deg crossover of 280ms flip)
-      this.openRevealTimer = setTimeout(() => {
-        this.openRevealTimer = null
-        if (this.overlayEl === overlay && this.state.phase !== 'closing' && this.state.phase !== 'closed') {
-          overlay.classList.add('is-content-ready')
-        }
-      }, 130)
+      overlay.classList.add('is-open', 'is-content-ready')
 
       let cleared = false
       const onFlightDone = () => {
@@ -1355,9 +1305,6 @@ export class CardDetailController {
           this.openSafetyTimer = null
         }
         if (this.overlayEl !== overlay) return
-        // Strictly release will-change right after transitionend!
-        flight.style.willChange = ''
-        flipper.style.willChange = ''
         if (this.state.phase === 'opening') {
           this.state = { ...this.state, phase: 'open' }
           this.focusInitialOpenTarget(backFace)
@@ -1365,15 +1312,15 @@ export class CardDetailController {
       }
       const onOpenTransitionEnd: EventListener = (ev) => {
         const te = ev as TransitionEvent
-        if (te.target !== flipper) return
-        if (te.propertyName && te.propertyName !== 'transform') return
+        if (te.target !== flight) return
+        if (te.propertyName && te.propertyName !== 'transform' && te.propertyName !== 'opacity') return
         onFlightDone()
       }
-      this.setTransitionListener(flipper, onOpenTransitionEnd)
+      this.setTransitionListener(flight, onOpenTransitionEnd)
       this.openSafetyTimer = setTimeout(() => {
         this.openSafetyTimer = null
         onFlightDone()
-      }, FLIP_OPEN_DURATION_MS + 90)
+      }, 220)
     })
   }
 
@@ -1586,6 +1533,7 @@ export class CardDetailController {
             closedChats: mergedClosed,
             closedTotal: mergedClosedTotal
           }
+          this.cb.onChatsCountUpdated?.(botId, res.openTotal)
           this.state = {
             ...this.state,
             chatsLoadState: 'loaded',
@@ -1712,7 +1660,7 @@ export class CardDetailController {
     const effectiveState: BotState = detail?.state ?? bot.state
 
     if (this.backFaceEl) {
-      this.backFaceEl.className = `bf-detail-face bf-detail-face--back bf-detail-state--${effectiveState}`
+      this.backFaceEl.className = `bf-detail-face bf-detail-face--back bf-detail-sheet bf-detail-state--${effectiveState}`
     }
 
     const topRow = el('div', 'bf-detail-header-top')
@@ -1738,11 +1686,10 @@ export class CardDetailController {
     }
     topRow.appendChild(identity)
 
-    const flipBtn = el('button', 'bf-detail-flip-btn')
+    const flipBtn = el('button', 'bf-detail-flip-btn', '×')
     flipBtn.type = 'button'
-    flipBtn.title = msg.detailFlipBackTooltip
-    flipBtn.setAttribute('aria-label', msg.detailFlipBackTooltip)
-    flipBtn.appendChild(createFlipBackSvg('bf-detail-flip-icon'))
+    flipBtn.title = msg.detailCloseTooltip
+    flipBtn.setAttribute('aria-label', msg.detailCloseTooltip)
     flipBtn.addEventListener('click', () => this.close())
     topRow.appendChild(flipBtn)
 
@@ -2510,22 +2457,20 @@ export class CardDetailController {
 
     row.appendChild(mainBtn)
 
-    if (!chat.closed && canCloseChats) {
+    if (!chat.closed && canCloseChats && isBotChatClosable(chat)) {
       const actionSlot = el('div', 'bf-chat-action-slot')
-      if (isBotChatClosable(chat)) {
-        const closeLabel = msg.detailChatsCloseAriaLabel(displayTitle)
-        const closeBtn = el('button', 'bf-chat-close-btn', isClosing ? '…' : '×')
-        closeBtn.type = 'button'
-        closeBtn.title = closeLabel
-        closeBtn.setAttribute('aria-label', closeLabel)
-        closeBtn.disabled = isAnyCloseBusy
-        closeBtn.addEventListener('click', (e: Event) => {
-          e.stopPropagation()
-          const viaKeyboard = (e as MouseEvent).detail === 0
-          void this.closeSingleChat(bot, chat, displayTitle, viaKeyboard)
-        })
-        actionSlot.appendChild(closeBtn)
-      }
+      const closeLabel = msg.detailChatsCloseAriaLabel(displayTitle)
+      const closeBtn = el('button', 'bf-chat-close-btn', isClosing ? '…' : '×')
+      closeBtn.type = 'button'
+      closeBtn.title = closeLabel
+      closeBtn.setAttribute('aria-label', closeLabel)
+      closeBtn.disabled = isAnyCloseBusy
+      closeBtn.addEventListener('click', (e: Event) => {
+        e.stopPropagation()
+        const viaKeyboard = (e as MouseEvent).detail === 0
+        void this.closeSingleChat(bot, chat, displayTitle, viaKeyboard)
+      })
+      actionSlot.appendChild(closeBtn)
       row.appendChild(actionSlot)
     }
 
@@ -2679,6 +2624,9 @@ export class CardDetailController {
       }
     }
 
+    if (this.currentChats) {
+      this.cb.onChatsCountUpdated?.(bot.id, this.currentChats.openTotal)
+    }
     this.renderHeader(bot, this.currentDetail)
     if (this.state.activeTab === 'chats') {
       this.refreshChatsViewForThreshold(bot, prevScrollTop)
@@ -3240,11 +3188,11 @@ export class CardDetailController {
 
       row.addEventListener('click', () => {
         if (hasActiveTextSelection()) return
-        if (task.kind === 'worker' && task.workerId) {
-          this.cb.onFocusWorker(bot.id, task.workerId)
-        } else {
-          this.cb.onFocusNeedsYou(bot.id, task.itemUid, task.chatId)
-        }
+        void this.runTaskFocusAndClose(() =>
+          task.kind === 'worker' && task.workerId
+            ? this.cb.onFocusWorker(bot.id, task.workerId)
+            : this.cb.onFocusNeedsYou(bot.id, task.itemUid, task.chatId)
+        )
       })
       list.appendChild(row)
     }
@@ -3365,16 +3313,17 @@ export class CardDetailController {
 
     card.addEventListener('click', () => {
       if (hasActiveTextSelection()) return
-      if (item.targetPeerBotId) {
-        const edge = outboundPending.find((e) => e.peerBotId === item.targetPeerBotId)
-        this.cb.onFocusPeerCollab(
-          item.targetPeerBotId,
-          edge?.targetChatId ?? item.chatId,
-          edge?.topicShort ?? item.title
-        )
-      } else {
-        this.cb.onFocusNeedsYou(bot.id, item.uid, item.chatId)
-      }
+      void this.runTaskFocusAndClose(() => {
+        if (item.targetPeerBotId) {
+          const edge = outboundPending.find((e) => e.peerBotId === item.targetPeerBotId)
+          return this.cb.onFocusPeerCollab(
+            item.targetPeerBotId,
+            edge?.targetChatId ?? item.chatId,
+            edge?.topicShort ?? item.title
+          )
+        }
+        return this.cb.onFocusNeedsYou(bot.id, item.uid, item.chatId)
+      })
     })
 
     return card
@@ -3402,7 +3351,9 @@ export class CardDetailController {
       goBtn.type = 'button'
       goBtn.dataset.itemUid = ny.uid
       goBtn.addEventListener('click', () => {
-        this.cb.onFocusNeedsYou(bot.id, ny.uid, ny.chatId)
+        void this.runTaskFocusAndClose(() =>
+          this.cb.onFocusNeedsYou(bot.id, ny.uid, ny.chatId)
+        )
       })
       card.appendChild(goBtn)
       list.appendChild(card)
@@ -3443,7 +3394,9 @@ export class CardDetailController {
         }
         chip.appendChild(el('span', 'bf-detail-chip-name', shortenPeerBotName(edge.peerBotName)))
         chip.addEventListener('click', () => {
-          this.cb.onFocusPeerCollab(edge.peerBotId, edge.targetChatId, edge.topicShort)
+          void this.runTaskFocusAndClose(() =>
+            this.cb.onFocusPeerCollab(edge.peerBotId, edge.targetChatId, edge.topicShort)
+          )
         })
         chips.appendChild(chip)
       }
@@ -3487,7 +3440,9 @@ export class CardDetailController {
         row.appendChild(el('span', 'bf-detail-row-arrow', '↗'))
         row.addEventListener('click', () => {
           if (hasActiveTextSelection()) return
-          this.cb.onFocusPeerCollab(bot.id, edge.targetChatId, edge.topicShort)
+          void this.runTaskFocusAndClose(() =>
+            this.cb.onFocusPeerCollab(bot.id, edge.targetChatId, edge.topicShort)
+          )
         })
         list.appendChild(row)
       }
@@ -3522,11 +3477,11 @@ export class CardDetailController {
       row.appendChild(textCol)
       row.addEventListener('click', () => {
         if (hasActiveTextSelection()) return
-        if (item.chatId) {
-          this.cb.onFocusNeedsYou(bot.id, item.uid, item.chatId)
-        } else {
-          this.cb.onFocusBot(bot)
-        }
+        void this.runTaskFocusAndClose(() =>
+          item.chatId
+            ? this.cb.onFocusNeedsYou(bot.id, item.uid, item.chatId)
+            : this.cb.onFocusBot(bot)
+        )
       })
       list.appendChild(row)
     }
@@ -3598,11 +3553,11 @@ export class CardDetailController {
       rowBtn.appendChild(el('span', 'bf-detail-row-arrow', '↗'))
       rowBtn.addEventListener('click', () => {
         if (hasActiveTextSelection()) return
-        if (this.cb.onFocusCompletion) {
-          this.cb.onFocusCompletion(item.id)
-        } else {
-          this.cb.onFocusBot(bot)
-        }
+        void this.runTaskFocusAndClose(() =>
+          this.cb.onFocusCompletion
+            ? this.cb.onFocusCompletion(item.id)
+            : this.cb.onFocusBot(bot)
+        )
       })
       rowWrap.appendChild(rowBtn)
 
@@ -3636,46 +3591,26 @@ export class CardDetailController {
     ;(closeBtn ?? backFace).focus()
   }
 
-  private renderFooter(bot: FleetBotNode, detail: FleetBotDetail | null): void {
+  private renderFooter(bot: FleetBotNode, _detail: FleetBotDetail | null): void {
     const footer = this.footerEl
     if (!footer) return
     const { msg } = this.cb.getLocaleAndMsg()
-    const edges = detail?.peerEdges ?? bot.peerEdges
-    const hasActiveCollab = edges.some((e) => e.kind === 'pending') || edges.length > 0
     const isChatsTab = this.state.activeTab === 'chats'
 
-    footer.className = `bf-detail-footer${hasActiveCollab ? ' has-squad-cta' : ''}${isChatsTab ? ' is-chats-tab' : ''}`
+    footer.className = `bf-detail-footer${isChatsTab ? ' is-chats-tab' : ''}`
     const frag = document.createDocumentFragment()
 
-    if (hasActiveCollab) {
-      const squadGraph = this.cb.getSquadGraph()
-      const targetLeadId =
-        squadGraph.squadByLeadId.has(bot.id)
-          ? bot.id
-          : squadGraph.primaryLeadByHelperId.get(bot.id) ??
-            edges.find((e) => e.direction === 'inbound')?.peerBotId ??
-            bot.id
-
-      const squadBtn = el('button', 'bf-detail-cta-secondary', msg.detailCtaSquad)
-      squadBtn.type = 'button'
-      squadBtn.addEventListener('click', () => {
-        this.close()
-        this.cb.onOpenSquadView(targetLeadId)
-      })
-      frag.appendChild(squadBtn)
-    }
-
-    // On Chats tab, row #1 IS Home Chat; omit duplicate primary Home Chat CTA to save vertical space
+    // On Chats tab, row #1 IS Main Chat; omit duplicate primary CTA to save vertical space
     if (!isChatsTab) {
       const homeBtn = el('button', 'bf-detail-cta-primary', msg.detailCtaHomeChat)
       homeBtn.type = 'button'
       homeBtn.addEventListener('click', () => {
-        this.cb.onFocusBot(bot)
+        void this.runTaskFocusAndClose(() => this.cb.onFocusBot(bot))
       })
       frag.appendChild(homeBtn)
     }
 
-    footer.hidden = isChatsTab && !hasActiveCollab
+    footer.hidden = isChatsTab
     footer.replaceChildren(frag)
   }
 }

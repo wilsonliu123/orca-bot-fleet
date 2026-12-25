@@ -515,8 +515,8 @@ describe('card-detail: dynamic Stat Strip, Planned promotion, FLIP geometry, Esc
     assert.equal(tfCore.sx, tfCore.sy)
     assert.equal(tfCore.sx, tfCore.scale)
 
-    const grp: FleetGroup = { id: 'grp-sipx', name: 'SIPX 專案線', order: 0, isCustom: false }
-    assert.deepEqual(deriveAttributePills(makeBot(), grp, 'en'), ['SIPX Line', 'codex'])
+    const grp: FleetGroup = { id: 'grp-project', name: '專案維護', order: 0, isCustom: false }
+    assert.deepEqual(deriveAttributePills(makeBot(), grp, 'en'), ['Projects', 'codex'])
     assert.equal(buildWorkingTasks(makeDetail(), makeBot()).length, 0)
   })
 
@@ -591,12 +591,6 @@ describe('card-detail: dynamic Stat Strip, Planned promotion, FLIP geometry, Esc
       await new Promise((r) => setTimeout(r, 15))
       assert.equal(ctrl.getState().loadState, 'error')
 
-      // Primary Home Chat CTA must still work even during degraded error!
-      const homeBtn = host.querySelector('.bf-detail-cta-primary')
-      assert.ok(homeBtn, 'Home Chat primary CTA must remain mounted on error')
-      homeBtn!.dispatchClick()
-      assert.equal(focusedHomeCount, 1)
-
       // Retry button recovers cleanly
       const retryBtn = host.querySelector('.bf-detail-retry-btn')
       assert.ok(retryBtn, 'Inline retry button must render on RPC error')
@@ -625,6 +619,16 @@ describe('card-detail: dynamic Stat Strip, Planned promotion, FLIP geometry, Esc
       assert.equal(ctrl.isOpen(), false)
       assert.equal(originCard.classList.contains('is-ghost-slot'), false)
       assert.equal(originCard.focused, true, 'Focus must restore to exact original front card')
+
+      // Primary Main Chat CTA works and auto-closes flat drawer
+      ctrl.open(bot, originCard as unknown as HTMLElement)
+      await new Promise((r) => setTimeout(r, 15))
+      const homeBtn = host.querySelector('.bf-detail-cta-primary')
+      assert.ok(homeBtn, 'Main Chat primary CTA must remain mounted')
+      homeBtn!.dispatchClick()
+      await new Promise((r) => setTimeout(r, 180))
+      assert.equal(focusedHomeCount, 1)
+      assert.equal(ctrl.isOpen(), false)
     } finally {
       ;(globalThis as Record<string, unknown>).document = prevDoc
       ;(globalThis as Record<string, unknown>).requestAnimationFrame = prevRaf
@@ -685,38 +689,29 @@ describe('card-detail: dynamic Stat Strip, Planned promotion, FLIP geometry, Esc
       })
 
       ctrl.open(bot, squadCoreBtn as unknown as HTMLElement)
-      const flipper = host.querySelector('.bf-detail-flipper')!
+      const flight = host.querySelector('.bf-detail-sheet-flight')!
       const childBody = host.querySelector('.bf-detail-body')!
       assert.equal(ctrl.getState().phase, 'opening')
 
-      // Bubbled child opacity transitionend MUST NOT complete opening prematurely
-      flipper.dispatchEvent('transitionend', { target: childBody, propertyName: 'opacity' })
+      // Bubbled child transitionend MUST NOT complete opening prematurely
+      flight.dispatchEvent('transitionend', { target: childBody, propertyName: 'opacity' })
       assert.equal(ctrl.getState().phase, 'opening')
 
-      // Non-transform property on flipper MUST NOT complete opening prematurely
-      flipper.dispatchEvent('transitionend', { target: flipper, propertyName: 'opacity' })
-      assert.equal(ctrl.getState().phase, 'opening')
-
-      // Exact transform transitionend on flipper completes opening and clears will-change
-      flipper.dispatchEvent('transitionend', { target: flipper, propertyName: 'transform' })
+      // Exact transform transitionend on flat sheet flight completes opening
+      flight.dispatchEvent('transitionend', { target: flight, propertyName: 'transform' })
       assert.equal(ctrl.getState().phase, 'open')
-      assert.equal(flipper.style.willChange, '')
 
-      // Now close: bubbled child opacity transitionend at 220ms MUST NOT prematurely unmount!
-      const flight = host.querySelector('.bf-detail-flight')!
+      // Now close: bubbled child opacity transitionend MUST NOT prematurely unmount!
       ctrl.close()
       assert.equal(ctrl.getState().phase, 'closing')
-      const closeScaleMatch = flight.style.transform.match(/scale3d\(([^,]+),\s*([^,]+),\s*1\)/)
-      assert.ok(closeScaleMatch, `close transform must use uniform scale3d, got: ${flight.style.transform}`)
-      assert.equal(closeScaleMatch![1], closeScaleMatch![2], 'close transform must NEVER distort aspect ratio')
-      flipper.dispatchEvent('transitionend', { target: childBody, propertyName: 'opacity' })
+      flight.dispatchEvent('transitionend', { target: childBody, propertyName: 'opacity' })
       assert.equal(ctrl.getState().phase, 'closing', 'Child opacity transitionend must not truncate close')
       assert.equal(ctrl.isOpen(), true)
 
-      // Exact transform transitionend on flipper finishes close & restores focus to Squad Core button
-      flipper.dispatchEvent('transitionend', { target: flipper, propertyName: 'transform' })
+      // Exact transform transitionend on flight finishes close & restores focus to trigger button
+      flight.dispatchEvent('transitionend', { target: flight, propertyName: 'transform' })
       assert.equal(ctrl.isOpen(), false)
-      assert.equal(squadCoreBtn.focused, true, 'Focus must restore to focusable .bf-squad-core-btn')
+      assert.equal(squadCoreBtn.focused, true, 'Focus must restore to trigger button')
     } finally {
       ;(globalThis as Record<string, unknown>).document = prevDoc
       ;(globalThis as Record<string, unknown>).requestAnimationFrame = prevRaf

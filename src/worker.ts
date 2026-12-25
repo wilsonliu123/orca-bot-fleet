@@ -984,7 +984,7 @@ export class FleetEngine {
     if (!item) {
       return { ok: false, method: 'none', error: 'Completion not found' }
     }
-    await this.markCompletionRead({ id: item.id, botId: item.botId })
+    await this.markCompletionRead({ id: item.id })
     const bot = this.botsById.get(item.botId)
     if (!bot) {
       return { ok: false, method: 'none', error: 'Bot not found' }
@@ -2081,7 +2081,7 @@ export class FleetEngine {
       bots,
       recentCompletions: this.getCompletionsSnapshot(),
       summary,
-      autoBannerVisible: !this.groupsStore.autoBannerDismissed && bots.length > 0,
+      autoBannerVisible: false,
       expandedGroupId: this.groupsStore.expandedGroupId,
       ownerAvatarDataUrl: this.ownerAvatarDataUrl,
       theme: this.theme,
@@ -2220,7 +2220,7 @@ export class FleetEngine {
               if (g.isSystemDefault) copy.isSystemDefault = true
               return copy
             }),
-            autoBannerVisible: !this.groupsStore.autoBannerDismissed && allBots.length > 0,
+            autoBannerVisible: false,
             expandedGroupId: this.groupsStore.expandedGroupId,
             ownerAvatarDataUrl: this.ownerAvatarDataUrl,
             theme: this.theme

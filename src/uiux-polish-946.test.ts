@@ -274,12 +274,10 @@ describe('Item 946 UI/UX Polish — Packages 2, 3 & 4 (Scheme A)', () => {
 
     const appSrc = readPanelFile('app.ts')
     const css = readPanelFile('styles.css')
-    assert.ok(appSrc.includes('onOpenOrganizeMenu: openIdleOrganizeMenu'))
+    assert.ok(appSrc.includes("kind: 'bot-menu'"))
     assert.ok(css.includes('.bf-shell.is-organize .bf-quick-chat-btn'))
     assert.ok(css.includes('.bf-idle-tile .bf-lock-btn'))
-    // Both buildBotCard and buildIdleTile guard quick-chat behind !this.organizeMode
-    const quickChatGuardedMatches = appSrc.match(/if \(!this\.organizeMode\) \{\s*portraitFrame\.appendChild\(this\.buildQuickChatButton/g)
-    assert.equal(quickChatGuardedMatches?.length, 2)
+    assert.ok(appSrc.includes('if (this.organizeMode)'))
   })
 
   it('Package 2.2: 3D flip card preserves focus across fleet.patch, defers during active text selection, and silently refreshes Chats', async () => {
@@ -477,11 +475,9 @@ describe('Item 946 UI/UX Polish — Packages 2, 3 & 4 (Scheme A)', () => {
     const markAll = css.match(/(?:^|\n)\.bf-receipt-mark-all-btn\s*\{[^}]*\}/)
     assert.ok(markAll && /white-space:\s*nowrap/.test(markAll[0]) && /flex-shrink:\s*0/.test(markAll[0]))
 
-    // Roving tabIndex on topbar .bf-mode-seg + Esc focus return + exitGroupLens focus return + receipt detail anchor
-    assert.ok(appSrc.includes("fleetTab.tabIndex = this.viewMode === 'fleet' ? 0 : -1"))
-    assert.ok(appSrc.includes("squadTab.tabIndex = this.viewMode === 'squad' ? 0 : -1"))
-    assert.ok(appSrc.includes('[data-view-mode="squad"]'))
-    assert.ok(appSrc.includes('] .bf-group-hit'))
+    // Esc focus return + overlay focus restoration + receipt dock anchor
+    assert.ok(appSrc.includes('[data-more-menu="1"]'))
+    assert.ok(appSrc.includes('[data-search-toggle="1"]'))
     assert.ok(appSrc.includes('[data-receipt-dock="1"]'))
 
     // 24px WCAG 2.5.8 spotlight capsule

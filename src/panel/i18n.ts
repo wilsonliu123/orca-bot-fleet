@@ -127,7 +127,6 @@ export interface UiMessages {
   toastFocusFailed: string
   errorLoadFailed: string
   errorReconnect: string
-  defaultGroupSipx: string
   defaultGroupProject: string
   defaultGroupStaff: string
   defaultGroupBridge: string
@@ -303,6 +302,24 @@ export interface UiMessages {
   overflowActiveLabel: (count: number) => string
   detailTabTasksCount: (count: number) => string
   bellQuickDecideTooltip: (count: number) => string
+  // Item 981: Route A Task-First Single-Page Command Panel
+  filterErrorChipLabel: (count: number) => string
+  liveFilterErrorOn: (count: number) => string
+  showAllFilterBtn: string
+  standbyNoErrors: string
+  topbarAllStandby: (total: number) => string
+  topbarRunningSummary: (count: number) => string
+  moreMenuAriaLabel: string
+  moreMenuThemeSection: string
+  moreMenuOrganizeGroups: string
+  moreMenuRecentCompletions: (count: number) => string
+  cardDrawerButton: (count: number | null) => string
+  cardMoreNeedsYou: (count: number) => string
+  cardMoreTasks: (count: number) => string
+  cardCollabOutbound: (peer: string, topic: string) => string
+  cardCollabInbound: (peer: string, topic: string) => string
+  cardUnreadCompletionChip: string
+  detailCloseTooltip: string
 }
 
 export const MESSAGES: Record<LocaleCode, UiMessages> = {
@@ -392,8 +409,6 @@ export function getLocalizedGroupName(
   }
   const msg = getMessages(locale)
   switch (group.id) {
-    case 'grp-sipx':
-      return msg.defaultGroupSipx
     case 'grp-project':
       return msg.defaultGroupProject
     case 'grp-staff':
