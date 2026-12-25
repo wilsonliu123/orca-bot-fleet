@@ -7,7 +7,11 @@ import {
   BoundedCliRunner,
   type CliExecJsonFn,
   closeBotChatsLocal,
-  detectBotChatsCloseSupport
+  defaultExecOrcaJson,
+  detectBotChatsCloseSupport,
+  getOrcaExecutableFallbackCandidates,
+  resolveOrcaExecutable,
+  resolveWin32OrcaResourcesDir
 } from './orca-cli.ts'
 
 const MAC_ORCA_BIN = '/Applications/Orca.app/Contents/Resources/bin/orca'
@@ -240,8 +244,10 @@ process.exit(1);
     }
     const prevPath = process.env.PATH
     const prevOrcaBin = process.env.ORCA_BIN
+    const prevOrcaCliCommand = process.env.ORCA_CLI_COMMAND
     process.env.PATH = '/usr/bin:/bin'
     delete process.env.ORCA_BIN
+    delete process.env.ORCA_CLI_COMMAND
     const runner = new BoundedCliRunner({ timeoutMs: 10_000 })
     try {
       assert.equal(await detectBotChatsCloseSupport(runner), true)
@@ -251,6 +257,311 @@ process.exit(1);
       else process.env.PATH = prevPath
       if (prevOrcaBin === undefined) delete process.env.ORCA_BIN
       else process.env.ORCA_BIN = prevOrcaBin
+      if (prevOrcaCliCommand === undefined) delete process.env.ORCA_CLI_COMMAND
+      else process.env.ORCA_CLI_COMMAND = prevOrcaCliCommand
     }
+  })
+})
+
+describe('orca-cli Windows bun-aot executable & resources root resolution', () => {
+  it('resolveWin32OrcaResourcesDir resolves bun-aot, nested resources ancestors, legacy Electron, mixed slashes, and direct resources paths', () => {
+
+    assert.equal(
+      resolveWin32OrcaResourcesDir(
+        'C:\\Users\\alice\\AppData\\Local\\Programs\\orca\\resources\\runtime\\bun-aot\\orca-runtime.exe'
+      ),
+      'C:\\Users\\alice\\AppData\\Local\\Programs\\orca\\resources'
+    )
+    assert.equal(
+      resolveWin32OrcaResourcesDir(
+        'C:\\Users\\dev\\resources\\orca\\resources\\runtime\\bun-aot\\orca-runtime.exe'
+      ),
+      'C:\\Users\\dev\\resources\\orca\\resources'
+    )
+    assert.equal(
+      resolveWin32OrcaResourcesDir(
+        'C:\\Users\\dev\\resources\\runtime\\orca\\resources\\runtime\\bun-aot\\orca-runtime.exe'
+      ),
+      'C:\\Users\\dev\\resources\\runtime\\orca\\resources'
+    )
+    assert.equal(
+      resolveWin32OrcaResourcesDir('C:\\Users\\dev\\resources\\orca\\Orca.exe'),
+      'C:\\Users\\dev\\resources\\orca\\resources'
+    )
+    assert.equal(
+      resolveWin32OrcaResourcesDir('D:\\Orca Preview\\Orca.exe'),
+      'D:\\Orca Preview\\resources'
+    )
+    assert.equal(
+      resolveWin32OrcaResourcesDir('D:/Portable/Orca/resources/runtime/bun-aot/orca-runtime.exe'),
+      'D:\\Portable\\Orca\\resources'
+    )
+    assert.equal(
+      resolveWin32OrcaResourcesDir('D:\\Portable\\Orca\\resources\\orca-runtime.exe'),
+      'D:\\Portable\\Orca\\resources'
+    )
+    assert.equal(
+      resolveWin32OrcaResourcesDir('D:\\Portable\\Orca\\resources\\runtime\\orca-runtime.exe'),
+      'D:\\Portable\\Orca\\resources'
+    )
+    assert.equal(
+      resolveWin32OrcaResourcesDir('D:\\Orca\\Resources\\Runtime\\Bun-AOT\\orca-runtime.exe'),
+      'D:\\Orca\\Resources'
+    )
+    assert.equal(resolveWin32OrcaResourcesDir('   '), '')
+  })
+
+  it('resolveOrcaExecutable handles win32 bun-aot/legacy paths, ORCA_BIN > ORCA_CLI_COMMAND priority, and override="" isolation', () => {
+    assert.equal(
+      resolveOrcaExecutable(
+        '',
+        'win32',
+        'C:\\Users\\alice\\AppData\\Local\\Programs\\orca\\resources\\runtime\\bun-aot\\orca-runtime.exe'
+      ),
+      'C:\\Users\\alice\\AppData\\Local\\Programs\\orca\\resources\\bin\\orca.exe'
+    )
+    assert.equal(
+      resolveOrcaExecutable(
+        '',
+        'win32',
+        'C:\\Users\\dev\\resources\\orca\\resources\\runtime\\bun-aot\\orca-runtime.exe'
+      ),
+      'C:\\Users\\dev\\resources\\orca\\resources\\bin\\orca.exe'
+    )
+    assert.equal(
+      resolveOrcaExecutable('', 'win32', 'C:\\Users\\dev\\resources\\orca\\Orca.exe'),
+      'C:\\Users\\dev\\resources\\orca\\resources\\bin\\orca.exe'
+    )
+    assert.equal(
+      resolveOrcaExecutable(
+        '',
+        'win32',
+        'D:/Portable/Orca/resources/runtime/bun-aot/orca-runtime.exe'
+      ),
+      'D:\\Portable\\Orca\\resources\\bin\\orca.exe'
+    )
+    assert.equal(
+      resolveOrcaExecutable('', 'win32', 'D:\\Portable\\Orca\\resources\\orca-runtime.exe'),
+      'D:\\Portable\\Orca\\resources\\bin\\orca.exe'
+    )
+    assert.equal(resolveOrcaExecutable('', 'darwin', '/Applications/Orca.app/Contents/MacOS/Orca'), 'orca')
+    assert.equal(resolveOrcaExecutable('', 'linux', '/opt/orca/resources/runtime/bun-aot/orca-runtime'), 'orca')
+
+    const prevOrcaBin = process.env.ORCA_BIN
+    const prevOrcaCliCommand = process.env.ORCA_CLI_COMMAND
+    try {
+      process.env.ORCA_BIN = '  /custom/orca-bin  '
+      process.env.ORCA_CLI_COMMAND = '/custom/orca-cli-cmd'
+      assert.equal(resolveOrcaExecutable(), '/custom/orca-bin')
+      // Explicit empty override must stay isolated from process.env
+      assert.equal(
+        resolveOrcaExecutable(
+          '',
+          'win32',
+          'D:\\Portable\\Orca\\resources\\runtime\\bun-aot\\orca-runtime.exe'
+        ),
+        'D:\\Portable\\Orca\\resources\\bin\\orca.exe'
+      )
+
+      delete process.env.ORCA_BIN
+      assert.equal(resolveOrcaExecutable(), '/custom/orca-cli-cmd')
+
+      process.env.ORCA_BIN = '   '
+      assert.equal(resolveOrcaExecutable(), '/custom/orca-cli-cmd')
+    } finally {
+      if (prevOrcaBin === undefined) delete process.env.ORCA_BIN
+      else process.env.ORCA_BIN = prevOrcaBin
+      if (prevOrcaCliCommand === undefined) delete process.env.ORCA_CLI_COMMAND
+      else process.env.ORCA_CLI_COMMAND = prevOrcaCliCommand
+    }
+  })
+
+  it('defaultExecOrcaJson falls back across deduplicated existing win32 candidates on ENOENT unless ORCA_BIN is set', async () => {
+    const controller = new AbortController()
+    const execCalls: string[] = []
+    const existing = new Set<string>([
+      'C:\\Users\\alice\\AppData\\Local\\Programs\\orca\\resources\\bin\\orca.exe'
+    ])
+
+    const result = await defaultExecOrcaJson(
+      ['worktree', 'ps', '--json'],
+      controller.signal,
+      4_000,
+      undefined,
+      {
+        platform: 'win32',
+        execPath: 'D:\\Temp\\unpacked-runtime\\bun-aot\\orca-runtime.exe',
+        env: {
+          ORCA_CLI_BIN_DIR: 'Z:\\Missing\\bin',
+          LOCALAPPDATA: 'C:\\Users\\alice\\AppData\\Local',
+          ProgramFiles: 'C:\\Program Files'
+        },
+        resourcesPath: 'Z:\\Missing\\resources',
+        existsSync: (target) => existing.has(target),
+        execFileJson: async (bin) => {
+          execCalls.push(bin)
+          if (execCalls.length === 1) {
+            const err = new Error(`spawn ${bin} ENOENT`) as Error & { code?: string }
+            err.code = 'ENOENT'
+            throw err
+          }
+          return { ok: true, bin }
+        }
+      }
+    )
+
+    assert.deepEqual(execCalls, [
+      'D:\\Temp\\unpacked-runtime\\bun-aot\\resources\\bin\\orca.exe',
+      'C:\\Users\\alice\\AppData\\Local\\Programs\\orca\\resources\\bin\\orca.exe'
+    ])
+    assert.deepEqual(result, {
+      ok: true,
+      bin: 'C:\\Users\\alice\\AppData\\Local\\Programs\\orca\\resources\\bin\\orca.exe'
+    })
+
+    // When ORCA_BIN is explicitly set, ENOENT must NOT silently fall back
+    const explicitCalls: string[] = []
+    await assert.rejects(
+      async () =>
+        await defaultExecOrcaJson(
+          ['worktree', 'ps', '--json'],
+          controller.signal,
+          4_000,
+          undefined,
+          {
+            platform: 'win32',
+            execPath: 'D:\\Temp\\unpacked-runtime\\bun-aot\\orca-runtime.exe',
+            env: {
+              ORCA_BIN: 'C:\\Missing\\explicit-orca.exe',
+              LOCALAPPDATA: 'C:\\Users\\alice\\AppData\\Local'
+            },
+            existsSync: () => true,
+            execFileJson: async (bin) => {
+              explicitCalls.push(bin)
+              const err = new Error(`spawn ${bin} ENOENT`) as Error & { code?: string }
+              err.code = 'ENOENT'
+              throw err
+            }
+          }
+        ),
+      /ENOENT/
+    )
+    assert.deepEqual(explicitCalls, ['C:\\Missing\\explicit-orca.exe'])
+
+    // Non-ENOENT errors (e.g. EACCES) must NOT trigger fallback
+    const eaccesCalls: string[] = []
+    await assert.rejects(
+      async () =>
+        await defaultExecOrcaJson(
+          ['worktree', 'ps', '--json'],
+          controller.signal,
+          4_000,
+          undefined,
+          {
+            platform: 'win32',
+            execPath: 'D:\\Temp\\unpacked-runtime\\bun-aot\\orca-runtime.exe',
+            env: {
+              LOCALAPPDATA: 'C:\\Users\\alice\\AppData\\Local'
+            },
+            existsSync: () => true,
+            execFileJson: async (bin) => {
+              eaccesCalls.push(bin)
+              const err = new Error(`spawn ${bin} EACCES`) as Error & { code?: string }
+              err.code = 'EACCES'
+              throw err
+            }
+          }
+        ),
+      /EACCES/
+    )
+    assert.deepEqual(eaccesCalls, [
+      'D:\\Temp\\unpacked-runtime\\bun-aot\\resources\\bin\\orca.exe'
+    ])
+
+    // On Linux with /usr/bin/bun execPath, even if /usr/bin/orca exists (GNOME screen reader), never fall back to it
+    const linuxCalls: string[] = []
+    await assert.rejects(
+      async () =>
+        await defaultExecOrcaJson(
+          ['worktree', 'ps', '--json'],
+          controller.signal,
+          4_000,
+          undefined,
+          {
+            platform: 'linux',
+            execPath: '/usr/bin/bun',
+            env: {},
+            existsSync: (target) => target === '/usr/bin/orca' || target === '/bin/orca',
+            execFileJson: async (bin) => {
+              linuxCalls.push(bin)
+              const err = new Error(`spawn ${bin} ENOENT`) as Error & { code?: string }
+              err.code = 'ENOENT'
+              throw err
+            }
+          }
+        ),
+      /ENOENT/
+    )
+    assert.deepEqual(linuxCalls, ['orca'])
+  })
+
+  it('getOrcaExecutableFallbackCandidates orders win32/darwin/linux candidates and blocks Linux /usr/bin/orca screen reader', () => {
+    const getCandidates = getOrcaExecutableFallbackCandidates
+
+    // win32 candidate ordering and deduplication
+    const winCandidates = getCandidates({
+      primary: 'D:\\Other\\resources\\bin\\orca.exe',
+      platform: 'win32',
+      execPath: 'C:\\Custom\\orca\\resources\\runtime\\bun-aot\\orca-runtime.exe',
+      resourcesPath: 'C:\\ResPath',
+      env: {
+        ORCA_CLI_COMMAND: 'C:\\CliCmd\\orca.exe',
+        ORCA_CLI_BIN_DIR: 'C:\\CliBinDir',
+        LOCALAPPDATA: 'C:\\Users\\alice\\AppData\\Local',
+        ProgramFiles: 'C:\\Program Files'
+      }
+    })
+    assert.equal(winCandidates[0], 'C:\\CliCmd\\orca.exe')
+    assert.equal(winCandidates[1], 'C:\\CliBinDir\\orca.exe')
+    assert.equal(winCandidates[2], 'C:\\ResPath\\bin\\orca.exe')
+    assert.ok(winCandidates.includes('C:\\Custom\\orca\\resources\\bin\\orca.exe'))
+    assert.ok(
+      winCandidates.includes('C:\\Users\\alice\\AppData\\Local\\Programs\\orca\\resources\\bin\\orca.exe')
+    )
+    assert.ok(winCandidates.includes('C:\\Program Files\\orca\\resources\\bin\\orca.exe'))
+    assert.equal(new Set(winCandidates.map((c) => c.toLowerCase())).size, winCandidates.length)
+
+    // darwin candidate ordering from custom .app bundle execPath
+    const macCandidates = getCandidates({
+      primary: 'orca',
+      platform: 'darwin',
+      execPath: '/Users/dev/Apps/Orca.app/Contents/Resources/runtime/bun-aot/orca-runtime',
+      env: { ORCA_CLI_COMMAND: '/opt/orca/bin/orca' }
+    })
+    assert.deepEqual(macCandidates, [
+      '/opt/orca/bin/orca',
+      '/Users/dev/Apps/Orca.app/Contents/Resources/bin/orca',
+      MAC_ORCA_BIN
+    ])
+
+    // linux candidate search up to 4 ancestors, strictly excluding /usr/bin/orca and /bin/orca
+    const linuxCustom = getCandidates({
+      primary: 'orca',
+      platform: 'linux',
+      execPath: '/opt/orca/resources/runtime/bun-aot/orca-runtime',
+      env: {}
+    })
+    assert.ok(linuxCustom.includes('/opt/orca/resources/bin/orca'))
+    assert.ok(linuxCustom.includes('/opt/orca/bin/orca'))
+    assert.ok(!linuxCustom.includes('/usr/bin/orca'))
+
+    const linuxSystemRuntime = getCandidates({
+      primary: 'orca',
+      platform: 'linux',
+      execPath: '/usr/bin/bun',
+      env: {}
+    })
+    assert.ok(!linuxSystemRuntime.includes('/usr/bin/orca'))
+    assert.ok(!linuxSystemRuntime.includes('/bin/orca'))
   })
 })

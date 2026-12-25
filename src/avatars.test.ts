@@ -7,6 +7,7 @@ import {
   AvatarLoader,
   MAX_AVATAR_BYTES,
   detectImageMime,
+  getDefaultOrcaMascotDirs,
   isSafeSvgContent,
   scanLocalBots
 } from './avatars.ts'
@@ -215,5 +216,57 @@ describe('avatars: safe local avatar reading, jail checks, magic bytes, and fall
     assert.equal(fallback.kind, 'initial')
     assert.equal(fallback.dataUrl, null)
     assert.equal(fallback.initials, 'LO')
+  })
+
+  it('getDefaultOrcaMascotDirs resolves Windows bun-aot resources root accurately for portable and ancestor-resources paths', () => {
+    assert.deepEqual(
+      getDefaultOrcaMascotDirs(
+        'win32',
+        {},
+        undefined,
+        'D:\\Portable\\Orca\\resources\\runtime\\bun-aot\\orca-runtime.exe'
+      ),
+      ['D:\\Portable\\Orca\\resources\\app.asar.unpacked\\out\\renderer\\assets']
+    )
+
+    assert.deepEqual(
+      getDefaultOrcaMascotDirs(
+        'win32',
+        {},
+        undefined,
+        'C:\\Users\\dev\\resources\\orca\\resources\\runtime\\bun-aot\\orca-runtime.exe'
+      ),
+      ['C:\\Users\\dev\\resources\\orca\\resources\\app.asar.unpacked\\out\\renderer\\assets']
+    )
+
+    assert.deepEqual(
+      getDefaultOrcaMascotDirs(
+        'win32',
+        {},
+        undefined,
+        'C:\\Users\\dev\\resources\\orca\\Orca.exe'
+      ),
+      ['C:\\Users\\dev\\resources\\orca\\resources\\app.asar.unpacked\\out\\renderer\\assets']
+    )
+
+    assert.deepEqual(
+      getDefaultOrcaMascotDirs(
+        'win32',
+        { LOCALAPPDATA: 'C:\\Users\\alice\\AppData\\Local' },
+        undefined,
+        'C:\\Users\\alice\\AppData\\Local\\Programs\\orca\\resources\\runtime\\bun-aot\\orca-runtime.exe'
+      ),
+      ['C:\\Users\\alice\\AppData\\Local\\Programs\\orca\\resources\\app.asar.unpacked\\out\\renderer\\assets']
+    )
+
+    assert.deepEqual(
+      getDefaultOrcaMascotDirs(
+        'win32',
+        {},
+        undefined,
+        'D:/Portable/Orca/resources/runtime/bun-aot/orca-runtime.exe'
+      ),
+      ['D:\\Portable\\Orca\\resources\\app.asar.unpacked\\out\\renderer\\assets']
+    )
   })
 })
