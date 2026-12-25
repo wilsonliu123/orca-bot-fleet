@@ -817,6 +817,68 @@ export function createOrganizeGridSvg(className: string): SVGSVGElement {
   return svg
 }
 
+/**
+ * Item 985: Zero-measurement static L-elbow + solid arrow port SVG for Magnetic Nested Collab Clusters.
+ * Strictly zero SMIL / marquee animation (single-motion rule).
+ */
+export function createCollabElbowSvg(options: {
+  kind: 'subcard' | 'port' | 'fold'
+  depth: 1 | 2
+  narrow?: boolean
+}): SVGSVGElement {
+  const { kind, depth, narrow = false } = options
+  const isDepth2 = depth === 2
+  const w = isDepth2 ? (narrow ? 14 : 16) : narrow ? 18 : 22
+  const trunkX = isDepth2 ? (narrow ? 7 : 8) : narrow ? 9 : 11
+  const radius = isDepth2 ? (narrow ? 4 : 5) : narrow ? 5 : 6
+  const targetY = kind === 'port' ? 20 : kind === 'fold' ? 18 : 25
+  const h = kind === 'port' ? 28 : kind === 'fold' ? 26 : 30
+
+  const svg = svgEl('svg')
+  svg.setAttribute(
+    'class',
+    `bf-collab-elbow-svg bf-collab-elbow-svg--${kind}${isDepth2 ? ' bf-collab-elbow-svg--depth-2' : ''}`
+  )
+  svg.setAttribute('viewBox', `0 0 ${w} ${h}`)
+  svg.setAttribute('width', String(w))
+  svg.setAttribute('height', String(h))
+  svg.setAttribute('fill', 'none')
+  svg.setAttribute('aria-hidden', 'true')
+
+  const curve = svgEl('path')
+  curve.setAttribute(
+    'class',
+    `bf-collab-elbow-path${kind === 'port' ? ' bf-collab-elbow-path--dashed' : ''}`
+  )
+  const vEnd = targetY - radius
+  const arcEndX = trunkX + radius
+  const hEnd = w - 1.5
+  curve.setAttribute(
+    'd',
+    `M ${trunkX} 0 V ${vEnd} A ${radius} ${radius} 0 0 0 ${arcEndX} ${targetY} H ${hEnd}`
+  )
+  curve.setAttribute('stroke', 'currentColor')
+  curve.setAttribute('stroke-width', '1.85')
+  curve.setAttribute('stroke-linecap', 'round')
+  if (kind === 'port') {
+    curve.setAttribute('stroke-dasharray', '3.5 2.5')
+  }
+  svg.appendChild(curve)
+
+  const arrow = svgEl('path')
+  arrow.setAttribute('class', 'bf-collab-elbow-arrow')
+  const tipX = w
+  const baseX = Math.max(arcEndX, w - 4)
+  arrow.setAttribute(
+    'd',
+    `M ${baseX} ${targetY - 2.8} L ${tipX} ${targetY} L ${baseX} ${targetY + 2.8} Z`
+  )
+  arrow.setAttribute('fill', 'currentColor')
+  svg.appendChild(arrow)
+
+  return svg
+}
+
 const SVG_Z_ORDER_RANK: Record<EdgeTone, number> = {
   idle: 0,
   planned: 1,

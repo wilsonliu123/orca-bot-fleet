@@ -453,7 +453,8 @@ describe('Item 983: Icon-as-Language (Zero Prose Clutter) & Bidirectional Peer S
             { peerBotId: 'bot-active-peer', peerBotName: 'PR 审查员', direction: 'outbound', kind: 'pending', targetChatId: 'c-col-1', topicShort: '審查路線 A' },
             { peerBotId: 'bot-standby-peer', peerBotName: 'UI/UX 设计师', direction: 'outbound', kind: 'pending', targetChatId: 'c-col-2', topicShort: '對齊間距' },
             { peerBotId: 'bot-offscreen', peerBotName: '遠端發佈員', direction: 'outbound', kind: 'pending', targetChatId: 'c-col-3', topicShort: '發版檢查' },
-            { peerBotId: 'bot-fourth', peerBotName: '第四協作員', direction: 'outbound', kind: 'pending', targetChatId: 'c-col-4', topicShort: '補充驗證' }
+            { peerBotId: 'bot-fourth', peerBotName: '第四協作員', direction: 'outbound', kind: 'pending', targetChatId: 'c-col-4', topicShort: '補充驗證' },
+            { peerBotId: 'bot-fifth', peerBotName: '第五協作員', direction: 'outbound', kind: 'pending', targetChatId: 'c-col-5', topicShort: '回歸確認' }
           ]
         }),
         makeBot({
@@ -462,6 +463,13 @@ describe('Item 983: Icon-as-Language (Zero Prose Clutter) & Bidirectional Peer S
           avatarKey: 'pr.png',
           state: 'running',
           runningWorkerCount: 1,
+          workers: [
+            {
+              id: 'w-pr-indep', workspaceListId: 'ws-pr', worktreeId: 'wt-pr', path: '/w/pr', name: 'pr-indep',
+              repo: 'repo', branch: 'audit', agent: 'codex', state: 'working', taskTitle: '獨立審查佇列',
+              terminalId: 't-pr', dispatchId: 'd-pr', taskId: 'tk-pr', prLink: null, lastActivityAt: now
+            }
+          ],
           peerEdges: [
             { peerBotId: 'bot-lead', peerBotName: 'orca pluginer', direction: 'inbound', kind: 'pending', targetChatId: 'c-col-1', topicShort: '審查路線 A' }
           ]
@@ -470,7 +478,8 @@ describe('Item 983: Icon-as-Language (Zero Prose Clutter) & Bidirectional Peer S
         makeBot({ id: 'bot-standby-peer', name: 'UI/UX 设计师', avatarKey: 'uiux.png', state: 'idle', specialty: '負責桌面與行動端高信噪比介面設計' }),
         makeBot({ id: 'bot-single-win', name: '單窗待機員', state: 'idle', specialty: '應隱藏於 title 而非表面' }),
         makeBot({ id: 'bot-offscreen', name: '遠端發佈員', avatarKey: 'rel.png', state: 'idle', specialty: '發版自動化' }),
-        makeBot({ id: 'bot-fourth', name: '第四協作員', state: 'idle', specialty: '補充驗證' })
+        makeBot({ id: 'bot-fourth', name: '第四協作員', state: 'idle', specialty: '補充驗證' }),
+        makeBot({ id: 'bot-fifth', name: '第五協作員', state: 'idle', specialty: '回歸確認' })
       ],
       recentCompletions: [
         makeCompletion({ id: 'rc-1', botId: 'bot-standby-peer', botName: 'UI/UX 设计师', summary: '完成圖標設計規格', readAt: null }),
@@ -580,22 +589,27 @@ describe('Item 983: Icon-as-Language (Zero Prose Clutter) & Bidirectional Peer S
       assert.equal(singleWinBtn.textContent.trim(), '', 'Single-window standby button must hide digit 1')
       assert.ok((singleWinBtn.getAttribute('aria-label') ?? '').length > 0 && singleWinBtn.title.length > 0)
 
-      // 3f. Collab row: Outbound hourglass / Inbound reply arrow + 18px photo mini-avatar + 16px secondary stack (max 2 + '+1')
+      // 3f. Collab row (for non-docked peers) + Item 985 Mode 2 port pill (for active multi-role peer)
+      const leadCluster = root.querySelector('[data-collab-cluster="bot-lead"]')!
       const leadCard = root.querySelector('[data-bot-card="bot-lead"]')!
       const leadCollab = leadCard.querySelector('.bf-tc-collab-btn')!
       assert.ok(leadCollab.querySelector('.bf-tc-collab-dir--out'), 'Outbound collab must render hourglass SVG')
       assert.equal(leadCollab.textContent.includes('等待'), false, 'Collab surface must not print 等待 prose')
-      assert.ok(leadCollab.title.includes('等待 PR 审查员'), 'Full human collab sentence stays on title')
+      assert.ok(leadCollab.title.includes('等待 UI/UX 设计师'), 'Full human collab sentence stays on title')
       assert.ok(leadCollab.querySelector('.bf-tc-collab-av')?.querySelector('.bf-avatar-img'), 'Primary peer mini-avatar must render .bf-avatar-img')
       assert.equal(leadCollab.querySelectorAll('.bf-tc-collab-stack-av').length, 2, 'Secondary stack caps at 2 mini-avatars')
       assert.equal(leadCollab.querySelector('.bf-tc-collab-more')?.textContent, '+1', '3rd secondary peer shows +1 overflow')
+
+      const prPortPill = leadCluster.querySelector('.bf-collab-port-pill')!
+      assert.ok(prPortPill, 'Active multi-role peer renders as Mode 2 coupling port pill')
+      assert.ok(prPortPill.title.includes('等待 PR 审查员'), 'Port pill preserves full human collab sentence on title')
 
       const prCard = root.querySelector('[data-bot-card="bot-active-peer"]')!
       const prCollab = prCard.querySelector('.bf-tc-collab-btn')!
       assert.ok(prCollab.querySelector('.bf-tc-collab-dir--in'), 'Inbound collab must render reply assist SVG')
       assert.equal(prCollab.textContent.includes('協助'), false, 'Inbound surface must not print 協助 prose')
 
-      // 3g. Bidirectional Hover Peer Spotlight: active <-> active, active <-> standby, reciprocal match, AND off-viewport Edge Peer Beacon!
+      // 3g. Bidirectional Hover Peer Spotlight: active <-> standby + Edge Peer Beacon, AND Mode 2 port <-> active peer!
       const deckBody = root.querySelector('.bf-deck-body')!
       deckBody.customRect = { left: 0, top: 40, right: 380, bottom: 680, width: 380, height: 640 }
       leadCard.customRect = { left: 10, top: 50, right: 370, bottom: 200, width: 360, height: 150 }
@@ -608,9 +622,7 @@ describe('Item 983: Icon-as-Language (Zero Prose Clutter) & Bidirectional Peer S
       leadCollab.dispatchEventWithBubble('pointerover', { pointerType: 'mouse' })
       assert.equal(deckBody.classList.contains('has-peer-spotlight'), true)
       assert.equal(leadCard.classList.contains('is-peer-spotlight'), true, 'Source active card lights up')
-      assert.equal(prCard.classList.contains('is-peer-spotlight'), true, 'Active peer card lights up')
       assert.equal(standbyPeerCard.classList.contains('is-peer-spotlight'), true, 'Standby peer row lights up too!')
-      assert.equal(prCollab.classList.contains('is-peer-collab-match'), true, 'Reciprocal collab button lights up')
 
       const bottomBeacon = root.querySelector('.bf-peer-beacon--bottom')
       assert.ok(bottomBeacon, 'Off-viewport peer below deck must show bottom Edge Peer Beacon')
@@ -620,16 +632,22 @@ describe('Item 983: Icon-as-Language (Zero Prose Clutter) & Bidirectional Peer S
       // Pointerout clears spotlight & beacons cleanly
       leadCollab.dispatchEventWithBubble('pointerout', { relatedTarget: null })
       assert.equal(deckBody.classList.contains('has-peer-spotlight'), false)
-      assert.equal(prCard.classList.contains('is-peer-spotlight'), false)
       assert.equal(standbyPeerCard.classList.contains('is-peer-spotlight'), false)
-      assert.equal(prCollab.classList.contains('is-peer-collab-match'), false)
       assert.equal(root.querySelector('.bf-peer-beacon'), null)
+
+      // Hovering Mode 2 port pill lights up lead + active peer card + reciprocal collab button
+      prPortPill.dispatchEventWithBubble('pointerover', { pointerType: 'mouse' })
+      assert.equal(leadCard.classList.contains('is-peer-spotlight'), true)
+      assert.equal(prCard.classList.contains('is-peer-spotlight'), true, 'Active peer card lights up from port pill')
+      assert.equal(prCollab.classList.contains('is-peer-collab-match'), true, 'Reciprocal collab button lights up')
+      prPortPill.dispatchEventWithBubble('pointerout', { relatedTarget: null })
+      assert.equal(prCard.classList.contains('is-peer-spotlight'), false)
+      assert.equal(prCollab.classList.contains('is-peer-collab-match'), false)
 
       // Keyboard focusin / focusout triggers and clears spotlight identically
       prCollab.dispatchEventWithBubble('focusin')
       assert.equal(prCard.classList.contains('is-peer-spotlight'), true)
       assert.equal(leadCard.classList.contains('is-peer-spotlight'), true)
-      assert.equal(leadCollab.classList.contains('is-peer-collab-match'), true)
       prCollab.dispatchEventWithBubble('focusout', { relatedTarget: null })
       assert.equal(deckBody.classList.contains('has-peer-spotlight'), false)
 
