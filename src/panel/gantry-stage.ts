@@ -135,6 +135,7 @@ interface PadDomEntry {
   accentColor: string
   hudSig: string
   isLiveCanvas: boolean
+  lastLocale: LocaleCode
   lastMsg: UiMessages
 }
 
@@ -1244,7 +1245,7 @@ export class GantryStageController {
     activeBots.forEach((bot, idx) => {
       let entry = this.padsById.get(bot.id)
       if (!entry) {
-        entry = this.createPadEntry(bot, msg)
+        entry = this.createPadEntry(bot, locale, msg)
         this.padsById.set(bot.id, entry)
         this.io?.observe(entry.cardEl)
       }
@@ -1268,6 +1269,7 @@ export class GantryStageController {
       entry.padCode = padCode
       entry.projectLabel = projectLabel
       entry.accentColor = accentColor
+      entry.lastLocale = locale
       entry.lastMsg = msg
 
       // Track newly added workers for finite <=1.0s hoist flash
@@ -1388,7 +1390,7 @@ export class GantryStageController {
     }
   }
 
-  private createPadEntry(bot: FleetBotNode, msg: UiMessages): PadDomEntry {
+  private createPadEntry(bot: FleetBotNode, locale: LocaleCode, msg: UiMessages): PadDomEntry {
     const cardEl = el('article', 'bf-gantry-pad')
     cardEl.dataset.gantryPad = bot.id
 
@@ -1473,6 +1475,7 @@ export class GantryStageController {
       accentColor: PAD_ACCENT_PALETTE[0],
       hudSig: '',
       isLiveCanvas: false,
+      lastLocale: locale,
       lastMsg: msg
     }
 
@@ -2144,6 +2147,7 @@ export class GantryStageController {
     const hideStageChips = sim.phase === 'liftoff'
 
     const sig = [
+      entry.lastLocale,
       bot.id,
       bot.name,
       bot.avatarKey ?? '',
@@ -2218,10 +2222,10 @@ export class GantryStageController {
                 : w.prLink !== null
                   ? w.prLink.label
                   : status === 'waiting'
-                    ? msg.stateWaiting
+                    ? msg.badgeWaiting
                     : status === 'done'
-                      ? msg.stateJustFinished
-                      : msg.stateRunning
+                      ? msg.badgeJustFinished
+                      : msg.badgeRunning
           const accessibleLabel = `S${s.idx + 1} ${stageLabel} · ${visibleStatusToken}`
           chipBtn.title = accessibleLabel
           chipBtn.setAttribute('aria-label', accessibleLabel)
