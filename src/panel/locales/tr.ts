@@ -291,5 +291,14 @@ export const tr: UiMessages = {
   aiGroupErrMissingGroups: 'Boş olmayan "groups" dizisi eksik',
   aiGroupErrNoValidGroups: 'Geçerli grup adı yok',
   aiGroupErrNoMatchingBots: 'Eşleşen bot bulunamadı',
-  toastAiGroupApplied: (groups, moved) => `AI grupları uygulandı (${groups} grup, ${moved} taşındı)`
+  toastAiGroupApplied: (groups, moved) => `AI grupları uygulandı (${groups} grup, ${moved} taşındı)`,
+  viewModeToggleToOffice: 'Ofis görünümüne geç',
+  viewModeToggleToDeck: 'Komuta paneline geç',
+  moreMenuViewSection: 'Görünüm',
+  viewModeDeck: 'Komuta Paneli',
+  viewModeOffice: 'Ofis',
+  officeStageAriaLabel: 'Ofis kat planı görünümü',
+  officeVisitorOverflow: (count) => `+${count} ziyaretçi daha`,
+  officeHoloBadgeTooltip: (count) => `${count} ofiste aktif`,
+  officeGhostDockTooltip: (roomName) => `${roomName} ofisinde`
 }

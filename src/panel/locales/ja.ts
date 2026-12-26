@@ -291,5 +291,14 @@ export const ja: UiMessages = {
   aiGroupErrMissingGroups: '空でない groups 配列が必要です',
   aiGroupErrNoValidGroups: '有効なグループ名がありません',
   aiGroupErrNoMatchingBots: '一致する Bot が見つかりません',
-  toastAiGroupApplied: (groups, moved) => `AI グループを適用（${groups} グループ・${moved} 件移動）`
+  toastAiGroupApplied: (groups, moved) => `AI グループを適用（${groups} グループ・${moved} 件移動）`,
+  viewModeToggleToOffice: 'オフィスビューに切替',
+  viewModeToggleToDeck: 'コマンドデッキに切替',
+  moreMenuViewSection: '表示',
+  viewModeDeck: 'コマンドデッキ',
+  viewModeOffice: 'オフィス',
+  officeStageAriaLabel: 'オフィスフロアビュー',
+  officeVisitorOverflow: (count) => `他 +${count} 件の訪問中`,
+  officeHoloBadgeTooltip: (count) => `${count} 室で同時稼働中`,
+  officeGhostDockTooltip: (roomName) => `${roomName} へ訪問中`
 }

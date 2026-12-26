@@ -12,6 +12,7 @@ import {
   type FleetRecentCompletionsStoreV1,
   type FleetSnapshot,
   type FleetTheme,
+  type FleetViewMode,
   type FleetWorkerNode,
   type FocusResult,
   type GroupSuggestionErrorCode,
@@ -21,7 +22,8 @@ import {
   getBotStatePriority,
   isBotActiveState,
   isSafeExternalUrl,
-  validateFleetTheme
+  validateFleetTheme,
+  validateFleetViewMode
 } from '../protocol.ts'
 import {
   type CoalescedBotCompletions,
@@ -50,6 +52,7 @@ import {
   createChevronUpSvg,
   createCollabElbowSvg,
   createCopySvg,
+  createDeckViewSvg,
   createFestiveFlakeSvg,
   createFestiveGiftSvg,
   createFestiveHatSvg,
@@ -57,6 +60,7 @@ import {
   createHourglassSvg,
   createLiquidGlassDefsSvg,
   createLockSvg,
+  createOfficeViewSvg,
   createOrganizeGridSvg,
   createPencilSvg,
   createPlannedSvg,
@@ -87,6 +91,7 @@ import {
   hasActiveTextSelection
 } from './card-detail.ts'
 import { type SquadGraph, buildSquadGraph } from './squad-stage.ts'
+import { OfficeStageController } from './office-stage.ts'
 
 const SKELETON_DELAY_MS = 180
 const SKELETON_MIN_HOLD_MS = 300
@@ -631,9 +636,14 @@ export class BotFleetApp {
   private readonly root: HTMLElement
   private readonly nowProvider: () => Date
   private readonly contentHost: HTMLElement
+  private readonly topbarHost: HTMLElement
+  private readonly deckHost: HTMLElement
+  private readonly stageHost: HTMLElement
+  private readonly overlayHost: HTMLElement
   private readonly detailHost: HTMLElement
   private readonly liveRegion: HTMLElement
   private readonly cardDetail: CardDetailController
+  private readonly officeStage: OfficeStageController
   private snapshot: FleetSnapshot | null = null
   private latestSquadGraph: SquadGraph = buildSquadGraph([])
   private loading = true
@@ -659,6 +669,7 @@ export class BotFleetApp {
   private searchOpen = false
   private searchQuery = ''
   private theme: FleetTheme = 'follow'
+  private viewMode: FleetViewMode = 'deck'
   private popover: PopoverState | null = null
   private popoverNeedsFocus = false
   private undoState: UndoState | null = null
@@ -698,12 +709,52 @@ export class BotFleetApp {
     this.root = root
     this.nowProvider = options.now ?? (() => new Date())
     this.contentHost = el('div', 'bf-content-host')
+    this.topbarHost = el('div', 'bf-slot bf-slot-topbar')
+    this.topbarHost.dataset.fleetSlot = 'topbar'
+    this.deckHost = el('div', 'bf-slot bf-slot-deck')
+    this.deckHost.dataset.fleetSlot = 'deck'
+    this.stageHost = el('div', 'bf-slot bf-slot-stage')
+    this.stageHost.dataset.fleetSlot = 'stage'
+    this.stageHost.hidden = true
+    this.overlayHost = el('div', 'bf-slot bf-slot-overlay')
+    this.overlayHost.dataset.fleetSlot = 'overlay'
+    this.contentHost.replaceChildren(
+      this.topbarHost,
+      this.deckHost,
+      this.stageHost,
+      this.overlayHost
+    )
     this.detailHost = el('div', 'bf-detail-host')
     this.liveRegion = el('div', 'bf-sr-only')
     this.liveRegion.setAttribute('role', 'status')
     this.liveRegion.setAttribute('aria-live', 'polite')
     this.liveRegion.setAttribute('aria-atomic', 'true')
     this.root.replaceChildren(this.contentHost, this.detailHost, this.liveRegion)
+
+    this.officeStage = new OfficeStageController(this.stageHost, {
+      populateAvatarSlot: (slot, bot) => this.populateAvatarSlot(slot, bot),
+      getOpenChatsCount: (botId) => this.openChatsCountCache.get(botId) ?? null,
+      onFocusBot: (bot) => {
+        void this.focusBot(bot)
+      },
+      onFocusPeerCollab: (helperBotId, targetChatId, topicShort) => {
+        void this.focusPeerCollab(helperBotId, targetChatId, topicShort)
+      },
+      onOpenBotDetail: (bot, originEl, options) => this.openBotDetail(bot, originEl, options),
+      onOpenBotMenu: (bot, anchorEl) => {
+        const r = anchorEl.getBoundingClientRect()
+        const shell = this.root.getBoundingClientRect()
+        this.captureOverlayFocus(anchorEl)
+        this.setExclusivePopover({
+          kind: 'bot-menu',
+          anchorX: Math.max(8, r.left - shell.left),
+          anchorY: Math.max(40, r.bottom - shell.top + 4),
+          botId: bot.id
+        })
+        this.render()
+      },
+      prefersReducedMotion: () => prefersReducedMotion()
+    })
 
     this.cardDetail = new CardDetailController(this.detailHost, {
       getViewportSize: () => ({ width: this.width, height: this.height }),
@@ -737,9 +788,16 @@ export class BotFleetApp {
       },
       findOriginCardElement: (botId) => {
         const escaped = escapeCssAttrValue(botId)
+        if (this.viewMode === 'office' && !this.organizeMode) {
+          return (
+            this.stageHost.querySelector<HTMLElement>(`[data-office-bot-focus="${escaped}"]`) ??
+            this.stageHost.querySelector<HTMLElement>(`[data-stage-bot-id="${escaped}"]`) ??
+            this.stageHost.querySelector<HTMLElement>(`[data-bot-id="${escaped}"]`)
+          )
+        }
         return (
-          this.contentHost.querySelector<HTMLElement>(`[data-open-drawer="${escaped}"]`) ??
-          this.contentHost.querySelector<HTMLElement>(`[data-bot-id="${escaped}"]`)
+          this.deckHost.querySelector<HTMLElement>(`[data-open-drawer="${escaped}"]`) ??
+          this.deckHost.querySelector<HTMLElement>(`[data-bot-id="${escaped}"]`)
         )
       },
       prefersReducedMotion: () => prefersReducedMotion(),
@@ -796,6 +854,7 @@ export class BotFleetApp {
   }
 
   destroy(): void {
+    this.officeStage.dispose()
     this.clearFestiveExpiryTimer()
     this.clearFadeTimers()
     this.resetAiGroupState()
@@ -1000,6 +1059,38 @@ export class BotFleetApp {
     }
   }
 
+  private async selectViewMode(nextMode: FleetViewMode): Promise<void> {
+    const validated = validateFleetViewMode(nextMode)
+    const prevMode = this.viewMode
+    this.viewMode = validated
+    if (this.snapshot) {
+      this.snapshot = { ...this.snapshot, viewMode: validated }
+    }
+    this.render()
+    try {
+      const res = await orca.plugin.request('fleet.setViewMode', { viewMode: validated })
+      if (res.ok) {
+        this.viewMode = validateFleetViewMode(res.viewMode)
+        if (this.snapshot) {
+          this.snapshot = { ...this.snapshot, viewMode: this.viewMode }
+        }
+        this.render()
+      } else {
+        this.viewMode = prevMode
+        if (this.snapshot) {
+          this.snapshot = { ...this.snapshot, viewMode: prevMode }
+        }
+        this.render()
+      }
+    } catch {
+      this.viewMode = prevMode
+      if (this.snapshot) {
+        this.snapshot = { ...this.snapshot, viewMode: prevMode }
+      }
+      this.render()
+    }
+  }
+
   private clearFadeTimers(): void {
     for (const timer of this.fadeTimers) clearTimeout(timer)
     this.fadeTimers = []
@@ -1042,6 +1133,7 @@ export class BotFleetApp {
   private finishLoading(snap: FleetSnapshot): void {
     this.snapshot = snap
     this.applyThemeToDocument(snap.theme)
+    this.viewMode = validateFleetViewMode(snap.viewMode)
     const finalize = () => {
       this.loading = false
       this.showSkeleton = false
@@ -1129,14 +1221,17 @@ export class BotFleetApp {
         this.render()
       }
       if (document.visibilityState === 'hidden') {
+        this.officeStage.setHidden(true)
         void orca.plugin.request('fleet.ping', { visible: false }).catch(() => {})
       } else {
+        this.officeStage.setHidden(!(this.viewMode === 'office' && !this.organizeMode))
         syncLocaleIfChanged()
         void orca.plugin
           .request('fleet.connect', { visible: true })
           .then((snap) => {
             this.snapshot = snap
             this.applyThemeToDocument(snap.theme)
+            this.viewMode = validateFleetViewMode(snap.viewMode)
             if (this.shouldDeferLiveRender()) {
               this.deferredRenderPending = true
             } else {
@@ -1150,6 +1245,7 @@ export class BotFleetApp {
     document.addEventListener('visibilitychange', onVisibilityChange)
 
     const onUnload = () => {
+      this.officeStage.dispose()
       this.clearFestiveExpiryTimer()
       if (this.heartbeatTimer) clearInterval(this.heartbeatTimer)
       void orca.plugin.request('fleet.disconnect', undefined).catch(() => {})
@@ -1203,6 +1299,14 @@ export class BotFleetApp {
       this.applyThemeToDocument(nextTheme)
     }
 
+    const nextViewMode =
+      patch.viewMode !== undefined
+        ? validateFleetViewMode(patch.viewMode)
+        : validateFleetViewMode(this.snapshot.viewMode)
+    if (patch.viewMode !== undefined) {
+      this.viewMode = nextViewMode
+    }
+
     this.snapshot = {
       ...this.snapshot,
       seq: patch.seq,
@@ -1212,7 +1316,8 @@ export class BotFleetApp {
       recentCompletions: patch.recentCompletions ?? this.snapshot.recentCompletions,
       summary: patch.summary,
       autoBannerVisible: false,
-      theme: nextTheme
+      theme: nextTheme,
+      viewMode: nextViewMode
     }
 
     if (announcedBot) {
@@ -2079,7 +2184,12 @@ export class BotFleetApp {
         void this.connectAndLoad()
       })
       errBox.appendChild(retryBtn)
-      this.contentHost.replaceChildren(errBox)
+      this.topbarHost.replaceChildren()
+      this.overlayHost.replaceChildren()
+      this.stageHost.hidden = true
+      this.officeStage.setHidden(true)
+      this.deckHost.hidden = false
+      this.deckHost.replaceChildren(errBox)
       return
     }
 
@@ -2092,73 +2202,102 @@ export class BotFleetApp {
       this.popover = null
     }
 
+    const showOfficeStage = this.viewMode === 'office' && !this.organizeMode
+    this.root.classList.toggle('is-office-view', showOfficeStage)
+
     const hasBottomDock = !this.organizeMode && shouldShowBottomCompletionsDock(settledCompletions)
     this.root.classList.toggle('has-receipt-dock', hasBottomDock)
     const shouldAnimateDockEntry = hasBottomDock && !this.receiptDockWasVisible
     this.receiptDockWasVisible = hasBottomDock
 
-    const frag = document.createDocumentFragment()
-    frag.appendChild(this.buildTopbar(snap, settledCompletions, msg))
+    this.topbarHost.replaceChildren(this.buildTopbar(snap, settledCompletions, msg))
 
-    if (shouldShowGroupFilterBar(snap.groups, snap.bots, this.organizeMode)) {
-      frag.appendChild(this.buildGroupFilterBar(snap, locale, msg))
+    if (showOfficeStage) {
+      this.deckHost.hidden = true
+      this.stageHost.hidden = false
+      this.officeStage.setHidden(
+        typeof document !== 'undefined' && document.visibilityState === 'hidden'
+      )
+      const officeBots = this.filterNeedsYouOnly
+        ? snap.bots.filter((b) => b.state === 'needs_you' || b.state === 'running_needs_you')
+        : this.filterErrorOnly
+          ? snap.bots.filter((b) => b.state === 'error')
+          : snap.bots
+      this.officeStage.update({
+        groups: snap.groups,
+        bots: officeBots,
+        width: this.width,
+        locale,
+        msg,
+        organizeMode: this.organizeMode
+      })
+    } else {
+      this.stageHost.hidden = true
+      this.officeStage.setHidden(true)
+      this.deckHost.hidden = false
+
+      const deckFrag = document.createDocumentFragment()
+      if (shouldShowGroupFilterBar(snap.groups, snap.bots, this.organizeMode)) {
+        deckFrag.appendChild(this.buildGroupFilterBar(snap, locale, msg))
+      }
+      deckFrag.appendChild(this.buildDeckBody(snap, cols, locale, msg))
+      this.deckHost.replaceChildren(deckFrag)
+
+      const nextBody = this.deckHost.querySelector<HTMLElement>('.bf-deck-body')
+      if (nextBody && this.lastDeckScrollTop > 0) {
+        nextBody.scrollTop = this.lastDeckScrollTop
+      }
     }
 
-    frag.appendChild(this.buildDeckBody(snap, cols, locale, msg))
-
+    const overlayFrag = document.createDocumentFragment()
     if (hasBottomDock) {
-      frag.appendChild(
+      overlayFrag.appendChild(
         this.buildReceiptZone(snap, settledCompletions, shouldAnimateDockEntry, msg)
       )
     }
 
     if (this.searchOpen) {
-      frag.appendChild(this.buildSearchOverlay(snap, locale, msg))
+      overlayFrag.appendChild(this.buildSearchOverlay(snap, locale, msg))
     }
 
     if (this.popover) {
       const popEl = this.buildPopover(snap, settledCompletions, locale, msg)
-      if (popEl) frag.appendChild(popEl)
+      if (popEl) overlayFrag.appendChild(popEl)
     }
 
     if (this.organizeMode && this.aiGroupOpen) {
-      frag.appendChild(this.buildAiGroupSheet(snap, locale, msg))
+      overlayFrag.appendChild(this.buildAiGroupSheet(snap, locale, msg))
     }
 
     if (this.undoState) {
-      frag.appendChild(this.buildUndoToast(this.undoState, msg))
+      overlayFrag.appendChild(this.buildUndoToast(this.undoState, msg))
     }
 
-    this.contentHost.replaceChildren(frag)
-
-    const nextBody = this.contentHost.querySelector<HTMLElement>('.bf-deck-body')
-    if (nextBody && this.lastDeckScrollTop > 0) {
-      nextBody.scrollTop = this.lastDeckScrollTop
-    }
+    this.overlayHost.replaceChildren(overlayFrag)
 
     this.cardDetail.syncGhostSlot()
     this.scheduleJustFinishedFadeOuts(snap.bots)
 
     if (this.organizeMode && this.aiGroupOpen && this.aiGroupNeedsFocus) {
       this.aiGroupNeedsFocus = false
-      const sheet = this.contentHost.querySelector<HTMLElement>('.bf-ai-group-sheet')
+      const sheet = this.overlayHost.querySelector<HTMLElement>('.bf-ai-group-sheet')
       const firstFocus = sheet?.querySelector<HTMLElement>(
         '[data-ai-group-copy="1"], [data-ai-group-paste="1"]'
       )
       firstFocus?.focus()
     } else if (this.searchOpen) {
-      const input = this.contentHost.querySelector<HTMLInputElement>('.bf-search-input')
+      const input = this.overlayHost.querySelector<HTMLInputElement>('.bf-search-input')
       input?.focus()
     } else if (this.popover?.inlineInputOpen) {
       this.popoverNeedsFocus = false
-      const input = this.contentHost.querySelector<HTMLInputElement>('.bf-inline-input')
+      const input = this.overlayHost.querySelector<HTMLInputElement>('.bf-inline-input')
       input?.focus()
     } else if (this.popover && this.popoverNeedsFocus) {
       this.popoverNeedsFocus = false
-      const firstItem = this.contentHost.querySelector<HTMLElement>(
-        '.bf-popover .bf-menu-item:not([disabled]), .bf-popover .bf-theme-item:not([disabled])'
+      const firstItem = this.overlayHost.querySelector<HTMLElement>(
+        '.bf-popover .bf-menu-item:not([disabled]), .bf-popover .bf-theme-item:not([disabled]), .bf-popover .bf-view-mode-item:not([disabled])'
       )
-      const popBox = this.contentHost.querySelector<HTMLElement>('.bf-popover')
+      const popBox = this.overlayHost.querySelector<HTMLElement>('.bf-popover')
       ;(firstItem ?? popBox)?.focus()
     }
   }
@@ -2170,7 +2309,12 @@ export class BotFleetApp {
     const list = el('div', 'bf-skel-stack')
     for (let i = 0; i < 3; i += 1) list.appendChild(el('div', 'bf-skel-card'))
     skel.appendChild(list)
-    this.contentHost.replaceChildren(skel)
+    this.topbarHost.replaceChildren()
+    this.overlayHost.replaceChildren()
+    this.stageHost.hidden = true
+    this.officeStage.setHidden(true)
+    this.deckHost.hidden = false
+    this.deckHost.replaceChildren(skel)
   }
 
   private buildTopbar(
@@ -2335,7 +2479,29 @@ export class BotFleetApp {
       }
     }
 
-    // Right side: ONLY [Search] and [⋯] More menu
+    // Right side: ONLY [ViewToggle], [Search], and [⋯] More menu (3 icon-only 28x28 buttons)
+    const nextViewMode: FleetViewMode = this.viewMode === 'office' ? 'deck' : 'office'
+    const viewToggleLabel =
+      nextViewMode === 'office' ? msg.viewModeToggleToOffice : msg.viewModeToggleToDeck
+    const viewToggleBtn = el(
+      'button',
+      `bf-btn bf-btn-icon bf-view-toggle-btn${this.viewMode === 'office' ? ' is-active' : ''}`
+    )
+    viewToggleBtn.type = 'button'
+    viewToggleBtn.dataset.viewModeToggle = '1'
+    viewToggleBtn.title = viewToggleLabel
+    viewToggleBtn.setAttribute('aria-label', viewToggleLabel)
+    viewToggleBtn.setAttribute('aria-pressed', String(this.viewMode === 'office'))
+    viewToggleBtn.appendChild(
+      nextViewMode === 'office'
+        ? createOfficeViewSvg('bf-view-toggle-svg')
+        : createDeckViewSvg('bf-view-toggle-svg')
+    )
+    viewToggleBtn.addEventListener('click', () => {
+      void this.selectViewMode(nextViewMode)
+    })
+    right.appendChild(viewToggleBtn)
+
     const searchBtn = el('button', `bf-btn bf-btn-icon${this.searchOpen ? ' is-active' : ''}`)
     searchBtn.type = 'button'
     searchBtn.title = msg.searchLabel
@@ -3981,7 +4147,7 @@ export class BotFleetApp {
       if (e.target instanceof HTMLInputElement) return
       const items = Array.from(
         box.querySelectorAll<HTMLButtonElement>(
-          '.bf-menu-item:not([disabled]), .bf-theme-item:not([disabled])'
+          '.bf-menu-item:not([disabled]), .bf-theme-item:not([disabled]), .bf-view-mode-item:not([disabled])'
         )
       )
       if (items.length === 0) return
@@ -4072,6 +4238,54 @@ export class BotFleetApp {
         })
         box.appendChild(compItem)
       }
+
+      box.appendChild(el('div', 'bf-popover-sep'))
+
+      const viewTitle = el('div', 'bf-popover-title bf-popover-title--icon')
+      viewTitle.appendChild(
+        this.viewMode === 'office'
+          ? createOfficeViewSvg('bf-menu-icon')
+          : createDeckViewSvg('bf-menu-icon')
+      )
+      viewTitle.appendChild(el('span', '', msg.moreMenuViewSection))
+      box.appendChild(viewTitle)
+
+      const viewList = el('div', 'bf-view-mode-list')
+      const viewOptions: Array<{ mode: FleetViewMode; label: string; icon: SVGSVGElement }> = [
+        {
+          mode: 'deck',
+          label: msg.viewModeDeck,
+          icon: createDeckViewSvg('bf-menu-icon')
+        },
+        {
+          mode: 'office',
+          label: msg.viewModeOffice,
+          icon: createOfficeViewSvg('bf-menu-icon')
+        }
+      ]
+      for (const opt of viewOptions) {
+        const checked = this.viewMode === opt.mode
+        const optBtn = el('button', `bf-view-mode-item${checked ? ' is-checked' : ''}`)
+        optBtn.type = 'button'
+        optBtn.dataset.viewModeOption = opt.mode
+        optBtn.setAttribute('role', 'menuitemradio')
+        optBtn.setAttribute('aria-checked', String(checked))
+        const lead = el('span', 'bf-view-mode-item-lead')
+        lead.appendChild(opt.icon)
+        lead.appendChild(el('span', '', opt.label))
+        optBtn.appendChild(lead)
+        if (checked) {
+          const checkMark = el('span', 'bf-view-mode-check', '✓')
+          checkMark.setAttribute('aria-hidden', 'true')
+          optBtn.appendChild(checkMark)
+        }
+        optBtn.addEventListener('click', () => {
+          this.popover = null
+          void this.selectViewMode(opt.mode)
+        })
+        viewList.appendChild(optBtn)
+      }
+      box.appendChild(viewList)
 
       return box
     }

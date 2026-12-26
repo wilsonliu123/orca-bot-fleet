@@ -291,5 +291,14 @@ export const ru: UiMessages = {
   aiGroupErrMissingGroups: 'Отсутствует непустой массив groups',
   aiGroupErrNoValidGroups: 'Нет корректных названий групп',
   aiGroupErrNoMatchingBots: 'Подходящие боты не найдены',
-  toastAiGroupApplied: (groups, moved) => `ИИ-группы применены (${groups} групп, перенесено ${moved})`
+  toastAiGroupApplied: (groups, moved) => `ИИ-группы применены (${groups} групп, перенесено ${moved})`,
+  viewModeToggleToOffice: 'Переключить на вид офиса',
+  viewModeToggleToDeck: 'Переключить на командную панель',
+  moreMenuViewSection: 'Вид',
+  viewModeDeck: 'Командная панель',
+  viewModeOffice: 'Офис',
+  officeStageAriaLabel: 'План офиса',
+  officeVisitorOverflow: (count) => `Ещё +${count} в гостях`,
+  officeHoloBadgeTooltip: (count) => `Активен в ${count} офисах`,
+  officeGhostDockTooltip: (roomName) => `В гостях: ${roomName}`
 }

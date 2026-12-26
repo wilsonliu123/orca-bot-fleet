@@ -293,5 +293,14 @@ export const fr: UiMessages = {
   aiGroupErrMissingGroups: 'Tableau « groups » non vide manquant',
   aiGroupErrNoValidGroups: 'Aucun nom de groupe valide',
   aiGroupErrNoMatchingBots: 'Aucun bot correspondant trouvé',
-  toastAiGroupApplied: (groups, moved) => `Groupes IA appliqués (${groups} groupes, ${moved} déplacés)`
+  toastAiGroupApplied: (groups, moved) => `Groupes IA appliqués (${groups} groupes, ${moved} déplacés)`,
+  viewModeToggleToOffice: 'Passer en vue bureau',
+  viewModeToggleToDeck: 'Passer en vue poste de commande',
+  moreMenuViewSection: 'Affichage',
+  viewModeDeck: 'Poste de commande',
+  viewModeOffice: 'Bureau',
+  officeStageAriaLabel: 'Vue plan de bureau',
+  officeVisitorOverflow: (count) => `+${count} autres en visite`,
+  officeHoloBadgeTooltip: (count) => `Actif dans ${count} bureaux`,
+  officeGhostDockTooltip: (roomName) => `En visite dans ${roomName}`
 }

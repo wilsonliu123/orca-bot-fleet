@@ -86,6 +86,7 @@ import {
   type FleetRecentCompletionsStoreV1,
   type FleetSnapshot,
   type FleetTheme,
+  type FleetViewMode,
   type FleetWaitingDetailItem,
   type FleetWorkerNode,
   type FocusResult,
@@ -96,10 +97,12 @@ import {
   RECENT_COMPLETION_UNREAD_TTL_MS,
   RECENT_COMPLETIONS_STORAGE_KEY,
   THEME_STORAGE_KEY,
+  VIEW_MODE_STORAGE_KEY,
   type WorkerRunState,
   computeSummary,
   normalizeFsPath,
   validateFleetTheme,
+  validateFleetViewMode,
   validateOwnerAvatarDataUrl
 } from './protocol.ts'
 
@@ -316,6 +319,7 @@ export class FleetEngine {
   private completionsStore: FleetRecentCompletionsStoreV1 = reconcileRecentCompletionsStore(null, 0)
   private ownerAvatarDataUrl: string | null = null
   private theme: FleetTheme = 'follow'
+  private viewMode: FleetViewMode = 'deck'
   private seq = 0
   private readonly dirtyBotIds = new Set<string>()
   private readonly removedBotIds = new Set<string>()
@@ -714,6 +718,12 @@ export class FleetEngine {
       this.theme = validateFleetTheme(rawTheme)
     } catch {
       this.theme = 'follow'
+    }
+    try {
+      const rawViewMode = await this.orca.storage.get(VIEW_MODE_STORAGE_KEY)
+      this.viewMode = validateFleetViewMode(rawViewMode)
+    } catch {
+      this.viewMode = 'deck'
     }
     try {
       const rawCompletions = await this.orca.storage.get(RECENT_COMPLETIONS_STORAGE_KEY)
@@ -2124,6 +2134,7 @@ export class FleetEngine {
       expandedGroupId: this.groupsStore.expandedGroupId,
       ownerAvatarDataUrl: this.ownerAvatarDataUrl,
       theme: this.theme,
+      viewMode: this.viewMode,
       degraded: {
         cliUnavailable: this.cliUnavailable,
         walWatcherActive: this.walWatcherActive
@@ -2262,7 +2273,8 @@ export class FleetEngine {
             autoBannerVisible: false,
             expandedGroupId: this.groupsStore.expandedGroupId,
             ownerAvatarDataUrl: this.ownerAvatarDataUrl,
-            theme: this.theme
+            theme: this.theme,
+            viewMode: this.viewMode
           }
         : {})
     }
@@ -3240,6 +3252,27 @@ export class FleetEngine {
         this.theme = validated
         this.markGroupsDirty()
         return { ok: true, theme: validated }
+      })
+    )
+
+    this.disposables.push(
+      this.orca.panels.handle('fleet.setViewMode', async (input) => {
+        const validated = validateFleetViewMode(input?.viewMode)
+        try {
+          await this.orca.storage.set(VIEW_MODE_STORAGE_KEY, validated)
+        } catch (err) {
+          this.orca.log(
+            `orca-bot-fleet: failed to persist viewMode: ${err instanceof Error ? err.message : String(err)}`
+          )
+          return {
+            ok: false,
+            viewMode: this.viewMode,
+            error: err instanceof Error ? err.message : String(err)
+          }
+        }
+        this.viewMode = validated
+        this.markGroupsDirty()
+        return { ok: true, viewMode: validated }
       })
     )
 

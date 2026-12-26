@@ -818,6 +818,74 @@ export function createOrganizeGridSvg(className: string): SVGSVGElement {
 }
 
 /**
+ * Item 1006 PR-A: Crisp 14x14 Command Deck view icon (stacked horizontal cards).
+ */
+export function createDeckViewSvg(className: string): SVGSVGElement {
+  const svg = svgEl('svg')
+  svg.setAttribute('class', className)
+  svg.setAttribute('width', '14')
+  svg.setAttribute('height', '14')
+  svg.setAttribute('viewBox', '0 0 16 16')
+  svg.setAttribute('fill', 'none')
+  svg.setAttribute('stroke', 'currentColor')
+  svg.setAttribute('stroke-width', '1.5')
+  svg.setAttribute('stroke-linecap', 'round')
+  svg.setAttribute('stroke-linejoin', 'round')
+  svg.setAttribute('aria-hidden', 'true')
+
+  const top = svgEl('rect')
+  top.setAttribute('x', '1.75')
+  top.setAttribute('y', '2.25')
+  top.setAttribute('width', '12.5')
+  top.setAttribute('height', '4.5')
+  top.setAttribute('rx', '1.3')
+
+  const bottom = svgEl('rect')
+  bottom.setAttribute('x', '1.75')
+  bottom.setAttribute('y', '9.25')
+  bottom.setAttribute('width', '12.5')
+  bottom.setAttribute('height', '4.5')
+  bottom.setAttribute('rx', '1.3')
+
+  svg.appendChild(top)
+  svg.appendChild(bottom)
+  return svg
+}
+
+/**
+ * Item 1006 PR-A: Crisp 14x14 Office floorplan view icon (2x2 glass office rooms + corridor).
+ */
+export function createOfficeViewSvg(className: string): SVGSVGElement {
+  const svg = svgEl('svg')
+  svg.setAttribute('class', className)
+  svg.setAttribute('width', '14')
+  svg.setAttribute('height', '14')
+  svg.setAttribute('viewBox', '0 0 16 16')
+  svg.setAttribute('fill', 'none')
+  svg.setAttribute('stroke', 'currentColor')
+  svg.setAttribute('stroke-width', '1.45')
+  svg.setAttribute('stroke-linecap', 'round')
+  svg.setAttribute('stroke-linejoin', 'round')
+  svg.setAttribute('aria-hidden', 'true')
+
+  for (const [x, y] of [
+    ['1.75', '1.75'],
+    ['9.25', '1.75'],
+    ['1.75', '9.25'],
+    ['9.25', '9.25']
+  ]) {
+    const room = svgEl('rect')
+    room.setAttribute('x', x)
+    room.setAttribute('y', y)
+    room.setAttribute('width', '5')
+    room.setAttribute('height', '5')
+    room.setAttribute('rx', '1.2')
+    svg.appendChild(room)
+  }
+  return svg
+}
+
+/**
  * Item 993: Crisp 4-point sparkle + companion micro-star for Organize Mode AI Grouping trigger.
  */
 export function createSparkleSvg(className: string): SVGSVGElement {
