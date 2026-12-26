@@ -299,5 +299,12 @@ export const zhCN: UiMessages = {
   officeStageAriaLabel: '拟人化办公室舞台',
   officeVisitorOverflow: (count) => `另有 +${count} 位协作访客`,
   officeHoloBadgeTooltip: (count) => `同时跨 ${count} 间办公室协作`,
-  officeGhostDockTooltip: (roomName) => `当前驻点：${roomName}`
+  officeGhostDockTooltip: (roomName) => `当前驻点：${roomName}`,
+  viewModeToggleToGantry: '切换至 3D 发射台视图',
+  viewModeGantry: '3D 发射台',
+  gantryStageAriaLabel: '3D 火箭发射台视图',
+  gantryHangarTitle: '待命机库',
+  gantryOrbitBadge: '已入轨 ✓',
+  gantryStageOverflow: (count) => `另有 +${count} 节推进舱`,
+  gantryHoloBadgeTooltip: (count) => `同时跨 ${count} 座发射台支援`
 }

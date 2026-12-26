@@ -349,6 +349,14 @@ export interface UiMessages {
   officeVisitorOverflow: (count: number) => string
   officeHoloBadgeTooltip: (count: number) => string
   officeGhostDockTooltip: (roomName: string) => string
+  // Item 1006 PR-B: 3D Rocket Launch Gantry Stage
+  viewModeToggleToGantry: string
+  viewModeGantry: string
+  gantryStageAriaLabel: string
+  gantryHangarTitle: string
+  gantryOrbitBadge: string
+  gantryStageOverflow: (count: number) => string
+  gantryHoloBadgeTooltip: (count: number) => string
 }
 
 export const MESSAGES: Record<LocaleCode, UiMessages> = {

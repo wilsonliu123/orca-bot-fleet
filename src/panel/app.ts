@@ -56,6 +56,7 @@ import {
   createFestiveFlakeSvg,
   createFestiveGiftSvg,
   createFestiveHatSvg,
+  createGantryViewSvg,
   createGearSvg,
   createHourglassSvg,
   createLiquidGlassDefsSvg,
@@ -92,6 +93,7 @@ import {
 } from './card-detail.ts'
 import { type SquadGraph, buildSquadGraph } from './squad-stage.ts'
 import { OfficeStageController } from './office-stage.ts'
+import { GantryStageController } from './gantry-stage.ts'
 
 const SKELETON_DELAY_MS = 180
 const SKELETON_MIN_HOLD_MS = 300
@@ -644,6 +646,7 @@ export class BotFleetApp {
   private readonly liveRegion: HTMLElement
   private readonly cardDetail: CardDetailController
   private readonly officeStage: OfficeStageController
+  private readonly gantryStage: GantryStageController
   private snapshot: FleetSnapshot | null = null
   private latestSquadGraph: SquadGraph = buildSquadGraph([])
   private loading = true
@@ -756,6 +759,31 @@ export class BotFleetApp {
       prefersReducedMotion: () => prefersReducedMotion()
     })
 
+    this.gantryStage = new GantryStageController(this.stageHost, {
+      populateAvatarSlot: (slot, bot) => this.populateAvatarSlot(slot, bot),
+      getOpenChatsCount: (botId) => this.openChatsCountCache.get(botId) ?? null,
+      onFocusBot: (bot) => {
+        void this.focusBot(bot)
+      },
+      onFocusPeerCollab: (helperBotId, targetChatId, topicShort) => {
+        void this.focusPeerCollab(helperBotId, targetChatId, topicShort)
+      },
+      onOpenBotDetail: (bot, originEl, options) => this.openBotDetail(bot, originEl, options),
+      onOpenBotMenu: (bot, anchorEl) => {
+        const r = anchorEl.getBoundingClientRect()
+        const shell = this.root.getBoundingClientRect()
+        this.captureOverlayFocus(anchorEl)
+        this.setExclusivePopover({
+          kind: 'bot-menu',
+          anchorX: Math.max(8, r.left - shell.left),
+          anchorY: Math.max(40, r.bottom - shell.top + 4),
+          botId: bot.id
+        })
+        this.render()
+      },
+      prefersReducedMotion: () => prefersReducedMotion()
+    })
+
     this.cardDetail = new CardDetailController(this.detailHost, {
       getViewportSize: () => ({ width: this.width, height: this.height }),
       getShellRect: () => this.root.getBoundingClientRect(),
@@ -791,6 +819,13 @@ export class BotFleetApp {
         if (this.viewMode === 'office' && !this.organizeMode) {
           return (
             this.stageHost.querySelector<HTMLElement>(`[data-office-bot-focus="${escaped}"]`) ??
+            this.stageHost.querySelector<HTMLElement>(`[data-stage-bot-id="${escaped}"]`) ??
+            this.stageHost.querySelector<HTMLElement>(`[data-bot-id="${escaped}"]`)
+          )
+        }
+        if (this.viewMode === 'gantry' && !this.organizeMode) {
+          return (
+            this.stageHost.querySelector<HTMLElement>(`[data-gantry-lead-focus="${escaped}"]`) ??
             this.stageHost.querySelector<HTMLElement>(`[data-stage-bot-id="${escaped}"]`) ??
             this.stageHost.querySelector<HTMLElement>(`[data-bot-id="${escaped}"]`)
           )
@@ -855,6 +890,7 @@ export class BotFleetApp {
 
   destroy(): void {
     this.officeStage.dispose()
+    this.gantryStage.dispose()
     this.clearFestiveExpiryTimer()
     this.clearFadeTimers()
     this.resetAiGroupState()
@@ -1164,6 +1200,9 @@ export class BotFleetApp {
     orca.on('theme', ({ colorScheme }) => {
       document.documentElement.classList.toggle('light', colorScheme === 'light')
       document.documentElement.classList.toggle('dark', colorScheme === 'dark')
+      if (this.viewMode === 'gantry' && !this.organizeMode && this.snapshot) {
+        this.scheduleRender()
+      }
     })
   }
 
@@ -1222,9 +1261,11 @@ export class BotFleetApp {
       }
       if (document.visibilityState === 'hidden') {
         this.officeStage.setHidden(true)
+        this.gantryStage.setHidden(true)
         void orca.plugin.request('fleet.ping', { visible: false }).catch(() => {})
       } else {
         this.officeStage.setHidden(!(this.viewMode === 'office' && !this.organizeMode))
+        this.gantryStage.setHidden(!(this.viewMode === 'gantry' && !this.organizeMode))
         syncLocaleIfChanged()
         void orca.plugin
           .request('fleet.connect', { visible: true })
@@ -1246,6 +1287,7 @@ export class BotFleetApp {
 
     const onUnload = () => {
       this.officeStage.dispose()
+      this.gantryStage.dispose()
       this.clearFestiveExpiryTimer()
       if (this.heartbeatTimer) clearInterval(this.heartbeatTimer)
       void orca.plugin.request('fleet.disconnect', undefined).catch(() => {})
@@ -2190,6 +2232,7 @@ export class BotFleetApp {
       this.overlayHost.replaceChildren()
       this.stageHost.hidden = true
       this.officeStage.setHidden(true)
+      this.gantryStage.setHidden(true)
       this.deckHost.hidden = false
       this.deckHost.replaceChildren(errBox)
       return
@@ -2205,7 +2248,9 @@ export class BotFleetApp {
     }
 
     const showOfficeStage = this.viewMode === 'office' && !this.organizeMode
+    const showGantryStage = this.viewMode === 'gantry' && !this.organizeMode
     this.root.classList.toggle('is-office-view', showOfficeStage)
+    this.root.classList.toggle('is-gantry-view', showGantryStage)
 
     const hasBottomDock = !this.organizeMode && shouldShowBottomCompletionsDock(settledCompletions)
     this.root.classList.toggle('has-receipt-dock', hasBottomDock)
@@ -2215,6 +2260,7 @@ export class BotFleetApp {
     this.topbarHost.replaceChildren(this.buildTopbar(snap, settledCompletions, msg))
 
     if (showOfficeStage) {
+      this.gantryStage.setHidden(true)
       this.deckHost.hidden = true
       this.stageHost.hidden = false
       this.officeStage.setHidden(
@@ -2233,9 +2279,30 @@ export class BotFleetApp {
         msg,
         organizeMode: this.organizeMode
       })
+    } else if (showGantryStage) {
+      this.officeStage.setHidden(true)
+      this.deckHost.hidden = true
+      this.stageHost.hidden = false
+      this.gantryStage.setHidden(
+        typeof document !== 'undefined' && document.visibilityState === 'hidden'
+      )
+      const gantryBots = this.filterNeedsYouOnly
+        ? snap.bots.filter((b) => b.state === 'needs_you' || b.state === 'running_needs_you')
+        : this.filterErrorOnly
+          ? snap.bots.filter((b) => b.state === 'error')
+          : snap.bots
+      this.gantryStage.update({
+        groups: snap.groups,
+        bots: gantryBots,
+        width: this.width,
+        locale,
+        msg,
+        organizeMode: this.organizeMode
+      })
     } else {
       this.stageHost.hidden = true
       this.officeStage.setHidden(true)
+      this.gantryStage.setHidden(true)
       this.deckHost.hidden = false
 
       const deckFrag = document.createDocumentFragment()
@@ -2315,6 +2382,7 @@ export class BotFleetApp {
     this.overlayHost.replaceChildren()
     this.stageHost.hidden = true
     this.officeStage.setHidden(true)
+    this.gantryStage.setHidden(true)
     this.deckHost.hidden = false
     this.deckHost.replaceChildren(skel)
   }
@@ -2482,9 +2550,18 @@ export class BotFleetApp {
     }
 
     // Right side: ONLY [ViewToggle], [Search], and [⋯] More menu (3 icon-only 28x28 buttons)
-    const nextViewMode: FleetViewMode = this.viewMode === 'office' ? 'deck' : 'office'
+    const nextViewMode: FleetViewMode =
+      this.viewMode === 'deck'
+        ? 'office'
+        : this.viewMode === 'office'
+          ? 'gantry'
+          : 'deck'
     const viewToggleLabel =
-      nextViewMode === 'office' ? msg.viewModeToggleToOffice : msg.viewModeToggleToDeck
+      nextViewMode === 'office'
+        ? msg.viewModeToggleToOffice
+        : nextViewMode === 'gantry'
+          ? msg.viewModeToggleToGantry
+          : msg.viewModeToggleToDeck
     const viewToggleBtn = el('button', 'bf-btn bf-btn-icon bf-view-toggle-btn')
     viewToggleBtn.type = 'button'
     viewToggleBtn.dataset.viewModeToggle = '1'
@@ -2493,7 +2570,9 @@ export class BotFleetApp {
     viewToggleBtn.appendChild(
       nextViewMode === 'office'
         ? createOfficeViewSvg('bf-view-toggle-svg')
-        : createDeckViewSvg('bf-view-toggle-svg')
+        : nextViewMode === 'gantry'
+          ? createGantryViewSvg('bf-view-toggle-svg')
+          : createDeckViewSvg('bf-view-toggle-svg')
     )
     viewToggleBtn.addEventListener('click', () => {
       void this.selectViewMode(nextViewMode)
@@ -4205,6 +4284,8 @@ export class BotFleetApp {
         }
       })
       themeList.classList.add('bf-theme-menu--embedded')
+      themeList.setAttribute('role', 'group')
+      themeList.setAttribute('aria-label', msg.moreMenuThemeSection)
       box.appendChild(themeList)
 
       box.appendChild(el('div', 'bf-popover-sep'))
@@ -4241,14 +4322,18 @@ export class BotFleetApp {
 
       const viewTitle = el('div', 'bf-popover-title bf-popover-title--icon')
       viewTitle.appendChild(
-        this.viewMode === 'office'
-          ? createOfficeViewSvg('bf-menu-icon')
-          : createDeckViewSvg('bf-menu-icon')
+        this.viewMode === 'gantry'
+          ? createGantryViewSvg('bf-menu-icon')
+          : this.viewMode === 'office'
+            ? createOfficeViewSvg('bf-menu-icon')
+            : createDeckViewSvg('bf-menu-icon')
       )
       viewTitle.appendChild(el('span', '', msg.moreMenuViewSection))
       box.appendChild(viewTitle)
 
       const viewList = el('div', 'bf-view-mode-list')
+      viewList.setAttribute('role', 'group')
+      viewList.setAttribute('aria-label', msg.moreMenuViewSection)
       const viewOptions: Array<{ mode: FleetViewMode; label: string; icon: SVGSVGElement }> = [
         {
           mode: 'deck',
@@ -4259,6 +4344,11 @@ export class BotFleetApp {
           mode: 'office',
           label: msg.viewModeOffice,
           icon: createOfficeViewSvg('bf-menu-icon')
+        },
+        {
+          mode: 'gantry',
+          label: msg.viewModeGantry,
+          icon: createGantryViewSvg('bf-menu-icon')
         }
       ]
       for (const opt of viewOptions) {

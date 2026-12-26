@@ -886,6 +886,40 @@ export function createOfficeViewSvg(className: string): SVGSVGElement {
 }
 
 /**
+ * Item 1006 PR-B: Crisp 14x14 3D Rocket Launch Gantry view icon (gantry tower + rocket silhouette).
+ */
+export function createGantryViewSvg(className: string): SVGSVGElement {
+  const svg = svgEl('svg')
+  svg.setAttribute('class', className)
+  svg.setAttribute('width', '14')
+  svg.setAttribute('height', '14')
+  svg.setAttribute('viewBox', '0 0 16 16')
+  svg.setAttribute('fill', 'none')
+  svg.setAttribute('stroke', 'currentColor')
+  svg.setAttribute('stroke-width', '1.4')
+  svg.setAttribute('stroke-linecap', 'round')
+  svg.setAttribute('stroke-linejoin', 'round')
+  svg.setAttribute('aria-hidden', 'true')
+
+  // Left launch gantry mast + umbilical arm
+  const mast = svgEl('path')
+  mast.setAttribute('d', 'M3.2 14V2.6M3.2 4.6H6.8M3.2 8.2H6.4')
+  svg.appendChild(mast)
+
+  // Right vertical rocket body + nosecone
+  const body = svgEl('path')
+  body.setAttribute('d', 'M10.2 1.8C11.7 3.3 12.4 5.2 12.4 7.5V11.8H8V7.5C8 5.2 8.7 3.3 10.2 1.8Z')
+  svg.appendChild(body)
+
+  // Left/right fins + pad base line
+  const fins = svgEl('path')
+  fins.setAttribute('d', 'M8 10.2L6.6 12.2M12.4 10.2L13.8 12.2M1.8 14H14.2')
+  svg.appendChild(fins)
+
+  return svg
+}
+
+/**
  * Item 993: Crisp 4-point sparkle + companion micro-star for Organize Mode AI Grouping trigger.
  */
 export function createSparkleSvg(className: string): SVGSVGElement {

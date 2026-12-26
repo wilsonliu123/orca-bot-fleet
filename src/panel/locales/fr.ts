@@ -302,5 +302,12 @@ export const fr: UiMessages = {
   officeStageAriaLabel: 'Vue plan de bureau',
   officeVisitorOverflow: (count) => `+${count} autres en visite`,
   officeHoloBadgeTooltip: (count) => `Actif dans ${count} bureaux`,
-  officeGhostDockTooltip: (roomName) => `En visite dans ${roomName}`
+  officeGhostDockTooltip: (roomName) => `En visite dans ${roomName}`,
+  viewModeToggleToGantry: 'Passer en vue pas de tir 3D',
+  viewModeGantry: 'Pas de tir 3D',
+  gantryStageAriaLabel: 'Vue pas de tir fusée 3D',
+  gantryHangarTitle: 'Hangar de veille',
+  gantryOrbitBadge: 'ORBITE ✓',
+  gantryStageOverflow: (count) => `+${count} étages en plus`,
+  gantryHoloBadgeTooltip: (count) => `En soutien sur ${count} pas de tir`
 }

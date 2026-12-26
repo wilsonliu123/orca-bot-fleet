@@ -20,9 +20,9 @@ export const FLEET_THEMES: readonly FleetTheme[] = [
   'cvd'
 ]
 
-export type FleetViewMode = 'deck' | 'office'
+export type FleetViewMode = 'deck' | 'office' | 'gantry'
 
-export const FLEET_VIEW_MODES: readonly FleetViewMode[] = ['deck', 'office']
+export const FLEET_VIEW_MODES: readonly FleetViewMode[] = ['deck', 'office', 'gantry']
 
 export type WorkerRunState = 'working' | 'waiting' | 'blocked' | 'done' | 'failed'
 
@@ -402,7 +402,7 @@ export function validateFleetTheme(raw: unknown): FleetTheme {
 }
 
 export function validateFleetViewMode(raw: unknown): FleetViewMode {
-  return raw === 'office' ? 'office' : 'deck'
+  return raw === 'office' || raw === 'gantry' ? raw : 'deck'
 }
 
 const OWNER_AVATAR_DATA_URL_RE = /^data:image\/(png|jpeg|webp);base64,([A-Za-z0-9+/]+={0,2})$/

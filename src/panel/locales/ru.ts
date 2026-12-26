@@ -300,5 +300,12 @@ export const ru: UiMessages = {
   officeStageAriaLabel: 'План офиса',
   officeVisitorOverflow: (count) => `Ещё +${count} в гостях`,
   officeHoloBadgeTooltip: (count) => `Активен в ${count} офисах`,
-  officeGhostDockTooltip: (roomName) => `В гостях: ${roomName}`
+  officeGhostDockTooltip: (roomName) => `В гостях: ${roomName}`,
+  viewModeToggleToGantry: 'Переключить на 3D-космодром',
+  viewModeGantry: '3D-космодром',
+  gantryStageAriaLabel: '3D-стартовая площадка ракет',
+  gantryHangarTitle: 'Ангар ожидания',
+  gantryOrbitBadge: 'ОРБИТА ✓',
+  gantryStageOverflow: (count) => `Ещё +${count} ступ.`,
+  gantryHoloBadgeTooltip: (count) => `Поддержка ${count} стартовых столов`
 }
