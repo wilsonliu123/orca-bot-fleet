@@ -20,6 +20,10 @@ export const FLEET_THEMES: readonly FleetTheme[] = [
   'cvd'
 ]
 
+export type FleetViewMode = 'deck' | 'office'
+
+export const FLEET_VIEW_MODES: readonly FleetViewMode[] = ['deck', 'office']
+
 export type WorkerRunState = 'working' | 'waiting' | 'blocked' | 'done' | 'failed'
 
 export type BotItemStatus = 'needs_you' | 'waiting' | 'planned' | 'in_progress'
@@ -222,6 +226,7 @@ export interface FleetSnapshot {
   expandedGroupId: string | null
   ownerAvatarDataUrl: string | null
   theme: FleetTheme
+  viewMode: FleetViewMode
   degraded: {
     cliUnavailable: boolean
     walWatcherActive: boolean
@@ -240,6 +245,7 @@ export interface FleetPatch {
   expandedGroupId?: string | null
   ownerAvatarDataUrl?: string | null
   theme?: FleetTheme
+  viewMode?: FleetViewMode
 }
 
 export interface AvatarPayload {
@@ -371,6 +377,7 @@ export interface ApplyGroupSuggestionResult extends GroupActionResult {
 export const GROUPS_STORAGE_KEY = 'fleet.groups.v1'
 export const OWNER_AVATAR_STORAGE_KEY = 'fleet.ownerAvatar.v1'
 export const THEME_STORAGE_KEY = 'fleet.theme.v1'
+export const VIEW_MODE_STORAGE_KEY = 'fleet.viewMode.v1'
 export const RECENT_COMPLETIONS_STORAGE_KEY = 'fleet.recentCompletions.v1'
 export const MAX_OWNER_AVATAR_BYTES = 65_536 // 64 KiB
 export const MAX_RECENT_COMPLETIONS = 20
@@ -392,6 +399,10 @@ export function validateFleetTheme(raw: unknown): FleetTheme {
     return raw
   }
   return 'follow'
+}
+
+export function validateFleetViewMode(raw: unknown): FleetViewMode {
+  return raw === 'office' ? 'office' : 'deck'
 }
 
 const OWNER_AVATAR_DATA_URL_RE = /^data:image\/(png|jpeg|webp);base64,([A-Za-z0-9+/]+={0,2})$/
@@ -604,6 +615,10 @@ declare module 'orca' {
     'fleet.setTheme': {
       input: { theme: FleetTheme }
       output: { ok: boolean; theme: FleetTheme; error?: string }
+    }
+    'fleet.setViewMode': {
+      input: { viewMode: FleetViewMode }
+      output: { ok: boolean; viewMode: FleetViewMode; error?: string }
     }
     'fleet.markCompletionRead': {
       input: { id?: string; botId?: string }

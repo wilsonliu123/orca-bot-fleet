@@ -290,5 +290,14 @@ export const zhTW: UiMessages = {
   aiGroupErrMissingGroups: '缺少非空的 groups 陣列',
   aiGroupErrNoValidGroups: '沒有有效的群組名稱',
   aiGroupErrNoMatchingBots: '回覆中找不到目前的 Bot',
-  toastAiGroupApplied: (groups, moved) => `已套用 AI 分組（${groups} 組，移動 ${moved} 位）`
+  toastAiGroupApplied: (groups, moved) => `已套用 AI 分組（${groups} 組，移動 ${moved} 位）`,
+  viewModeToggleToOffice: '切換至辦公室視圖',
+  viewModeToggleToDeck: '切換至指揮艙視圖',
+  moreMenuViewSection: '視圖模式',
+  viewModeDeck: '指揮艙',
+  viewModeOffice: '辦公室',
+  officeStageAriaLabel: '擬人化辦公室舞台',
+  officeVisitorOverflow: (count) => `另有 +${count} 位協作訪客`,
+  officeHoloBadgeTooltip: (count) => `同時跨 ${count} 間辦公室協作`,
+  officeGhostDockTooltip: (roomName) => `目前駐點：${roomName}`
 }

@@ -1,0 +1,1218 @@
+/* ============================================================================
+ * Item 1006 PR-A: Persistent 4-Slot Stage Host, More Menu View Mode Radio,
+ * and Orthogonal 2.5D Modern Glass Office View
+ *
+ * Visual Red Line: ZERO backdrop-filter / -webkit-backdrop-filter declarations.
+ * Full 5-theme parity: follow (dark/light), glass-light, glass-dark, terminal, cvd.
+ * ============================================================================ */
+
+/* Persistent 4-slot layout inside .bf-content-host */
+.bf-slot {
+  min-width: 0;
+}
+
+.bf-slot[hidden] {
+  display: none !important;
+}
+
+.bf-slot-topbar {
+  flex: 0 0 auto;
+  position: relative;
+  z-index: 32;
+}
+
+.bf-slot-deck {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.bf-slot-stage {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+  position: relative;
+  display: flex;
+  flex-direction: column;
+}
+
+.bf-slot-overlay {
+  flex: 0 0 auto;
+  position: static;
+}
+
+/* Topbar single-icon view toggle button (28x28 .bf-btn-icon, icon-only) */
+.bf-view-toggle-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.bf-view-toggle-svg {
+  width: 14px;
+  height: 14px;
+  display: block;
+}
+
+/* More menu independent view-mode radio items (never collides with .bf-theme-item / .bf-menu-item) */
+.bf-view-mode-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin-top: 2px;
+}
+
+.bf-view-mode-item {
+  width: 100%;
+  min-height: 28px;
+  padding: 4px 8px;
+  border: 1px solid transparent;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--bf-fg);
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 500;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  text-align: left;
+  cursor: pointer;
+  transition: background-color 120ms ease, border-color 120ms ease;
+}
+
+.bf-view-mode-item:hover {
+  background: var(--bf-hover);
+}
+
+.bf-view-mode-item.is-checked {
+  background: var(--bf-hover);
+  border-color: var(--bf-border);
+  font-weight: 600;
+}
+
+.bf-view-mode-item-lead {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+}
+
+.bf-view-mode-check {
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--bf-blue);
+  flex: 0 0 auto;
+}
+
+/* ============================================================================
+ * 5-Theme Office Stage Tokens
+ * ============================================================================ */
+
+:root {
+  --bf-office-corridor-bg: var(--bf-bg, #0d1017);
+  --bf-office-grid-line: rgba(148, 163, 184, 0.06);
+  --bf-office-room-bg: var(--bf-card, #141923);
+  --bf-office-room-wall: rgba(148, 163, 184, 0.28);
+  --bf-office-room-wall-top: rgba(255, 255, 255, 0.14);
+  --bf-office-desk-bg: #1c2433;
+  --bf-office-desk-edge: rgba(2, 6, 16, 0.54);
+  --bf-office-desk-border: rgba(148, 163, 184, 0.24);
+  --bf-office-door-floor: rgba(148, 163, 184, 0.22);
+  --bf-office-pill-bg: rgba(148, 163, 184, 0.14);
+  --bf-office-holo: #22d3ee;
+  --bf-office-holo-glow: rgba(34, 211, 238, 0.28);
+  --bf-office-holo-fg: #03151d;
+  --bf-office-actor-shadow: 0 6px 12px rgba(0, 0, 0, 0.36);
+  --bf-office-idle: #64748b;
+  --bf-office-room-shadow: inset 0 3px 0 var(--bf-office-room-wall-top), 0 6px 14px rgba(0, 0, 0, 0.18);
+  --bf-office-radius-room: 12px;
+  --bf-office-radius-desk: 10px;
+}
+
+/* Follow Orca Light */
+html.light[data-bf-theme="follow"],
+html.light:not([data-bf-theme]) {
+  --bf-office-corridor-bg: #eef2f7;
+  --bf-office-grid-line: rgba(51, 65, 85, 0.06);
+  --bf-office-room-bg: #ffffff;
+  --bf-office-room-wall: rgba(71, 85, 105, 0.44);
+  --bf-office-room-wall-top: rgba(255, 255, 255, 0.96);
+  --bf-office-desk-bg: #f8fafc;
+  --bf-office-desk-edge: rgba(100, 116, 139, 0.28);
+  --bf-office-desk-border: rgba(100, 116, 139, 0.24);
+  --bf-office-door-floor: rgba(100, 116, 139, 0.26);
+  --bf-office-pill-bg: rgba(15, 23, 42, 0.06);
+  --bf-office-holo: #0891b2;
+  --bf-office-holo-glow: rgba(8, 145, 178, 0.22);
+  --bf-office-holo-fg: #ffffff;
+  --bf-office-actor-shadow: 0 4px 10px rgba(15, 23, 42, 0.16);
+  --bf-office-idle: #64748b;
+  --bf-office-room-shadow: inset 0 3px 0 var(--bf-office-room-wall-top), 0 4px 12px rgba(15, 23, 42, 0.07);
+}
+
+/* Liquid Glass Dark (zero backdrop-filter, rich translucent architectural gradients) */
+html[data-bf-theme="glass-dark"] {
+  --bf-office-corridor-bg: radial-gradient(circle at 18% 12%, #18263d 0%, #0b111c 56%, #070b12 100%);
+  --bf-office-grid-line: rgba(148, 186, 255, 0.06);
+  --bf-office-room-bg: linear-gradient(155deg, rgba(30, 44, 68, 0.86) 0%, rgba(15, 23, 38, 0.94) 100%);
+  --bf-office-room-wall: rgba(165, 200, 255, 0.26);
+  --bf-office-room-wall-top: rgba(215, 234, 255, 0.34);
+  --bf-office-desk-bg: linear-gradient(180deg, rgba(44, 62, 92, 0.84), rgba(24, 35, 56, 0.92));
+  --bf-office-desk-edge: rgba(4, 8, 18, 0.68);
+  --bf-office-desk-border: rgba(165, 200, 255, 0.24);
+  --bf-office-door-floor: rgba(148, 186, 255, 0.24);
+  --bf-office-pill-bg: rgba(148, 186, 255, 0.14);
+  --bf-office-holo: #22d3ee;
+  --bf-office-holo-glow: rgba(34, 211, 238, 0.32);
+  --bf-office-holo-fg: #03151d;
+  --bf-office-actor-shadow: 0 7px 14px rgba(2, 6, 16, 0.56);
+  --bf-office-idle: #7b8fa8;
+  --bf-office-room-shadow: inset 0 3px 0 var(--bf-office-room-wall-top), 0 8px 20px rgba(0, 0, 0, 0.3);
+}
+
+/* Liquid Glass Light (zero backdrop-filter, frosted alabaster architectural gradients) */
+html[data-bf-theme="glass-light"] {
+  --bf-office-corridor-bg: linear-gradient(160deg, #e7eef8 0%, #eef3fa 52%, #e4ecf7 100%);
+  --bf-office-grid-line: rgba(51, 65, 85, 0.06);
+  --bf-office-room-bg: linear-gradient(160deg, rgba(255, 255, 255, 0.96) 0%, rgba(244, 249, 255, 0.92) 100%);
+  --bf-office-room-wall: rgba(71, 85, 105, 0.48);
+  --bf-office-room-wall-top: rgba(255, 255, 255, 0.98);
+  --bf-office-desk-bg: linear-gradient(180deg, #ffffff 0%, #f1f5f9 100%);
+  --bf-office-desk-edge: rgba(100, 116, 139, 0.28);
+  --bf-office-desk-border: rgba(100, 116, 139, 0.24);
+  --bf-office-door-floor: rgba(100, 116, 139, 0.24);
+  --bf-office-pill-bg: rgba(15, 23, 42, 0.06);
+  --bf-office-holo: #0e7490;
+  --bf-office-holo-glow: rgba(14, 116, 144, 0.22);
+  --bf-office-holo-fg: #ffffff;
+  --bf-office-actor-shadow: 0 5px 10px rgba(15, 23, 42, 0.18);
+  --bf-office-idle: #64748b;
+  --bf-office-room-shadow: inset 0 3px 0 var(--bf-office-room-wall-top), 0 6px 16px rgba(15, 23, 42, 0.08);
+}
+
+/* Terminal ANSI Wireframe */
+html[data-bf-theme="terminal"] {
+  --bf-office-corridor-bg: #050a07;
+  --bf-office-grid-line: rgba(52, 211, 153, 0.12);
+  --bf-office-room-bg: #08120c;
+  --bf-office-room-wall: rgba(52, 211, 153, 0.54);
+  --bf-office-room-wall-top: rgba(110, 231, 183, 0.68);
+  --bf-office-desk-bg: #0b1911;
+  --bf-office-desk-edge: rgba(52, 211, 153, 0.26);
+  --bf-office-desk-border: rgba(52, 211, 153, 0.38);
+  --bf-office-door-floor: rgba(52, 211, 153, 0.36);
+  --bf-office-pill-bg: rgba(52, 211, 153, 0.12);
+  --bf-office-holo: #22d3ee;
+  --bf-office-holo-glow: rgba(34, 211, 238, 0.28);
+  --bf-office-holo-fg: #031109;
+  --bf-office-actor-shadow: 0 0 0 2px rgba(5, 10, 7, 0.9);
+  --bf-office-idle: #527968;
+  --bf-office-room-shadow: inset 0 2px 0 var(--bf-office-room-wall-top);
+  --bf-office-radius-room: 4px;
+  --bf-office-radius-desk: 3px;
+}
+
+/* Color-Safe AAA (CVD): pure black ground, high-contrast crisp borders, zero red/green confusion */
+html[data-bf-theme="cvd"] {
+  --bf-office-corridor-bg: #000000;
+  --bf-office-grid-line: transparent;
+  --bf-office-room-bg: #0a0b0e;
+  --bf-office-room-wall: #e2e8f0;
+  --bf-office-room-wall-top: #ffffff;
+  --bf-office-desk-bg: #14161c;
+  --bf-office-desk-edge: #64748b;
+  --bf-office-desk-border: #cbd5e1;
+  --bf-office-door-floor: #94a3b8;
+  --bf-office-pill-bg: #18181b;
+  --bf-office-holo: #56b4e9;
+  --bf-office-holo-glow: transparent;
+  --bf-office-holo-fg: #000000;
+  --bf-office-actor-shadow: none;
+  --bf-office-idle: #cbd5e1;
+  --bf-office-room-shadow: none;
+  --bf-office-radius-room: 10px;
+  --bf-office-radius-desk: 8px;
+}
+
+@media (prefers-reduced-transparency: reduce) {
+  html[data-bf-theme="glass-dark"] {
+    --bf-office-room-bg: #141d2e;
+    --bf-office-desk-bg: #1e2c44;
+  }
+  html[data-bf-theme="glass-light"] {
+    --bf-office-room-bg: #ffffff;
+    --bf-office-desk-bg: #f1f5f9;
+  }
+}
+
+/* ============================================================================
+ * Stage Container, Corridor & Floorplan Grid
+ * ============================================================================ */
+
+.bf-office-stage {
+  position: relative;
+  flex: 1 0 auto;
+  min-height: 100%;
+  padding: 14px;
+  background: var(--bf-office-corridor-bg);
+  background-image:
+    linear-gradient(to right, var(--bf-office-grid-line) 1px, transparent 1px),
+    linear-gradient(to bottom, var(--bf-office-grid-line) 1px, transparent 1px);
+  background-size: 22px 22px;
+  font-variant-numeric: tabular-nums;
+}
+
+.bf-office-stage[data-office-layout="narrow"] {
+  padding: 10px 10px 14px 34px;
+}
+
+.bf-office-corridor {
+  position: absolute;
+  z-index: 1;
+  top: 12px;
+  bottom: 12px;
+  left: 50%;
+  width: 34px;
+  transform: translateX(-50%);
+  border-radius: 10px;
+  background: linear-gradient(
+    180deg,
+    transparent 0%,
+    var(--bf-office-grid-line) 15%,
+    var(--bf-office-grid-line) 85%,
+    transparent 100%
+  );
+  pointer-events: none;
+}
+
+.bf-office-corridor::after {
+  content: '';
+  position: absolute;
+  top: 12px;
+  bottom: 12px;
+  left: 50%;
+  border-left: 1px dashed var(--bf-office-door-floor);
+  opacity: 0.7;
+}
+
+.bf-office-stage[data-corridor-position="left"] .bf-office-corridor {
+  left: 17px;
+  width: 20px;
+}
+
+.bf-office-grid {
+  position: relative;
+  z-index: 2;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 40px minmax(0, 1fr);
+  gap: 14px 0;
+  align-items: stretch;
+}
+
+.bf-office-stage[data-office-layout="narrow"] .bf-office-grid {
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
+}
+
+/* ============================================================================
+ * Architectural Glass Office Room & Doorways
+ * ============================================================================ */
+
+.bf-office-room {
+  position: relative;
+  background: var(--bf-office-room-bg);
+  border: 1.5px solid var(--bf-office-room-wall);
+  border-radius: var(--bf-office-radius-room);
+  padding: 10px 12px 13px;
+  box-shadow: var(--bf-office-room-shadow);
+  min-height: 156px;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  transition: border-color 160ms ease;
+}
+
+.bf-office-room--left {
+  grid-column: 1;
+}
+
+.bf-office-room--right {
+  grid-column: 3;
+}
+
+.bf-office-stage[data-office-layout="narrow"] .bf-office-room--left,
+.bf-office-stage[data-office-layout="narrow"] .bf-office-room--right {
+  grid-column: 1;
+  min-height: 144px;
+}
+
+.bf-office-room.has-needs-you {
+  border-color: var(--bf-amber);
+}
+
+.bf-office-room.has-error {
+  border-color: var(--bf-error);
+}
+
+html[data-bf-theme="cvd"] .bf-office-room {
+  border-width: 2px;
+}
+
+.bf-office-door {
+  position: absolute;
+  top: 54%;
+  width: 8px;
+  height: 34px;
+  transform: translateY(-50%);
+  background: var(--bf-office-corridor-bg);
+  border-top: 2px solid var(--bf-office-room-wall-top);
+  border-bottom: 2px solid var(--bf-office-room-wall);
+  z-index: 3;
+  pointer-events: none;
+}
+
+.bf-office-door::after {
+  content: '';
+  position: absolute;
+  inset: 4px 2px;
+  background: var(--bf-office-door-floor);
+  border-radius: 2px;
+}
+
+.bf-office-room--left .bf-office-door {
+  right: -5px;
+}
+
+.bf-office-room--right .bf-office-door {
+  left: -5px;
+}
+
+.bf-office-stage[data-corridor-position="left"] .bf-office-room--left .bf-office-door,
+.bf-office-stage[data-corridor-position="left"] .bf-office-room--right .bf-office-door {
+  left: -5px;
+  right: auto;
+}
+
+.bf-office-room-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+
+.bf-office-room-title-wrap {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.bf-office-room-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 99px;
+  flex: 0 0 8px;
+}
+
+.bf-office-room-name {
+  font-size: 12.5px;
+  font-weight: 700;
+  color: var(--bf-fg);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.bf-office-room-badge {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--bf-muted);
+  background: var(--bf-office-pill-bg);
+  border: 1px solid var(--bf-border);
+  padding: 1px 7px;
+  border-radius: 99px;
+  flex: 0 0 auto;
+}
+
+.bf-office-room-interior {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex: 1 1 auto;
+  flex-wrap: wrap;
+}
+
+.bf-office-desk-row {
+  display: flex;
+  align-items: center;
+  gap: 18px 16px;
+  flex-wrap: wrap;
+}
+
+/* ============================================================================
+ * 2.5D Architectural Desk (4px thick edge + chair arc + laptop + worker dots)
+ * ============================================================================ */
+
+.bf-office-desk {
+  position: relative;
+  z-index: 2;
+  width: 98px;
+  min-height: 106px;
+  border-radius: var(--bf-office-radius-desk);
+  background: var(--bf-office-desk-bg);
+  border: 1px solid var(--bf-office-desk-border);
+  box-shadow: 0 4px 0 var(--bf-office-desk-edge);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: space-between;
+  padding: 16px 5px 6px;
+  flex: 0 0 auto;
+  transition: border-color 150ms ease, opacity 150ms ease;
+}
+
+/* Chair-back arc */
+.bf-office-desk::before {
+  content: '';
+  position: absolute;
+  top: 5px;
+  left: 50%;
+  transform: translateX(-50%);
+  width: 30px;
+  height: 7px;
+  border-radius: 8px 8px 2px 2px;
+  border: 1.5px solid var(--bf-office-desk-border);
+  border-bottom: none;
+  opacity: 0.55;
+  pointer-events: none;
+}
+
+.bf-office-desk.is-working {
+  border-color: color-mix(in srgb, var(--bf-blue) 45%, var(--bf-office-desk-border));
+}
+
+html[data-bf-theme="glass-light"] .bf-office-desk.is-working,
+html.light[data-bf-theme="follow"] .bf-office-desk.is-working,
+html.light:not([data-bf-theme]) .bf-office-desk.is-working {
+  border-color: color-mix(in srgb, var(--bf-blue) 82%, var(--bf-office-desk-border));
+}
+
+.bf-office-desk.is-walking-target,
+.bf-office-visitor-seat.is-walking-target {
+  opacity: 0.25;
+}
+
+/* Top-left subtle group-move menu button (WCAG 2.2 AA 2.5.8 >= 24x24px, full-opacity contrast) */
+.bf-office-bot-menu-btn {
+  position: absolute;
+  top: -9px;
+  left: -5px;
+  z-index: 6;
+  min-width: 24px;
+  height: 24px;
+  padding: 0;
+  border-radius: 99px;
+  border: 1px solid var(--bf-border);
+  background: var(--bf-office-room-bg);
+  color: var(--bf-muted);
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 700;
+  line-height: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: border-color 130ms ease, color 130ms ease;
+}
+
+.bf-office-desk:hover .bf-office-bot-menu-btn,
+.bf-office-bot-menu-btn:hover,
+.bf-office-bot-menu-btn:focus-visible {
+  border-color: var(--bf-blue);
+  color: var(--bf-fg);
+}
+
+/* Top-right desk-corner Chats button [❐ N] (WCAG 2.2 AA 2.5.8 >= 24x24px, full-opacity contrast) */
+.bf-office-chats-btn {
+  position: absolute;
+  top: -9px;
+  right: -5px;
+  z-index: 6;
+  height: 24px;
+  min-width: 24px;
+  padding: 0 6px;
+  border-radius: 99px;
+  border: 1px solid var(--bf-border);
+  background: var(--bf-office-room-bg);
+  color: var(--bf-muted);
+  font-family: inherit;
+  font-size: 10.5px;
+  font-weight: 700;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  cursor: pointer;
+  box-shadow: 0 2px 5px rgba(0, 0, 0, 0.2);
+  transition: border-color 130ms ease, color 130ms ease;
+}
+
+.bf-office-chats-btn.is-single {
+  min-width: 24px;
+  padding: 0 5px;
+}
+
+.bf-office-chats-btn.has-multi {
+  color: var(--bf-fg);
+  border-color: color-mix(in srgb, var(--bf-blue) 55%, var(--bf-border));
+}
+
+.bf-office-chats-btn:hover,
+.bf-office-chats-btn:focus-visible {
+  border-color: var(--bf-blue);
+  color: var(--bf-fg);
+}
+
+html[data-bf-theme="cvd"] .bf-office-bot-menu-btn,
+html[data-bf-theme="cvd"] .bf-office-chats-btn {
+  color: var(--bf-fg);
+  border-color: var(--bf-cvd-border);
+  box-shadow: none;
+}
+
+.bf-office-chats-svg {
+  width: 11px;
+  height: 11px;
+  flex: 0 0 11px;
+}
+
+/* Desk front-edge laptop & clickable Worker micro-dots */
+.bf-office-desk-edge {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  min-height: 16px;
+  margin-top: 2px;
+}
+
+.bf-office-laptop {
+  width: 18px;
+  height: 4px;
+  border-radius: 2px;
+  background: var(--bf-border);
+  flex: 0 0 18px;
+}
+
+.bf-office-desk.is-working .bf-office-laptop {
+  background: var(--bf-blue);
+  box-shadow: 0 0 6px var(--bf-blue);
+}
+
+html[data-bf-theme="cvd"] .bf-office-desk.is-working .bf-office-laptop {
+  box-shadow: none;
+}
+
+.bf-office-workers-btn {
+  position: relative;
+  appearance: none;
+  border: 1px solid color-mix(in srgb, var(--bf-blue) 45%, var(--bf-border));
+  background: color-mix(in srgb, var(--bf-blue) 14%, var(--bf-office-room-bg));
+  color: var(--bf-fg);
+  padding: 1px 6px;
+  border-radius: 99px;
+  min-width: 24px;
+  height: 16px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  cursor: pointer;
+  font-family: inherit;
+  font-size: 9.5px;
+  font-weight: 700;
+  transition: border-color 130ms ease, transform 120ms ease;
+}
+
+.bf-office-workers-btn::after {
+  content: '';
+  position: absolute;
+  inset: -4px;
+}
+
+.bf-office-workers-btn:hover {
+  border-color: var(--bf-blue);
+  transform: translateY(-1px);
+}
+
+.bf-office-w-dot {
+  width: 5.5px;
+  height: 5.5px;
+  border-radius: 99px;
+  background: var(--bf-blue);
+  flex: 0 0 5.5px;
+}
+
+.bf-office-w-dot.is-error {
+  background: var(--bf-error);
+}
+
+.bf-office-w-dot.is-amber {
+  background: var(--bf-amber);
+}
+
+.bf-office-w-dot.is-done {
+  background: var(--bf-emerald);
+}
+
+.bf-office-w-dot.is-waiting {
+  background: var(--bf-waiting);
+}
+
+/* CVD AAA non-color shape encoding for Worker micro-dots */
+html[data-bf-theme="cvd"] .bf-office-w-dot.is-error {
+  border-radius: 1px;
+  width: 6px;
+  height: 6px;
+}
+
+html[data-bf-theme="cvd"] .bf-office-w-dot.is-amber {
+  border-radius: 1px;
+  transform: rotate(45deg);
+}
+
+html[data-bf-theme="cvd"] .bf-office-w-dot.is-waiting {
+  background: transparent;
+  border: 1.5px solid var(--bf-waiting);
+  width: 6px;
+  height: 6px;
+}
+
+/* ============================================================================
+ * Resident Actor Button, Avatar Ring, Status Placard & Nameplate
+ * ============================================================================ */
+
+.bf-office-actor-btn {
+  appearance: none;
+  border: none;
+  background: transparent;
+  padding: 2px 0 0;
+  margin: 0;
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  cursor: pointer;
+  font-family: inherit;
+  color: var(--bf-fg);
+}
+
+.bf-office-actor-figure {
+  position: relative;
+  width: 42px;
+  height: 42px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  transition: transform 140ms ease;
+}
+
+.bf-office-actor-btn:hover .bf-office-actor-figure,
+.bf-office-visitor-seat:hover .bf-office-actor-figure {
+  transform: translateY(-2px) scale(1.04);
+}
+
+.bf-office-plinth {
+  position: absolute;
+  bottom: 0;
+  width: 34px;
+  height: 9px;
+  border-radius: 99px;
+  background: var(--bf-office-desk-edge);
+  box-shadow: var(--bf-office-actor-shadow);
+}
+
+.bf-office-avatar-ring {
+  position: relative;
+  width: 38px;
+  height: 38px;
+  border-radius: 99px;
+  padding: 2px;
+  background: var(--bf-office-idle);
+  box-shadow: var(--bf-office-actor-shadow);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.bf-office-avatar-slot {
+  width: 100%;
+  height: 100%;
+  border-radius: 99px;
+  overflow: hidden;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 12px;
+  font-weight: 700;
+  color: #ffffff;
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.72);
+  border: 1px solid rgba(255, 255, 255, 0.22);
+}
+
+/* Guarantee >= 4.5:1 WCAG AA contrast for white initials over any bot avatar color without tinting <img> photos */
+.bf-office-avatar-slot:not(:has(img)) {
+  background-image: linear-gradient(rgba(0, 0, 0, 0.36), rgba(0, 0, 0, 0.36)) !important;
+}
+
+.bf-office-avatar-slot .bf-avatar-img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+[data-state="working"] .bf-office-avatar-ring {
+  background: var(--bf-blue);
+}
+
+[data-state="waiting"] .bf-office-avatar-ring {
+  background: var(--bf-waiting);
+}
+
+[data-state="needs-you"] .bf-office-avatar-ring {
+  background: var(--bf-amber);
+  box-shadow: 0 0 0 3px var(--bf-amber-bg), var(--bf-office-actor-shadow);
+}
+
+[data-state="error"] .bf-office-avatar-ring {
+  background: var(--bf-error);
+}
+
+[data-state="just_finished"] .bf-office-avatar-ring {
+  background: var(--bf-emerald);
+}
+
+[data-state="idle"] .bf-office-avatar-slot {
+  filter: saturate(0.85);
+}
+
+.bf-office-actor-name {
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 1.2;
+  color: var(--bf-fg);
+  max-width: 84px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  padding: 1px 4px;
+  border-radius: 4px;
+  background: color-mix(in srgb, var(--bf-office-room-bg) 88%, transparent);
+}
+
+.bf-office-placard {
+  position: absolute;
+  top: -11px;
+  left: 50%;
+  transform: translateX(-50%);
+  padding: 1px 6px;
+  border-radius: 6px;
+  background: var(--bf-amber);
+  color: #0b0f17;
+  font-size: 10px;
+  font-weight: 800;
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  white-space: nowrap;
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.28);
+  z-index: 4;
+}
+
+html[data-bf-theme="glass-light"] .bf-office-placard,
+html.light[data-bf-theme="follow"] .bf-office-placard {
+  background: #b45309;
+  color: #ffffff;
+}
+
+.bf-office-placard-svg {
+  width: 10px;
+  height: 10px;
+}
+
+.bf-office-state-badge {
+  position: absolute;
+  top: -3px;
+  right: -5px;
+  min-width: 17px;
+  height: 17px;
+  padding: 0 3px;
+  border-radius: 99px;
+  font-size: 9px;
+  font-weight: 800;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 1.5px solid var(--bf-office-room-bg);
+  z-index: 4;
+}
+
+.bf-office-state-badge--error {
+  background: var(--bf-error);
+  color: #ffffff;
+}
+
+.bf-office-state-badge--done {
+  background: var(--bf-emerald);
+  color: #04130d;
+}
+
+.bf-office-state-badge--waiting {
+  background: var(--bf-waiting);
+  color: #0b0f17;
+}
+
+.bf-office-badge-svg {
+  width: 10px;
+  height: 10px;
+}
+
+/* ============================================================================
+ * Home Ghost Dock (when resident is visiting another office)
+ * ============================================================================ */
+
+.bf-office-ghost-dock {
+  appearance: none;
+  width: 100%;
+  min-height: 62px;
+  border-radius: 8px;
+  border: 1.5px dashed var(--bf-muted);
+  background: transparent;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  padding: 4px 3px;
+  color: var(--bf-muted);
+  font-family: inherit;
+  cursor: pointer;
+  transition: border-color 140ms ease, background-color 140ms ease, color 140ms ease;
+}
+
+.bf-office-ghost-dock:hover,
+.bf-office-ghost-dock.is-resonating {
+  border-color: var(--bf-office-holo);
+  background: color-mix(in srgb, var(--bf-office-holo) 12%, transparent);
+  color: var(--bf-fg);
+}
+
+.bf-office-ghost-silhouette {
+  width: 22px;
+  height: 22px;
+  border-radius: 99px;
+  border: 1.5px dashed currentColor;
+  opacity: 0.65;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 11px;
+  font-weight: 700;
+}
+
+.bf-office-ghost-plate {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  font-size: 9.5px;
+  font-weight: 700;
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: var(--bf-office-pill-bg);
+  border: 1px solid var(--bf-border);
+  max-width: 80px;
+  overflow: hidden;
+}
+
+.bf-office-ghost-dot {
+  width: 5px;
+  height: 5px;
+  border-radius: 99px;
+  flex: 0 0 5px;
+}
+
+.bf-office-ghost-room {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.bf-office-ghost-name {
+  font-size: 10px;
+  font-weight: 600;
+  color: var(--bf-muted);
+  max-width: 82px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* ============================================================================
+ * Guest Collaboration Zone, Physical Primary Visitor, Holo Clone & +K Overflow
+ * ============================================================================ */
+
+.bf-office-guest-zone {
+  position: relative;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding: 6px;
+  border-radius: 14px;
+  border: 1.5px dashed var(--bf-office-desk-border);
+  background: color-mix(in srgb, var(--bf-office-desk-bg) 52%, transparent);
+  min-width: 74px;
+  min-height: 74px;
+}
+
+.bf-office-guest-zone.is-occupied {
+  border-style: solid;
+  border-color: color-mix(in srgb, var(--bf-office-holo) 45%, var(--bf-office-desk-border));
+  background: var(--bf-office-desk-bg);
+  box-shadow: 0 4px 0 var(--bf-office-desk-edge);
+}
+
+.bf-office-guest-empty {
+  width: 24px;
+  height: 24px;
+  color: var(--bf-muted);
+  opacity: 0.4;
+}
+
+.bf-office-guest-empty-svg {
+  width: 24px;
+  height: 24px;
+  display: block;
+}
+
+.bf-office-visitor-seat {
+  appearance: none;
+  border: 1px solid transparent;
+  background: transparent;
+  padding: 4px 5px 2px;
+  border-radius: 10px;
+  display: inline-flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  cursor: pointer;
+  font-family: inherit;
+  color: var(--bf-fg);
+  transition: border-color 140ms ease, box-shadow 140ms ease, opacity 140ms ease;
+}
+
+.bf-office-visitor-seat.is-resonating .bf-office-avatar-ring {
+  box-shadow: 0 0 0 3px var(--bf-office-holo), 0 0 12px var(--bf-office-holo-glow);
+}
+
+html[data-bf-theme="cvd"] .bf-office-visitor-seat.is-resonating .bf-office-avatar-ring {
+  box-shadow: 0 0 0 3px var(--bf-cvd-amber);
+}
+
+/* Hologram Telepresence Pod */
+.bf-office-visitor-seat--holo .bf-office-actor-figure {
+  opacity: 0.86;
+}
+
+.bf-office-visitor-seat--holo .bf-office-plinth {
+  width: 42px;
+  height: 11px;
+  background: radial-gradient(ellipse at center, var(--bf-office-holo) 0%, transparent 74%);
+  box-shadow: 0 0 10px var(--bf-office-holo-glow);
+}
+
+.bf-office-holo-cone {
+  position: absolute;
+  bottom: 3px;
+  left: 50%;
+  transform: translateX(-50%);
+  width: 44px;
+  height: 32px;
+  background: linear-gradient(180deg, transparent 0%, var(--bf-office-holo-glow) 100%);
+  clip-path: polygon(18% 0%, 82% 0%, 100% 100%, 0% 100%);
+  pointer-events: none;
+}
+
+.bf-office-visitor-seat--holo .bf-office-avatar-ring {
+  background: transparent;
+  border: 2px dashed var(--bf-office-holo);
+  box-shadow: 0 0 8px var(--bf-office-holo-glow);
+}
+
+.bf-office-visitor-seat--holo .bf-office-avatar-slot {
+  position: relative;
+  filter: saturate(0.78);
+}
+
+.bf-office-visitor-seat--holo .bf-office-avatar-slot::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: repeating-linear-gradient(
+    to bottom,
+    rgba(34, 211, 238, 0.22) 0px,
+    rgba(34, 211, 238, 0.22) 1px,
+    transparent 1px,
+    transparent 3.5px
+  );
+  pointer-events: none;
+}
+
+.bf-office-holo-badge {
+  position: absolute;
+  top: -5px;
+  right: -8px;
+  padding: 1px 5px;
+  border-radius: 99px;
+  background: var(--bf-office-holo);
+  color: var(--bf-office-holo-fg);
+  font-size: 10px;
+  font-weight: 800;
+  border: 1.5px solid var(--bf-office-room-bg);
+  z-index: 5;
+  line-height: 1.15;
+}
+
+html[data-bf-theme="cvd"] .bf-office-visitor-seat--holo .bf-office-actor-figure {
+  opacity: 1;
+}
+
+html[data-bf-theme="cvd"] .bf-office-visitor-seat--holo .bf-office-holo-cone,
+html[data-bf-theme="cvd"] .bf-office-visitor-seat--holo .bf-office-avatar-slot::after {
+  display: none;
+}
+
+html[data-bf-theme="cvd"] .bf-office-visitor-seat--holo .bf-office-avatar-ring {
+  background: #000000;
+  border: 2.5px dashed var(--bf-office-holo);
+  outline: 2px solid #ffffff;
+  outline-offset: 2px;
+  box-shadow: none;
+}
+
+.bf-office-visitor-overflow {
+  appearance: none;
+  min-width: 28px;
+  height: 24px;
+  padding: 0 7px;
+  border-radius: 99px;
+  border: 1px solid var(--bf-office-holo);
+  background: color-mix(in srgb, var(--bf-office-holo) 16%, var(--bf-office-room-bg));
+  color: var(--bf-fg);
+  font-family: inherit;
+  font-size: 11px;
+  font-weight: 700;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.bf-office-visitor-overflow:hover {
+  background: color-mix(in srgb, var(--bf-office-holo) 28%, var(--bf-office-room-bg));
+}
+
+/* ============================================================================
+ * Transient Hover Resonance SVG & On-Demand Walk Layer
+ * ============================================================================ */
+
+.bf-office-resonance-layer {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  z-index: 9;
+  overflow: visible;
+}
+
+.bf-office-resonance-arc {
+  fill: none;
+  stroke: var(--bf-office-holo);
+  stroke-width: 2;
+  stroke-dasharray: 5 4;
+  opacity: 0.88;
+}
+
+html[data-bf-theme="cvd"] .bf-office-resonance-arc {
+  stroke: var(--bf-cvd-amber);
+  stroke-width: 2.5;
+}
+
+.bf-office-walk-layer {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 14;
+}
+
+.bf-office-walk-pawn {
+  position: absolute;
+  left: 0;
+  top: 0;
+  margin-left: -19px;
+  margin-top: -19px;
+  will-change: transform;
+}
+
+/* CJK legible minimum typography sizes */
+html:lang(zh-TW) .bf-office-actor-name,
+html:lang(zh-CN) .bf-office-actor-name,
+html:lang(zh-Hant) .bf-office-actor-name,
+html:lang(zh-Hans) .bf-office-actor-name,
+html:lang(ja) .bf-office-actor-name,
+html:lang(ko) .bf-office-actor-name {
+  font-size: 12px;
+}
+
+html:lang(zh-TW) .bf-office-ghost-plate,
+html:lang(zh-CN) .bf-office-ghost-plate,
+html:lang(zh-Hant) .bf-office-ghost-plate,
+html:lang(zh-Hans) .bf-office-ghost-plate,
+html:lang(ja) .bf-office-ghost-plate,
+html:lang(ko) .bf-office-ghost-plate,
+html:lang(zh-TW) .bf-office-ghost-name,
+html:lang(zh-CN) .bf-office-ghost-name,
+html:lang(zh-Hant) .bf-office-ghost-name,
+html:lang(zh-Hans) .bf-office-ghost-name,
+html:lang(ja) .bf-office-ghost-name,
+html:lang(ko) .bf-office-ghost-name {
+  font-size: 11.5px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .bf-office-actor-figure,
+  .bf-office-workers-btn,
+  .bf-office-room,
+  .bf-office-desk,
+  .bf-office-ghost-dock,
+  .bf-office-visitor-seat {
+    transition: none !important;
+  }
+}

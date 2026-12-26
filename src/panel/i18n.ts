@@ -339,6 +339,16 @@ export interface UiMessages {
   aiGroupErrNoValidGroups: string
   aiGroupErrNoMatchingBots: string
   toastAiGroupApplied: (groups: number, moved: number) => string
+  // Item 1006 PR-A: View mode switcher & 2.5D Office Stage
+  viewModeToggleToOffice: string
+  viewModeToggleToDeck: string
+  moreMenuViewSection: string
+  viewModeDeck: string
+  viewModeOffice: string
+  officeStageAriaLabel: string
+  officeVisitorOverflow: (count: number) => string
+  officeHoloBadgeTooltip: (count: number) => string
+  officeGhostDockTooltip: (roomName: string) => string
 }
 
 export const MESSAGES: Record<LocaleCode, UiMessages> = {

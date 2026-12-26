@@ -293,5 +293,14 @@ export const de: UiMessages = {
   aiGroupErrMissingGroups: 'Nicht-leeres „groups“-Array fehlt',
   aiGroupErrNoValidGroups: 'Keine gültigen Gruppennamen',
   aiGroupErrNoMatchingBots: 'Keine passenden Bots gefunden',
-  toastAiGroupApplied: (groups, moved) => `KI-Gruppen angewendet (${groups} Gruppen, ${moved} verschoben)`
+  toastAiGroupApplied: (groups, moved) => `KI-Gruppen angewendet (${groups} Gruppen, ${moved} verschoben)`,
+  viewModeToggleToOffice: 'Zur Büroansicht wechseln',
+  viewModeToggleToDeck: 'Zur Kommandoansicht wechseln',
+  moreMenuViewSection: 'Ansicht',
+  viewModeDeck: 'Kommando-Deck',
+  viewModeOffice: 'Büroansicht',
+  officeStageAriaLabel: 'Büro-Grundrissansicht',
+  officeVisitorOverflow: (count) => `+${count} weitere zu Besuch`,
+  officeHoloBadgeTooltip: (count) => `Aktiv in ${count} Büros`,
+  officeGhostDockTooltip: (roomName) => `Zu Besuch in ${roomName}`
 }

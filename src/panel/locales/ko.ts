@@ -291,5 +291,14 @@ export const ko: UiMessages = {
   aiGroupErrMissingGroups: '비어 있지 않은 groups 배열이 필요합니다',
   aiGroupErrNoValidGroups: '유효한 그룹 이름이 없습니다',
   aiGroupErrNoMatchingBots: '일치하는 Bot이 없습니다',
-  toastAiGroupApplied: (groups, moved) => `AI 그룹 적용됨 (${groups}개 그룹, ${moved}개 이동)`
+  toastAiGroupApplied: (groups, moved) => `AI 그룹 적용됨 (${groups}개 그룹, ${moved}개 이동)`,
+  viewModeToggleToOffice: '오피스 보기로 전환',
+  viewModeToggleToDeck: '지휘 데크로 전환',
+  moreMenuViewSection: '보기',
+  viewModeDeck: '지휘 데크',
+  viewModeOffice: '오피스',
+  officeStageAriaLabel: '오피스 평면도 보기',
+  officeVisitorOverflow: (count) => `+${count}명 더 방문 중`,
+  officeHoloBadgeTooltip: (count) => `${count}개 오피스에서 협업 중`,
+  officeGhostDockTooltip: (roomName) => `${roomName} 방문 중`
 }
