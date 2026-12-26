@@ -453,7 +453,7 @@ html[data-bf-theme="cvd"] .bf-office-room {
 .bf-office-desk-row {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 14px;
   flex-wrap: wrap;
 }
 
@@ -508,7 +508,7 @@ html[data-bf-theme="cvd"] .bf-office-room {
 .bf-office-bot-menu-btn {
   position: absolute;
   top: -7px;
-  left: -6px;
+  left: -4px;
   z-index: 6;
   width: 20px;
   height: 20px;
@@ -540,7 +540,7 @@ html[data-bf-theme="cvd"] .bf-office-room {
 .bf-office-chats-btn {
   position: absolute;
   top: -7px;
-  right: -6px;
+  right: -4px;
   z-index: 6;
   height: 20px;
   min-width: 22px;
@@ -803,6 +803,7 @@ html[data-bf-theme="cvd"] .bf-office-desk.is-working .bf-office-laptop {
 
 html[data-bf-theme="glass-light"] .bf-office-placard,
 html.light[data-bf-theme="follow"] .bf-office-placard {
+  background: #b45309;
   color: #ffffff;
 }
 
