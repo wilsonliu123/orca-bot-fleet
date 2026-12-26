@@ -2719,6 +2719,14 @@ export class BotFleetApp {
   ): HTMLElement {
     const helper = branch.peerBot
     const hasDepth2Children = branch.children.length > 0
+    const activeWorkers = helper.workers
+      .filter((w) => w.state !== 'done')
+      .sort(
+        (a, b) =>
+          getWorkerSortPriority(a.state) - getWorkerSortPriority(b.state) ||
+          this.getStickyWorkerSeq(helper.id, a.id) - this.getStickyWorkerSeq(helper.id, b.id) ||
+          a.id.localeCompare(b.id)
+      )
     const card = el(
       'article',
       `bf-collab-subcard bf-collab-subcard--${helper.state}${hasDepth2Children ? ' is-relay-lead' : ''}`
@@ -2726,14 +2734,17 @@ export class BotFleetApp {
     card.dataset.botCard = helper.id
     card.dataset.collabDepth = String(branch.depth)
 
-    // Row 1: 26px concentric avatar + 12.5px/600 name + helper status badge + optional ⋯ + [❐]
+    // Row 1: 34px concentric avatar + 12.5px/600 name + helper status badge + optional ⋯ + [❐]
     const header = el('div', 'bf-subcard-header')
+
+    const cleanTopic = branch.edge.topicShort.trim()
+    const collabDesc = msg.cardCollabInbound(leadBot.name, cleanTopic)
 
     const idBtn = el('button', 'bf-subcard-identity')
     idBtn.type = 'button'
     idBtn.dataset.botId = helper.id
     idBtn.setAttribute('aria-label', msg.botCardAriaLabel(helper.name))
-    idBtn.title = msg.quickChatTooltip
+    idBtn.title = cleanTopic ? collabDesc : msg.quickChatTooltip
 
     const avWrap = el('span', `bf-subcard-avatar bf-subcard-avatar--${helper.state}`)
     const avSlot = el('span', 'bf-subcard-avatar-slot')
@@ -2763,7 +2774,7 @@ export class BotFleetApp {
         this.render()
         return
       }
-      void this.focusBot(helper)
+      void this.focusPeerCollab(helper.id, branch.edge.targetChatId, branch.edge.topicShort)
     })
     header.appendChild(idBtn)
 
@@ -2796,7 +2807,8 @@ export class BotFleetApp {
     header.appendChild(actions)
     card.appendChild(header)
 
-    // Row 2: In-place amber Needs-You decision block OR compact 1-line collab topic jump (0 prose labels!)
+    // Row 2: In-place amber Needs-You decision block (priority) + compact active worker rows (Plan A)
+    // OR compact 1-line collab topic jump when helper has no active workers (0 prose labels!)
     if (helper.needsYouItems.length > 0) {
       const nyBody = el('div', 'bf-subcard-ny-body')
       const shownNy = helper.needsYouItems.slice(0, 2)
@@ -2854,14 +2866,85 @@ export class BotFleetApp {
         nyBody.appendChild(moreNy)
       }
       card.appendChild(nyBody)
-    } else {
+    }
+
+    if (activeWorkers.length > 0) {
+      const workersBody = el('div', 'bf-subcard-workers')
+      const shownWorkers = activeWorkers.slice(0, 2)
+      for (const wk of shownWorkers) {
+        const wkWrap = el('div', `bf-subcard-worker-item bf-subcard-worker-item--${wk.state}`)
+        const wkBtn = el('button', `bf-subcard-worker-btn bf-subcard-worker-btn--${wk.state}`)
+        wkBtn.type = 'button'
+        wkBtn.dataset.workerId = wk.id
+
+        const iconSlot = el('span', 'bf-subcard-worker-icon')
+        iconSlot.setAttribute('aria-hidden', 'true')
+        if (wk.state === 'failed') {
+          iconSlot.appendChild(createAlertTriangleSvg('bf-tc-svg bf-tc-svg--error'))
+        } else if (wk.state === 'blocked') {
+          iconSlot.appendChild(createBellSvg('bf-tc-svg bf-tc-svg--amber', false))
+        } else if (wk.state === 'working') {
+          iconSlot.appendChild(createGearSvg('bf-tc-svg bf-tc-svg--blue'))
+        } else {
+          iconSlot.appendChild(createHourglassSvg('bf-tc-svg bf-tc-svg--waiting', false))
+        }
+        wkBtn.appendChild(iconSlot)
+
+        const taskTitle = (wk.taskTitle || wk.name).trim()
+        const cleanBranch = wk.branch ? wk.branch.replace(/^refs\/heads\//, '') : ''
+        const wsMeta = [wk.repo, cleanBranch || wk.name].filter(Boolean).join(' · ')
+        const fullTitle = wsMeta ? `${taskTitle} (${wsMeta})` : taskTitle
+        wkBtn.title = fullTitle
+        wkBtn.setAttribute('aria-label', fullTitle)
+        wkBtn.appendChild(el('span', 'bf-subcard-worker-title', taskTitle))
+
+        const arrow = el('span', 'bf-subcard-worker-arrow', '↗')
+        arrow.setAttribute('aria-hidden', 'true')
+        wkBtn.appendChild(arrow)
+
+        wkBtn.addEventListener('click', (e) => {
+          e.stopPropagation()
+          if (hasActiveTextSelection()) return
+          void this.focusWorker(helper.id, wk.id)
+        })
+        wkWrap.appendChild(wkBtn)
+
+        if (wk.prLink) {
+          const prUrl = wk.prLink.url
+          const prBtn = el('button', 'bf-pr-chip bf-tc-pr-chip', `${wk.prLink.label} ↗`)
+          prBtn.type = 'button'
+          prBtn.addEventListener('click', (e) => {
+            e.stopPropagation()
+            this.openExternalPr(prUrl)
+          })
+          wkWrap.appendChild(prBtn)
+        }
+        workersBody.appendChild(wkWrap)
+      }
+
+      const extraWorkers = activeWorkers.length - shownWorkers.length
+      if (extraWorkers > 0) {
+        const moreTasksLabel = msg.cardMoreTasks(extraWorkers)
+        const moreTasks = el('button', 'bf-tc-more-btn bf-subcard-worker-more bf-tabular-nums')
+        moreTasks.type = 'button'
+        moreTasks.dataset.openTasksDrawer = helper.id
+        moreTasks.title = moreTasksLabel
+        moreTasks.setAttribute('aria-label', moreTasksLabel)
+        moreTasks.appendChild(createGearSvg('bf-tc-more-svg'))
+        moreTasks.appendChild(el('span', '', `+${extraWorkers}`))
+        moreTasks.addEventListener('click', (e) => {
+          e.stopPropagation()
+          this.openBotDetail(helper, moreTasks, { initialTab: 'tasks' })
+        })
+        workersBody.appendChild(moreTasks)
+      }
+      card.appendChild(workersBody)
+    } else if (helper.needsYouItems.length === 0) {
       const topicBtn = el('button', 'bf-subcard-topic-btn')
       topicBtn.type = 'button'
       topicBtn.dataset.collabJump = helper.id
-      const cleanTopic = branch.edge.topicShort.trim()
-      const fullDesc = msg.cardCollabInbound(leadBot.name, cleanTopic)
-      topicBtn.title = fullDesc
-      topicBtn.setAttribute('aria-label', fullDesc)
+      topicBtn.title = collabDesc
+      topicBtn.setAttribute('aria-label', collabDesc)
       topicBtn.appendChild(
         el('span', 'bf-subcard-topic-text', cleanTopic || msg.detailChatsFallbackCollab)
       )

@@ -160,6 +160,7 @@ interface InternalWorkerRecord {
   sessionId: string | null
   dispatchId: string | null
   taskId: string | null
+  originChatId: string | null
   prLink: FleetWorkerNode['prLink']
   createdSeq: number
   lastActivityAt: number
@@ -1705,6 +1706,15 @@ export class FleetEngine {
       activeWorkerPaths.add(wt.path)
       const hostRow = this.hostWorkspacesByPath.get(wt.path)
       const workspaceListId = hostRow?.id ?? existing?.workspaceListId ?? null
+      const sameWorkerIdentity =
+        existing !== undefined &&
+        existing.botName?.toLowerCase() === ownerBotName.toLowerCase() &&
+        ((primaryAgent?.orcaSessionId != null && existing.sessionId === primaryAgent.orcaSessionId) ||
+          (orch?.dispatchId != null && orch.dispatchId !== '' && existing.dispatchId === orch.dispatchId))
+      const originChatId =
+        owner.originChatId ??
+        orch?.originChatId ??
+        (sameWorkerIdentity ? existing.originChatId : null)
       const nextWorker: InternalWorkerRecord = {
         id: existing?.id ?? (orch?.dispatchId || wt.worktreeId),
         path: wt.path,
@@ -1730,6 +1740,7 @@ export class FleetEngine {
         sessionId: primaryAgent?.orcaSessionId ?? existing?.sessionId ?? null,
         dispatchId: orch?.dispatchId || existing?.dispatchId || null,
         taskId: orch?.taskId || existing?.taskId || null,
+        originChatId,
         prLink: wt.prLink,
         createdSeq: existing?.createdSeq ?? this.nextWorkerSeq++,
         lastActivityAt: Math.max(wt.lastActivityAt, existing?.lastActivityAt ?? 0),
@@ -1923,6 +1934,7 @@ export class FleetEngine {
           terminalId: w.terminalId,
           dispatchId: w.dispatchId,
           taskId: w.taskId,
+          originChatId: w.originChatId,
           prLink: w.prLink,
           lastActivityAt: w.lastActivityAt
         }

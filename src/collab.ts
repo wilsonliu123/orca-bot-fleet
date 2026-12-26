@@ -9,8 +9,11 @@ export const MAX_DETAIL_PEER_EDGES = 16
 export const MAX_TOPIC_SHORT_LEN = 48
 
 const SESSION_PREFIX = 'orca_session_id:'
+const CHAT_PREFIX = 'chat:'
 const STRUCTWORKER_PREFIX = 'structworker_'
 const STRUCTURED_AGENT_SESSION_PREFIX = 'structured-agent-session-'
+const NON_CHAT_ID_PREFIX_RE = /^(?:structworker_|term_|run:|bot:|ctx_|task_)/i
+const FORBIDDEN_CHAT_ID_CHAR_RE = /[\s\x00-\x1f\x7f]/
 const ENDED_WITHOUT_ANSWER_RE = /ended its turn without answering/i
 
 export interface ParsedInboxMessage {
@@ -299,6 +302,46 @@ export function isRecentEdgeFreshForSquad(
   return nowMs - edge.updatedAt <= recentSquadTtlMs
 }
 
+export function extractCanonicalOriginChatId(
+  raw: unknown,
+  allowBareId = false
+): string | null {
+  if (typeof raw !== 'string') return null
+  const trimmed = raw.trim()
+  if (!trimmed || FORBIDDEN_CHAT_ID_CHAR_RE.test(trimmed)) return null
+
+  const lower = trimmed.toLowerCase()
+  if (lower.startsWith(STRUCTURED_AGENT_SESSION_PREFIX)) {
+    const rest = trimmed.slice(STRUCTURED_AGENT_SESSION_PREFIX.length)
+    const colonIdx = rest.indexOf(':')
+    const candidate = (colonIdx >= 0 ? rest.slice(0, colonIdx) : rest).trim()
+    if (!candidate || FORBIDDEN_CHAT_ID_CHAR_RE.test(candidate) || NON_CHAT_ID_PREFIX_RE.test(candidate)) {
+      return null
+    }
+    return candidate.toLowerCase()
+  }
+
+  if (lower.startsWith(SESSION_PREFIX)) {
+    const candidate = trimmed.slice(SESSION_PREFIX.length).trim()
+    if (!candidate || FORBIDDEN_CHAT_ID_CHAR_RE.test(candidate) || NON_CHAT_ID_PREFIX_RE.test(candidate)) {
+      return null
+    }
+    return candidate.toLowerCase()
+  }
+
+  if (lower.startsWith(CHAT_PREFIX)) {
+    const candidate = trimmed.slice(CHAT_PREFIX.length).trim()
+    if (!candidate || FORBIDDEN_CHAT_ID_CHAR_RE.test(candidate) || NON_CHAT_ID_PREFIX_RE.test(candidate)) {
+      return null
+    }
+    return candidate.toLowerCase()
+  }
+
+  if (!allowBareId) return null
+  if (trimmed.includes(':') || NON_CHAT_ID_PREFIX_RE.test(trimmed)) return null
+  return lower
+}
+
 export function extractParentSessionIds(parentPaneKey: string | null | undefined): string[] {
   if (typeof parentPaneKey !== 'string') return []
   const trimmed = parentPaneKey.trim()
@@ -384,6 +427,7 @@ function buildParentPaneChainIndexes(worktrees: readonly WorktreePsSessionInput[
 function resolveSessionEntryFromParentPaneKey(
   parentPaneKey: string | null | undefined,
   sessionLookup: ReadonlyMap<string, SessionLookupEntry>,
+  sessionLookupLower: ReadonlyMap<string, SessionLookupEntry>,
   paneKeyLookup: ReadonlyMap<string, SessionLookupEntry>,
   parentBySessionId: ReadonlyMap<string, string>,
   parentByPaneKey: ReadonlyMap<string, string>
@@ -392,12 +436,12 @@ function resolveSessionEntryFromParentPaneKey(
   const visited = new Set<string>()
   while (cur && !visited.has(cur)) {
     visited.add(cur)
-    const directPane = paneKeyLookup.get(cur)
+    const directPane = paneKeyLookup.get(cur) ?? paneKeyLookup.get(cur.toLowerCase())
     if (directPane) return directPane
 
     const candidateIds = extractParentSessionIds(cur)
     for (const cid of candidateIds) {
-      const entry = sessionLookup.get(cid)
+      const entry = sessionLookup.get(cid) ?? sessionLookupLower.get(cid.toLowerCase())
       if (entry) return entry
     }
 
@@ -416,11 +460,39 @@ function resolveSessionEntryFromParentPaneKey(
   return null
 }
 
+function resolveRootParentPaneKey(
+  parentPaneKey: string | null | undefined,
+  parentBySessionId: ReadonlyMap<string, string>,
+  parentByPaneKey: ReadonlyMap<string, string>
+): string | null {
+  let cur = parentPaneKey?.trim() || null
+  if (!cur) return null
+  let root = cur
+  const visited = new Set<string>()
+  while (cur && !visited.has(cur)) {
+    visited.add(cur)
+    root = cur
+    let nextParent: string | null = parentByPaneKey.get(cur) ?? null
+    if (!nextParent) {
+      for (const cid of extractParentSessionIds(cur)) {
+        const up = parentBySessionId.get(cid)
+        if (up && !visited.has(up)) {
+          nextParent = up
+          break
+        }
+      }
+    }
+    cur = nextParent
+  }
+  return root
+}
+
 /**
- * Resolves the true owning Bot of a worker worktree with strict priority:
+ * Resolves the true owning Bot and origin chat session ID of a worker worktree with strict priority:
  * 1. Active/primary agent's runtime `parentPaneKey` chain mapped into `sessionLookup`
  * 2. Any other active agent's runtime `parentPaneKey` chain mapped into `sessionLookup`
- * 3. Static worktree creator metadata (`worktree.botName` / `botIdByPath`)
+ * 3. Static worktree creator metadata (`worktree.botName` / `botIdByPath`), conservatively extracting
+ *    only explicit structured/session `parentPaneKey` UUIDs when available
  */
 export function resolveWorktreeWorkerOwnerBot(options: {
   worktree: WorktreePsSessionInput
@@ -430,7 +502,7 @@ export function resolveWorktreeWorkerOwnerBot(options: {
   botIdByPath: ReadonlyMap<string, string>
   botIdByNameLower: ReadonlyMap<string, string>
   botNameById: ReadonlyMap<string, string>
-}): { botId: string; botName: string } | null {
+}): { botId: string; botName: string; originChatId: string | null } | null {
   const {
     worktree,
     sessionLookup,
@@ -440,26 +512,38 @@ export function resolveWorktreeWorkerOwnerBot(options: {
     botNameById
   } = options
   const primaryAgent = options.primaryAgent ?? selectPrimaryWorktreeAgent(worktree.agents)
+  const { parentBySessionId, parentByPaneKey } = buildParentPaneChainIndexes(
+    allWorktrees ?? [worktree]
+  )
 
   if (sessionLookup.size > 0) {
     const paneKeyLookup = new Map<string, SessionLookupEntry>()
-    for (const entry of sessionLookup.values()) {
+    const sessionLookupLower = new Map<string, SessionLookupEntry>()
+    for (const [sid, entry] of sessionLookup.entries()) {
+      sessionLookupLower.set(sid.toLowerCase(), entry)
       const pk = entry.paneKey?.trim()
-      if (pk) paneKeyLookup.set(pk, entry)
+      if (pk) {
+        paneKeyLookup.set(pk, entry)
+        paneKeyLookup.set(pk.toLowerCase(), entry)
+      }
     }
-    const { parentBySessionId, parentByPaneKey } = buildParentPaneChainIndexes(
-      allWorktrees ?? [worktree]
-    )
 
     if (primaryAgent?.parentPaneKey) {
       const match = resolveSessionEntryFromParentPaneKey(
         primaryAgent.parentPaneKey,
         sessionLookup,
+        sessionLookupLower,
         paneKeyLookup,
         parentBySessionId,
         parentByPaneKey
       )
-      if (match) return { botId: match.botId, botName: match.botName }
+      if (match) {
+        return {
+          botId: match.botId,
+          botName: match.botName,
+          originChatId: extractCanonicalOriginChatId(match.sessionId, true)
+        }
+      }
     }
 
     for (const agent of worktree.agents) {
@@ -469,11 +553,18 @@ export function resolveWorktreeWorkerOwnerBot(options: {
       const match = resolveSessionEntryFromParentPaneKey(
         agent.parentPaneKey,
         sessionLookup,
+        sessionLookupLower,
         paneKeyLookup,
         parentBySessionId,
         parentByPaneKey
       )
-      if (match) return { botId: match.botId, botName: match.botName }
+      if (match) {
+        return {
+          botId: match.botId,
+          botName: match.botName,
+          originChatId: extractCanonicalOriginChatId(match.sessionId, true)
+        }
+      }
     }
   }
 
@@ -481,9 +572,38 @@ export function resolveWorktreeWorkerOwnerBot(options: {
     (worktree.botName ? botIdByNameLower.get(worktree.botName.toLowerCase()) : undefined) ??
     botIdByPath.get(worktree.path)
   if (!staticBotId) return null
+
+  let fallbackOriginChatId: string | null = null
+  if (primaryAgent?.parentPaneKey) {
+    const rootKey = resolveRootParentPaneKey(
+      primaryAgent.parentPaneKey,
+      parentBySessionId,
+      parentByPaneKey
+    )
+    fallbackOriginChatId = extractCanonicalOriginChatId(rootKey, false)
+  }
+  if (!fallbackOriginChatId) {
+    for (const agent of worktree.agents) {
+      if (agent === primaryAgent || !isActiveWorkerRunState(agent.state) || !agent.parentPaneKey) {
+        continue
+      }
+      const rootKey = resolveRootParentPaneKey(
+        agent.parentPaneKey,
+        parentBySessionId,
+        parentByPaneKey
+      )
+      const extracted = extractCanonicalOriginChatId(rootKey, false)
+      if (extracted) {
+        fallbackOriginChatId = extracted
+        break
+      }
+    }
+  }
+
   return {
     botId: staticBotId,
-    botName: botNameById.get(staticBotId) ?? worktree.botName ?? staticBotId
+    botName: botNameById.get(staticBotId) ?? worktree.botName ?? staticBotId,
+    originChatId: fallbackOriginChatId
   }
 }
 

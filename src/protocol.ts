@@ -135,6 +135,7 @@ export interface FleetWorkerNode {
   terminalId: string | null
   dispatchId: string | null
   taskId: string | null
+  originChatId?: string | null
   prLink: WorkerPrLink | null
   lastActivityAt: number
 }
