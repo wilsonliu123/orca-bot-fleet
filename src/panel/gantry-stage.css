@@ -1,0 +1,906 @@
+/* ============================================================================
+ * Item 1006 PR-B: Photorealistic 3D Rocket Launch Gantry View
+ *
+ * Strict Guardrails:
+ * - ZERO backdrop-filter / -webkit-backdrop-filter declarations
+ * - ZERO transition: all / transition-property: all declarations
+ * - Full 5-theme parity: follow (dark/light), glass-light, glass-dark, terminal, cvd
+ * - WCAG 2.2 AA/AAA hit targets (>= 24x24px) & high-contrast telemetry chips
+ * ============================================================================ */
+
+:root {
+  --bf-gantry-stage-bg: var(--bf-bg, #070b14);
+  --bf-gantry-pad-bg: #080f1d;
+  --bf-gantry-pad-border: rgba(148, 186, 255, 0.24);
+  --bf-gantry-hud-bg: rgba(9, 16, 30, 0.92);
+  --bf-gantry-hud-border: rgba(165, 200, 255, 0.34);
+  --bf-gantry-hud-fg: #f8fafc;
+  --bf-gantry-hud-muted: #94a3b8;
+  --bf-gantry-chip-shadow: 0 3px 10px rgba(0, 0, 0, 0.42);
+  --bf-gantry-sky: #38bdf8;
+  --bf-gantry-emerald: #34d399;
+  --bf-gantry-amber: #f59e0b;
+  --bf-gantry-amber-bg: #3b2404;
+  --bf-gantry-amber-fg: #fde68a;
+  --bf-gantry-fault: #fb7185;
+  --bf-gantry-fault-bg: #3f0a17;
+  --bf-gantry-fault-fg: #fecdd3;
+  --bf-gantry-violet: #a78bfa;
+  --bf-gantry-holo: #22d3ee;
+  --bf-gantry-holo-glow: rgba(34, 211, 238, 0.34);
+  --bf-gantry-holo-fg: #03151d;
+  --bf-gantry-hangar-bg: rgba(12, 20, 36, 0.94);
+  --bf-gantry-berth-bg: rgba(148, 186, 255, 0.12);
+  --bf-gantry-orbit-scrim: rgba(5, 10, 18, 0.56);
+  --bf-gantry-radius-pad: 11px;
+}
+
+/* Follow Orca Light */
+html.light[data-bf-theme="follow"],
+html.light:not([data-bf-theme]) {
+  --bf-gantry-stage-bg: #e8f0f9;
+  --bf-gantry-pad-bg: #cfe2f5;
+  --bf-gantry-pad-border: rgba(51, 65, 85, 0.34);
+  --bf-gantry-hud-bg: rgba(255, 255, 255, 0.96);
+  --bf-gantry-hud-border: rgba(51, 65, 85, 0.34);
+  --bf-gantry-hud-fg: #0f172a;
+  --bf-gantry-hud-muted: #475569;
+  --bf-gantry-chip-shadow: 0 3px 8px rgba(15, 23, 42, 0.14);
+  --bf-gantry-sky: #0284c7;
+  --bf-gantry-emerald: #047857;
+  --bf-gantry-amber: #b45309;
+  --bf-gantry-amber-bg: #fef3c7;
+  --bf-gantry-amber-fg: #78350f;
+  --bf-gantry-fault: #be123c;
+  --bf-gantry-fault-bg: #ffe4e6;
+  --bf-gantry-fault-fg: #881337;
+  --bf-gantry-violet: #6d28d9;
+  --bf-gantry-holo: #0e7490;
+  --bf-gantry-holo-glow: rgba(14, 116, 144, 0.24);
+  --bf-gantry-holo-fg: #ffffff;
+  --bf-gantry-hangar-bg: #ffffff;
+  --bf-gantry-berth-bg: #f1f5f9;
+  --bf-gantry-orbit-scrim: rgba(15, 23, 42, 0.44);
+}
+
+/* Liquid Glass Dark (zero backdrop-filter) */
+html[data-bf-theme="glass-dark"] {
+  --bf-gantry-stage-bg: radial-gradient(circle at 18% 12%, #132138 0%, #070d19 58%, #04070f 100%);
+  --bf-gantry-pad-bg: #070d1a;
+  --bf-gantry-pad-border: rgba(165, 200, 255, 0.28);
+  --bf-gantry-hud-bg: rgba(10, 18, 34, 0.94);
+  --bf-gantry-hud-border: rgba(165, 200, 255, 0.34);
+  --bf-gantry-hud-fg: #f1f5f9;
+  --bf-gantry-hud-muted: #9cb0cc;
+  --bf-gantry-chip-shadow: 0 4px 12px rgba(2, 6, 16, 0.52);
+  --bf-gantry-hangar-bg: linear-gradient(155deg, rgba(22, 34, 56, 0.94), rgba(10, 17, 30, 0.96));
+  --bf-gantry-berth-bg: rgba(148, 186, 255, 0.14);
+}
+
+/* Liquid Glass Light (zero backdrop-filter) */
+html[data-bf-theme="glass-light"] {
+  --bf-gantry-stage-bg: linear-gradient(160deg, #dde9f8 0%, #eaf2fb 54%, #dce8f7 100%);
+  --bf-gantry-pad-bg: #cbe0f6;
+  --bf-gantry-pad-border: rgba(51, 65, 85, 0.36);
+  --bf-gantry-hud-bg: rgba(255, 255, 255, 0.96);
+  --bf-gantry-hud-border: rgba(51, 65, 85, 0.34);
+  --bf-gantry-hud-fg: #0f172a;
+  --bf-gantry-hud-muted: #475569;
+  --bf-gantry-chip-shadow: 0 3px 10px rgba(15, 23, 42, 0.14);
+  --bf-gantry-sky: #0284c7;
+  --bf-gantry-emerald: #047857;
+  --bf-gantry-amber: #b45309;
+  --bf-gantry-amber-bg: #fef3c7;
+  --bf-gantry-amber-fg: #78350f;
+  --bf-gantry-fault: #be123c;
+  --bf-gantry-fault-bg: #ffe4e6;
+  --bf-gantry-fault-fg: #881337;
+  --bf-gantry-violet: #6d28d9;
+  --bf-gantry-holo: #0e7490;
+  --bf-gantry-holo-glow: rgba(14, 116, 144, 0.24);
+  --bf-gantry-holo-fg: #ffffff;
+  --bf-gantry-hangar-bg: linear-gradient(160deg, #ffffff 0%, #f1f6fd 100%);
+  --bf-gantry-berth-bg: #edf2f9;
+  --bf-gantry-orbit-scrim: rgba(15, 23, 42, 0.42);
+}
+
+/* Terminal ANSI Aerospace Blueprint */
+html[data-bf-theme="terminal"] {
+  --bf-gantry-stage-bg: #030906;
+  --bf-gantry-pad-bg: #041009;
+  --bf-gantry-pad-border: rgba(52, 211, 153, 0.56);
+  --bf-gantry-hud-bg: #05140c;
+  --bf-gantry-hud-border: rgba(52, 211, 153, 0.58);
+  --bf-gantry-hud-fg: #d1fae5;
+  --bf-gantry-hud-muted: #6ee7b7;
+  --bf-gantry-chip-shadow: 0 0 0 1px rgba(52, 211, 153, 0.28);
+  --bf-gantry-sky: #38bdf8;
+  --bf-gantry-emerald: #34d399;
+  --bf-gantry-amber: #fbbf24;
+  --bf-gantry-amber-bg: #291c03;
+  --bf-gantry-amber-fg: #fde68a;
+  --bf-gantry-fault: #fb7185;
+  --bf-gantry-fault-bg: #2d0912;
+  --bf-gantry-fault-fg: #fecdd3;
+  --bf-gantry-violet: #c084fc;
+  --bf-gantry-holo: #22d3ee;
+  --bf-gantry-holo-glow: rgba(34, 211, 238, 0.32);
+  --bf-gantry-holo-fg: #031109;
+  --bf-gantry-hangar-bg: #06130b;
+  --bf-gantry-berth-bg: rgba(52, 211, 153, 0.14);
+  --bf-gantry-orbit-scrim: rgba(2, 9, 5, 0.64);
+  --bf-gantry-radius-pad: 4px;
+}
+
+/* Color-Safe AAA (CVD): pure black ground, high-contrast crisp borders, zero haze */
+html[data-bf-theme="cvd"] {
+  --bf-gantry-stage-bg: #000000;
+  --bf-gantry-pad-bg: #050608;
+  --bf-gantry-pad-border: #ffffff;
+  --bf-gantry-hud-bg: #08090c;
+  --bf-gantry-hud-border: #ffffff;
+  --bf-gantry-hud-fg: #ffffff;
+  --bf-gantry-hud-muted: #e2e8f0;
+  --bf-gantry-chip-shadow: none;
+  --bf-gantry-sky: #56b4e9;
+  --bf-gantry-emerald: #6ee7b7;
+  --bf-gantry-amber: #fde047;
+  --bf-gantry-amber-bg: #3b2600;
+  --bf-gantry-amber-fg: #fef08a;
+  --bf-gantry-fault: #ff7b72;
+  --bf-gantry-fault-bg: #3f0a12;
+  --bf-gantry-fault-fg: #ffffff;
+  --bf-gantry-violet: #e9d5ff;
+  --bf-gantry-holo: #56b4e9;
+  --bf-gantry-holo-glow: transparent;
+  --bf-gantry-holo-fg: #000000;
+  --bf-gantry-hangar-bg: #08090c;
+  --bf-gantry-berth-bg: #18181b;
+  --bf-gantry-orbit-scrim: rgba(0, 0, 0, 0.72);
+  --bf-gantry-radius-pad: 10px;
+}
+
+@media (prefers-reduced-transparency: reduce) {
+  html[data-bf-theme="glass-dark"] {
+    --bf-gantry-hud-bg: #0b1324;
+    --bf-gantry-hangar-bg: #0d1629;
+  }
+  html[data-bf-theme="glass-light"] {
+    --bf-gantry-hud-bg: #ffffff;
+    --bf-gantry-hangar-bg: #ffffff;
+  }
+}
+
+/* ============================================================================
+ * Stage Container, Responsive Grid & Cross-Pad Resonance SVG Overlay
+ * ============================================================================ */
+
+.bf-gantry-stage {
+  position: relative;
+  flex: 1 0 auto;
+  min-height: 100%;
+  padding: 12px;
+  background: var(--bf-gantry-stage-bg);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  font-variant-numeric: tabular-nums;
+}
+
+.bf-gantry-stage[data-gantry-layout="narrow"] {
+  padding: 8px 8px 12px;
+}
+
+.bf-gantry-pads-grid {
+  position: relative;
+  z-index: 2;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.bf-gantry-pads-grid[data-pad-count="1"],
+.bf-gantry-stage[data-gantry-layout="narrow"] .bf-gantry-pads-grid {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.bf-gantry-resonance-layer {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  z-index: 16;
+  overflow: visible;
+}
+
+.bf-gantry-resonance-arc {
+  fill: none;
+  stroke: var(--bf-gantry-holo);
+  stroke-width: 2;
+  stroke-dasharray: 5 4;
+  opacity: 0.92;
+}
+
+html[data-bf-theme="cvd"] .bf-gantry-resonance-arc {
+  stroke: var(--bf-gantry-amber);
+  stroke-width: 2.5;
+}
+
+/* ============================================================================
+ * Launch Pad Card & Top Beam Chrome
+ * ============================================================================ */
+
+.bf-gantry-pad {
+  position: relative;
+  border-radius: var(--bf-gantry-radius-pad);
+  overflow: hidden;
+  border: 1.5px solid var(--bf-gantry-pad-border);
+  background: var(--bf-gantry-pad-bg);
+  display: flex;
+  flex-direction: column;
+  user-select: none;
+  transition: border-color 150ms ease;
+}
+
+.bf-gantry-pad.is-hold {
+  border-color: var(--bf-gantry-amber);
+}
+
+.bf-gantry-pad.is-fault {
+  border-color: var(--bf-gantry-fault);
+}
+
+.bf-gantry-pad.is-orbit {
+  border-color: var(--bf-gantry-emerald);
+}
+
+html[data-bf-theme="cvd"] .bf-gantry-pad {
+  border-width: 2px;
+}
+
+.bf-gantry-pad-header {
+  position: relative;
+  z-index: 8;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 6px 8px;
+  background: var(--bf-gantry-hud-bg);
+  border-bottom: 1px solid var(--bf-gantry-hud-border);
+}
+
+.bf-gantry-pad-title-wrap {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.bf-gantry-pad-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 99px;
+  flex: 0 0 8px;
+}
+
+.bf-gantry-pad-code {
+  font-size: 10px;
+  font-weight: 800;
+  color: var(--bf-gantry-hud-muted);
+  font-family: ui-monospace, 'SFMono-Regular', Menlo, monospace;
+  flex: 0 0 auto;
+}
+
+.bf-gantry-pad-name {
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--bf-gantry-hud-fg);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.bf-gantry-pad-header-right {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  flex: 0 0 auto;
+}
+
+.bf-gantry-pad-beacon {
+  font-size: 10px;
+  font-weight: 800;
+  padding: 2px 6px;
+  border-radius: 5px;
+  font-family: ui-monospace, 'SFMono-Regular', Menlo, monospace;
+  line-height: 1.3;
+  white-space: nowrap;
+}
+
+.bf-gantry-pad-beacon.is-ready {
+  background: rgba(56, 189, 248, 0.16);
+  color: var(--bf-gantry-sky);
+  border: 1px solid rgba(56, 189, 248, 0.35);
+}
+
+.bf-gantry-pad-beacon.is-waiting {
+  background: rgba(167, 139, 250, 0.16);
+  color: var(--bf-gantry-violet);
+  border: 1px solid rgba(167, 139, 250, 0.35);
+}
+
+.bf-gantry-pad-beacon.is-hold {
+  background: var(--bf-gantry-amber-bg);
+  color: var(--bf-gantry-amber-fg);
+  border: 1px solid var(--bf-gantry-amber);
+}
+
+.bf-gantry-pad-beacon.is-fault {
+  background: var(--bf-gantry-fault-bg);
+  color: var(--bf-gantry-fault-fg);
+  border: 1px solid var(--bf-gantry-fault);
+}
+
+.bf-gantry-pad-beacon.is-orbit,
+.bf-gantry-pad-beacon.is-liftoff {
+  background: rgba(16, 185, 129, 0.18);
+  color: var(--bf-gantry-emerald);
+  border: 1px solid var(--bf-gantry-emerald);
+}
+
+html[data-bf-theme="glass-light"] .bf-gantry-pad-beacon.is-ready,
+html.light[data-bf-theme="follow"] .bf-gantry-pad-beacon.is-ready,
+html.light:not([data-bf-theme]) .bf-gantry-pad-beacon.is-ready {
+  background: #e0f2fe;
+  color: #0369a1;
+  border-color: #0284c7;
+}
+
+html[data-bf-theme="glass-light"] .bf-gantry-pad-beacon.is-orbit,
+html.light[data-bf-theme="follow"] .bf-gantry-pad-beacon.is-orbit,
+html.light:not([data-bf-theme]) .bf-gantry-pad-beacon.is-orbit {
+  background: #d1fae5;
+  color: #065f46;
+  border-color: #047857;
+}
+
+/* Top-beam menu & Chats buttons (WCAG 2.2 AA >= 24x24px) */
+.bf-gantry-menu-btn,
+.bf-gantry-chats-btn {
+  appearance: none;
+  min-width: 24px;
+  height: 24px;
+  padding: 0 5px;
+  border-radius: 6px;
+  border: 1px solid var(--bf-gantry-hud-border);
+  background: var(--bf-gantry-berth-bg);
+  color: var(--bf-gantry-hud-fg);
+  font-family: inherit;
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  cursor: pointer;
+  transition: border-color 120ms ease, background-color 120ms ease;
+}
+
+.bf-gantry-menu-btn:hover,
+.bf-gantry-menu-btn:focus-visible,
+.bf-gantry-chats-btn:hover,
+.bf-gantry-chats-btn:focus-visible {
+  border-color: var(--bf-gantry-sky);
+}
+
+.bf-gantry-chats-btn.has-multi {
+  border-color: var(--bf-gantry-sky);
+}
+
+.bf-gantry-chats-svg {
+  width: 11px;
+  height: 11px;
+  flex: 0 0 11px;
+}
+
+/* ============================================================================
+ * 3D Canvas Viewport & Interactive HUD Overlay
+ * ============================================================================ */
+
+.bf-gantry-canvas-wrap {
+  position: relative;
+  width: 100%;
+  height: 360px;
+  cursor: grab;
+  overflow: hidden;
+  background: linear-gradient(180deg, #060d1c 0%, #10203a 76%, #18253a 100%);
+}
+
+.bf-gantry-canvas-wrap:active {
+  cursor: grabbing;
+}
+
+.bf-gantry-stage[data-gantry-layout="narrow"] .bf-gantry-canvas-wrap {
+  height: 340px;
+}
+
+html[data-bf-theme="glass-light"] .bf-gantry-canvas-wrap,
+html.light[data-bf-theme="follow"] .bf-gantry-canvas-wrap,
+html.light:not([data-bf-theme]) .bf-gantry-canvas-wrap {
+  background: linear-gradient(180deg, #3b82c4 0%, #98c9ef 76%, #b2c3d6 100%);
+}
+
+html[data-bf-theme="terminal"] .bf-gantry-canvas-wrap {
+  background: #030c07;
+}
+
+html[data-bf-theme="cvd"] .bf-gantry-canvas-wrap {
+  background: #000000;
+}
+
+.bf-gantry-canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+
+.bf-gantry-hud {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 6;
+}
+
+/* Lead Bot Nosecone Pin (>= 28px height, guaranteed contrast) */
+.bf-gantry-lead-pin {
+  position: absolute;
+  transform: translate(-50%, -50%);
+  pointer-events: auto;
+  min-height: 28px;
+  max-width: 156px;
+  padding: 2px 8px 2px 2px;
+  border-radius: 99px;
+  border: 1.5px solid var(--bf-gantry-sky);
+  background: var(--bf-gantry-hud-bg);
+  color: var(--bf-gantry-hud-fg);
+  font-family: inherit;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  cursor: pointer;
+  box-shadow: var(--bf-gantry-chip-shadow);
+  transition: transform 130ms ease, border-color 130ms ease;
+}
+
+.bf-gantry-lead-pin:hover,
+.bf-gantry-lead-pin:focus-visible {
+  transform: translate(-50%, -50%) scale(1.04);
+}
+
+.bf-gantry-pad.is-hold .bf-gantry-lead-pin {
+  border-color: var(--bf-gantry-amber);
+}
+
+.bf-gantry-pad.is-fault .bf-gantry-lead-pin {
+  border-color: var(--bf-gantry-fault);
+}
+
+.bf-gantry-lead-av,
+.bf-gantry-arm-av,
+.bf-gantry-hangar-av {
+  border-radius: 99px;
+  overflow: hidden;
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-weight: 700;
+  color: #ffffff;
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.72);
+}
+
+.bf-gantry-lead-av {
+  width: 24px;
+  height: 24px;
+  font-size: 10px;
+}
+
+.bf-gantry-arm-av {
+  width: 22px;
+  height: 22px;
+  font-size: 9.5px;
+}
+
+.bf-gantry-hangar-av {
+  width: 22px;
+  height: 22px;
+  font-size: 9.5px;
+}
+
+.bf-gantry-lead-av:not(:has(img)),
+.bf-gantry-arm-av:not(:has(img)),
+.bf-gantry-hangar-av:not(:has(img)) {
+  background-image: linear-gradient(rgba(0, 0, 0, 0.36), rgba(0, 0, 0, 0.36)) !important;
+}
+
+.bf-gantry-lead-av .bf-avatar-img,
+.bf-gantry-arm-av .bf-avatar-img,
+.bf-gantry-hangar-av .bf-avatar-img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.bf-gantry-lead-name {
+  font-size: 11px;
+  font-weight: 800;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Worker Propulsion Stage Telemetry Chips (>= 24px height) */
+.bf-gantry-stage-chip {
+  position: absolute;
+  transform: translateY(-50%);
+  pointer-events: auto;
+  min-height: 24px;
+  padding: 2px 7px;
+  border-radius: 7px;
+  border: 1px solid var(--bf-gantry-hud-border);
+  background: var(--bf-gantry-hud-bg);
+  color: var(--bf-gantry-hud-fg);
+  font-family: inherit;
+  font-size: 10.5px;
+  font-weight: 600;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  cursor: pointer;
+  box-shadow: var(--bf-gantry-chip-shadow);
+  transition: border-color 130ms ease, transform 130ms ease;
+}
+
+.bf-gantry-stage-chip:hover,
+.bf-gantry-stage-chip:focus-visible {
+  border-color: var(--bf-gantry-sky);
+  transform: translateY(-50%) translateX(2px);
+}
+
+.bf-gantry-stage-chip.is-locked {
+  border-color: var(--bf-gantry-emerald);
+}
+
+.bf-gantry-stage-chip.is-hold {
+  border-color: var(--bf-gantry-amber);
+  background: var(--bf-gantry-amber-bg);
+  color: var(--bf-gantry-amber-fg);
+}
+
+.bf-gantry-stage-chip.is-fault {
+  border-color: var(--bf-gantry-fault);
+  background: var(--bf-gantry-fault-bg);
+  color: var(--bf-gantry-fault-fg);
+}
+
+.bf-gantry-stage-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 99px;
+  flex: 0 0 6px;
+  background: var(--bf-gantry-sky);
+}
+
+.bf-gantry-stage-chip.is-locked .bf-gantry-stage-dot {
+  background: var(--bf-gantry-emerald);
+}
+
+.bf-gantry-stage-chip.is-hold .bf-gantry-stage-dot {
+  background: var(--bf-gantry-amber);
+}
+
+.bf-gantry-stage-chip.is-fault .bf-gantry-stage-dot {
+  background: var(--bf-gantry-fault);
+}
+
+.bf-gantry-stage-chip.is-waiting .bf-gantry-stage-dot {
+  background: var(--bf-gantry-violet);
+}
+
+html[data-bf-theme="cvd"] .bf-gantry-stage-chip.is-hold .bf-gantry-stage-dot {
+  border-radius: 1px;
+  transform: rotate(45deg);
+}
+
+html[data-bf-theme="cvd"] .bf-gantry-stage-chip.is-fault .bf-gantry-stage-dot {
+  border-radius: 1px;
+}
+
+.bf-gantry-stage-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.bf-gantry-stage-tag {
+  font-size: 9px;
+  font-weight: 800;
+  padding: 1px 4px;
+  border-radius: 4px;
+  font-family: ui-monospace, 'SFMono-Regular', Menlo, monospace;
+  flex: 0 0 auto;
+}
+
+.bf-gantry-stage-tag.is-pr {
+  background: rgba(56, 189, 248, 0.2);
+  color: var(--bf-gantry-sky);
+}
+
+html[data-bf-theme="glass-light"] .bf-gantry-stage-tag.is-pr,
+html.light[data-bf-theme="follow"] .bf-gantry-stage-tag.is-pr,
+html.light:not([data-bf-theme]) .bf-gantry-stage-tag.is-pr {
+  background: #e0f2fe;
+  color: #0369a1;
+}
+
+html[data-bf-theme="cvd"] .bf-gantry-stage-tag.is-pr {
+  background: #56b4e9;
+  color: #000000;
+}
+
+.bf-gantry-stage-tag.is-hold {
+  background: var(--bf-gantry-amber);
+  color: #0b0f17;
+}
+
+.bf-gantry-stage-tag.is-fault {
+  background: var(--bf-gantry-fault);
+  color: #ffffff;
+}
+
+html[data-bf-theme="glass-light"] .bf-gantry-stage-tag.is-hold,
+html.light[data-bf-theme="follow"] .bf-gantry-stage-tag.is-hold,
+html.light:not([data-bf-theme]) .bf-gantry-stage-tag.is-hold {
+  color: #ffffff;
+}
+
+html[data-bf-theme="cvd"] .bf-gantry-stage-tag.is-fault {
+  color: #000000;
+}
+
+/* Overflow Stage Pill (+N) (>= 24x24px) */
+.bf-gantry-stage-overflow {
+  position: absolute;
+  transform: translateY(-50%);
+  pointer-events: auto;
+  min-width: 34px;
+  min-height: 24px;
+  padding: 2px 8px;
+  border-radius: 99px;
+  border: 1px solid var(--bf-gantry-sky);
+  background: var(--bf-gantry-hud-bg);
+  color: var(--bf-gantry-hud-fg);
+  font-family: inherit;
+  font-size: 10.5px;
+  font-weight: 800;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  box-shadow: var(--bf-gantry-chip-shadow);
+  transition: border-color 120ms ease, transform 120ms ease;
+}
+
+.bf-gantry-stage-overflow:hover,
+.bf-gantry-stage-overflow:focus-visible {
+  transform: translateY(-50%) scale(1.05);
+}
+
+/* Cross-Pad Collaborating Helper Bot Pod on Umbilical Arm (>= 26px height) */
+.bf-gantry-arm-pod {
+  position: absolute;
+  transform: translate(-50%, -50%);
+  pointer-events: auto;
+  min-height: 26px;
+  max-width: 112px;
+  padding: 2px 7px 2px 2px;
+  border-radius: 99px;
+  border: 1.5px solid var(--bf-gantry-sky);
+  background: var(--bf-gantry-hud-bg);
+  color: var(--bf-gantry-hud-fg);
+  font-family: inherit;
+  font-size: 10px;
+  font-weight: 700;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  cursor: pointer;
+  box-shadow: var(--bf-gantry-chip-shadow);
+  transition: transform 130ms ease, box-shadow 130ms ease, border-color 130ms ease;
+}
+
+.bf-gantry-stage[data-gantry-layout="narrow"] .bf-gantry-arm-pod {
+  max-width: 96px;
+}
+
+.bf-gantry-arm-pod:hover,
+.bf-gantry-arm-pod:focus-visible {
+  transform: translate(-50%, -50%) scale(1.05);
+}
+
+.bf-gantry-arm-pod.is-holo {
+  border-style: dashed;
+  border-color: var(--bf-gantry-holo);
+  box-shadow: 0 0 10px var(--bf-gantry-holo-glow);
+}
+
+.bf-gantry-arm-pod.is-resonating {
+  box-shadow: 0 0 0 2.5px var(--bf-gantry-holo), 0 0 14px var(--bf-gantry-holo-glow);
+}
+
+html[data-bf-theme="cvd"] .bf-gantry-arm-pod.is-holo {
+  border-width: 2px;
+  box-shadow: none;
+  outline: 1.5px solid #ffffff;
+  outline-offset: 2px;
+}
+
+.bf-gantry-arm-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.bf-gantry-holo-badge {
+  position: absolute;
+  top: -6px;
+  right: -6px;
+  min-width: 18px;
+  height: 15px;
+  padding: 0 4px;
+  border-radius: 99px;
+  background: var(--bf-gantry-holo);
+  color: var(--bf-gantry-holo-fg);
+  font-size: 9px;
+  font-weight: 800;
+  line-height: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 1.5px solid var(--bf-gantry-pad-bg);
+}
+
+/* Orbit Confirmed Overlay (Owner Q3) */
+.bf-gantry-orbit-overlay {
+  position: absolute;
+  inset: 0;
+  z-index: 5;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 16px 16px 56px;
+  text-align: center;
+  background: var(--bf-gantry-orbit-scrim);
+  pointer-events: none;
+}
+
+.bf-gantry-pad.is-orbit .bf-gantry-lead-pin {
+  left: 50% !important;
+  top: 64% !important;
+  border-color: var(--bf-gantry-emerald);
+}
+
+.bf-gantry-orbit-overlay[hidden] {
+  display: none !important;
+}
+
+.bf-gantry-orbit-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 14px;
+  border-radius: 99px;
+  background: var(--bf-gantry-hud-bg);
+  border: 1.5px solid var(--bf-gantry-emerald);
+  color: var(--bf-gantry-emerald);
+  font-size: 13px;
+  font-weight: 800;
+}
+
+.bf-gantry-orbit-sub {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: #f8fafc;
+}
+
+/* ============================================================================
+ * Standby Hangar Strip (Zero Canvas, Zero Animation)
+ * ============================================================================ */
+
+.bf-gantry-hangar {
+  position: relative;
+  z-index: 2;
+  padding: 7px 10px;
+  border-radius: var(--bf-gantry-radius-pad);
+  background: var(--bf-gantry-hangar-bg);
+  border: 1px solid var(--bf-gantry-pad-border);
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.bf-gantry-hangar[hidden] {
+  display: none !important;
+}
+
+.bf-gantry-hangar-title {
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--bf-gantry-hud-muted);
+  flex: 0 0 auto;
+}
+
+.bf-gantry-hangar-list {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  flex: 1 1 auto;
+}
+
+.bf-gantry-hangar-berth {
+  appearance: none;
+  min-height: 28px;
+  padding: 2px 9px 2px 3px;
+  border-radius: 99px;
+  border: 1px solid var(--bf-gantry-hud-border);
+  background: var(--bf-gantry-berth-bg);
+  color: var(--bf-gantry-hud-fg);
+  font-family: inherit;
+  font-size: 11.5px;
+  font-weight: 600;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  cursor: pointer;
+  transition: border-color 120ms ease;
+}
+
+.bf-gantry-hangar-berth:hover,
+.bf-gantry-hangar-berth:focus-visible {
+  border-color: var(--bf-gantry-sky);
+}
+
+.bf-gantry-hangar-berth.is-resonating {
+  border-color: var(--bf-gantry-holo);
+  box-shadow: 0 0 0 2px var(--bf-gantry-holo-glow);
+}
+
+.bf-gantry-hangar-name {
+  max-width: 120px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .bf-gantry-pad,
+  .bf-gantry-menu-btn,
+  .bf-gantry-chats-btn,
+  .bf-gantry-lead-pin,
+  .bf-gantry-stage-chip,
+  .bf-gantry-stage-overflow,
+  .bf-gantry-arm-pod,
+  .bf-gantry-hangar-berth {
+    transition: none;
+  }
+}

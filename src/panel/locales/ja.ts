@@ -300,5 +300,12 @@ export const ja: UiMessages = {
   officeStageAriaLabel: 'オフィスフロアビュー',
   officeVisitorOverflow: (count) => `他 +${count} 件の訪問中`,
   officeHoloBadgeTooltip: (count) => `${count} 室で同時稼働中`,
-  officeGhostDockTooltip: (roomName) => `${roomName} へ訪問中`
+  officeGhostDockTooltip: (roomName) => `${roomName} へ訪問中`,
+  viewModeToggleToGantry: '3D 発射台ビューに切替',
+  viewModeGantry: '3D 発射台',
+  gantryStageAriaLabel: '3D ロケット発射台ビュー',
+  gantryHangarTitle: '待機ハンガー',
+  gantryOrbitBadge: '軌道投入 ✓',
+  gantryStageOverflow: (count) => `他 +${count} 段`,
+  gantryHoloBadgeTooltip: (count) => `${count} 基の発射台を同時支援`
 }

@@ -303,5 +303,12 @@ export const en: UiMessages = {
   officeStageAriaLabel: 'Office floorplan view',
   officeVisitorOverflow: (count) => `+${count} more visiting`,
   officeHoloBadgeTooltip: (count) => `Active across ${count} offices`,
-  officeGhostDockTooltip: (roomName) => `Visiting ${roomName}`
+  officeGhostDockTooltip: (roomName) => `Visiting ${roomName}`,
+  viewModeToggleToGantry: 'Switch to 3D Launch Gantry view',
+  viewModeGantry: '3D Launch Gantry',
+  gantryStageAriaLabel: '3D Rocket Launch Gantry view',
+  gantryHangarTitle: 'Standby Hangar',
+  gantryOrbitBadge: 'ORBIT ✓',
+  gantryStageOverflow: (count) => `+${count} more stages`,
+  gantryHoloBadgeTooltip: (count) => `Supporting ${count} launch pads`
 }

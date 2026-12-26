@@ -300,5 +300,12 @@ export const ko: UiMessages = {
   officeStageAriaLabel: '오피스 평면도 보기',
   officeVisitorOverflow: (count) => `+${count}명 더 방문 중`,
   officeHoloBadgeTooltip: (count) => `${count}개 오피스에서 협업 중`,
-  officeGhostDockTooltip: (roomName) => `${roomName} 방문 중`
+  officeGhostDockTooltip: (roomName) => `${roomName} 방문 중`,
+  viewModeToggleToGantry: '3D 발사대 보기로 전환',
+  viewModeGantry: '3D 발사대',
+  gantryStageAriaLabel: '3D 로켓 발사대 보기',
+  gantryHangarTitle: '대기 격납고',
+  gantryOrbitBadge: '궤도 진입 ✓',
+  gantryStageOverflow: (count) => `+${count}개 추진단 더 보기`,
+  gantryHoloBadgeTooltip: (count) => `${count}개 발사대 동시 지원 중`
 }

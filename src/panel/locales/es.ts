@@ -302,5 +302,12 @@ export const es: UiMessages = {
   officeStageAriaLabel: 'Vista de plano de oficina',
   officeVisitorOverflow: (count) => `+${count} visitantes más`,
   officeHoloBadgeTooltip: (count) => `Activo en ${count} oficinas`,
-  officeGhostDockTooltip: (roomName) => `Visitando ${roomName}`
+  officeGhostDockTooltip: (roomName) => `Visitando ${roomName}`,
+  viewModeToggleToGantry: 'Cambiar a plataforma 3D',
+  viewModeGantry: 'Plataforma 3D',
+  gantryStageAriaLabel: 'Vista de plataforma de lanzamiento 3D',
+  gantryHangarTitle: 'Hangar en espera',
+  gantryOrbitBadge: 'ÓRBITA ✓',
+  gantryStageOverflow: (count) => `+${count} etapas más`,
+  gantryHoloBadgeTooltip: (count) => `Apoyando ${count} plataformas`
 }

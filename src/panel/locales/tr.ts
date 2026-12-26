@@ -300,5 +300,12 @@ export const tr: UiMessages = {
   officeStageAriaLabel: 'Ofis kat planı görünümü',
   officeVisitorOverflow: (count) => `+${count} ziyaretçi daha`,
   officeHoloBadgeTooltip: (count) => `${count} ofiste aktif`,
-  officeGhostDockTooltip: (roomName) => `${roomName} ofisinde`
+  officeGhostDockTooltip: (roomName) => `${roomName} ofisinde`,
+  viewModeToggleToGantry: '3B fırlatma rampasına geç',
+  viewModeGantry: '3B Fırlatma Rampası',
+  gantryStageAriaLabel: '3B roket fırlatma rampası görünümü',
+  gantryHangarTitle: 'Bekleme Hangarı',
+  gantryOrbitBadge: 'YÖRÜNGE ✓',
+  gantryStageOverflow: (count) => `+${count} kademe daha`,
+  gantryHoloBadgeTooltip: (count) => `${count} fırlatma rampasını destekliyor`
 }
