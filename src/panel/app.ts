@@ -2150,9 +2150,11 @@ export class BotFleetApp {
   render(): void {
     this.syncFestiveSeason(false)
     this.clearPeerSpotlight()
-    const existingBody = this.contentHost.querySelector<HTMLElement>('.bf-deck-body')
-    if (existingBody) {
-      this.lastDeckScrollTop = existingBody.scrollTop
+    if (!this.deckHost.hidden) {
+      const existingBody = this.deckHost.querySelector<HTMLElement>('.bf-deck-body')
+      if (existingBody) {
+        this.lastDeckScrollTop = existingBody.scrollTop
+      }
     }
 
     const { locale, msg } = this.getMsg()

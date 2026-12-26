@@ -374,6 +374,7 @@ export class OfficeStageController {
     stage.appendChild(grid)
     stage.appendChild(resonance)
     stage.appendChild(walkLayer)
+    stage.addEventListener('mouseleave', () => this.setHoveredBot(null))
 
     this.host.replaceChildren(stage)
     this.stageEl = stage
@@ -514,18 +515,16 @@ export class OfficeStageController {
     }
 
     if (this.hoveredBotId) {
-      if (currentBotIds.has(this.hoveredBotId)) {
-        this.applyResonanceHighlight()
-      } else {
-        this.hoveredBotId = null
-        this.clearResonanceBeams()
-      }
+      this.hoveredBotId = null
+      this.clearResonanceBeams()
     }
   }
 
   setHidden(hidden: boolean): void {
     this.hidden = hidden
     if (hidden) {
+      this.hoveredBotId = null
+      this.clearResonanceBeams()
       this.stopAllWalksAndCancelRaf()
     }
   }
@@ -536,6 +535,8 @@ export class OfficeStageController {
 
   dispose(): void {
     this.disposed = true
+    this.hoveredBotId = null
+    this.clearResonanceBeams()
     this.stopAllWalksAndCancelRaf()
     this.prevPrimaryRoomByBot.clear()
     this.lastWalkStartedAtByBot.clear()
