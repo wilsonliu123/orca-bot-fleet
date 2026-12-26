@@ -78,6 +78,7 @@ interface ActiveWalk {
   startTime: number
   duration: number
   targetRoomId: string
+  currentPt: Point2D
   pawnEl: HTMLElement
 }
 
@@ -1021,12 +1022,22 @@ export class OfficeStageController {
     for (const targetEl of targetEls) {
       const targetPt = this.getElementCenterInStage(targetEl)
       if (!targetPt) continue
-      const mx = (primaryPt.x + targetPt.x) / 2
-      const my = (primaryPt.y + targetPt.y) / 2 - 22
+      const dx = targetPt.x - primaryPt.x
+      const dy = targetPt.y - primaryPt.y
+      const dist = Math.hypot(dx, dy)
+      const trim = dist > 56 ? 24 : 0
+      const ux = dist > 0 ? dx / dist : 0
+      const uy = dist > 0 ? dy / dist : 0
+      const sx = primaryPt.x + ux * trim
+      const sy = primaryPt.y + uy * trim
+      const ex = targetPt.x - ux * trim
+      const ey = targetPt.y - uy * trim
+      const mx = (sx + ex) / 2
+      const my = (sy + ey) / 2 - 20
       const path = svgEl('path')
       path.setAttribute(
         'd',
-        `M ${primaryPt.x.toFixed(1)} ${primaryPt.y.toFixed(1)} Q ${mx.toFixed(1)} ${my.toFixed(1)} ${targetPt.x.toFixed(1)} ${targetPt.y.toFixed(1)}`
+        `M ${sx.toFixed(1)} ${sy.toFixed(1)} Q ${mx.toFixed(1)} ${my.toFixed(1)} ${ex.toFixed(1)} ${ey.toFixed(1)}`
       )
       path.setAttribute('class', 'bf-office-resonance-arc')
       this.resonanceSvg.appendChild(path)
@@ -1045,6 +1056,10 @@ export class OfficeStageController {
   }
 
   private measureBotSeatPoint(botId: string, roomId: string): Point2D | null {
+    const activeWalk = this.activeWalks.get(botId)
+    if (activeWalk) {
+      return { x: activeWalk.currentPt.x, y: activeWalk.currentPt.y }
+    }
     if (!this.stageEl) return null
     const escapedBot = escapeAttr(botId)
     const escapedRoom = escapeAttr(roomId)
@@ -1148,6 +1163,7 @@ export class OfficeStageController {
       startTime: nowTs,
       duration,
       targetRoomId: toRoomId,
+      currentPt: { x: waypoints[0].x, y: waypoints[0].y },
       pawnEl: pawn
     })
     this.lastWalkStartedAtByBot.set(bot.id, nowTs)
@@ -1193,6 +1209,7 @@ export class OfficeStageController {
       const rawT = Math.min(1, elapsed / walk.duration)
       const dist = walk.totalLen * easeOutCubic(rawT)
       const pt = samplePolyline(walk.waypoints, dist)
+      walk.currentPt = pt
       const bob = rawT < 0.98 ? -Math.abs(Math.sin(dist * 0.14)) * 2.2 : 0
       walk.pawnEl.style.transform = `translate3d(${pt.x.toFixed(1)}px, ${(pt.y + bob).toFixed(1)}px, 0)`
 

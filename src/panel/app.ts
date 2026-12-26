@@ -2483,15 +2483,11 @@ export class BotFleetApp {
     const nextViewMode: FleetViewMode = this.viewMode === 'office' ? 'deck' : 'office'
     const viewToggleLabel =
       nextViewMode === 'office' ? msg.viewModeToggleToOffice : msg.viewModeToggleToDeck
-    const viewToggleBtn = el(
-      'button',
-      `bf-btn bf-btn-icon bf-view-toggle-btn${this.viewMode === 'office' ? ' is-active' : ''}`
-    )
+    const viewToggleBtn = el('button', 'bf-btn bf-btn-icon bf-view-toggle-btn')
     viewToggleBtn.type = 'button'
     viewToggleBtn.dataset.viewModeToggle = '1'
     viewToggleBtn.title = viewToggleLabel
     viewToggleBtn.setAttribute('aria-label', viewToggleLabel)
-    viewToggleBtn.setAttribute('aria-pressed', String(this.viewMode === 'office'))
     viewToggleBtn.appendChild(
       nextViewMode === 'office'
         ? createOfficeViewSvg('bf-view-toggle-svg')
