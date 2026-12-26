@@ -12861,6 +12861,84 @@ html[data-bf-theme="cvd"] .bf-standby-unread-btn {
   min-width: 0;
 }
 
+/* Plan A: Compact Embedded Active Worker Rows inside Magnetic Subcard (borderless tonal pills, 0 double frame) */
+.bf-subcard-workers {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.bf-subcard-worker-item {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+
+.bf-subcard-worker-btn {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  min-width: 0;
+  min-height: 26px;
+  padding: 3px 7px;
+  border: none;
+  border-radius: 6px;
+  background: rgba(59, 130, 246, 0.1);
+  color: var(--bf-fg);
+  font-size: 11.5px;
+  font-weight: 500;
+  font-family: var(--bf-font-sans);
+  text-align: left;
+  cursor: pointer;
+  transition: background-color 140ms ease, color 140ms ease;
+}
+
+.bf-subcard-worker-btn:hover {
+  background: rgba(59, 130, 246, 0.18);
+}
+
+.bf-subcard-worker-btn--failed {
+  background: rgba(239, 68, 68, 0.12);
+  border-left: 2px solid var(--bf-error, #ef4444);
+}
+
+.bf-subcard-worker-btn--failed:hover {
+  background: rgba(239, 68, 68, 0.2);
+}
+
+.bf-subcard-worker-icon {
+  flex: 0 0 13px;
+  width: 13px;
+  height: 13px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.bf-subcard-worker-title {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  line-height: 1.35;
+}
+
+.bf-subcard-worker-arrow {
+  flex: 0 0 auto;
+  font-size: 11px;
+  color: var(--bf-muted);
+  opacity: 0.78;
+}
+
+.bf-subcard-worker-more {
+  margin-top: 1px;
+  gap: 4px;
+}
+
 .bf-subcard-topic-btn {
   display: flex;
   align-items: center;
@@ -13079,6 +13157,7 @@ html[data-bf-theme="cvd"] .bf-standby-unread-btn {
 /* Focus-visible outlines for all new interactive cluster elements */
 .bf-subcard-identity:focus-visible,
 .bf-subcard-topic-btn:focus-visible,
+.bf-subcard-worker-btn:focus-visible,
 .bf-collab-port-pill:focus-visible,
 .bf-collab-fold-pill:focus-visible {
   outline: 2px solid var(--bf-blue, #3b82f6);
@@ -13158,6 +13237,26 @@ html[data-bf-theme="glass-light"] .bf-subcard-topic-btn:hover {
   color: #1e1b4b;
 }
 
+html.light[data-bf-theme="follow"] .bf-subcard-worker-btn,
+html.light:not([data-bf-theme]) .bf-subcard-worker-btn,
+html[data-bf-theme="glass-light"] .bf-subcard-worker-btn {
+  background: rgba(37, 99, 235, 0.08);
+  color: #0f172a;
+}
+
+html.light[data-bf-theme="follow"] .bf-subcard-worker-btn:hover,
+html.light:not([data-bf-theme]) .bf-subcard-worker-btn:hover,
+html[data-bf-theme="glass-light"] .bf-subcard-worker-btn:hover {
+  background: rgba(37, 99, 235, 0.14);
+}
+
+html.light[data-bf-theme="follow"] .bf-subcard-worker-btn--failed,
+html.light:not([data-bf-theme]) .bf-subcard-worker-btn--failed,
+html[data-bf-theme="glass-light"] .bf-subcard-worker-btn--failed {
+  background: rgba(220, 38, 38, 0.09);
+  border-left-color: #dc2626;
+}
+
 html.light[data-bf-theme="follow"] .bf-collab-port-pill,
 html.light:not([data-bf-theme]) .bf-collab-port-pill,
 html[data-bf-theme="glass-light"] .bf-collab-port-pill {
@@ -13180,6 +13279,14 @@ html[data-bf-theme="glass-dark"] .bf-collab-subcard {
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.12), 0 2px 10px rgba(2, 6, 23, 0.28);
 }
 
+html[data-bf-theme="glass-dark"] .bf-subcard-worker-btn {
+  background: rgba(59, 130, 246, 0.13);
+}
+
+html[data-bf-theme="glass-dark"] .bf-subcard-worker-btn:hover {
+  background: rgba(59, 130, 246, 0.22);
+}
+
 html[data-bf-theme="terminal"] {
   --bf-collab-rail: #22d3ee;
   --bf-collab-rail-amber: #fbbf24;
@@ -13194,9 +13301,19 @@ html[data-bf-theme="terminal"] .bf-task-card--is-lead,
 html[data-bf-theme="terminal"] .bf-collab-subcard,
 html[data-bf-theme="terminal"] .bf-collab-port-pill,
 html[data-bf-theme="terminal"] .bf-collab-fold-pill,
-html[data-bf-theme="terminal"] .bf-subcard-topic-btn {
+html[data-bf-theme="terminal"] .bf-subcard-topic-btn,
+html[data-bf-theme="terminal"] .bf-subcard-worker-btn {
   border-radius: 2px;
   font-family: var(--bf-font-mono);
+}
+
+html[data-bf-theme="terminal"] .bf-subcard-worker-btn {
+  background: rgba(34, 211, 238, 0.08);
+  color: var(--bf-fg);
+}
+
+html[data-bf-theme="terminal"] .bf-subcard-worker-btn:hover {
+  background: rgba(34, 211, 238, 0.16);
 }
 
 html[data-bf-theme="terminal"] .bf-subcard-name {
@@ -13233,6 +13350,17 @@ html[data-bf-theme="cvd"] .bf-collab-fold-pill {
   border-width: 1.5px;
 }
 
+html[data-bf-theme="cvd"] .bf-subcard-worker-btn {
+  border: 1.5px solid rgba(56, 189, 248, 0.55);
+  background: rgba(56, 189, 248, 0.12);
+  font-weight: 600;
+}
+
+html[data-bf-theme="cvd"] .bf-subcard-worker-btn--failed {
+  border-color: var(--bf-error, #f87171);
+  background: rgba(248, 113, 113, 0.16);
+}
+
 /* CVD Dual Encoding when >= 2 clusters coexist: distinct dash + origin port shape */
 html[data-bf-theme="cvd"] .bf-collab-cluster[data-cvd-slot="1"] .bf-collab-origin-port {
   border-radius: 1px;
@@ -13253,6 +13381,7 @@ html[data-bf-theme="cvd"] .bf-collab-cluster[data-cvd-slot="2"] .bf-collab-elbow
 
 @media (prefers-reduced-motion: reduce) {
   .bf-collab-subcard,
+  .bf-subcard-worker-btn,
   .bf-collab-port-pill,
   .bf-collab-fold-pill {
     transition: none !important;
@@ -13270,6 +13399,12 @@ html[data-bf-theme="cvd"] .bf-collab-cluster[data-cvd-slot="2"] .bf-collab-elbow
   }
   html[data-bf-theme="glass-dark"] .bf-collab-subcard {
     background: #131b33 !important;
+  }
+  html[data-bf-theme="glass-light"] .bf-subcard-worker-btn {
+    background: #eff6ff !important;
+  }
+  html[data-bf-theme="glass-dark"] .bf-subcard-worker-btn {
+    background: #172554 !important;
   }
 }
 

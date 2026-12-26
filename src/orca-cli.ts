@@ -14,6 +14,7 @@ import {
   parseOrchestrationInboxPayload
 } from './collab.ts'
 import { sanitizeCompletionSummary } from './completions.ts'
+import { extractCanonicalOriginChatId } from './collab.ts'
 import {
   type BotItemStatus,
   type FleetBotItem,
@@ -514,6 +515,7 @@ export interface ParsedOrchestrationWorker {
   terminalState: string | null
   workspaceId: string
   workspacePath: string
+  originChatId?: string | null
 }
 
 function normalizeWorkerState(raw: unknown, outcome?: unknown): WorkerRunState {
@@ -831,6 +833,31 @@ export function parseWorktreePsPayload(payload: unknown): ParsedWorktreePsEntry[
   return out
 }
 
+function extractOriginChatIdFromOrchWorker(w: Record<string, unknown>): string | null {
+  const directCandidates = [
+    w.originChatId,
+    w.origin_chat_id,
+    w.parentChatId,
+    w.parent_chat_id,
+    w.originSessionId,
+    w.origin_session_id,
+    w.parentSessionId,
+    w.parent_session_id,
+    w.coordinatorSessionId,
+    w.coordinator_session_id
+  ]
+  for (const cand of directCandidates) {
+    const id = extractCanonicalOriginChatId(cand, true)
+    if (id) return id
+  }
+  const prefixedCandidates = [w.parentPaneKey, w.parent_pane_key, w.coordinator, w.from]
+  for (const cand of prefixedCandidates) {
+    const id = extractCanonicalOriginChatId(cand, false)
+    if (id) return id
+  }
+  return null
+}
+
 export function parseOrchestrationWorkersPayload(payload: unknown): ParsedOrchestrationWorker[] {
   const root = payload as { ok?: boolean; result?: { workers?: unknown[] } } | null
   if (!root?.ok || !Array.isArray(root.result?.workers)) return []
@@ -844,6 +871,7 @@ export function parseOrchestrationWorkersPayload(payload: unknown): ParsedOrches
     const sepIdx = workspaceId.indexOf('::')
     const workspacePath = normalizeFsPath(sepIdx >= 0 ? workspaceId.slice(sepIdx + 2) : workspaceId)
     if (!workspacePath) continue
+    const originChatId = extractOriginChatIdFromOrchWorker(w)
     out.push({
       dispatchId: typeof w.dispatchId === 'string' ? w.dispatchId : '',
       taskId: typeof w.taskId === 'string' ? w.taskId : '',
@@ -854,7 +882,8 @@ export function parseOrchestrationWorkersPayload(payload: unknown): ParsedOrches
       terminal: typeof w.terminal === 'string' ? w.terminal : null,
       terminalState: typeof w.terminalState === 'string' ? w.terminalState : null,
       workspaceId,
-      workspacePath
+      workspacePath,
+      ...(originChatId ? { originChatId } : {})
     })
   }
   return out

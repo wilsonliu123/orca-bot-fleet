@@ -201,28 +201,39 @@ function collectValidInboundEdgesByLead(
   return byLead
 }
 
+function normalizeChatId(raw: string | null | undefined): string | null {
+  if (typeof raw !== 'string') return null
+  const trimmed = raw.trim().toLowerCase()
+  return trimmed.length > 0 ? trimmed : null
+}
+
 function hasIndependentWorkOutsideCollab(
   helper: FleetBotNode,
   inboundEdgesFromLead: readonly FleetPeerEdge[]
 ): boolean {
   const collabChatIds = new Set<string>()
   for (const edge of inboundEdgesFromLead) {
-    if (edge.targetChatId) collabChatIds.add(edge.targetChatId)
+    const norm = normalizeChatId(edge.targetChatId)
+    if (norm) collabChatIds.add(norm)
   }
 
   // Independent active workers outside the collab chat
-  const hasIndependentWorker = helper.workers.some(
-    (w) =>
-      w.state !== 'done' &&
-      (!w.dispatchId || !collabChatIds.has(w.dispatchId))
-  )
+  const hasIndependentWorker = helper.workers.some((w) => {
+    if (w.state === 'done') return false
+    const normOrigin = normalizeChatId(w.originChatId)
+    if (normOrigin && collabChatIds.has(normOrigin)) return false
+    const normDispatch = normalizeChatId(w.dispatchId)
+    if (normDispatch && collabChatIds.has(normDispatch)) return false
+    return true
+  })
   if (hasIndependentWorker) return true
 
   // Independent needsYouItems belonging to a different chat than the collab chat
   if (helper.needsYouItems.length > 0 && collabChatIds.size > 0) {
-    const hasForeignNeedsYou = helper.needsYouItems.some(
-      (ny) => Boolean(ny.chatId) && !collabChatIds.has(ny.chatId!)
-    )
+    const hasForeignNeedsYou = helper.needsYouItems.some((ny) => {
+      const normNy = normalizeChatId(ny.chatId)
+      return Boolean(normNy) && !collabChatIds.has(normNy!)
+    })
     if (hasForeignNeedsYou) return true
   }
 
@@ -733,6 +744,7 @@ function estimateBranchWeight(branch: CollabBranch): number {
   if (branch.kind === 'port') {
     return 36
   }
+  const activeWorkers = branch.peerBot.workers.filter((w) => w.state !== 'done')
   let h = 76
   if (branch.peerBot.needsYouItems.length > 0) {
     const nyShown = Math.min(2, branch.peerBot.needsYouItems.length)
@@ -741,6 +753,13 @@ function estimateBranchWeight(branch: CollabBranch): number {
       const ny = branch.peerBot.needsYouItems[i]
       h += 54 + (ny.question?.trim() ? 36 : 0) + (ny.prLink ? 22 : 0)
     }
+    if (activeWorkers.length > 0) {
+      const wkShown = Math.min(2, activeWorkers.length)
+      h += wkShown * 32 + (activeWorkers.length > 2 ? 24 : 0)
+    }
+  } else if (activeWorkers.length > 0) {
+    const wkShown = Math.min(2, activeWorkers.length)
+    h = 52 + wkShown * 32 + (activeWorkers.length > 2 ? 24 : 0)
   }
   for (const child of branch.children) {
     h += estimateBranchWeight(child)
