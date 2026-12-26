@@ -4284,6 +4284,8 @@ export class BotFleetApp {
         }
       })
       themeList.classList.add('bf-theme-menu--embedded')
+      themeList.setAttribute('role', 'group')
+      themeList.setAttribute('aria-label', msg.moreMenuThemeSection)
       box.appendChild(themeList)
 
       box.appendChild(el('div', 'bf-popover-sep'))
@@ -4330,6 +4332,8 @@ export class BotFleetApp {
       box.appendChild(viewTitle)
 
       const viewList = el('div', 'bf-view-mode-list')
+      viewList.setAttribute('role', 'group')
+      viewList.setAttribute('aria-label', msg.moreMenuViewSection)
       const viewOptions: Array<{ mode: FleetViewMode; label: string; icon: SVGSVGElement }> = [
         {
           mode: 'deck',

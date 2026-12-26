@@ -173,7 +173,24 @@ interface HudAnchors {
   lead: Point2D
   stages: Array<{ worker: FleetWorkerNode; idx: number; x: number; y: number; maxW: number }>
   overflow: { x: number; y: number } | null
-  arms: Array<{ arm: ResolvedUmbilicalArm; x: number; y: number }>
+  arms: Array<{ arm: ResolvedUmbilicalArm; x: number; y: number; maxW: number }>
+}
+
+interface PadLayoutMetrics {
+  isNarrow: boolean
+  padBaseY: number
+  rocketCX: number
+  towerX: number
+  towerW: number
+  rocketR: number
+  visibleCount: number
+  stageH: number
+  interstageH: number
+  noseH: number
+  engineY: number
+  totalStagesH: number
+  noseBaseY: number
+  towerTopY: number
 }
 
 function el<K extends keyof HTMLElementTagNameMap>(
@@ -643,6 +660,13 @@ function draw3DCylinderStage(
   ctx.fillStyle = makeCylinderGrad(ctx, cx, r, yaw, pal, tint, ignitionGlow)
   ctx.fill()
 
+  // Crisp silhouette outline in daylight light themes to separate metallic hull from coastal sky
+  if (pal.mode === 'light') {
+    ctx.strokeStyle = 'rgba(30, 41, 59, 0.42)'
+    ctx.lineWidth = 1
+    ctx.stroke()
+  }
+
   if (ignitionGlow > 0.02) {
     const fireBounce = ctx.createLinearGradient(0, topY + h, 0, topY)
     fireBounce.addColorStop(0, `rgba(255, 160, 48, ${(ignitionGlow * 0.44).toFixed(3)})`)
@@ -734,15 +758,15 @@ function draw3DCylinderStage(
     }
   }
 
-  // Static physical "REMOVE BEFORE FLIGHT" ribbon for T-HOLD stages
+  // Static physical "REMOVE BEFORE FLIGHT" ribbon for T-HOLD stages (offset cleanly below 0.5h leader line)
   if (isHold) {
     const flagX = cx + r + 2
-    const flagY = topY + h * 0.42
+    const flagY = topY + h * 0.76
     ctx.beginPath()
     ctx.moveTo(flagX, flagY)
-    ctx.lineTo(flagX + 18, flagY - 3)
-    ctx.lineTo(flagX + 16, flagY + 5)
-    ctx.lineTo(flagX, flagY + 3)
+    ctx.lineTo(flagX + 15, flagY - 2.5)
+    ctx.lineTo(flagX + 13.5, flagY + 4.5)
+    ctx.lineTo(flagX, flagY + 2.5)
     ctx.closePath()
     ctx.fillStyle = pal.holdColor
     ctx.fill()
@@ -775,6 +799,12 @@ function draw3DNosecone(
 
   ctx.fillStyle = makeCylinderGrad(ctx, cx, r, yaw, pal, 'base', ignitionGlow)
   ctx.fill()
+
+  if (pal.mode === 'light') {
+    ctx.strokeStyle = 'rgba(30, 41, 59, 0.42)'
+    ctx.lineWidth = 1
+    ctx.stroke()
+  }
 
   // Fairing split seam rotating with yaw
   const seamX = cx + Math.sin(yaw * 0.9) * r * 0.65
@@ -910,6 +940,7 @@ function draw3DEngineSection(
 function draw3DLaunchTower(
   ctx: CanvasRenderingContext2D,
   towerX: number,
+  towerW: number,
   topY: number,
   baseY: number,
   rocketCX: number,
@@ -919,7 +950,7 @@ function draw3DLaunchTower(
   padAlert: 'hold' | 'fault' | 'none',
   craneDrop: number
 ): void {
-  const w = 22
+  const w = towerW
   const depthShift = yaw * 13
   ctx.save()
 
@@ -1205,6 +1236,11 @@ export class GantryStageController {
 
     this.padOrder = activeBots.map((b) => b.id)
 
+    const activeGroupCounts = new Map<string, number>()
+    for (const bot of activeBots) {
+      activeGroupCounts.set(bot.groupId, (activeGroupCounts.get(bot.groupId) ?? 0) + 1)
+    }
+
     activeBots.forEach((bot, idx) => {
       let entry = this.padsById.get(bot.id)
       if (!entry) {
@@ -1217,7 +1253,11 @@ export class GantryStageController {
       const arms = armsByLeadId.get(bot.id) ?? []
       const padAlert = resolvePadAlert(bot)
       const padCode = `PAD-${String(idx + 1).padStart(2, '0')}`
-      const projectLabel = groupNameById.get(bot.groupId) ?? bot.name
+      const rawGroupName = groupNameById.get(bot.groupId) ?? bot.name
+      const projectLabel =
+        (activeGroupCounts.get(bot.groupId) ?? 0) >= 2 && rawGroupName !== bot.name
+          ? `${rawGroupName} · ${bot.name}`
+          : rawGroupName
       const accentColor = pickPadAccent(bot, idx)
 
       entry.bot = bot
@@ -1578,7 +1618,9 @@ export class GantryStageController {
       entry.orbitOverlayEl.hidden = false
       entry.orbitBadgeEl.setAttribute('data-gantry-orbit', '1')
       entry.orbitBadgeEl.textContent = msg.gantryOrbitBadge
-      entry.orbitSubEl.textContent = `${bot.name} · ${entry.projectLabel}`
+      entry.orbitSubEl.textContent = entry.projectLabel.includes(bot.name)
+        ? entry.projectLabel
+        : `${bot.name} · ${entry.projectLabel}`
     } else {
       entry.orbitOverlayEl.hidden = true
       entry.orbitBadgeEl.removeAttribute('data-gantry-orbit')
@@ -1676,11 +1718,13 @@ export class GantryStageController {
     return { w, h }
   }
 
-  private computeGeometryAnchors(entry: PadDomEntry, W: number, H: number): HudAnchors {
+  private computePadLayout(entry: PadDomEntry, W: number, H: number): PadLayoutMetrics {
     const isNarrow = W < 360 || this.lastWidth < GANTRY_WIDE_BREAKPOINT_PX
     const padBaseY = H - 44
-    const rocketCX = Math.round(W * (isNarrow ? 0.42 : 0.43))
-    const towerX = Math.max(10, Math.min(rocketCX - 90, Math.round(W * 0.04)))
+    const hasArms = entry.arms.length > 0
+    const rocketCX = Math.round(W * (hasArms ? 0.44 : 0.42))
+    const towerW = isNarrow ? 18 : 22
+    const towerX = isNarrow ? 8 : Math.max(10, Math.min(rocketCX - 94, Math.round(W * 0.04)))
     const rocketR = W < 320 ? 20 : isNarrow ? 22 : 25
     const visibleCount = entry.visibleWorkers.length
     const stageH = visibleCount >= 4 ? 32 : 38
@@ -1689,8 +1733,48 @@ export class GantryStageController {
     const engineY = padBaseY - 22 - entry.sim.liftY
     const totalStagesH = visibleCount > 0 ? visibleCount * (stageH + interstageH) : 46
     const noseBaseY = engineY - totalStagesH
+    const towerTopY = 30
+    return {
+      isNarrow,
+      padBaseY,
+      rocketCX,
+      towerX,
+      towerW,
+      rocketR,
+      visibleCount,
+      stageH,
+      interstageH,
+      noseH,
+      engineY,
+      totalStagesH,
+      noseBaseY,
+      towerTopY
+    }
+  }
 
-    const leadY = clamp(noseBaseY - noseH * 0.44, 24, H - 56)
+  private computeGeometryAnchors(entry: PadDomEntry, W: number, H: number): HudAnchors {
+    const layout = this.computePadLayout(entry, W, H)
+    const {
+      isNarrow,
+      padBaseY,
+      rocketCX,
+      towerX,
+      towerW,
+      rocketR,
+      visibleCount,
+      stageH,
+      interstageH,
+      noseH,
+      engineY,
+      noseBaseY,
+      towerTopY
+    } = layout
+
+    // For 0-worker short rockets, place lead pin cleanly above the nosecone tip so fairing stays unobstructed
+    const leadY =
+      visibleCount === 0
+        ? clamp(noseBaseY - noseH - 22, 24, H - 56)
+        : clamp(noseBaseY - noseH * 0.44, 24, H - 56)
     const chipX = Math.min(W - 112, rocketCX + rocketR + 18)
     const maxChipW = Math.max(96, W - chipX - 8)
 
@@ -1710,26 +1794,30 @@ export class GantryStageController {
       })
     }
 
+    const lastStageY = stages.length > 0 ? stages[stages.length - 1].y : engineY
     const overflow =
       entry.overflowCount > 0
         ? {
             x: chipX,
-            y: clamp(engineY + 8, 56, padBaseY + 6)
+            y: clamp(Math.max(engineY + 18, lastStageY + 34), 56, padBaseY + 20)
           }
         : null
 
-    const towerTopY = 30
-    const hingeX = towerX + 22
+    const towerRight = towerX + towerW
+    const hingeX = towerRight
     const targetX = rocketCX - rocketR - 2
     const armLen = Math.max(24, targetX - hingeX)
     const swingAngle = -entry.sim.armOpenAmt * 0.72
     const arms: HudAnchors['arms'] = []
     entry.arms.forEach((arm, idx) => {
       const armY = clamp(Math.max(towerTopY + 38, noseBaseY + 18 + idx * 46), 54, padBaseY - 22)
-      const podDist = armLen * 0.44
-      const podX = clamp(hingeX + Math.cos(swingAngle) * podDist, 50, Math.max(52, rocketCX - rocketR - 20))
-      const podY = clamp(armY + Math.sin(swingAngle) * podDist, 42, padBaseY - 16)
-      arms.push({ arm, x: podX, y: podY })
+      const minLeft = towerRight + (isNarrow ? 8 : 10)
+      const rightBound = rocketCX - rocketR - (arm.kind === 'holo' ? 12 : 8)
+      const availW = Math.max(66, rightBound - minLeft)
+      const podMaxW = Math.min(isNarrow ? 92 : 112, availW)
+      const podLeft = minLeft + Math.max(0, Math.round((availW - podMaxW) * 0.45))
+      const podY = clamp(armY + Math.sin(swingAngle) * (armLen * 0.44), 42, padBaseY - 16)
+      arms.push({ arm, x: podLeft, y: podY, maxW: podMaxW })
     })
 
     return {
@@ -1761,19 +1849,20 @@ export class GantryStageController {
 
     const pal = detectRenderThemePalette()
     const sim = entry.sim
-    const isNarrow = W < 360 || this.lastWidth < GANTRY_WIDE_BREAKPOINT_PX
-    const padBaseY = H - 44
-    const rocketCX = Math.round(W * (isNarrow ? 0.42 : 0.43))
-    const towerX = Math.max(10, Math.min(rocketCX - 90, Math.round(W * 0.04)))
-    const rocketR = W < 320 ? 20 : isNarrow ? 22 : 25
-    const visibleCount = entry.visibleWorkers.length
-    const stageH = visibleCount >= 4 ? 32 : 38
-    const interstageH = visibleCount >= 4 ? 7 : 8
-    const noseH = W < 320 ? 48 : 54
-    const engineY = padBaseY - 22 - sim.liftY
-    const totalStagesH = visibleCount > 0 ? visibleCount * (stageH + interstageH) : 46
-    const noseBaseY = engineY - totalStagesH
-    const towerTopY = 30
+    const {
+      padBaseY,
+      rocketCX,
+      towerX,
+      towerW,
+      rocketR,
+      visibleCount,
+      stageH,
+      interstageH,
+      noseH,
+      engineY,
+      noseBaseY,
+      towerTopY
+    } = this.computePadLayout(entry, W, H)
     const phaseTimeSec = sim.phase === 'liftoff' ? (now - sim.liftoffStartMs) / 1000 : 0
 
     ctx.save()
@@ -1878,6 +1967,7 @@ export class GantryStageController {
     draw3DLaunchTower(
       ctx,
       towerX,
+      towerW,
       towerTopY,
       padBaseY + 14,
       rocketCX,
@@ -1984,7 +2074,7 @@ export class GantryStageController {
     }
 
     // 5) 3D Articulated Umbilical Swing Arms (Collaborating Helper Bots)
-    const hingeX = towerX + 22
+    const hingeX = towerX + towerW
     const targetX = rocketCX - rocketR - 2
     const armLen = Math.max(24, targetX - hingeX)
     const swingAngle = -sim.armOpenAmt * 0.72
@@ -2120,8 +2210,21 @@ export class GantryStageController {
             chipBtn.dataset.stageLocked = '1'
           }
           const stageLabel = w.taskTitle || w.name
-          chipBtn.title = `S${s.idx + 1} · ${stageLabel}${w.prLink ? ` (${w.prLink.label})` : ''}`
-          chipBtn.setAttribute('aria-label', chipBtn.title)
+          const visibleStatusToken =
+            status === 'hold'
+              ? 'T-HOLD'
+              : status === 'fault'
+                ? 'FAULT'
+                : w.prLink !== null
+                  ? w.prLink.label
+                  : status === 'waiting'
+                    ? msg.stateWaiting
+                    : status === 'done'
+                      ? msg.stateJustFinished
+                      : msg.stateRunning
+          const accessibleLabel = `S${s.idx + 1} ${stageLabel} · ${visibleStatusToken}`
+          chipBtn.title = accessibleLabel
+          chipBtn.setAttribute('aria-label', accessibleLabel)
 
           const dot = el('span', 'bf-gantry-stage-dot')
           dot.setAttribute('aria-hidden', 'true')
@@ -2252,6 +2355,7 @@ export class GantryStageController {
       if (pod) {
         pod.style.left = `${a.x.toFixed(1)}px`
         pod.style.top = `${a.y.toFixed(1)}px`
+        pod.style.maxWidth = `${a.maxW.toFixed(0)}px`
       }
     }
   }
@@ -2421,8 +2525,7 @@ export class GantryStageController {
         const elapsed = Math.max(0, now - sim.liftoffStartMs)
         const t = clamp(elapsed / LIFTOFF_DURATION_MS, 0, 1)
         const { w: W, h: H } = this.measureCanvasLogicalSize(entry)
-        const padBaseY = H - 44
-        const rocketCX = Math.round(W * (W < 360 ? 0.39 : 0.41))
+        const { padBaseY, rocketCX } = this.computePadLayout(entry, W, H)
         padDirty = true
 
         sim.armOpenAmt = clamp(t / 0.24, 0, 1)
