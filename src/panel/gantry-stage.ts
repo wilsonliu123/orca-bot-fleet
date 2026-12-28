@@ -938,90 +938,374 @@ function draw3DEngineSection(
   ctx.restore()
 }
 
-function draw3DLaunchTower(
-  ctx: CanvasRenderingContext2D,
+export interface TowerCornerProjection {
+  id: 'FL' | 'FR' | 'BL' | 'BR'
+  x: number
+  topY: number
+  baseY: number
+  z: number
+}
+
+export interface TowerFaceProjection {
+  id: 'front' | 'back' | 'left' | 'right'
+  left: TowerCornerProjection
+  right: TowerCornerProjection
+  avgZ: number
+  visible: boolean
+}
+
+export interface LaunchTowerProjection {
+  cx: number
+  yaw: number
+  towerW: number
+  towerD: number
+  topY: number
+  baseY: number
+  corners: {
+    fl: TowerCornerProjection
+    fr: TowerCornerProjection
+    bl: TowerCornerProjection
+    br: TowerCornerProjection
+  }
+  orderedColumns: TowerCornerProjection[]
+  faces: TowerFaceProjection[]
+  minX: number
+  maxX: number
+  topCenter: Point2D
+  baseCenter: Point2D
+  beacon: Point2D
+  mastTop: Point2D
+  boomLeft: number
+  boomRight: number
+  boomY: number
+  umbilicalHingeX: number
+}
+
+export function projectLaunchTowerGeometry(
   towerX: number,
   towerW: number,
   topY: number,
   baseY: number,
-  rocketCX: number,
   yaw: number,
+  rocketCX?: number
+): LaunchTowerProjection {
+  const angle = Number.isFinite(yaw) ? yaw : 0
+  const cx = towerX + towerW / 2
+  const halfW = towerW / 2
+  const towerD = towerW * 0.78
+  const halfD = towerD / 2
+  const cosY = Math.cos(angle)
+  const sinY = Math.sin(angle)
+  const depthYTilt = 0.18
+
+  const projectCorner = (
+    id: TowerCornerProjection['id'],
+    localX: number,
+    localZ: number
+  ): TowerCornerProjection => {
+    const rx = localX * cosY + localZ * sinY
+    const rz = -localX * sinY + localZ * cosY
+    const yOff = rz * depthYTilt
+    return {
+      id,
+      x: cx + rx,
+      topY: topY + yOff,
+      baseY: baseY + yOff,
+      z: rz
+    }
+  }
+
+  const fl = projectCorner('FL', -halfW, halfD)
+  const fr = projectCorner('FR', halfW, halfD)
+  const bl = projectCorner('BL', -halfW, -halfD)
+  const br = projectCorner('BR', halfW, -halfD)
+
+  const orderedColumns = [fl, fr, bl, br].sort((a, b) => a.z - b.z)
+
+  const faces: TowerFaceProjection[] = [
+    {
+      id: 'back',
+      left: bl,
+      right: br,
+      avgZ: (bl.z + br.z) / 2,
+      visible: -cosY > 0.02
+    },
+    {
+      id: 'left',
+      left: bl,
+      right: fl,
+      avgZ: (bl.z + fl.z) / 2,
+      visible: sinY > 0.02
+    },
+    {
+      id: 'right',
+      left: fr,
+      right: br,
+      avgZ: (fr.z + br.z) / 2,
+      visible: -sinY > 0.02
+    },
+    {
+      id: 'front',
+      left: fl,
+      right: fr,
+      avgZ: (fl.z + fr.z) / 2,
+      visible: cosY > 0.02
+    }
+  ].sort((a, b) => a.avgZ - b.avgZ)
+
+  const minX = Math.min(fl.x, fr.x, bl.x, br.x)
+  const maxX = Math.max(fl.x, fr.x, bl.x, br.x)
+
+  const topCenter: Point2D = {
+    x: (fl.x + fr.x + bl.x + br.x) / 4,
+    y: (fl.topY + fr.topY + bl.topY + br.topY) / 4
+  }
+  const baseCenter: Point2D = {
+    x: (fl.x + fr.x + bl.x + br.x) / 4,
+    y: (fl.baseY + fr.baseY + bl.baseY + br.baseY) / 4
+  }
+  const mastTop: Point2D = { x: topCenter.x, y: topCenter.y - 15 }
+  const beacon: Point2D = { x: topCenter.x, y: topCenter.y - 16 }
+
+  const boomLeft = minX - 5
+  const boomRight =
+    rocketCX !== undefined
+      ? Math.max(maxX + 8, boomLeft + 72, rocketCX + 19)
+      : Math.max(maxX + 8, boomLeft + 72)
+  const boomY = topCenter.y + 2
+
+  return {
+    cx,
+    yaw: angle,
+    towerW,
+    towerD,
+    topY,
+    baseY,
+    corners: { fl, fr, bl, br },
+    orderedColumns,
+    faces,
+    minX,
+    maxX,
+    topCenter,
+    baseCenter,
+    beacon,
+    mastTop,
+    boomLeft,
+    boomRight,
+    boomY,
+    umbilicalHingeX: maxX
+  }
+}
+
+function draw3DLaunchTower(
+  ctx: CanvasRenderingContext2D,
+  proj: LaunchTowerProjection,
+  rocketCX: number,
   pal: RenderThemePalette,
   ignitionGlow: number,
   padAlert: 'hold' | 'fault' | 'none',
   craneDrop: number
 ): void {
-  const w = towerW
-  const depthShift = yaw * 13
+  const { fl, fr, bl, br } = proj.corners
+  const bays = Math.max(1, Math.floor((proj.baseY - proj.topY) / 22))
+  const isCvd = pal.mode === 'cvd'
+
+  const drawFaceTruss = (
+    face: TowerFaceProjection,
+    alpha: number,
+    lineWidth: number,
+    withDiagonals: boolean,
+    fillShadeAlpha: number
+  ): void => {
+    if (Math.abs(face.right.x - face.left.x) < 0.8) return
+    const { left, right } = face
+
+    if (fillShadeAlpha > 0 && !isCvd) {
+      ctx.save()
+      ctx.globalAlpha = fillShadeAlpha
+      ctx.fillStyle = pal.towerSteel
+      ctx.beginPath()
+      ctx.moveTo(left.x, left.topY)
+      ctx.lineTo(right.x, right.topY)
+      ctx.lineTo(right.x, right.baseY)
+      ctx.lineTo(left.x, left.baseY)
+      ctx.closePath()
+      ctx.fill()
+      ctx.restore()
+    }
+
+    ctx.save()
+    ctx.globalAlpha = alpha
+    ctx.strokeStyle = pal.towerSteel
+    ctx.lineWidth = lineWidth
+    ctx.beginPath()
+    for (let i = 0; i < bays; i += 1) {
+      const t0 = i / bays
+      const t1 = (i + 1) / bays
+      const ly0 = left.topY + (left.baseY - left.topY) * t0
+      const ly1 = left.topY + (left.baseY - left.topY) * t1
+      const ry0 = right.topY + (right.baseY - right.topY) * t0
+      const ry1 = right.topY + (right.baseY - right.topY) * t1
+      ctx.moveTo(left.x, ly0)
+      ctx.lineTo(right.x, ry0)
+      if (withDiagonals) {
+        ctx.moveTo(left.x, ly0)
+        ctx.lineTo(right.x, ry1)
+        ctx.moveTo(right.x, ry0)
+        ctx.lineTo(left.x, ly1)
+      }
+    }
+    ctx.stroke()
+    ctx.restore()
+  }
+
   ctx.save()
 
-  // Back steel columns (3D parallax)
+  // 1) Grounded 3D concrete plinth pedestal anchored beneath all 4 corners
+  const plinthPt = (c: TowerCornerProjection): Point2D => ({
+    x: proj.baseCenter.x + (c.x - proj.baseCenter.x) * 1.32,
+    y: proj.baseCenter.y + (c.baseY - proj.baseCenter.y) * 1.15
+  })
+  const pBL = plinthPt(bl)
+  const pBR = plinthPt(br)
+  const pFR = plinthPt(fr)
+  const pFL = plinthPt(fl)
+  const plinthH = 4
+
+  const drawPlinthSkirt = (a: Point2D, b: Point2D): void => {
+    ctx.fillStyle = pal.trenchFill
+    ctx.beginPath()
+    ctx.moveTo(a.x, a.y)
+    ctx.lineTo(b.x, b.y)
+    ctx.lineTo(b.x, b.y + plinthH)
+    ctx.lineTo(a.x, a.y + plinthH)
+    ctx.closePath()
+    ctx.fill()
+  }
+  const leftFace = proj.faces.find((f) => f.id === 'left')
+  const rightFace = proj.faces.find((f) => f.id === 'right')
+  if (leftFace?.visible) drawPlinthSkirt(pBL, pFL)
+  if (rightFace?.visible) drawPlinthSkirt(pFR, pBR)
+  drawPlinthSkirt(pFL, pFR)
+
+  ctx.fillStyle = pal.groundTop
   ctx.strokeStyle = pal.towerSteel
-  ctx.lineWidth = 1.3
+  ctx.lineWidth = 1.1
   ctx.beginPath()
-  ctx.moveTo(towerX + depthShift, topY)
-  ctx.lineTo(towerX + depthShift, baseY)
-  ctx.moveTo(towerX + w + depthShift, topY)
-  ctx.lineTo(towerX + w + depthShift, baseY)
+  ctx.moveTo(pBL.x, pBL.y)
+  ctx.lineTo(pBR.x, pBR.y)
+  ctx.lineTo(pFR.x, pFR.y)
+  ctx.lineTo(pFL.x, pFL.y)
+  ctx.closePath()
+  ctx.fill()
   ctx.stroke()
 
-  // Front steel columns
+  // 2) Back face & occluded side face depth ties (drawn behind columns)
+  for (const face of proj.faces) {
+    if (face.id === 'back') {
+      drawFaceTruss(face, isCvd ? 0.52 : 0.42, 0.85, true, 0)
+    } else if ((face.id === 'left' || face.id === 'right') && !face.visible) {
+      drawFaceTruss(face, isCvd ? 0.42 : 0.32, 0.8, false, 0)
+    }
+  }
+
+  // 3) Back vertical steel columns (z < 0, occluded by front truss)
+  ctx.save()
+  ctx.strokeStyle = pal.towerSteel
+  ctx.lineWidth = 1.35
+  ctx.globalAlpha = isCvd ? 0.82 : 0.72
+  ctx.beginPath()
+  for (const col of proj.orderedColumns) {
+    if (col.z < 0) {
+      ctx.moveTo(col.x, col.topY)
+      ctx.lineTo(col.x, col.baseY)
+    }
+  }
+  ctx.stroke()
+  ctx.restore()
+
+  // 4) Visible side face & front face X-lattice trusses
+  for (const face of proj.faces) {
+    if ((face.id === 'left' || face.id === 'right') && face.visible) {
+      drawFaceTruss(face, isCvd ? 0.9 : 0.84, 0.95, true, 0.12)
+    } else if (face.id === 'front') {
+      drawFaceTruss(face, 1, 1.05, true, 0)
+    }
+  }
+
+  // 5) Closed bottom perimeter sill beam
+  ctx.save()
+  ctx.strokeStyle = pal.towerSteel
+  ctx.lineWidth = 1.3
+  ctx.globalAlpha = 0.9
+  ctx.beginPath()
+  ctx.moveTo(bl.x, bl.baseY)
+  ctx.lineTo(br.x, br.baseY)
+  ctx.lineTo(fr.x, fr.baseY)
+  ctx.lineTo(fl.x, fl.baseY)
+  ctx.closePath()
+  ctx.stroke()
+  ctx.restore()
+
+  // 6) Front vertical steel columns (z >= 0)
   ctx.strokeStyle = ignitionGlow > 0.1 ? '#fdba74' : pal.towerLit
   ctx.lineWidth = 1.9
   ctx.beginPath()
-  ctx.moveTo(towerX, topY)
-  ctx.lineTo(towerX, baseY)
-  ctx.moveTo(towerX + w, topY)
-  ctx.lineTo(towerX + w, baseY)
+  for (const col of proj.orderedColumns) {
+    if (col.z >= 0) {
+      ctx.moveTo(col.x, col.topY)
+      ctx.lineTo(col.x, col.baseY)
+    }
+  }
   ctx.stroke()
 
-  // X-lattice steel trusses
-  const bays = Math.max(1, Math.floor((baseY - topY) / 22))
-  ctx.lineWidth = 1.05
-  ctx.strokeStyle = pal.towerSteel
-  for (let i = 0; i < bays; i += 1) {
-    const y0 = topY + i * 22
-    const y1 = Math.min(baseY, y0 + 22)
-    ctx.beginPath()
-    ctx.moveTo(towerX, y0)
-    ctx.lineTo(towerX + w, y1)
-    ctx.moveTo(towerX + w, y0)
-    ctx.lineTo(towerX, y1)
-    ctx.moveTo(towerX, y0)
-    ctx.lineTo(towerX + w, y0)
-    ctx.stroke()
-  }
+  // 7) Closed top perimeter crown deck
+  ctx.save()
+  ctx.beginPath()
+  ctx.moveTo(bl.x, bl.topY)
+  ctx.lineTo(br.x, br.topY)
+  ctx.lineTo(fr.x, fr.topY)
+  ctx.lineTo(fl.x, fl.topY)
+  ctx.closePath()
+  ctx.globalAlpha = isCvd ? 0.4 : 0.28
+  ctx.fillStyle = pal.towerSteel
+  ctx.fill()
+  ctx.globalAlpha = 1
+  ctx.strokeStyle = pal.towerLit
+  ctx.lineWidth = 1.35
+  ctx.stroke()
+  ctx.restore()
 
-  // Lightning mast + static aviation beacon
+  // 8) Lightning mast + static aviation beacon anchored at 4-column top-face center
   ctx.strokeStyle = pal.towerLit
   ctx.lineWidth = 1.5
   ctx.beginPath()
-  ctx.moveTo(towerX + w / 2, topY)
-  ctx.lineTo(towerX + w / 2, topY - 15)
+  ctx.moveTo(proj.topCenter.x, proj.topCenter.y)
+  ctx.lineTo(proj.mastTop.x, proj.mastTop.y)
   ctx.stroke()
 
   ctx.beginPath()
-  ctx.arc(towerX + w / 2, topY - 16, 2.8, 0, Math.PI * 2)
+  ctx.arc(proj.beacon.x, proj.beacon.y, 2.8, 0, Math.PI * 2)
   ctx.fillStyle =
     padAlert === 'hold' ? pal.holdColor : padAlert === 'fault' ? pal.faultColor : '#f43f5e'
   ctx.fill()
 
-  // Overhead hammerhead crane boom spanning to rocket centerline
-  const boomLen = Math.max(72, rocketCX - towerX + 24)
+  // 9) Overhead hammerhead crane boom spanning past leftmost projected column to rocket centerline
+  const boomLen = Math.max(72, proj.boomRight - proj.boomLeft)
   ctx.fillStyle = pal.towerLit
-  ctx.fillRect(towerX - 5, topY + 2, boomLen, 4.5)
+  ctx.fillRect(proj.boomLeft, proj.boomY, boomLen, 4.5)
   ctx.fillStyle = pal.towerSteel
-  ctx.fillRect(towerX - 5, topY + 6.5, boomLen, 2)
+  ctx.fillRect(proj.boomLeft, proj.boomY + 4.5, boomLen, 2)
 
   // Crane hoist cables during finite new-worker docking transition
   if (craneDrop > 0.01) {
     ctx.strokeStyle = pal.workingRing
     ctx.lineWidth = 1.25
     ctx.beginPath()
-    ctx.moveTo(rocketCX - 9, topY + 8.5)
-    ctx.lineTo(rocketCX - 9, topY + 8.5 + craneDrop * 82)
-    ctx.moveTo(rocketCX + 9, topY + 8.5)
-    ctx.lineTo(rocketCX + 9, topY + 8.5 + craneDrop * 82)
+    ctx.moveTo(rocketCX - 9, proj.boomY + 6.5)
+    ctx.lineTo(rocketCX - 9, proj.boomY + 6.5 + craneDrop * 82)
+    ctx.moveTo(rocketCX + 9, proj.boomY + 6.5)
+    ctx.lineTo(rocketCX + 9, proj.boomY + 6.5 + craneDrop * 82)
     ctx.stroke()
   }
 
@@ -1806,7 +2090,15 @@ export class GantryStageController {
           }
         : null
 
-    const towerRight = towerX + towerW
+    const towerProj = projectLaunchTowerGeometry(
+      towerX,
+      towerW,
+      towerTopY,
+      padBaseY + 14,
+      entry.sim.yaw,
+      rocketCX
+    )
+    const towerRight = towerProj.umbilicalHingeX
     const hingeX = towerRight
     const targetX = rocketCX - rocketR - 2
     const armLen = Math.max(24, targetX - hingeX)
@@ -1967,14 +2259,18 @@ export class GantryStageController {
     }
 
     // 3) 3D Steel Lattice Launch Tower + Hammerhead Crane
-    draw3DLaunchTower(
-      ctx,
+    const towerProj = projectLaunchTowerGeometry(
       towerX,
       towerW,
       towerTopY,
       padBaseY + 14,
-      rocketCX,
       sim.yaw,
+      rocketCX
+    )
+    draw3DLaunchTower(
+      ctx,
+      towerProj,
+      rocketCX,
       pal,
       sim.ignitionAmt,
       entry.padAlert,
@@ -2077,7 +2373,7 @@ export class GantryStageController {
     }
 
     // 5) 3D Articulated Umbilical Swing Arms (Collaborating Helper Bots)
-    const hingeX = towerX + towerW
+    const hingeX = towerProj.umbilicalHingeX
     const targetX = rocketCX - rocketR - 2
     const armLen = Math.max(24, targetX - hingeX)
     const swingAngle = -sim.armOpenAmt * 0.72
@@ -2111,6 +2407,8 @@ export class GantryStageController {
         ctx.stroke()
         ctx.setLineDash([])
       } else {
+        ctx.fillStyle = pal.towerSteel
+        ctx.fillRect(-2, -4, 4, 8)
         ctx.fillStyle = pal.towerLit
         ctx.fillRect(0, -3, armLen, 3.6)
         ctx.fillStyle = pal.towerSteel
