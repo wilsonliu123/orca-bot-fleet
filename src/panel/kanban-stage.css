@@ -658,6 +658,7 @@ html[data-bf-theme="cvd"] .bf-receipt-dock .bf-receipt-dock-summary {
 
 .bf-kanban-stage[data-kanban-layout="medium"] .bf-kanban-col--active {
   grid-column: 1 / -1;
+  grid-row: 1;
 }
 
 /* Narrow (<520px): stacked single column, hide empty columns completely */
