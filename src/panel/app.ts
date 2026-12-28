@@ -59,6 +59,7 @@ import {
   createGantryViewSvg,
   createGearSvg,
   createHourglassSvg,
+  createKanbanViewSvg,
   createLiquidGlassDefsSvg,
   createLockSvg,
   createOfficeViewSvg,
@@ -94,6 +95,7 @@ import {
 import { type SquadGraph, buildSquadGraph } from './squad-stage.ts'
 import { OfficeStageController } from './office-stage.ts'
 import { GantryStageController } from './gantry-stage.ts'
+import { KanbanStageController } from './kanban-stage.ts'
 
 const SKELETON_DELAY_MS = 180
 const SKELETON_MIN_HOLD_MS = 300
@@ -137,7 +139,12 @@ function computeInitials(name: string): string {
   if (!cleaned) return 'B'
   const parts = cleaned.split(/[\s\-_/]+/).filter(Boolean)
   if (parts.length >= 2) {
-    return ((Array.from(parts[0])[0] ?? '') + (Array.from(parts[1])[0] ?? '')).toUpperCase()
+    const a = Array.from(parts[0])[0] ?? ''
+    const b = Array.from(parts[1])[0] ?? ''
+    if (/[\u4e00-\u9fff]/.test(a) || /[\u4e00-\u9fff]/.test(b)) {
+      return a.toUpperCase()
+    }
+    return (a + b).toUpperCase()
   }
   const chars = Array.from(cleaned)
   if (chars.length === 1) return chars[0].toUpperCase()
@@ -647,6 +654,7 @@ export class BotFleetApp {
   private readonly cardDetail: CardDetailController
   private readonly officeStage: OfficeStageController
   private readonly gantryStage: GantryStageController
+  private readonly kanbanStage: KanbanStageController
   private snapshot: FleetSnapshot | null = null
   private latestSquadGraph: SquadGraph = buildSquadGraph([])
   private loading = true
@@ -784,6 +792,44 @@ export class BotFleetApp {
       prefersReducedMotion: () => prefersReducedMotion()
     })
 
+    this.kanbanStage = new KanbanStageController(this.stageHost, {
+      populateAvatarSlot: (slot, bot) => this.populateAvatarSlot(slot, bot),
+      getOpenChatsCount: (botId) => this.openChatsCountCache.get(botId) ?? null,
+      fetchKanbanData: (input) => orca.plugin.request('fleet.kanbanData', input),
+      fetchBotDoneHistory: (input) => orca.plugin.request('fleet.botDoneHistory', input),
+      onFocusBot: (bot) => {
+        void this.focusBot(bot)
+      },
+      onOpenBotDetail: (bot, originEl, options) => this.openBotDetail(bot, originEl, options),
+      onOpenBotMenu: (bot, anchorEl) => {
+        const r = anchorEl.getBoundingClientRect()
+        const shell = this.root.getBoundingClientRect()
+        this.captureOverlayFocus(anchorEl)
+        this.setExclusivePopover({
+          kind: 'bot-menu',
+          anchorX: Math.max(8, r.left - shell.left),
+          anchorY: Math.max(40, r.bottom - shell.top + 4),
+          botId: bot.id
+        })
+        this.render()
+      },
+      onFocusNeedsYou: (botId, itemUid, chatId) => {
+        void this.focusNeedsYou(botId, itemUid, chatId)
+      },
+      onFocusWorker: (botId, workerId) => {
+        void this.focusWorker(botId, workerId)
+      },
+      onFocusCompletion: (completionId) => {
+        void this.focusCompletion(completionId)
+      },
+      onOpenExternalPr: (url, completionId) => {
+        if (completionId) void this.markCompletionRead({ id: completionId })
+        this.openExternalPr(url)
+      },
+      prefersReducedMotion: () => prefersReducedMotion()
+    })
+    this.kanbanStage.setHidden(true)
+
     this.cardDetail = new CardDetailController(this.detailHost, {
       getViewportSize: () => ({ width: this.width, height: this.height }),
       getShellRect: () => this.root.getBoundingClientRect(),
@@ -827,6 +873,13 @@ export class BotFleetApp {
           return (
             this.stageHost.querySelector<HTMLElement>(`[data-gantry-lead-focus="${escaped}"]`) ??
             this.stageHost.querySelector<HTMLElement>(`[data-stage-bot-id="${escaped}"]`) ??
+            this.stageHost.querySelector<HTMLElement>(`[data-bot-id="${escaped}"]`)
+          )
+        }
+        if (this.viewMode === 'kanban' && !this.organizeMode) {
+          return (
+            this.stageHost.querySelector<HTMLElement>(`[data-stage-bot-id="${escaped}"]`) ??
+            this.stageHost.querySelector<HTMLElement>(`[data-kanban-lane="${escaped}"]`) ??
             this.stageHost.querySelector<HTMLElement>(`[data-bot-id="${escaped}"]`)
           )
         }
@@ -891,8 +944,13 @@ export class BotFleetApp {
   destroy(): void {
     this.officeStage.dispose()
     this.gantryStage.dispose()
+    this.kanbanStage.dispose()
     this.clearFestiveExpiryTimer()
     this.clearFadeTimers()
+    if (this.undoState) {
+      clearTimeout(this.undoState.timer)
+      this.undoState = null
+    }
     this.resetAiGroupState()
     if (this.heartbeatTimer) {
       clearInterval(this.heartbeatTimer)
@@ -1262,10 +1320,12 @@ export class BotFleetApp {
       if (document.visibilityState === 'hidden') {
         this.officeStage.setHidden(true)
         this.gantryStage.setHidden(true)
+        this.kanbanStage.setHidden(true)
         void orca.plugin.request('fleet.ping', { visible: false }).catch(() => {})
       } else {
         this.officeStage.setHidden(!(this.viewMode === 'office' && !this.organizeMode))
         this.gantryStage.setHidden(!(this.viewMode === 'gantry' && !this.organizeMode))
+        this.kanbanStage.setHidden(!(this.viewMode === 'kanban' && !this.organizeMode))
         syncLocaleIfChanged()
         void orca.plugin
           .request('fleet.connect', { visible: true })
@@ -1288,8 +1348,25 @@ export class BotFleetApp {
     const onUnload = () => {
       this.officeStage.dispose()
       this.gantryStage.dispose()
+      this.kanbanStage.dispose()
       this.clearFestiveExpiryTimer()
-      if (this.heartbeatTimer) clearInterval(this.heartbeatTimer)
+      this.clearFadeTimers()
+      if (this.undoState) {
+        clearTimeout(this.undoState.timer)
+        this.undoState = null
+      }
+      if (this.skeletonDelayTimer) {
+        clearTimeout(this.skeletonDelayTimer)
+        this.skeletonDelayTimer = null
+      }
+      if (this.skeletonHoldTimer) {
+        clearTimeout(this.skeletonHoldTimer)
+        this.skeletonHoldTimer = null
+      }
+      if (this.heartbeatTimer) {
+        clearInterval(this.heartbeatTimer)
+        this.heartbeatTimer = null
+      }
       void orca.plugin.request('fleet.disconnect', undefined).catch(() => {})
     }
     this.onUnloadHandler = onUnload
@@ -2233,6 +2310,7 @@ export class BotFleetApp {
       this.stageHost.hidden = true
       this.officeStage.setHidden(true)
       this.gantryStage.setHidden(true)
+      this.kanbanStage.setHidden(true)
       this.deckHost.hidden = false
       this.deckHost.replaceChildren(errBox)
       return
@@ -2249,10 +2327,13 @@ export class BotFleetApp {
 
     const showOfficeStage = this.viewMode === 'office' && !this.organizeMode
     const showGantryStage = this.viewMode === 'gantry' && !this.organizeMode
+    const showKanbanStage = this.viewMode === 'kanban' && !this.organizeMode
     this.root.classList.toggle('is-office-view', showOfficeStage)
     this.root.classList.toggle('is-gantry-view', showGantryStage)
+    this.root.classList.toggle('is-kanban-view', showKanbanStage)
 
-    const hasBottomDock = !this.organizeMode && shouldShowBottomCompletionsDock(settledCompletions)
+    const hasBottomDock =
+      !this.organizeMode && !showKanbanStage && shouldShowBottomCompletionsDock(settledCompletions)
     this.root.classList.toggle('has-receipt-dock', hasBottomDock)
     const shouldAnimateDockEntry = hasBottomDock && !this.receiptDockWasVisible
     this.receiptDockWasVisible = hasBottomDock
@@ -2261,6 +2342,7 @@ export class BotFleetApp {
 
     if (showOfficeStage) {
       this.gantryStage.setHidden(true)
+      this.kanbanStage.setHidden(true)
       this.deckHost.hidden = true
       this.stageHost.hidden = false
       this.officeStage.setHidden(
@@ -2281,6 +2363,7 @@ export class BotFleetApp {
       })
     } else if (showGantryStage) {
       this.officeStage.setHidden(true)
+      this.kanbanStage.setHidden(true)
       this.deckHost.hidden = true
       this.stageHost.hidden = false
       this.gantryStage.setHidden(
@@ -2299,10 +2382,34 @@ export class BotFleetApp {
         msg,
         organizeMode: this.organizeMode
       })
+    } else if (showKanbanStage) {
+      this.officeStage.setHidden(true)
+      this.gantryStage.setHidden(true)
+      this.deckHost.hidden = true
+      this.stageHost.hidden = false
+      this.kanbanStage.setHidden(
+        typeof document !== 'undefined' && document.visibilityState === 'hidden'
+      )
+      const kanbanBots = this.filterNeedsYouOnly
+        ? snap.bots.filter((b) => b.state === 'needs_you' || b.state === 'running_needs_you')
+        : this.filterErrorOnly
+          ? snap.bots.filter((b) => b.state === 'error')
+          : snap.bots
+      this.kanbanStage.update({
+        groups: snap.groups,
+        bots: kanbanBots,
+        recentCompletions: settledCompletions,
+        seq: snap.seq,
+        width: this.width,
+        locale,
+        msg,
+        organizeMode: this.organizeMode
+      })
     } else {
       this.stageHost.hidden = true
       this.officeStage.setHidden(true)
       this.gantryStage.setHidden(true)
+      this.kanbanStage.setHidden(true)
       this.deckHost.hidden = false
 
       const deckFrag = document.createDocumentFragment()
@@ -2383,6 +2490,7 @@ export class BotFleetApp {
     this.stageHost.hidden = true
     this.officeStage.setHidden(true)
     this.gantryStage.setHidden(true)
+    this.kanbanStage.setHidden(true)
     this.deckHost.hidden = false
     this.deckHost.replaceChildren(skel)
   }
@@ -2555,13 +2663,17 @@ export class BotFleetApp {
         ? 'office'
         : this.viewMode === 'office'
           ? 'gantry'
-          : 'deck'
+          : this.viewMode === 'gantry'
+            ? 'kanban'
+            : 'deck'
     const viewToggleLabel =
       nextViewMode === 'office'
         ? msg.viewModeToggleToOffice
         : nextViewMode === 'gantry'
           ? msg.viewModeToggleToGantry
-          : msg.viewModeToggleToDeck
+          : nextViewMode === 'kanban'
+            ? msg.viewModeToggleToKanban
+            : msg.viewModeToggleToDeck
     const viewToggleBtn = el('button', 'bf-btn bf-btn-icon bf-view-toggle-btn')
     viewToggleBtn.type = 'button'
     viewToggleBtn.dataset.viewModeToggle = '1'
@@ -2572,7 +2684,9 @@ export class BotFleetApp {
         ? createOfficeViewSvg('bf-view-toggle-svg')
         : nextViewMode === 'gantry'
           ? createGantryViewSvg('bf-view-toggle-svg')
-          : createDeckViewSvg('bf-view-toggle-svg')
+          : nextViewMode === 'kanban'
+            ? createKanbanViewSvg('bf-view-toggle-svg')
+            : createDeckViewSvg('bf-view-toggle-svg')
     )
     viewToggleBtn.addEventListener('click', () => {
       void this.selectViewMode(nextViewMode)
@@ -4322,11 +4436,13 @@ export class BotFleetApp {
 
       const viewTitle = el('div', 'bf-popover-title bf-popover-title--icon')
       viewTitle.appendChild(
-        this.viewMode === 'gantry'
-          ? createGantryViewSvg('bf-menu-icon')
-          : this.viewMode === 'office'
-            ? createOfficeViewSvg('bf-menu-icon')
-            : createDeckViewSvg('bf-menu-icon')
+        this.viewMode === 'kanban'
+          ? createKanbanViewSvg('bf-menu-icon')
+          : this.viewMode === 'gantry'
+            ? createGantryViewSvg('bf-menu-icon')
+            : this.viewMode === 'office'
+              ? createOfficeViewSvg('bf-menu-icon')
+              : createDeckViewSvg('bf-menu-icon')
       )
       viewTitle.appendChild(el('span', '', msg.moreMenuViewSection))
       box.appendChild(viewTitle)
@@ -4349,6 +4465,11 @@ export class BotFleetApp {
           mode: 'gantry',
           label: msg.viewModeGantry,
           icon: createGantryViewSvg('bf-menu-icon')
+        },
+        {
+          mode: 'kanban',
+          label: msg.viewModeKanban,
+          icon: createKanbanViewSvg('bf-menu-icon')
         }
       ]
       for (const opt of viewOptions) {

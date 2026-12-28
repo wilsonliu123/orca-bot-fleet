@@ -310,5 +310,19 @@ export const en: UiMessages = {
   gantryHangarTitle: 'Standby Hangar',
   gantryOrbitBadge: 'ORBIT ✓',
   gantryStageOverflow: (count) => `+${count} more stages`,
-  gantryHoloBadgeTooltip: (count) => `Supporting ${count} launch pads`
+  gantryHoloBadgeTooltip: (count) => `Supporting ${count} launch pads`,
+  viewModeToggleToKanban: 'Switch to Task Kanban view',
+  viewModeKanban: 'Task Kanban',
+  kanbanStageAriaLabel: 'Bot task kanban board',
+  kanbanColPlanned: 'Planned',
+  kanbanColActive: 'Active',
+  kanbanColDone: 'Done',
+  kanbanAddTaskTooltip: 'Assign task in bot chat',
+  kanbanHistoryBtn: 'History',
+  kanbanHistoryLoading: 'Loading...',
+  kanbanStandbyTitle: 'Standby',
+  kanbanAllStandbyTitle: 'All bots are on standby',
+  kanbanMicroCountsAriaLabel: (planned, active, done) =>
+    `${planned} planned, ${active} active, ${done} done`,
+  kanbanTruncatedMore: (count) => `+${count} more`
 }

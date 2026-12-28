@@ -307,5 +307,19 @@ export const ko: UiMessages = {
   gantryHangarTitle: '대기 격납고',
   gantryOrbitBadge: '궤도 진입 ✓',
   gantryStageOverflow: (count) => `+${count}개 추진단 더 보기`,
-  gantryHoloBadgeTooltip: (count) => `${count}개 발사대 동시 지원 중`
+  gantryHoloBadgeTooltip: (count) => `${count}개 발사대 동시 지원 중`,
+  viewModeToggleToKanban: '작업 칸반 보기로 전환',
+  viewModeKanban: '작업 칸반',
+  kanbanStageAriaLabel: 'Bot 작업 칸반 보드',
+  kanbanColPlanned: '예정',
+  kanbanColActive: '진행 중',
+  kanbanColDone: '완료',
+  kanbanAddTaskTooltip: '채팅에서 작업 지시',
+  kanbanHistoryBtn: '기록',
+  kanbanHistoryLoading: '불러오는 중…',
+  kanbanStandbyTitle: '대기 중',
+  kanbanAllStandbyTitle: '모든 Bot이 대기 중입니다',
+  kanbanMicroCountsAriaLabel: (planned, active, done) =>
+    `예정 ${planned}건, 진행 중 ${active}건, 완료 ${done}건`,
+  kanbanTruncatedMore: (count) => `+${count}건 더 보기`
 }

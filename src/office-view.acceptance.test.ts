@@ -1040,7 +1040,7 @@ describe('Module A: Protocol, Worker Persistence & Zero New Permissions', () => 
     )
 
     assert.equal(key, 'fleet.viewMode.v1')
-    assert.deepEqual([...modes], ['deck', 'office', 'gantry'])
+    assert.deepEqual([...modes], ['deck', 'office', 'gantry', 'kanban'])
 
     assert.equal(validate('deck'), 'deck')
     assert.equal(validate('office'), 'office')

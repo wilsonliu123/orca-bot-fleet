@@ -309,5 +309,19 @@ export const fr: UiMessages = {
   gantryHangarTitle: 'Hangar de veille',
   gantryOrbitBadge: 'ORBITE ✓',
   gantryStageOverflow: (count) => `+${count} étages en plus`,
-  gantryHoloBadgeTooltip: (count) => `En soutien sur ${count} pas de tir`
+  gantryHoloBadgeTooltip: (count) => `En soutien sur ${count} pas de tir`,
+  viewModeToggleToKanban: 'Passer en vue Kanban des tâches',
+  viewModeKanban: 'Kanban des tâches',
+  kanbanStageAriaLabel: 'Tableau Kanban des tâches des bots',
+  kanbanColPlanned: 'Planifié',
+  kanbanColActive: 'En cours',
+  kanbanColDone: 'Terminé',
+  kanbanAddTaskTooltip: 'Attribuer une tâche dans le chat',
+  kanbanHistoryBtn: 'Historique',
+  kanbanHistoryLoading: 'Chargement…',
+  kanbanStandbyTitle: 'En veille',
+  kanbanAllStandbyTitle: 'Tous les bots sont en veille',
+  kanbanMicroCountsAriaLabel: (planned, active, done) =>
+    `${planned} planifiées, ${active} en cours, ${done} terminées`,
+  kanbanTruncatedMore: (count) => `+${count} de plus`
 }

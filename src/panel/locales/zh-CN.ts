@@ -306,5 +306,19 @@ export const zhCN: UiMessages = {
   gantryHangarTitle: '待命机库',
   gantryOrbitBadge: '已入轨 ✓',
   gantryStageOverflow: (count) => `另有 +${count} 节推进舱`,
-  gantryHoloBadgeTooltip: (count) => `同时跨 ${count} 座发射台支援`
+  gantryHoloBadgeTooltip: (count) => `同时跨 ${count} 座发射台支援`,
+  viewModeToggleToKanban: '切换至领任务看板视图',
+  viewModeKanban: '任务看板',
+  kanbanStageAriaLabel: 'Bot 领任务看板视图',
+  kanbanColPlanned: '计划中',
+  kanbanColActive: '执行中',
+  kanbanColDone: '已完成',
+  kanbanAddTaskTooltip: '前往主对话派发任务',
+  kanbanHistoryBtn: '历史',
+  kanbanHistoryLoading: '加载中…',
+  kanbanStandbyTitle: '待命中',
+  kanbanAllStandbyTitle: '全员待命中',
+  kanbanMicroCountsAriaLabel: (planned, active, done) =>
+    `计划中 ${planned} 项、执行中 ${active} 项、已完成 ${done} 项`,
+  kanbanTruncatedMore: (count) => `另有 +${count} 项`
 }

@@ -357,6 +357,20 @@ export interface UiMessages {
   gantryOrbitBadge: string
   gantryStageOverflow: (count: number) => string
   gantryHoloBadgeTooltip: (count: number) => string
+  // Item 1046 PR-B: Bot Task Kanban View
+  viewModeToggleToKanban: string
+  viewModeKanban: string
+  kanbanStageAriaLabel: string
+  kanbanColPlanned: string
+  kanbanColActive: string
+  kanbanColDone: string
+  kanbanAddTaskTooltip: string
+  kanbanHistoryBtn: string
+  kanbanHistoryLoading: string
+  kanbanStandbyTitle: string
+  kanbanAllStandbyTitle: string
+  kanbanMicroCountsAriaLabel: (planned: number, active: number, done: number) => string
+  kanbanTruncatedMore: (count: number) => string
 }
 
 export const MESSAGES: Record<LocaleCode, UiMessages> = {

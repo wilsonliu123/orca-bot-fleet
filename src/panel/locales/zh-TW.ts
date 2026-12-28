@@ -306,5 +306,19 @@ export const zhTW: UiMessages = {
   gantryHangarTitle: '待機機庫',
   gantryOrbitBadge: '已入軌 ✓',
   gantryStageOverflow: (count) => `另有 +${count} 節推進艙`,
-  gantryHoloBadgeTooltip: (count) => `同時跨 ${count} 座發射台支援`
+  gantryHoloBadgeTooltip: (count) => `同時跨 ${count} 座發射台支援`,
+  viewModeToggleToKanban: '切換至領任務看板視圖',
+  viewModeKanban: '任務看板',
+  kanbanStageAriaLabel: 'Bot 領任務看板視圖',
+  kanbanColPlanned: '計劃中',
+  kanbanColActive: '執行中',
+  kanbanColDone: '已完成',
+  kanbanAddTaskTooltip: '前往主對話派發任務',
+  kanbanHistoryBtn: '歷史',
+  kanbanHistoryLoading: '載入中…',
+  kanbanStandbyTitle: '待機中',
+  kanbanAllStandbyTitle: '全員待機中',
+  kanbanMicroCountsAriaLabel: (planned, active, done) =>
+    `計劃中 ${planned} 項、執行中 ${active} 項、已完成 ${done} 項`,
+  kanbanTruncatedMore: (count) => `另有 +${count} 項`
 }

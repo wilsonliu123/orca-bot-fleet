@@ -920,6 +920,97 @@ export function createGantryViewSvg(className: string): SVGSVGElement {
 }
 
 /**
+ * Item 1046 PR-B: Crisp 14x14 Bot Task Kanban view icon (3 vertical board columns).
+ */
+export function createKanbanViewSvg(className: string): SVGSVGElement {
+  const svg = svgEl('svg')
+  svg.setAttribute('class', className)
+  svg.setAttribute('width', '14')
+  svg.setAttribute('height', '14')
+  svg.setAttribute('viewBox', '0 0 16 16')
+  svg.setAttribute('fill', 'none')
+  svg.setAttribute('stroke', 'currentColor')
+  svg.setAttribute('stroke-width', '1.45')
+  svg.setAttribute('stroke-linecap', 'round')
+  svg.setAttribute('stroke-linejoin', 'round')
+  svg.setAttribute('aria-hidden', 'true')
+
+  const col1 = svgEl('rect')
+  col1.setAttribute('x', '1.75')
+  col1.setAttribute('y', '2.25')
+  col1.setAttribute('width', '3.2')
+  col1.setAttribute('height', '8.2')
+  col1.setAttribute('rx', '0.9')
+
+  const col2 = svgEl('rect')
+  col2.setAttribute('x', '6.4')
+  col2.setAttribute('y', '2.25')
+  col2.setAttribute('width', '3.2')
+  col2.setAttribute('height', '11.5')
+  col2.setAttribute('rx', '0.9')
+
+  const col3 = svgEl('rect')
+  col3.setAttribute('x', '11.05')
+  col3.setAttribute('y', '2.25')
+  col3.setAttribute('width', '3.2')
+  col3.setAttribute('height', '6.2')
+  col3.setAttribute('rx', '0.9')
+
+  svg.appendChild(col1)
+  svg.appendChild(col2)
+  svg.appendChild(col3)
+  return svg
+}
+
+/**
+ * Item 1046 PR-B: Crisp plus icon (+) for Kanban lane quick-assign/focus button.
+ */
+export function createPlusSvg(className: string): SVGSVGElement {
+  const svg = svgEl('svg')
+  svg.setAttribute('class', className)
+  svg.setAttribute('width', '12')
+  svg.setAttribute('height', '12')
+  svg.setAttribute('viewBox', '0 0 16 16')
+  svg.setAttribute('fill', 'none')
+  svg.setAttribute('stroke', 'currentColor')
+  svg.setAttribute('stroke-width', '2')
+  svg.setAttribute('stroke-linecap', 'round')
+  svg.setAttribute('aria-hidden', 'true')
+
+  const cross = svgEl('path')
+  cross.setAttribute('d', 'M8 3.2V12.8M3.2 8H12.8')
+  svg.appendChild(cross)
+  return svg
+}
+
+/**
+ * Item 1046 PR-B: Compact clock/schedule icon for Kanban planned automation cards.
+ */
+export function createScheduleSvg(className: string): SVGSVGElement {
+  const svg = svgEl('svg')
+  svg.setAttribute('class', className)
+  svg.setAttribute('width', '12')
+  svg.setAttribute('height', '12')
+  svg.setAttribute('viewBox', '0 0 16 16')
+  svg.setAttribute('fill', 'none')
+  svg.setAttribute('stroke', 'currentColor')
+  svg.setAttribute('stroke-width', '1.6')
+  svg.setAttribute('stroke-linecap', 'round')
+  svg.setAttribute('stroke-linejoin', 'round')
+  svg.setAttribute('aria-hidden', 'true')
+
+  const dial = svgEl('circle')
+  dial.setAttribute('cx', '8')
+  dial.setAttribute('cy', '8')
+  dial.setAttribute('r', '5.75')
+  const hands = svgEl('path')
+  hands.setAttribute('d', 'M8 4.8V8.2L10.4 9.6')
+  svg.appendChild(dial)
+  svg.appendChild(hands)
+  return svg
+}
+
+/**
  * Item 993: Crisp 4-point sparkle + companion micro-star for Organize Mode AI Grouping trigger.
  */
 export function createSparkleSvg(className: string): SVGSVGElement {

@@ -307,5 +307,19 @@ export const ja: UiMessages = {
   gantryHangarTitle: '待機ハンガー',
   gantryOrbitBadge: '軌道投入 ✓',
   gantryStageOverflow: (count) => `他 +${count} 段`,
-  gantryHoloBadgeTooltip: (count) => `${count} 基の発射台を同時支援`
+  gantryHoloBadgeTooltip: (count) => `${count} 基の発射台を同時支援`,
+  viewModeToggleToKanban: 'タスクカンバンビューに切替',
+  viewModeKanban: 'タスクカンバン',
+  kanbanStageAriaLabel: 'Bot タスクカンバンボード',
+  kanbanColPlanned: '予定',
+  kanbanColActive: '進行中',
+  kanbanColDone: '完了',
+  kanbanAddTaskTooltip: 'チャットでタスクを依頼',
+  kanbanHistoryBtn: '履歴',
+  kanbanHistoryLoading: '読み込み中…',
+  kanbanStandbyTitle: '待機中',
+  kanbanAllStandbyTitle: 'すべての Bot が待機中です',
+  kanbanMicroCountsAriaLabel: (planned, active, done) =>
+    `予定 ${planned} 件、進行中 ${active} 件、完了 ${done} 件`,
+  kanbanTruncatedMore: (count) => `他 +${count} 件`
 }

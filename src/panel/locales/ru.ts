@@ -307,5 +307,19 @@ export const ru: UiMessages = {
   gantryHangarTitle: 'Ангар ожидания',
   gantryOrbitBadge: 'ОРБИТА ✓',
   gantryStageOverflow: (count) => `Ещё +${count} ступ.`,
-  gantryHoloBadgeTooltip: (count) => `Поддержка ${count} стартовых столов`
+  gantryHoloBadgeTooltip: (count) => `Поддержка ${count} стартовых столов`,
+  viewModeToggleToKanban: 'Переключить на канбан задач',
+  viewModeKanban: 'Канбан задач',
+  kanbanStageAriaLabel: 'Канбан-доска задач ботов',
+  kanbanColPlanned: 'В плане',
+  kanbanColActive: 'В работе',
+  kanbanColDone: 'Готово',
+  kanbanAddTaskTooltip: 'Поставить задачу в чате',
+  kanbanHistoryBtn: 'История',
+  kanbanHistoryLoading: 'Загрузка…',
+  kanbanStandbyTitle: 'В ожидании',
+  kanbanAllStandbyTitle: 'Все боты в режиме ожидания',
+  kanbanMicroCountsAriaLabel: (planned, active, done) =>
+    `В плане: ${planned}, в работе: ${active}, готово: ${done}`,
+  kanbanTruncatedMore: (count) => `Ещё +${count}`
 }

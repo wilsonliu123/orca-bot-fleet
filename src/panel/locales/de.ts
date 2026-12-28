@@ -309,5 +309,19 @@ export const de: UiMessages = {
   gantryHangarTitle: 'Bereitschaftshangar',
   gantryOrbitBadge: 'ORBIT ✓',
   gantryStageOverflow: (count) => `+${count} weitere Stufen`,
-  gantryHoloBadgeTooltip: (count) => `Unterstützt ${count} Startrampen`
+  gantryHoloBadgeTooltip: (count) => `Unterstützt ${count} Startrampen`,
+  viewModeToggleToKanban: 'Zur Aufgaben-Kanban-Ansicht wechseln',
+  viewModeKanban: 'Aufgaben-Kanban',
+  kanbanStageAriaLabel: 'Bot-Aufgaben-Kanban-Board',
+  kanbanColPlanned: 'Geplant',
+  kanbanColActive: 'Aktiv',
+  kanbanColDone: 'Erledigt',
+  kanbanAddTaskTooltip: 'Aufgabe im Chat zuweisen',
+  kanbanHistoryBtn: 'Verlauf',
+  kanbanHistoryLoading: 'Lädt…',
+  kanbanStandbyTitle: 'Bereitschaft',
+  kanbanAllStandbyTitle: 'Alle Bots sind in Bereitschaft',
+  kanbanMicroCountsAriaLabel: (planned, active, done) =>
+    `${planned} geplant, ${active} aktiv, ${done} erledigt`,
+  kanbanTruncatedMore: (count) => `+${count} weitere`
 }
