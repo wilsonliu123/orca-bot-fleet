@@ -96,6 +96,11 @@ import { type SquadGraph, buildSquadGraph } from './squad-stage.ts'
 import { OfficeStageController } from './office-stage.ts'
 import { GantryStageController } from './gantry-stage.ts'
 import { KanbanStageController } from './kanban-stage.ts'
+import {
+  type NeedsYouReplyItemRef,
+  NeedsYouReplyStore,
+  createNeedsYouReceiptElement
+} from './needs-you-reply.ts'
 
 const SKELETON_DELAY_MS = 180
 const SKELETON_MIN_HOLD_MS = 300
@@ -655,6 +660,9 @@ export class BotFleetApp {
   private readonly officeStage: OfficeStageController
   private readonly gantryStage: GantryStageController
   private readonly kanbanStage: KanbanStageController
+  private readonly nyReplyStore: NeedsYouReplyStore
+  private unsubscribeNyStore: (() => void) | null = null
+  private lastNyDeckSig = ''
   private snapshot: FleetSnapshot | null = null
   private latestSquadGraph: SquadGraph = buildSquadGraph([])
   private loading = true
@@ -742,6 +750,19 @@ export class BotFleetApp {
     this.liveRegion.setAttribute('aria-atomic', 'true')
     this.root.replaceChildren(this.contentHost, this.detailHost, this.liveRegion)
 
+    this.nyReplyStore = new NeedsYouReplyStore({
+      fetchItemDetail: (input) => orca.plugin.request('fleet.itemDetail', input),
+      replyNeedsYou: (input) => orca.plugin.request('fleet.replyNeedsYou', input),
+      onFocusNeedsYou: (botId, itemUid, chatId) => this.focusNeedsYou(botId, itemUid, chatId)
+    })
+    this.unsubscribeNyStore = this.nyReplyStore.subscribe(() => {
+      if (this.viewMode !== 'deck' || this.organizeMode || this.loading || !this.snapshot) return
+      const sig = this.nyReplyStore.getSurfaceRenderSig('deck')
+      if (sig === this.lastNyDeckSig) return
+      this.lastNyDeckSig = sig
+      this.syncDeckNeedsYouInPlace()
+    })
+
     this.officeStage = new OfficeStageController(this.stageHost, {
       populateAvatarSlot: (slot, bot) => this.populateAvatarSlot(slot, bot),
       getOpenChatsCount: (botId) => this.openChatsCountCache.get(botId) ?? null,
@@ -750,6 +771,9 @@ export class BotFleetApp {
       },
       onFocusPeerCollab: (helperBotId, targetChatId, topicShort) => {
         void this.focusPeerCollab(helperBotId, targetChatId, topicShort)
+      },
+      onFocusNeedsYou: (botId, itemUid, chatId) => {
+        void this.focusNeedsYou(botId, itemUid, chatId)
       },
       onOpenBotDetail: (bot, originEl, options) => this.openBotDetail(bot, originEl, options),
       onOpenBotMenu: (bot, anchorEl) => {
@@ -764,6 +788,7 @@ export class BotFleetApp {
         })
         this.render()
       },
+      nyReplyStore: this.nyReplyStore,
       prefersReducedMotion: () => prefersReducedMotion()
     })
 
@@ -776,6 +801,9 @@ export class BotFleetApp {
       onFocusPeerCollab: (helperBotId, targetChatId, topicShort) => {
         void this.focusPeerCollab(helperBotId, targetChatId, topicShort)
       },
+      onFocusNeedsYou: (botId, itemUid, chatId) => {
+        void this.focusNeedsYou(botId, itemUid, chatId)
+      },
       onOpenBotDetail: (bot, originEl, options) => this.openBotDetail(bot, originEl, options),
       onOpenBotMenu: (bot, anchorEl) => {
         const r = anchorEl.getBoundingClientRect()
@@ -789,6 +817,7 @@ export class BotFleetApp {
         })
         this.render()
       },
+      nyReplyStore: this.nyReplyStore,
       prefersReducedMotion: () => prefersReducedMotion()
     })
 
@@ -826,6 +855,7 @@ export class BotFleetApp {
         if (completionId) void this.markCompletionRead({ id: completionId })
         this.openExternalPr(url)
       },
+      nyReplyStore: this.nyReplyStore,
       prefersReducedMotion: () => prefersReducedMotion()
     })
     this.kanbanStage.setHidden(true)
@@ -888,6 +918,7 @@ export class BotFleetApp {
           this.deckHost.querySelector<HTMLElement>(`[data-bot-id="${escaped}"]`)
         )
       },
+      nyReplyStore: this.nyReplyStore,
       prefersReducedMotion: () => prefersReducedMotion(),
       isCvdTheme: () => this.theme === 'cvd'
     })
@@ -942,6 +973,9 @@ export class BotFleetApp {
   }
 
   destroy(): void {
+    this.unsubscribeNyStore?.()
+    this.unsubscribeNyStore = null
+    this.nyReplyStore.dispose()
     this.officeStage.dispose()
     this.gantryStage.dispose()
     this.kanbanStage.dispose()
@@ -1226,6 +1260,7 @@ export class BotFleetApp {
 
   private finishLoading(snap: FleetSnapshot): void {
     this.snapshot = snap
+    this.nyReplyStore.syncWithBots(snap.bots)
     this.applyThemeToDocument(snap.theme)
     this.viewMode = validateFleetViewMode(snap.viewMode)
     const finalize = () => {
@@ -1346,6 +1381,9 @@ export class BotFleetApp {
     document.addEventListener('visibilitychange', onVisibilityChange)
 
     const onUnload = () => {
+      this.unsubscribeNyStore?.()
+      this.unsubscribeNyStore = null
+      this.nyReplyStore.dispose()
       this.officeStage.dispose()
       this.gantryStage.dispose()
       this.kanbanStage.dispose()
@@ -1438,6 +1476,7 @@ export class BotFleetApp {
       theme: nextTheme,
       viewMode: nextViewMode
     }
+    this.nyReplyStore.syncWithBots(this.snapshot.bots)
 
     if (announcedBot) {
       const { msg } = this.getMsg()
@@ -3181,40 +3220,7 @@ export class BotFleetApp {
       const nyBody = el('div', 'bf-subcard-ny-body')
       const shownNy = helper.needsYouItems.slice(0, 2)
       for (const ny of shownNy) {
-        const nyWrap = el('div', 'bf-tc-ny-item bf-subcard-ny-item')
-        const nyBtn = el('button', 'bf-tc-ny-btn')
-        nyBtn.type = 'button'
-        nyBtn.dataset.needsYouUid = ny.uid
-        nyBtn.title = `${ny.title} — ${msg.detailGoDecide}`
-        nyBtn.setAttribute('aria-label', `${ny.title} — ${msg.detailGoDecide}`)
-
-        const nyText = el('span', 'bf-tc-ny-text')
-        nyText.appendChild(el('span', 'bf-tc-ny-title', ny.title))
-        if (ny.question && ny.question.trim() && ny.question.trim() !== ny.title.trim()) {
-          nyText.appendChild(el('span', 'bf-tc-ny-question', ny.question.trim()))
-        }
-        nyBtn.appendChild(nyText)
-        const nyArrow = el('span', 'bf-tc-ny-cta', '↗')
-        nyArrow.setAttribute('aria-hidden', 'true')
-        nyBtn.appendChild(nyArrow)
-
-        nyBtn.addEventListener('click', () => {
-          if (hasActiveTextSelection()) return
-          void this.focusNeedsYou(helper.id, ny.uid, ny.chatId)
-        })
-        nyWrap.appendChild(nyBtn)
-
-        if (ny.prLink) {
-          const prUrl = ny.prLink.url
-          const prBtn = el('button', 'bf-pr-chip bf-tc-pr-chip', `${ny.prLink.label} ↗`)
-          prBtn.type = 'button'
-          prBtn.addEventListener('click', (e) => {
-            e.stopPropagation()
-            this.openExternalPr(prUrl)
-          })
-          nyWrap.appendChild(prBtn)
-        }
-        nyBody.appendChild(nyWrap)
+        nyBody.appendChild(this.buildDeckNeedsYouItem(helper, ny, msg, 'bf-subcard-ny-item'))
       }
 
       const extraNy = Math.max(helper.needsYouCount, helper.needsYouItems.length) - shownNy.length
@@ -3561,6 +3567,256 @@ export class BotFleetApp {
     return group
   }
 
+  private syncDeckNeedsYouInPlace(): void {
+    if (!this.snapshot) return
+    const { msg } = this.getMsg()
+    const botById = new Map(this.snapshot.bots.map((b) => [b.id, b]))
+    const items = Array.from(
+      this.deckHost.querySelectorAll<HTMLElement>('.bf-tc-ny-item[data-ny-bot-id][data-ny-item-num]')
+    )
+    for (const nyWrap of items) {
+      const botId = nyWrap.dataset.nyBotId
+      const numRaw = nyWrap.dataset.nyItemNum
+      if (!botId || !numRaw) continue
+      const itemNum = Number(numRaw)
+      if (!Number.isInteger(itemNum)) continue
+      const bot = botById.get(botId)
+      const ny = bot?.needsYouItems.find((item) => item.number === itemNum)
+      if (!bot || !ny) continue
+
+      const entry = this.nyReplyStore.getEntry(bot.id, itemNum)
+      const isDispatched = Boolean(entry && entry.phase === 'dispatched_waiting')
+      const isOpen = this.nyReplyStore.isOpen('deck', bot.id, itemNum)
+      const hasDraft = this.nyReplyStore.hasDraft(bot.id, itemNum)
+      const isSingleQ = Boolean(
+        entry?.detail?.mode === 'structured' && entry.detail.questions.length === 1
+      )
+
+      nyWrap.classList.toggle('is-dispatched', isDispatched)
+      nyWrap.classList.toggle('is-open', isOpen)
+      nyWrap.classList.toggle('is-single-q', isOpen && isSingleQ)
+
+      const chevEl = nyWrap.querySelector<HTMLElement>('.bf-tc-ny-chev')
+      if (chevEl) chevEl.textContent = isOpen ? '▴' : '▾'
+
+      const toggleBtn = nyWrap.querySelector<HTMLButtonElement>(`[data-ny-toggle="${itemNum}"]`)
+      if (toggleBtn) {
+        toggleBtn.setAttribute('aria-expanded', String(isOpen))
+        toggleBtn.title = isOpen ? msg.nyReplyCollapseTooltip : msg.nyReplyExpandTooltip
+        const existingDot = toggleBtn.querySelector<HTMLElement>('.bf-ny-draft-dot')
+        if (hasDraft && !isOpen) {
+          if (!existingDot) {
+            const dot = el('span', 'bf-ny-draft-dot')
+            dot.title = msg.nyReplyDraftIndicatorTooltip
+            toggleBtn.appendChild(dot)
+          }
+        } else if (existingDot) {
+          existingDot.remove()
+        }
+      }
+
+      const nyRef: NeedsYouReplyItemRef = {
+        botId: bot.id,
+        itemNumber: itemNum,
+        itemUid: ny.uid,
+        title: ny.title,
+        question: ny.question,
+        chatId: ny.chatId
+      }
+
+      const existingPanel = nyWrap.querySelector<HTMLElement>(`[data-ny-reply-panel="${itemNum}"]`)
+      const existingReceipt = nyWrap.querySelector<HTMLElement>(`[data-ny-receipt="${itemNum}"]`)
+
+      if (isOpen) {
+        if (existingReceipt && (!existingPanel || !existingPanel.contains(existingReceipt))) {
+          existingReceipt.remove()
+        }
+        const panel = this.nyReplyStore.getOrCreatePanel('deck', nyRef, msg, {
+          showNativeJumpInFooter: false,
+          hideReceiptNativeJump: true
+        })
+        if (panel.el.parentElement !== nyWrap) {
+          nyWrap.appendChild(panel.el)
+        }
+      } else {
+        if (existingPanel) existingPanel.remove()
+        if (isDispatched && entry) {
+          const receiptEl = createNeedsYouReceiptElement({
+            entry,
+            msg,
+            hideNativeJump: true,
+            onFocusNative: () =>
+              void this.focusNeedsYou(bot.id, ny.uid, entry.detail?.chatId ?? ny.chatId),
+            onToggleRefresh: () => this.nyReplyStore.toggle('deck', nyRef)
+          })
+          if (existingReceipt) existingReceipt.remove()
+          nyWrap.appendChild(receiptEl)
+        } else if (existingReceipt) {
+          existingReceipt.remove()
+        }
+      }
+    }
+  }
+
+  private buildDeckNeedsYouItem(
+    bot: FleetBotNode,
+    ny: FleetNeedsYouItem,
+    msg: UiMessages,
+    extraClass?: string
+  ): HTMLElement {
+    const nyNumber = ny.number
+    const entry = nyNumber !== null ? this.nyReplyStore.getEntry(bot.id, nyNumber) : null
+    const isDispatched = Boolean(entry && entry.phase === 'dispatched_waiting')
+    const isOpen = Boolean(nyNumber !== null && this.nyReplyStore.isOpen('deck', bot.id, nyNumber))
+    const hasDraft = Boolean(nyNumber !== null && this.nyReplyStore.hasDraft(bot.id, nyNumber))
+
+    const wrapClasses = ['bf-tc-ny-item']
+    if (extraClass) wrapClasses.push(extraClass)
+    if (isDispatched) wrapClasses.push('is-dispatched')
+    if (isOpen) {
+      wrapClasses.push('is-open')
+      if (entry?.detail?.mode === 'structured' && entry.detail.questions.length === 1) {
+        wrapClasses.push('is-single-q')
+      }
+    }
+    const nyWrap = el('div', wrapClasses.join(' '))
+    if (nyNumber !== null) {
+      nyWrap.dataset.nyBotId = bot.id
+      nyWrap.dataset.nyItemNum = String(nyNumber)
+    }
+
+    const nyRef: NeedsYouReplyItemRef | null =
+      nyNumber !== null
+        ? {
+            botId: bot.id,
+            itemNumber: nyNumber,
+            itemUid: ny.uid,
+            title: ny.title,
+            question: ny.question,
+            chatId: ny.chatId
+          }
+        : null
+
+    if (nyRef) {
+      const rowHead = el('div', 'bf-tc-ny-btn')
+      rowHead.dataset.needsYouUid = ny.uid
+      rowHead.title = `${ny.title} — ${msg.detailGoDecide}`
+      rowHead.setAttribute('aria-label', `${ny.title} — ${msg.detailGoDecide}`)
+
+      const toggleBtn = el('button', 'bf-tc-ny-toggle')
+      toggleBtn.type = 'button'
+      toggleBtn.setAttribute('data-ny-toggle', String(nyRef.itemNumber))
+      toggleBtn.setAttribute('aria-expanded', String(isOpen))
+      toggleBtn.title = isOpen ? msg.nyReplyCollapseTooltip : msg.nyReplyExpandTooltip
+
+      const nyText = el('span', 'bf-tc-ny-text')
+      const titleLine = el('span', 'bf-tc-ny-title', ny.title)
+      nyText.appendChild(titleLine)
+      if (ny.question && ny.question.trim() && ny.question.trim() !== ny.title.trim()) {
+        nyText.appendChild(el('span', 'bf-tc-ny-question', ny.question.trim()))
+      }
+      toggleBtn.appendChild(nyText)
+      if (hasDraft && !isOpen) {
+        const draftDot = el('span', 'bf-ny-draft-dot')
+        draftDot.title = msg.nyReplyDraftIndicatorTooltip
+        toggleBtn.appendChild(draftDot)
+      }
+      toggleBtn.addEventListener('click', (e) => {
+        e.stopPropagation()
+        if (hasActiveTextSelection()) return
+        this.nyReplyStore.toggle('deck', nyRef)
+      })
+      rowHead.appendChild(toggleBtn)
+
+      const rightActions = el('span', 'bf-tc-ny-actions')
+      const chev = el('span', 'bf-tc-ny-chev', isOpen ? '▴' : '▾')
+      chev.setAttribute('aria-hidden', 'true')
+      rightActions.appendChild(chev)
+
+      const nyArrowBtn = el('button', 'bf-tc-ny-cta bf-tc-ny-cta-btn', '↗')
+      nyArrowBtn.type = 'button'
+      nyArrowBtn.setAttribute('data-ny-native-jump', '1')
+      nyArrowBtn.title = msg.detailGoDecide
+      nyArrowBtn.setAttribute('aria-label', `${ny.title} — ${msg.detailGoDecide}`)
+      nyArrowBtn.addEventListener('click', (e) => {
+        e.stopPropagation()
+        if (hasActiveTextSelection()) return
+        void this.focusNeedsYou(bot.id, ny.uid, entry?.detail?.chatId ?? ny.chatId)
+      })
+      rightActions.appendChild(nyArrowBtn)
+      rowHead.appendChild(rightActions)
+      nyWrap.appendChild(rowHead)
+
+      // Metadata chip sits strictly ABOVE inline reply form / receipt
+      if (ny.prLink) {
+        const prUrl = ny.prLink.url
+        const prBtn = el('button', 'bf-pr-chip bf-tc-pr-chip', `${ny.prLink.label} ↗`)
+        prBtn.type = 'button'
+        prBtn.addEventListener('click', (e) => {
+          e.stopPropagation()
+          this.openExternalPr(prUrl)
+        })
+        nyWrap.appendChild(prBtn)
+      }
+
+      if (isOpen) {
+        const panel = this.nyReplyStore.getOrCreatePanel('deck', nyRef, msg, {
+          showNativeJumpInFooter: false,
+          hideReceiptNativeJump: true
+        })
+        nyWrap.appendChild(panel.el)
+      } else if (isDispatched && entry) {
+        nyWrap.appendChild(
+          createNeedsYouReceiptElement({
+            entry,
+            msg,
+            hideNativeJump: true,
+            onFocusNative: () =>
+              void this.focusNeedsYou(bot.id, ny.uid, entry.detail?.chatId ?? ny.chatId),
+            onToggleRefresh: () => this.nyReplyStore.toggle('deck', nyRef)
+          })
+        )
+      }
+    } else {
+      // Legacy unnumbered item (number === null): native jump ONLY, 0 itemDetail calls
+      const nyBtn = el('button', 'bf-tc-ny-btn')
+      nyBtn.type = 'button'
+      nyBtn.dataset.needsYouUid = ny.uid
+      nyBtn.setAttribute('data-ny-native-jump', '1')
+      nyBtn.title = `${ny.title} — ${msg.detailGoDecide}`
+      nyBtn.setAttribute('aria-label', `${ny.title} — ${msg.detailGoDecide}`)
+
+      const nyText = el('span', 'bf-tc-ny-text')
+      nyText.appendChild(el('span', 'bf-tc-ny-title', ny.title))
+      if (ny.question && ny.question.trim() && ny.question.trim() !== ny.title.trim()) {
+        nyText.appendChild(el('span', 'bf-tc-ny-question', ny.question.trim()))
+      }
+      nyBtn.appendChild(nyText)
+      const nyArrow = el('span', 'bf-tc-ny-cta', '↗')
+      nyArrow.setAttribute('aria-hidden', 'true')
+      nyBtn.appendChild(nyArrow)
+
+      nyBtn.addEventListener('click', () => {
+        if (hasActiveTextSelection()) return
+        void this.focusNeedsYou(bot.id, ny.uid, ny.chatId)
+      })
+      nyWrap.appendChild(nyBtn)
+
+      if (ny.prLink) {
+        const prUrl = ny.prLink.url
+        const prBtn = el('button', 'bf-pr-chip bf-tc-pr-chip', `${ny.prLink.label} ↗`)
+        prBtn.type = 'button'
+        prBtn.addEventListener('click', (e) => {
+          e.stopPropagation()
+          this.openExternalPr(prUrl)
+        })
+        nyWrap.appendChild(prBtn)
+      }
+    }
+
+    return nyWrap
+  }
+
   private buildTaskCard(
     bot: FleetBotNode,
     snap: FleetSnapshot,
@@ -3578,6 +3834,7 @@ export class BotFleetApp {
       `bf-task-card bf-task-card--${bot.state}${isLead ? ' bf-task-card--is-lead' : ''}`
     )
     card.dataset.botCard = bot.id
+    card.dataset.botId = bot.id
 
     // Row 1: Identity (Primary click -> Main Chat) + Explicit [N 視窗] Drawer button (Secondary click -> Chats tab)
     const header = el('div', 'bf-tc-header')
@@ -3657,47 +3914,13 @@ export class BotFleetApp {
     const body = el('div', 'bf-tc-body')
     let hasBodyContent = false
 
-    // 2A. Needs You callout blocks (Title + Full Question — NEVER drop question! Zero repeated '去拍板' text)
+    // 2A. Needs You callout blocks (Title + Full Question + Inline Reply Accordion)
     if (bot.needsYouItems.length > 0) {
       hasBodyContent = true
       const nyLimit = 2
       const shownNy = bot.needsYouItems.slice(0, nyLimit)
       for (const ny of shownNy) {
-        const nyWrap = el('div', 'bf-tc-ny-item')
-        const nyBtn = el('button', 'bf-tc-ny-btn')
-        nyBtn.type = 'button'
-        nyBtn.dataset.needsYouUid = ny.uid
-        nyBtn.title = `${ny.title} — ${msg.detailGoDecide}`
-        nyBtn.setAttribute('aria-label', `${ny.title} — ${msg.detailGoDecide}`)
-
-        const nyText = el('span', 'bf-tc-ny-text')
-        nyText.appendChild(el('span', 'bf-tc-ny-title', ny.title))
-        if (ny.question && ny.question.trim() && ny.question.trim() !== ny.title.trim()) {
-          nyText.appendChild(el('span', 'bf-tc-ny-question', ny.question.trim()))
-        }
-        nyBtn.appendChild(nyText)
-        const nyArrow = el('span', 'bf-tc-ny-cta', '↗')
-        nyArrow.setAttribute('aria-hidden', 'true')
-        nyBtn.appendChild(nyArrow)
-
-        nyBtn.addEventListener('click', () => {
-          if (hasActiveTextSelection()) return
-          void this.focusNeedsYou(bot.id, ny.uid, ny.chatId)
-        })
-        nyWrap.appendChild(nyBtn)
-
-        if (ny.prLink) {
-          const prUrl = ny.prLink.url
-          const prBtn = el('button', 'bf-pr-chip bf-tc-pr-chip', `${ny.prLink.label} ↗`)
-          prBtn.type = 'button'
-          prBtn.addEventListener('click', (e) => {
-            e.stopPropagation()
-            this.openExternalPr(prUrl)
-          })
-          nyWrap.appendChild(prBtn)
-        }
-
-        body.appendChild(nyWrap)
+        body.appendChild(this.buildDeckNeedsYouItem(bot, ny, msg))
       }
 
       const extraNy = Math.max(bot.needsYouCount, bot.needsYouItems.length) - shownNy.length

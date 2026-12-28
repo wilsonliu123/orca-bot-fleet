@@ -30,6 +30,11 @@ import {
 } from './i18n.ts'
 import type { Rect } from './layout.ts'
 import {
+  type NeedsYouReplyItemRef,
+  type NeedsYouReplyStore,
+  createNeedsYouReceiptElement
+} from './needs-you-reply.ts'
+import {
   type SquadColorSlot,
   type SquadGraph,
   SQUAD_CVD_SHAPES,
@@ -178,10 +183,15 @@ export function createInitialDetailState(): DetailOverlayState {
   }
 }
 
-export function computeDetailCardRect(viewportW: number, viewportH: number): Rect {
+export function computeDetailCardRect(
+  viewportW: number,
+  viewportH: number,
+  expandedReply = false
+): Rect {
   const safeW = Math.max(240, Math.floor(viewportW))
   const safeH = Math.max(280, Math.floor(viewportH))
-  const w = Math.min(Math.max(200, safeW - 28), 304)
+  const maxW = expandedReply ? (safeW >= 560 ? 388 : 300) : 304
+  const w = Math.min(Math.max(200, safeW - 28), maxW)
   const h = Math.min(Math.max(240, safeH - 24), 560)
   const centeredY = Math.round((safeH - h) / 2)
   return {
@@ -579,6 +589,7 @@ function getFocusableElements(container: HTMLElement): HTMLElement[] {
     'button:not([disabled])',
     'a[href]',
     'input:not([disabled])',
+    'textarea:not([disabled])',
     '[tabindex]:not([tabindex="-1"])'
   ].join(',')
   return Array.from(container.querySelectorAll<HTMLElement>(selectors)).filter(
@@ -623,6 +634,7 @@ export interface CardDetailCallbacks {
   onOpenSquadView?: (leadBotId: string) => void
   onChatsCountUpdated?: (botId: string, openTotal: number) => void
   findOriginCardElement: (botId: string) => HTMLElement | null
+  nyReplyStore?: NeedsYouReplyStore
   prefersReducedMotion: () => boolean
   isCvdTheme?: () => boolean
 }
@@ -687,10 +699,50 @@ export class CardDetailController {
   private openSafetyTimer: ReturnType<typeof setTimeout> | null = null
   private openRafId: number | null = null
   private activeTransitionListener: { el: HTMLElement; fn: EventListener } | null = null
+  private needsYouExpanded = false
+  private unsubscribeNyStore: (() => void) | null = null
+  private lastNySurfaceSig = ''
 
   constructor(host: HTMLElement, callbacks: CardDetailCallbacks) {
     this.host = host
     this.cb = callbacks
+    if (callbacks.nyReplyStore) {
+      this.unsubscribeNyStore = callbacks.nyReplyStore.subscribe(() => {
+        if (this.state.phase === 'closed' || this.state.phase === 'closing' || !this.state.botId) {
+          return
+        }
+        const sig = callbacks.nyReplyStore!.getSurfaceRenderSig('drawer')
+        if (sig === this.lastNySurfaceSig) return
+        this.lastNySurfaceSig = sig
+        this.syncDrawerRect()
+        if (this.state.activeTab === 'tasks') {
+          const bot = this.cb.getBotById(this.state.botId)
+          if (bot) {
+            const liveScrollTop = this.bodyEl?.scrollTop ?? 0
+            this.renderBody(bot, this.currentDetail)
+            if (this.bodyEl) this.bodyEl.scrollTop = liveScrollTop
+          }
+        }
+      })
+    }
+  }
+
+  private hasExpandedReplyInDrawer(): boolean {
+    const nyStore = this.cb.nyReplyStore
+    if (!nyStore || !this.state.botId || this.state.activeTab !== 'tasks') return false
+    const openKey = nyStore.getOpenKey('drawer')
+    return Boolean(openKey && openKey.startsWith(`${this.state.botId}:`))
+  }
+
+  private syncDrawerRect(): void {
+    if (this.state.phase === 'closed' || !this.flightEl) return
+    const { width, height } = this.cb.getViewportSize()
+    const rect = computeDetailCardRect(width, height, this.hasExpandedReplyInDrawer())
+    this.flightEl.style.left = `${rect.x}px`
+    this.flightEl.style.top = `${rect.y}px`
+    this.flightEl.style.width = `${rect.w}px`
+    this.flightEl.style.height = `${rect.h}px`
+    this.syncBodyScrollFade()
   }
 
   getState(): Readonly<DetailOverlayState> {
@@ -768,6 +820,8 @@ export class CardDetailController {
     this.currentDetail = null
     this.currentChats = null
     this.chatsListHostEl = null
+    this.needsYouExpanded = false
+    this.lastNySurfaceSig = this.cb.nyReplyStore?.getSurfaceRenderSig('drawer') ?? ''
 
     this.mountModalDom(bot)
     this.startOpenAnimation()
@@ -881,14 +935,7 @@ export class CardDetailController {
    * Repositions centered modal smoothly if sidebar resizes while open.
    */
   onViewportResized(): void {
-    if (this.state.phase === 'closed' || !this.flightEl) return
-    const { width, height } = this.cb.getViewportSize()
-    const rect = computeDetailCardRect(width, height)
-    this.flightEl.style.left = `${rect.x}px`
-    this.flightEl.style.top = `${rect.y}px`
-    this.flightEl.style.width = `${rect.w}px`
-    this.flightEl.style.height = `${rect.h}px`
-    this.syncBodyScrollFade()
+    this.syncDrawerRect()
   }
 
   /**
@@ -1213,7 +1260,7 @@ export class CardDetailController {
   private mountModalDom(bot: FleetBotNode): void {
     const { width, height } = this.cb.getViewportSize()
     const { msg } = this.cb.getLocaleAndMsg()
-    const targetRect = computeDetailCardRect(width, height)
+    const targetRect = computeDetailCardRect(width, height, this.hasExpandedReplyInDrawer())
     const reduced = this.cb.prefersReducedMotion()
 
     const overlay = el(
@@ -3413,32 +3460,129 @@ export class CardDetailController {
     const sec = el('section', 'bf-detail-section')
     sec.setAttribute('aria-label', msg.detailSectionNeedsYou)
 
+    const nyStore = this.cb.nyReplyStore
     const list = el('div', 'bf-detail-list')
-    for (const ny of detail.needsYouItems.slice(0, 4)) {
-      const card = el('div', 'bf-detail-ny-card')
+    const totalCount = detail.needsYouItems.length
+    const visibleItems =
+      this.needsYouExpanded || totalCount <= 4
+        ? detail.needsYouItems
+        : detail.needsYouItems.slice(0, 4)
+
+    for (const ny of visibleItems) {
+      const nyNumber = ny.number
+      const nyEntry = nyStore && nyNumber !== null ? nyStore.getEntry(bot.id, nyNumber) : null
+      const isDispatched = Boolean(nyEntry && nyEntry.phase === 'dispatched_waiting')
+      const isOpen = Boolean(nyStore && nyNumber !== null && nyStore.isOpen('drawer', bot.id, nyNumber))
+      const hasDraft = Boolean(nyStore && nyNumber !== null && nyStore.hasDraft(bot.id, nyNumber))
+      const nyRef: NeedsYouReplyItemRef | null =
+        nyNumber !== null
+          ? {
+              botId: bot.id,
+              itemNumber: nyNumber,
+              itemUid: ny.uid,
+              title: ny.title,
+              question: ny.question,
+              chatId: ny.chatId
+            }
+          : null
+
+      const card = el('div', `bf-detail-ny-card${isDispatched ? ' is-dispatched' : ''}`)
+      const head = el('div', 'bf-detail-ny-head')
       const content = el('div', 'bf-detail-ny-content')
       const cleanTitle = sanitizeDisplayTitle(ny.title)
       const titleRow = el('div', 'bf-detail-ny-title')
       titleRow.appendChild(createBellSvg('bf-detail-ny-bell', false))
       titleRow.appendChild(el('span', '', cleanTitle))
+      if (hasDraft && !isOpen) {
+        const draftDot = el('span', 'bf-ny-draft-dot')
+        draftDot.title = msg.nyReplyDraftIndicatorTooltip
+        titleRow.appendChild(draftDot)
+      }
       content.appendChild(titleRow)
       if (ny.question) {
         content.appendChild(el('div', 'bf-detail-ny-question', ny.question))
       }
-      card.appendChild(content)
+
+      if (nyStore && nyRef) {
+        const toggleBtn = el('button', 'bf-detail-ny-toggle')
+        toggleBtn.type = 'button'
+        toggleBtn.setAttribute('data-ny-toggle', String(nyRef.itemNumber))
+        toggleBtn.setAttribute('aria-expanded', String(isOpen))
+        toggleBtn.title = isOpen ? msg.nyReplyCollapseTooltip : msg.nyReplyExpandTooltip
+        toggleBtn.appendChild(content)
+        toggleBtn.addEventListener('click', (e) => {
+          e.stopPropagation()
+          if (hasActiveTextSelection()) return
+          nyStore.toggle('drawer', nyRef)
+        })
+        head.appendChild(toggleBtn)
+      } else {
+        head.appendChild(content)
+      }
 
       const goBtn = el('button', 'bf-detail-ny-cta', '↗')
       goBtn.type = 'button'
       goBtn.dataset.itemUid = ny.uid
+      goBtn.setAttribute('data-ny-native-jump', '1')
       goBtn.title = msg.detailGoDecide
       goBtn.setAttribute('aria-label', `${cleanTitle} — ${msg.detailGoDecide}`)
-      goBtn.addEventListener('click', () => {
+      goBtn.addEventListener('click', (e) => {
+        e.stopPropagation()
         void this.runTaskFocusAndClose(() =>
-          this.cb.onFocusNeedsYou(bot.id, ny.uid, ny.chatId)
+          this.cb.onFocusNeedsYou(bot.id, ny.uid, nyEntry?.detail?.chatId ?? ny.chatId)
         )
       })
-      card.appendChild(goBtn)
+      head.appendChild(goBtn)
+      card.appendChild(head)
+
+      if (nyStore && nyRef) {
+        if (isOpen) {
+          const panel = nyStore.getOrCreatePanel('drawer', nyRef, msg, {
+            showNativeJumpInFooter: false,
+            hideReceiptNativeJump: true,
+            onFocusNative: () => {
+              void this.runTaskFocusAndClose(() =>
+                this.cb.onFocusNeedsYou(bot.id, ny.uid, nyEntry?.detail?.chatId ?? ny.chatId)
+              )
+            }
+          })
+          card.appendChild(panel.el)
+        } else if (isDispatched && nyEntry) {
+          card.appendChild(
+            createNeedsYouReceiptElement({
+              entry: nyEntry,
+              msg,
+              hideNativeJump: true,
+              onFocusNative: () => {
+                void this.runTaskFocusAndClose(() =>
+                  this.cb.onFocusNeedsYou(bot.id, ny.uid, nyEntry.detail?.chatId ?? ny.chatId)
+                )
+              },
+              onToggleRefresh: () => nyStore.toggle('drawer', nyRef)
+            })
+          )
+        }
+      }
+
       list.appendChild(card)
+    }
+
+    if (totalCount > 4) {
+      const remaining = totalCount - 4
+      const moreBtn = el(
+        'button',
+        'bf-detail-ny-expand-more bf-tabular-nums',
+        this.needsYouExpanded
+          ? msg.detailCollapseList
+          : `+${remaining} · ${msg.detailExpandMore(remaining)}`
+      )
+      moreBtn.type = 'button'
+      moreBtn.addEventListener('click', (e) => {
+        e.stopPropagation()
+        this.needsYouExpanded = !this.needsYouExpanded
+        this.renderBody(bot, detail)
+      })
+      list.appendChild(moreBtn)
     }
 
     sec.appendChild(list)

@@ -5,6 +5,11 @@ import {
   getBotStatePriority
 } from '../protocol.ts'
 import { type LocaleCode, type UiMessages, getLocalizedGroupName } from './i18n.ts'
+import {
+  type NeedsYouReplyItemRef,
+  type NeedsYouReplyStore,
+  createNeedsYouReceiptElement
+} from './needs-you-reply.ts'
 import { createWindowsStackSvg, svgEl } from './svg-icons.ts'
 
 export const GANTRY_MAX_LIVE_CANVASES = 6
@@ -40,6 +45,8 @@ export interface GantryStageCallbacks {
     options?: { initialTab?: 'tasks' | 'chats' }
   ) => void
   onOpenBotMenu: (bot: FleetBotNode, anchorEl: HTMLElement) => void
+  onFocusNeedsYou?: (botId: string, itemUid?: string, chatId?: string | null) => void
+  nyReplyStore?: NeedsYouReplyStore
   prefersReducedMotion: () => boolean
 }
 
@@ -114,10 +121,11 @@ interface PadDomEntry {
   dotEl: HTMLElement
   codeEl: HTMLElement
   nameEl: HTMLElement
-  beaconEl: HTMLElement
+  beaconEl: HTMLButtonElement
   menuBtn: HTMLButtonElement
   chatsBtn: HTMLButtonElement
   wrapEl: HTMLElement
+  consoleEl: HTMLElement
   canvasEl: HTMLCanvasElement
   ctx: CanvasRenderingContext2D | null
   hudEl: HTMLElement
@@ -759,15 +767,15 @@ function draw3DCylinderStage(
     }
   }
 
-  // Static physical "REMOVE BEFORE FLIGHT" ribbon for T-HOLD stages (offset cleanly below 0.5h leader line)
+  // Static physical "REMOVE BEFORE FLIGHT" ribbon for T-HOLD stages (offset cleanly clear of S1 chip)
   if (isHold) {
-    const flagX = cx + r + 2
-    const flagY = topY + h * 0.76
+    const flagX = cx - r - 17
+    const flagY = topY + h * 0.72
     ctx.beginPath()
-    ctx.moveTo(flagX, flagY)
-    ctx.lineTo(flagX + 15, flagY - 2.5)
-    ctx.lineTo(flagX + 13.5, flagY + 4.5)
-    ctx.lineTo(flagX, flagY + 2.5)
+    ctx.moveTo(flagX + 15, flagY)
+    ctx.lineTo(flagX, flagY - 2.5)
+    ctx.lineTo(flagX + 1.5, flagY + 4.5)
+    ctx.lineTo(flagX + 15, flagY + 2.5)
     ctx.closePath()
     ctx.fillStyle = pal.holdColor
     ctx.fill()
@@ -1341,6 +1349,8 @@ export class GantryStageController {
   private readonly boundStepAnimation: (ts: number) => void
   private readonly boundVisibilityChange: () => void
   private readonly boundWindowResize: () => void
+  private unsubscribeNyStore: (() => void) | null = null
+  private lastNySurfaceSig = ''
 
   constructor(host: HTMLElement, callbacks: GantryStageCallbacks) {
     this.host = host
@@ -1367,6 +1377,21 @@ export class GantryStageController {
     }
     if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
       window.addEventListener('resize', this.boundWindowResize)
+    }
+    if (callbacks.nyReplyStore) {
+      this.unsubscribeNyStore = callbacks.nyReplyStore.subscribe(() => {
+        if (this.disposed || this.hidden) return
+        const sig = callbacks.nyReplyStore!.getSurfaceRenderSig('gantry')
+        if (sig === this.lastNySurfaceSig) return
+        this.lastNySurfaceSig = sig
+        for (const entry of this.padsById.values()) {
+          this.syncPadHeaderAndChrome(entry, entry.lastMsg)
+          this.syncHoldConsole(entry)
+          if (entry.isLiveCanvas && !this.isDocumentHidden()) {
+            this.paintPadFrame(entry, this.nowMs())
+          }
+        }
+      })
     }
     this.initIntersectionObserver()
   }
@@ -1610,6 +1635,7 @@ export class GantryStageController {
       }
 
       this.syncPadHeaderAndChrome(entry, msg)
+      this.syncHoldConsole(entry)
     })
 
     // Keep persistent pad DOM nodes in sorted order without destroying canvases
@@ -1656,6 +1682,8 @@ export class GantryStageController {
 
   dispose(): void {
     this.disposed = true
+    this.unsubscribeNyStore?.()
+    this.unsubscribeNyStore = null
     this.hoveredHelperId = null
     this.clearResonanceBeams()
     this.pauseAndReleaseCanvases()
@@ -1675,7 +1703,7 @@ export class GantryStageController {
   }
 
   private createPadEntry(bot: FleetBotNode, locale: LocaleCode, msg: UiMessages): PadDomEntry {
-    const cardEl = el('article', 'bf-gantry-pad')
+    const cardEl = el('article', 'bf-gantry-pad bf-gantry-pad-card')
     cardEl.dataset.gantryPad = bot.id
 
     // Top beam header: project dot + code + name | alert beacon + menu + chats button
@@ -1690,7 +1718,8 @@ export class GantryStageController {
     titleWrap.appendChild(nameEl)
 
     const rightWrap = el('div', 'bf-gantry-pad-header-right')
-    const beaconEl = el('span', 'bf-gantry-pad-beacon bf-tabular-nums')
+    const beaconEl = el('button', 'bf-gantry-pad-beacon bf-tabular-nums')
+    beaconEl.type = 'button'
 
     const menuBtn = el('button', 'bf-gantry-menu-btn', '⋯')
     menuBtn.type = 'button'
@@ -1732,6 +1761,11 @@ export class GantryStageController {
     wrapEl.appendChild(orbitOverlayEl)
     cardEl.appendChild(wrapEl)
 
+    // Pad Hold-Clearance Console mounted strictly below .bf-gantry-canvas-wrap (never covers canvas)
+    const consoleEl = el('div', 'bf-gantry-hold-console')
+    consoleEl.hidden = true
+    cardEl.appendChild(consoleEl)
+
     const entry: PadDomEntry = {
       botId: bot.id,
       cardEl,
@@ -1742,6 +1776,7 @@ export class GantryStageController {
       menuBtn,
       chatsBtn,
       wrapEl,
+      consoleEl,
       canvasEl,
       ctx,
       hudEl,
@@ -1766,6 +1801,11 @@ export class GantryStageController {
     menuBtn.addEventListener('click', (e) => {
       e.stopPropagation()
       this.callbacks.onOpenBotMenu(entry.bot, menuBtn)
+    })
+
+    beaconEl.addEventListener('click', (e) => {
+      e.stopPropagation()
+      this.handlePadHoldToggle(entry)
     })
 
     chatsBtn.addEventListener('click', (e) => {
@@ -1842,13 +1882,113 @@ export class GantryStageController {
     return entry
   }
 
+  private handlePadHoldToggle(entry: PadDomEntry): void {
+    const nyStore = this.callbacks.nyReplyStore
+    if (entry.padAlert !== 'hold') return
+    const firstItem = nyStore?.getFirstOpenableItem(entry.bot) ?? null
+    if (nyStore && firstItem && firstItem.number !== null) {
+      const ref: NeedsYouReplyItemRef = {
+        botId: entry.bot.id,
+        itemNumber: firstItem.number,
+        itemUid: firstItem.uid,
+        title: firstItem.title,
+        question: firstItem.question,
+        chatId: firstItem.chatId
+      }
+      nyStore.toggle('gantry', ref)
+      return
+    }
+    const fallback = entry.bot.needsYouItems[0]
+    if (fallback && this.callbacks.onFocusNeedsYou) {
+      this.callbacks.onFocusNeedsYou(entry.bot.id, fallback.uid, fallback.chatId)
+    }
+  }
+
+  private syncHoldConsole(entry: PadDomEntry): void {
+    const nyStore = this.callbacks.nyReplyStore
+    const consoleEl = entry.consoleEl
+    if (!nyStore) {
+      consoleEl.hidden = true
+      consoleEl.replaceChildren()
+      return
+    }
+
+    // 1. If a numbered needsYouItem of this bot is currently expanded in gantry -> mount persistent panel
+    for (const item of entry.bot.needsYouItems) {
+      if (item.number === null) continue
+      if (nyStore.isOpen('gantry', entry.bot.id, item.number)) {
+        const ref: NeedsYouReplyItemRef = {
+          botId: entry.bot.id,
+          itemNumber: item.number,
+          itemUid: item.uid,
+          title: item.title,
+          question: item.question,
+          chatId: item.chatId
+        }
+        const panel = nyStore.getOrCreatePanel('gantry', ref, entry.lastMsg, {
+          showHeader: true,
+          showNativeJumpInFooter: false,
+          onClose: () => nyStore.collapseSurface('gantry')
+        })
+        consoleEl.hidden = false
+        if (panel.el.parentElement !== consoleEl) {
+          consoleEl.replaceChildren(panel.el)
+        }
+        return
+      }
+    }
+
+    // 2. If any item of this bot is in dispatched_waiting -> converge to compact single-line telemetry receipt
+    for (const item of entry.bot.needsYouItems) {
+      if (item.number === null) continue
+      const nyEntry = nyStore.getEntry(entry.bot.id, item.number)
+      if (nyEntry && nyEntry.phase === 'dispatched_waiting') {
+        consoleEl.hidden = false
+        consoleEl.replaceChildren(
+          createNeedsYouReceiptElement({
+            entry: nyEntry,
+            msg: entry.lastMsg,
+            compact: true,
+            prefixNumber: true,
+            onFocusNative: () =>
+              this.callbacks.onFocusNeedsYou?.(
+                entry.bot.id,
+                item.uid,
+                nyEntry.detail?.chatId ?? item.chatId
+              ),
+            onToggleRefresh: () =>
+              nyStore.toggle('gantry', {
+                botId: entry.bot.id,
+                itemNumber: item.number!,
+                itemUid: item.uid,
+                title: item.title,
+                question: item.question,
+                chatId: item.chatId
+              })
+          })
+        )
+        return
+      }
+    }
+
+    consoleEl.hidden = true
+    consoleEl.replaceChildren()
+  }
+
   private syncPadHeaderAndChrome(entry: PadDomEntry, msg: UiMessages): void {
     const { bot, padAlert, sim } = entry
-    entry.cardEl.classList.toggle('is-hold', padAlert === 'hold')
+    const nyStore = this.callbacks.nyReplyStore
+    const isResuming = Boolean(
+      padAlert === 'hold' && nyStore && nyStore.areAllBotItemsDispatched(bot)
+    )
+    const firstHoldItem = nyStore?.getFirstOpenableItem(bot) ?? null
+
+    entry.cardEl.classList.toggle('is-hold', padAlert === 'hold' && !isResuming)
+    entry.cardEl.classList.toggle('is-resuming', isResuming)
     entry.cardEl.classList.toggle('is-fault', padAlert === 'fault')
     entry.cardEl.classList.toggle('is-orbit', sim.phase === 'orbit')
 
-    if (padAlert === 'hold') {
+    if (padAlert === 'hold' && !isResuming) {
       entry.cardEl.setAttribute('data-pad-alert', 'hold')
     } else if (padAlert === 'fault') {
       entry.cardEl.setAttribute('data-pad-alert', 'fault')
@@ -1877,17 +2017,24 @@ export class GantryStageController {
     }
     entry.chatsBtn.replaceChildren(...chatsChildren)
 
-    // Beacon text
+    // Beacon text & interactivity
     let beaconClass = 'bf-gantry-pad-beacon bf-tabular-nums '
+    entry.beaconEl.removeAttribute('data-ny-toggle')
     if (sim.phase === 'orbit') {
       beaconClass += 'is-orbit'
       entry.beaconEl.textContent = msg.gantryOrbitBadge
     } else if (sim.phase === 'liftoff') {
       beaconClass += 'is-liftoff'
       entry.beaconEl.textContent = 'LIFTOFF'
+    } else if (isResuming) {
+      beaconClass += 'is-resuming'
+      entry.beaconEl.textContent = 'RESUMING'
     } else if (padAlert === 'hold') {
       beaconClass += 'is-hold'
-      entry.beaconEl.textContent = 'T-HOLD'
+      entry.beaconEl.textContent = firstHoldItem ? 'T-HOLD ▾' : 'T-HOLD'
+      if (firstHoldItem && firstHoldItem.number !== null) {
+        entry.beaconEl.setAttribute('data-ny-toggle', String(firstHoldItem.number))
+      }
     } else if (padAlert === 'fault') {
       beaconClass += 'is-fault'
       entry.beaconEl.textContent = 'FAULT'
@@ -2296,10 +2443,14 @@ export class GantryStageController {
           ignitionGlow: sim.ignitionAmt
         })
 
-        // Worker propulsion stage cylinder
+        // Worker propulsion stage cylinder (retract REMOVE BEFORE FLIGHT ribbon once dispatched!)
+        const holdRetracted = Boolean(
+          this.callbacks.nyReplyStore &&
+            this.callbacks.nyReplyStore.areAllBotItemsDispatched(entry.bot)
+        )
         draw3DCylinderStage(ctx, rocketCX, topY, stageH, rocketR, sim.yaw, pal, {
           isLocked: w.prLink !== null,
-          isHold: w.state === 'blocked',
+          isHold: w.state === 'blocked' && !holdRetracted,
           isFault: w.state === 'failed',
           isWaiting: w.state === 'waiting',
           isCarbon: false,
@@ -2343,8 +2494,12 @@ export class GantryStageController {
 
       // If 0 workers, render a sleek core booster barrel beneath nosecone
       if (visibleCount === 0) {
+        const holdRetracted = Boolean(
+          this.callbacks.nyReplyStore &&
+            this.callbacks.nyReplyStore.areAllBotItemsDispatched(entry.bot)
+        )
         draw3DCylinderStage(ctx, rocketCX, engineY - 46, 46, rocketR, sim.yaw, pal, {
-          isHold: entry.padAlert === 'hold',
+          isHold: entry.padAlert === 'hold' && !holdRetracted,
           isFault: entry.padAlert === 'fault',
           isWaiting: entry.bot.state === 'waiting',
           ignitionGlow: sim.ignitionAmt
@@ -2443,6 +2598,11 @@ export class GantryStageController {
   private syncPadHud(entry: PadDomEntry, anchors: HudAnchors): void {
     const { bot, sim, lastMsg: msg } = entry
     const hideStageChips = sim.phase === 'liftoff'
+    const isResuming = Boolean(
+      entry.padAlert === 'hold' &&
+        this.callbacks.nyReplyStore &&
+        this.callbacks.nyReplyStore.areAllBotItemsDispatched(bot)
+    )
 
     const sig = [
       entry.lastLocale,
@@ -2451,6 +2611,7 @@ export class GantryStageController {
       bot.avatarKey ?? '',
       bot.state,
       entry.padAlert,
+      isResuming ? 'R' : 'H0',
       sim.phase,
       hideStageChips ? 'H' : 'V',
       String(entry.overflowCount),
@@ -2493,7 +2654,9 @@ export class GantryStageController {
           const w = s.worker
           const status =
             w.state === 'blocked'
-              ? 'hold'
+              ? isResuming
+                ? 'resuming'
+                : 'hold'
               : w.state === 'failed'
                 ? 'fault'
                 : w.state === 'waiting'
@@ -2513,17 +2676,19 @@ export class GantryStageController {
           }
           const stageLabel = w.taskTitle || w.name
           const visibleStatusToken =
-            status === 'hold'
-              ? 'T-HOLD'
-              : status === 'fault'
-                ? 'FAULT'
-                : w.prLink !== null
-                  ? w.prLink.label
-                  : status === 'waiting'
-                    ? msg.badgeWaiting
-                    : status === 'done'
-                      ? msg.badgeJustFinished
-                      : msg.badgeRunning
+            status === 'resuming'
+              ? 'RESUMING'
+              : status === 'hold'
+                ? 'T-HOLD'
+                : status === 'fault'
+                  ? 'FAULT'
+                  : w.prLink !== null
+                    ? w.prLink.label
+                    : status === 'waiting'
+                      ? msg.badgeWaiting
+                      : status === 'done'
+                        ? msg.badgeJustFinished
+                        : msg.badgeRunning
           const accessibleLabel = `S${s.idx + 1} ${stageLabel} · ${visibleStatusToken}`
           chipBtn.title = accessibleLabel
           chipBtn.setAttribute('aria-label', accessibleLabel)
@@ -2534,7 +2699,9 @@ export class GantryStageController {
 
           chipBtn.appendChild(el('span', 'bf-gantry-stage-text', `S${s.idx + 1} ${stageLabel}`))
 
-          if (status === 'hold') {
+          if (status === 'resuming') {
+            chipBtn.appendChild(el('span', 'bf-gantry-stage-tag is-resuming', 'RESUMING'))
+          } else if (status === 'hold') {
             chipBtn.appendChild(el('span', 'bf-gantry-stage-tag is-hold', 'T-HOLD'))
           } else if (status === 'fault') {
             chipBtn.appendChild(el('span', 'bf-gantry-stage-tag is-fault', 'FAULT'))
@@ -2546,6 +2713,13 @@ export class GantryStageController {
 
           chipBtn.addEventListener('click', (e) => {
             e.stopPropagation()
+            if (status === 'hold' && this.callbacks.nyReplyStore) {
+              const firstItem = this.callbacks.nyReplyStore.getFirstOpenableItem(entry.bot)
+              if (firstItem && firstItem.number !== null) {
+                this.handlePadHoldToggle(entry)
+                return
+              }
+            }
             this.callbacks.onOpenBotDetail(entry.bot, chipBtn, { initialTab: 'tasks' })
           })
           frag.appendChild(chipBtn)

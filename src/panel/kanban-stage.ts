@@ -18,6 +18,11 @@ import {
 import { formatRelativeTime } from './card-detail.ts'
 import type { LocaleCode, UiMessages } from './i18n.ts'
 import {
+  type NeedsYouReplyItemRef,
+  type NeedsYouReplyStore,
+  createNeedsYouReceiptElement
+} from './needs-you-reply.ts'
+import {
   createAlertTriangleSvg,
   createBellSvg,
   createCheckSvg,
@@ -159,6 +164,7 @@ export interface KanbanStageCallbacks {
   onFocusWorker?: (botId: string, workerId: string) => void
   onFocusCompletion?: (completionId: string) => void
   onOpenExternalPr?: (url: string, completionId?: string) => void
+  nyReplyStore?: NeedsYouReplyStore
   prefersReducedMotion: () => boolean
 }
 
@@ -350,6 +356,8 @@ export class KanbanStageController {
   private stripIdleBtn: HTMLButtonElement | null = null
   private idleMenuEl: HTMLElement | null = null
   private readonly onDocumentClickBound: (ev: Event) => void
+  private unsubscribeNyStore: (() => void) | null = null
+  private lastNySurfaceSig = ''
 
   constructor(host: HTMLElement, callbacks: KanbanStageCallbacks) {
     this.host = host
@@ -365,6 +373,15 @@ export class KanbanStageController {
     }
     if (typeof document !== 'undefined') {
       document.addEventListener('click', this.onDocumentClickBound)
+    }
+    if (callbacks.nyReplyStore) {
+      this.unsubscribeNyStore = callbacks.nyReplyStore.subscribe(() => {
+        if (this.disposed || this.hidden) return
+        const sig = callbacks.nyReplyStore!.getSurfaceRenderSig('kanban')
+        if (sig === this.lastNySurfaceSig) return
+        this.lastNySurfaceSig = sig
+        this.syncUrgentNeedsYouInPlace()
+      })
     }
   }
 
@@ -601,6 +618,8 @@ export class KanbanStageController {
     this.visibilityGen += 1
     this.idleMenuOpen = false
     this.clearDebounceTimer()
+    this.unsubscribeNyStore?.()
+    this.unsubscribeNyStore = null
     this.activeFetchGen = null
     this.fetchDirty = false
     if (typeof document !== 'undefined') {
@@ -777,7 +796,33 @@ export class KanbanStageController {
     const resolvedById = new Map<string, ResolvedBotState>()
 
     bots.forEach((bot, inputIdx) => {
-      const botData = this.kanbanData?.bots?.[bot.id] ?? null
+      const botData =
+        this.kanbanData?.bots?.[bot.id] ??
+        (this.kanbanData === null && bot.needsYouItems.length > 0
+          ? {
+              botId: bot.id,
+              plannedItems: [],
+              inProgressItems: [],
+              waitingItems: [],
+              needsYouItems: bot.needsYouItems.map((ny) => ({
+                uid: ny.uid,
+                number: ny.number,
+                status: 'needs_you' as const,
+                title: ny.title,
+                doneMeans: null,
+                question: ny.question,
+                waitText: null,
+                waitAt: null,
+                chatId: ny.chatId,
+                chatKind: ny.chatKind,
+                prLink: ny.prLink,
+                dispatchRefs: [],
+                createdAt: null,
+                updatedAt: bot.lastActivityAt
+              })),
+              truncatedCounts: { planned: 0, inProgress: 0, waiting: 0, needsYou: 0 }
+            }
+          : null)
       const histState = this.botHistoryMap.get(bot.id)
       const columns = buildBotKanbanColumns({
         bot,
@@ -1589,7 +1634,7 @@ export class KanbanStageController {
       )
       const list = el('div', 'bf-kanban-urgent-list')
       for (const row of filteredUrgent) {
-        list.appendChild(this.buildActiveRow(row.bot, row.card, true, showRowBotBadge))
+        list.appendChild(this.buildActiveRow(row.bot, row.card, true, showRowBotBadge, msg))
       }
       sec.appendChild(list)
       frag.appendChild(sec)
@@ -1614,7 +1659,7 @@ export class KanbanStageController {
 
       const sheet = el('div', 'bf-kanban-sheet')
       for (const row of visibleRows) {
-        sheet.appendChild(this.buildActiveRow(row.bot, row.card, false, showRowBotBadge))
+        sheet.appendChild(this.buildActiveRow(row.bot, row.card, false, showRowBotBadge, msg))
       }
       sec.appendChild(sheet)
 
@@ -1949,18 +1994,46 @@ export class KanbanStageController {
     bot: FleetBotNode,
     card: KanbanCard,
     isUrgent: boolean,
-    showRowBotBadge: boolean
+    showRowBotBadge: boolean,
+    msg?: UiMessages
   ): HTMLElement {
     const tier: KanbanActiveTier = card.tier ?? 'running'
+    const nyStore = this.callbacks.nyReplyStore
+    const isUrgentNy = Boolean(isUrgent && tier === 'needs_you' && card.item)
+    const nyNumber = isUrgentNy ? card.item!.number : null
+    const nyEntry =
+      nyStore && nyNumber !== null ? nyStore.getEntry(bot.id, nyNumber) : null
+    const isDispatched = Boolean(nyEntry && nyEntry.phase === 'dispatched_waiting')
+    const isNyOpen = Boolean(nyStore && nyNumber !== null && nyStore.isOpen('kanban', bot.id, nyNumber))
+    const hasNyDraft = Boolean(nyStore && nyNumber !== null && nyStore.hasDraft(bot.id, nyNumber))
+    const nyRef: NeedsYouReplyItemRef | null =
+      isUrgentNy && nyNumber !== null && card.item
+        ? {
+            botId: bot.id,
+            itemNumber: nyNumber,
+            itemUid: card.item.uid,
+            title: card.item.title,
+            question: card.item.question,
+            chatId: card.item.chatId
+          }
+        : null
+
     const row = el(
       'div',
-      `bf-kanban-card ${isUrgent ? 'bf-kanban-card--urgent' : 'bf-kanban-card--row'} bf-kanban-card--tier-${tier}`
+      `bf-kanban-card ${isUrgent ? 'bf-kanban-card--urgent' : 'bf-kanban-card--row'} bf-kanban-card--tier-${tier}${isDispatched ? ' bf-kanban-card--dispatched' : ''}`
     )
     row.dataset.kanbanCard = card.id
     row.dataset.kanbanCardOrigin = card.origin
     row.dataset.kanbanCardTier = tier
     row.dataset.kanbanCardSection = isUrgent ? 'urgent' : 'active'
     row.dataset.kanbanCardSurface = isUrgent ? 'urgent' : 'normal'
+    if (nyRef) {
+      row.dataset.nyBotId = bot.id
+      row.dataset.nyItemNum = String(nyRef.itemNumber)
+      row.dataset.nyItemUid = nyRef.itemUid
+      row.dataset.nyItemTitle = nyRef.title
+      if (nyRef.chatId) row.dataset.nyChatId = nyRef.chatId
+    }
 
     const line1 = el('div', 'bf-kanban-card-row1')
     line1.appendChild(createTierGlyph(tier))
@@ -1975,6 +2048,12 @@ export class KanbanStageController {
     const titleEl = el('span', 'bf-kanban-card-title', displayTitle)
     titleEl.title = card.title
     line1.appendChild(titleEl)
+
+    if (hasNyDraft && !isNyOpen && msg) {
+      const draftDot = el('span', 'bf-ny-draft-dot')
+      draftDot.title = msg.nyReplyDraftIndicatorTooltip
+      line1.appendChild(draftDot)
+    }
 
     // Inline right-aligned metadata cluster
     const metaCluster = el('div', 'bf-kanban-row-meta')
@@ -2011,6 +2090,39 @@ export class KanbanStageController {
       metaCluster.appendChild(this.buildRowBotMicroBadge(bot))
     }
 
+    if (isUrgentNy && card.item) {
+      const nyActions = el('div', 'bf-kanban-ny-actions')
+      if (nyStore && nyRef) {
+        const toggleBtn = el('button', 'bf-kanban-ny-toggle-btn', isNyOpen ? '▴' : '▾')
+        toggleBtn.type = 'button'
+        toggleBtn.setAttribute('data-ny-toggle', String(nyRef.itemNumber))
+        toggleBtn.setAttribute('aria-expanded', String(isNyOpen))
+        if (msg) {
+          const tip = isNyOpen ? msg.nyReplyCollapseTooltip : msg.nyReplyExpandTooltip
+          toggleBtn.title = tip
+          toggleBtn.setAttribute('aria-label', tip)
+        }
+        toggleBtn.addEventListener('click', (e) => {
+          e.stopPropagation()
+          nyStore.toggle('kanban', nyRef)
+        })
+        nyActions.appendChild(toggleBtn)
+      }
+      const jumpBtn = el('button', 'bf-ny-native-jump', '↗')
+      jumpBtn.type = 'button'
+      jumpBtn.setAttribute('data-ny-native-jump', '1')
+      if (msg) {
+        jumpBtn.title = msg.detailGoDecide
+        jumpBtn.setAttribute('aria-label', `${card.item.title} — ${msg.detailGoDecide}`)
+      }
+      jumpBtn.addEventListener('click', (e) => {
+        e.stopPropagation()
+        this.callbacks.onFocusNeedsYou?.(bot.id, card.item!.uid, card.item!.chatId)
+      })
+      nyActions.appendChild(jumpBtn)
+      metaCluster.appendChild(nyActions)
+    }
+
     if (metaCluster.children.length > 0) {
       line1.appendChild(metaCluster)
     }
@@ -2025,10 +2137,41 @@ export class KanbanStageController {
       row.appendChild(reasonEl)
     }
 
+    if (nyStore && nyRef && msg) {
+      if (isNyOpen) {
+        const panel = nyStore.getOrCreatePanel('kanban', nyRef, msg, {
+          showNativeJumpInFooter: false,
+          hideReceiptNativeJump: true
+        })
+        row.appendChild(panel.el)
+      } else if (isDispatched && nyEntry) {
+        row.appendChild(
+          createNeedsYouReceiptElement({
+            entry: nyEntry,
+            msg,
+            hideNativeJump: true,
+            onFocusNative: () =>
+              this.callbacks.onFocusNeedsYou?.(
+                bot.id,
+                card.item!.uid,
+                nyEntry.detail?.chatId ?? card.item!.chatId
+              ),
+            onToggleRefresh: () => nyStore.toggle('kanban', nyRef)
+          })
+        )
+      }
+    }
+
     this.wireRowActivation(row, () => {
-      if (tier === 'needs_you' && card.item && this.callbacks.onFocusNeedsYou) {
-        this.callbacks.onFocusNeedsYou(bot.id, card.item.uid, card.item.chatId)
-        return
+      if (tier === 'needs_you' && card.item) {
+        if (nyStore && nyRef) {
+          nyStore.toggle('kanban', nyRef)
+          return
+        }
+        if (this.callbacks.onFocusNeedsYou) {
+          this.callbacks.onFocusNeedsYou(bot.id, card.item.uid, card.item.chatId)
+          return
+        }
       }
       if (card.origin === 'synthetic_worker' && card.worker && this.callbacks.onFocusWorker) {
         this.callbacks.onFocusWorker(bot.id, card.worker.id)
@@ -2046,6 +2189,106 @@ export class KanbanStageController {
     })
 
     return row
+  }
+
+  private syncUrgentNeedsYouInPlace(): void {
+    const nyStore = this.callbacks.nyReplyStore
+    if (!nyStore || !this.indexEl || !this.lastInput) return
+    const { msg, bots } = this.lastInput
+    const botById = new Map(bots.map((b) => [b.id, b]))
+    const rows = Array.from(
+      this.indexEl.querySelectorAll<HTMLElement>(
+        '.bf-kanban-card--urgent[data-ny-bot-id][data-ny-item-num]'
+      )
+    )
+    for (const row of rows) {
+      const botId = row.dataset.nyBotId
+      const numRaw = row.dataset.nyItemNum
+      const itemUid = row.dataset.nyItemUid ?? ''
+      const title = row.dataset.nyItemTitle ?? ''
+      const chatId = row.dataset.nyChatId ?? null
+      if (!botId || !numRaw) continue
+      const itemNum = Number(numRaw)
+      if (!Number.isInteger(itemNum)) continue
+
+      const bot = botById.get(botId)
+      const nyItem = bot?.needsYouItems.find((i) => i.number === itemNum)
+      const nyRef: NeedsYouReplyItemRef = {
+        botId,
+        itemNumber: itemNum,
+        itemUid: nyItem?.uid ?? itemUid,
+        title: nyItem?.title ?? title,
+        question: nyItem?.question ?? null,
+        chatId: nyItem?.chatId ?? chatId
+      }
+
+      const entry = nyStore.getEntry(botId, itemNum)
+      const isDispatched = Boolean(entry && entry.phase === 'dispatched_waiting')
+      const isOpen = nyStore.isOpen('kanban', botId, itemNum)
+      const hasDraft = nyStore.hasDraft(botId, itemNum)
+
+      row.classList.toggle('bf-kanban-card--dispatched', isDispatched)
+
+      const toggleBtn = row.querySelector<HTMLButtonElement>(`[data-ny-toggle="${itemNum}"]`)
+      if (toggleBtn) {
+        toggleBtn.textContent = isOpen ? '▴' : '▾'
+        toggleBtn.setAttribute('aria-expanded', String(isOpen))
+        const tip = isOpen ? msg.nyReplyCollapseTooltip : msg.nyReplyExpandTooltip
+        toggleBtn.title = tip
+        toggleBtn.setAttribute('aria-label', tip)
+      }
+
+      const line1 = row.querySelector<HTMLElement>('.bf-kanban-card-row1')
+      const existingDot = line1?.querySelector<HTMLElement>('.bf-ny-draft-dot')
+      if (hasDraft && !isOpen) {
+        if (line1 && !existingDot) {
+          const dot = el('span', 'bf-ny-draft-dot')
+          dot.title = msg.nyReplyDraftIndicatorTooltip
+          const meta = line1.querySelector('.bf-kanban-row-meta')
+          if (meta) line1.insertBefore(dot, meta)
+          else line1.appendChild(dot)
+        }
+      } else if (existingDot) {
+        existingDot.remove()
+      }
+
+      const existingPanel = row.querySelector<HTMLElement>(`[data-ny-reply-panel="${itemNum}"]`)
+      const existingReceipt = row.querySelector<HTMLElement>(`[data-ny-receipt="${itemNum}"]`)
+
+      if (isOpen) {
+        if (existingReceipt && (!existingPanel || !existingPanel.contains(existingReceipt))) {
+          existingReceipt.remove()
+        }
+        const panel = nyStore.getOrCreatePanel('kanban', nyRef, msg, {
+          showNativeJumpInFooter: false,
+          hideReceiptNativeJump: true
+        })
+        if (panel.el.parentElement !== row) {
+          row.appendChild(panel.el)
+        }
+      } else {
+        if (existingPanel) existingPanel.remove()
+        if (isDispatched && entry) {
+          if (existingReceipt) existingReceipt.remove()
+          row.appendChild(
+            createNeedsYouReceiptElement({
+              entry,
+              msg,
+              hideNativeJump: true,
+              onFocusNative: () =>
+                this.callbacks.onFocusNeedsYou?.(
+                  botId,
+                  nyRef.itemUid,
+                  entry.detail?.chatId ?? nyRef.chatId
+                ),
+              onToggleRefresh: () => nyStore.toggle('kanban', nyRef)
+            })
+          )
+        } else if (existingReceipt) {
+          existingReceipt.remove()
+        }
+      }
+    }
   }
 
   private buildPlannedRow(
