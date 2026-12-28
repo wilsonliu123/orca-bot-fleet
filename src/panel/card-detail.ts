@@ -716,15 +716,117 @@ export class CardDetailController {
         this.lastNySurfaceSig = sig
         this.syncDrawerRect()
         if (this.state.activeTab === 'tasks') {
-          const bot = this.cb.getBotById(this.state.botId)
-          if (bot) {
-            const liveScrollTop = this.bodyEl?.scrollTop ?? 0
-            this.renderBody(bot, this.currentDetail)
-            if (this.bodyEl) this.bodyEl.scrollTop = liveScrollTop
-          }
+          this.syncDrawerNeedsYouInPlace()
         }
       })
     }
+  }
+
+  dispose(): void {
+    this.unsubscribeNyStore?.()
+    this.unsubscribeNyStore = null
+    this.clearTimers()
+    this.forceUnmountImmediate()
+  }
+
+  private syncDrawerNeedsYouInPlace(): void {
+    const nyStore = this.cb.nyReplyStore
+    if (!nyStore || !this.bodyEl || !this.state.botId) return
+    const bot = this.cb.getBotById(this.state.botId)
+    const detail = this.currentDetail
+    if (!bot || !detail) return
+    const { msg } = this.cb.getLocaleAndMsg()
+    const nyByNum = new Map<number, (typeof detail.needsYouItems)[number]>()
+    for (const item of detail.needsYouItems) {
+      if (item.number !== null) nyByNum.set(item.number, item)
+    }
+
+    const cards = Array.from(
+      this.bodyEl.querySelectorAll<HTMLElement>('.bf-detail-ny-card[data-ny-item-num]')
+    )
+    for (const card of cards) {
+      const numRaw = card.dataset.nyItemNum
+      if (!numRaw) continue
+      const nyNumber = Number(numRaw)
+      if (!Number.isInteger(nyNumber)) continue
+      const ny = nyByNum.get(nyNumber)
+      if (!ny) continue
+
+      const nyEntry = nyStore.getEntry(bot.id, nyNumber)
+      const isDispatched = Boolean(nyEntry && nyEntry.phase === 'dispatched_waiting')
+      const isOpen = nyStore.isOpen('drawer', bot.id, nyNumber)
+      const hasDraft = nyStore.hasDraft(bot.id, nyNumber)
+
+      card.classList.toggle('is-dispatched', isDispatched)
+
+      const toggleBtn = card.querySelector<HTMLButtonElement>(`[data-ny-toggle="${nyNumber}"]`)
+      if (toggleBtn) {
+        toggleBtn.setAttribute('aria-expanded', String(isOpen))
+        toggleBtn.title = isOpen ? msg.nyReplyCollapseTooltip : msg.nyReplyExpandTooltip
+        const titleRow = toggleBtn.querySelector<HTMLElement>('.bf-detail-ny-title')
+        const existingDot = titleRow?.querySelector<HTMLElement>('.bf-ny-draft-dot')
+        if (hasDraft && !isOpen) {
+          if (titleRow && !existingDot) {
+            const dot = el('span', 'bf-ny-draft-dot')
+            dot.title = msg.nyReplyDraftIndicatorTooltip
+            titleRow.appendChild(dot)
+          }
+        } else if (existingDot) {
+          existingDot.remove()
+        }
+      }
+
+      const nyRef: NeedsYouReplyItemRef = {
+        botId: bot.id,
+        itemNumber: nyNumber,
+        itemUid: ny.uid,
+        title: ny.title,
+        question: ny.question,
+        chatId: ny.chatId
+      }
+
+      const existingPanel = card.querySelector<HTMLElement>(`[data-ny-reply-panel="${nyNumber}"]`)
+      const existingReceipt = card.querySelector<HTMLElement>(`[data-ny-receipt="${nyNumber}"]`)
+
+      if (isOpen) {
+        if (existingReceipt && (!existingPanel || !existingPanel.contains(existingReceipt))) {
+          existingReceipt.remove()
+        }
+        const panel = nyStore.getOrCreatePanel('drawer', nyRef, msg, {
+          showNativeJumpInFooter: false,
+          hideReceiptNativeJump: true,
+          onFocusNative: () => {
+            void this.runTaskFocusAndClose(() =>
+              this.cb.onFocusNeedsYou(bot.id, ny.uid, nyEntry?.detail?.chatId ?? ny.chatId)
+            )
+          }
+        })
+        if (panel.el.parentElement !== card) {
+          card.appendChild(panel.el)
+        }
+      } else {
+        if (existingPanel) existingPanel.remove()
+        if (isDispatched && nyEntry) {
+          if (existingReceipt) existingReceipt.remove()
+          card.appendChild(
+            createNeedsYouReceiptElement({
+              entry: nyEntry,
+              msg,
+              hideNativeJump: true,
+              onFocusNative: () => {
+                void this.runTaskFocusAndClose(() =>
+                  this.cb.onFocusNeedsYou(bot.id, ny.uid, nyEntry.detail?.chatId ?? ny.chatId)
+                )
+              },
+              onToggleRefresh: () => nyStore.toggle('drawer', nyRef)
+            })
+          )
+        } else if (existingReceipt) {
+          existingReceipt.remove()
+        }
+      }
+    }
+    this.syncBodyScrollFade()
   }
 
   private hasExpandedReplyInDrawer(): boolean {
@@ -3487,6 +3589,9 @@ export class CardDetailController {
           : null
 
       const card = el('div', `bf-detail-ny-card${isDispatched ? ' is-dispatched' : ''}`)
+      if (nyNumber !== null) {
+        card.dataset.nyItemNum = String(nyNumber)
+      }
       const head = el('div', 'bf-detail-ny-head')
       const content = el('div', 'bf-detail-ny-content')
       const cleanTitle = sanitizeDisplayTitle(ny.title)

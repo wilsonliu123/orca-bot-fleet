@@ -1089,11 +1089,16 @@ html[data-bf-theme="cvd"] .bf-tc-ny-item {
 }
 
 /* Office: Clickable Placard + Dispatched Cool-Down + Top-Level Overlay Slot */
-.bf-office-actor-wrap {
+.bf-office-actor-wrap,
+.bf-office-visitor-wrap {
   position: relative;
-  display: flex;
+  display: inline-flex;
   flex-direction: column;
   align-items: center;
+}
+
+.bf-office-actor-wrap {
+  display: flex;
   width: 100%;
 }
 

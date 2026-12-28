@@ -975,6 +975,7 @@ export class BotFleetApp {
   destroy(): void {
     this.unsubscribeNyStore?.()
     this.unsubscribeNyStore = null
+    this.cardDetail.dispose()
     this.nyReplyStore.dispose()
     this.officeStage.dispose()
     this.gantryStage.dispose()
@@ -1366,6 +1367,7 @@ export class BotFleetApp {
           .request('fleet.connect', { visible: true })
           .then((snap) => {
             this.snapshot = snap
+            this.nyReplyStore.syncWithBots(snap.bots)
             this.applyThemeToDocument(snap.theme)
             this.viewMode = validateFleetViewMode(snap.viewMode)
             if (this.shouldDeferLiveRender()) {
@@ -1383,6 +1385,7 @@ export class BotFleetApp {
     const onUnload = () => {
       this.unsubscribeNyStore?.()
       this.unsubscribeNyStore = null
+      this.cardDetail.dispose()
       this.nyReplyStore.dispose()
       this.officeStage.dispose()
       this.gantryStage.dispose()

@@ -343,10 +343,15 @@ export class NeedsYouReplyStore {
   }
 
   getFirstOpenableItem(bot: FleetBotNode): FleetNeedsYouItem | null {
+    let fallback: FleetNeedsYouItem | null = null
     for (const item of bot.needsYouItems) {
-      if (item.number !== null) return item
+      if (item.number === null) continue
+      if (!fallback) fallback = item
+      if (!this.isDispatched(bot.id, item.number)) {
+        return item
+      }
     }
-    return null
+    return fallback
   }
 
   areAllBotItemsDispatched(bot: FleetBotNode): boolean {
@@ -654,6 +659,15 @@ export class NeedsYouReplyStore {
         (!nextAskId || detail.pendingReply.askEventId === nextAskId)
     )
     if (pendingMatches && detail.pendingReply) {
+      if (detail.pendingReply.uncertain === true) {
+        entry.phase = 'send_error'
+        entry.banner = 'uncertain'
+        entry.dispatchedAt = null
+        entry.dispatchedAskEventId = null
+        entry.dispatchedTimedOut = false
+        this.clearTimeoutTimer(entry.key)
+        return
+      }
       entry.phase = 'dispatched_waiting'
       entry.dispatchedAt = detail.pendingReply.sentAt || this.nowMs()
       entry.dispatchedAskEventId = detail.pendingReply.askEventId
@@ -1062,6 +1076,7 @@ export class NeedsYouReplyPanel {
       (!entry.draft.customOverride && entry.draft.customText.length > 0)
     return [
       this.options.surface,
+      this.msg.nyReplySubmit,
       this.options.showHeader ? 'hdr1' : 'hdr0',
       this.options.showNativeJumpInFooter ? 'nj1' : 'nj0',
       this.options.hideReceiptNativeJump ? 'hrj1' : 'hrj0',

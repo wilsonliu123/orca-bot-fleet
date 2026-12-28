@@ -318,6 +318,7 @@ export class OfficeStageController {
   private lastMsg: UiMessages | null = null
   private lastLayoutMode: OfficeLayoutMode = 'wide'
   private lastNySurfaceSig = ''
+  private lastClickedPlacardEl: HTMLElement | null = null
   private unsubscribeNyStore: (() => void) | null = null
 
   private hidden = false
@@ -969,7 +970,13 @@ export class OfficeStageController {
     seatBtn.addEventListener('focus', () => this.setHoveredBot(bot.id))
     seatBtn.addEventListener('blur', () => this.setHoveredBot(null))
 
-    return seatBtn
+    const placard = this.buildNeedsYouPlacard(bot, msg)
+    if (!placard) return seatBtn
+
+    const wrap = el('div', 'bf-office-visitor-wrap')
+    wrap.appendChild(seatBtn)
+    wrap.appendChild(placard)
+    return wrap
   }
 
   private buildActorFigure(
@@ -997,11 +1004,8 @@ export class OfficeStageController {
     ring.appendChild(slot)
     figure.appendChild(ring)
 
-    // State indicator badges (never duplicate ×1 on single visits; Needs-You placard mounts as sibling <button> on actor wrap for valid HTML5)
-    if (isNeedsYouState(bot.state) && kind !== 'resident') {
-      const placard = this.buildNeedsYouPlacard(bot, msg)
-      if (placard) figure.appendChild(placard)
-    } else if (bot.state === 'error') {
+    // State indicator badges (never duplicate ×1 on single visits; Needs-You placard mounts as sibling <button> on actor/visitor wrap for valid HTML5)
+    if (bot.state === 'error') {
       const errBadge = el('span', 'bf-office-state-badge bf-office-state-badge--error')
       errBadge.setAttribute('aria-hidden', 'true')
       errBadge.appendChild(createAlertTriangleSvg('bf-office-badge-svg'))
@@ -1058,25 +1062,29 @@ export class OfficeStageController {
     )
     placard.appendChild(el('span', '', String(count)))
 
+    const botId = bot.id
     placard.addEventListener('click', (e) => {
       e.stopPropagation()
-      if (nyStore && firstOpenable && firstOpenable.number !== null) {
+      this.lastClickedPlacardEl = placard
+      const liveBot = this.latestBotsById.get(botId) ?? bot
+      const liveItem = nyStore?.getFirstOpenableItem(liveBot) ?? null
+      if (nyStore && liveItem && liveItem.number !== null) {
         const ref: NeedsYouReplyItemRef = {
-          botId: bot.id,
-          itemNumber: firstOpenable.number,
-          itemUid: firstOpenable.uid,
-          title: firstOpenable.title,
-          question: firstOpenable.question,
-          chatId: firstOpenable.chatId
+          botId: liveBot.id,
+          itemNumber: liveItem.number,
+          itemUid: liveItem.uid,
+          title: liveItem.title,
+          question: liveItem.question,
+          chatId: liveItem.chatId
         }
         nyStore.toggle('office', ref)
         return
       }
-      const fallback = bot.needsYouItems[0]
+      const fallback = liveBot.needsYouItems[0]
       if (fallback && this.callbacks.onFocusNeedsYou) {
-        this.callbacks.onFocusNeedsYou(bot.id, fallback.uid, fallback.chatId)
+        this.callbacks.onFocusNeedsYou(liveBot.id, fallback.uid, fallback.chatId)
       } else {
-        this.callbacks.onFocusBot(bot)
+        this.callbacks.onFocusBot(liveBot)
       }
     })
     return placard
@@ -1095,6 +1103,14 @@ export class OfficeStageController {
       const bot = this.latestBotsById.get(botId)
       if (!bot) continue
       const allDispatched = nyStore.areAllBotItemsDispatched(bot)
+      const nextOpenable = nyStore.getFirstOpenableItem(bot)
+      if (nextOpenable && nextOpenable.number !== null) {
+        placard.setAttribute('data-ny-toggle', String(nextOpenable.number))
+        placard.removeAttribute('data-ny-native-jump')
+      } else {
+        placard.removeAttribute('data-ny-toggle')
+        placard.setAttribute('data-ny-native-jump', '1')
+      }
       const count = Math.max(1, bot.needsYouCount)
       placard.classList.toggle('bf-office-placard--dispatched', allDispatched)
       const deskEl = placard.closest<HTMLElement>('.bf-office-desk')
@@ -1196,12 +1212,22 @@ export class OfficeStageController {
 
     if (this.lastLayoutMode === 'wide' && this.stageEl) {
       const stageRect = this.stageEl.getBoundingClientRect()
-      const anchor =
-        this.gridEl?.querySelector<HTMLElement>(
-          `[data-home-desk="${escapeAttr(entry.botId)}"]`
-        ) ??
+      const clickedMatch =
+        this.lastClickedPlacardEl &&
+        this.lastClickedPlacardEl.isConnected &&
+        this.lastClickedPlacardEl.dataset.officePlacardBot === entry.botId
+          ? this.lastClickedPlacardEl
+          : null
+      const placardEl =
+        clickedMatch ??
         this.gridEl?.querySelector<HTMLElement>(
           `[data-office-placard-bot="${escapeAttr(entry.botId)}"]`
+        )
+      const anchor =
+        placardEl?.closest<HTMLElement>('.bf-office-visitor-wrap, .bf-office-desk') ??
+        placardEl ??
+        this.gridEl?.querySelector<HTMLElement>(
+          `[data-home-desk="${escapeAttr(entry.botId)}"]`
         )
       if (anchor && stageRect.width > 0) {
         const aRect = anchor.getBoundingClientRect()
