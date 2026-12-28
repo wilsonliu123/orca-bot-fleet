@@ -4,6 +4,26 @@ All notable changes to `orca-bot-fleet` are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.11.0] - 2026-12-28
+
+### Added
+
+- **Inline `Needs you` Decision & Reply Across All 4 Views & Detail Drawer (PR #39, #40)**: Added on-demand `fleet.itemDetail` (with versioned cache invalidation) and safe `fleet.replyNeedsYou` backend RPCs (`src/needs-you-reply.ts`) paired with a shared `NeedsYouReplyStore` and `NeedsYouReplyPanel` (`src/panel/needs-you-reply.ts`, `src/panel/needs-you-reply.css`) wired across every surface—Command Deck (flat zero-nesting inline card expansion), 2.5D Office (inline Bell Popover that morphs into a cyan Paper-Plane Dispatched Badge), 3D Launchpad Gantry (unobstructed bottom `T-HOLD` clearance console transitioning `T-HOLD → RESUMING`), V1 Swiss Catalog Index Kanban (top Urgent inline expansion), and the Detail Drawer `Tasks` tab—supporting single/multi-select, multi-question progress, custom override, optional attached notes, free-text replies, 2-step attachment confirmation, single-open gating, cross-view sync, and honest dispatched receipts with **0 new permissions**.
+- **V1 Swiss Catalog Index Bot Task Kanban — 4th Live View (PR #35, #36, #38)**: Added backend `fleet.kanbanData` and `fleet.botDoneHistory` RPCs, automations cache, and deduplication model (`src/kanban-model.ts`), paired with the V1 Swiss Catalog Index Kanban UI (`src/panel/kanban-stage.ts`, `src/panel/kanban-stage.css`) featuring a left 20-bot Status Radar, Segmented Control (`All | Active | Planned | Done`), top Urgent attention band, live task filter, 3-stage Collapsible Done (`Today / Yesterday / Earlier`), and complete 5-theme and 11-locale parity.
+- **2.5D Office View & Persistent Stage Host (PR #33)**: Added a persistent `stageHost`, `viewMode` preference persistence in `storage:own`, and an interactive 2.5D Office View (`src/panel/office-stage.ts`, `src/panel/office-stage.css`) rendering grouped Bot rooms, active desks, cross-room guest-visit badges, blinking `Needs you` bell placards, hover resonance, and WCAG 2.2 AA/AAA contrast across all 5 themes.
+- **Photorealistic 3D Rocket Launchpad Gantry View (PR #34)**: Added an interactive 3D Launchpad Gantry view (`src/panel/gantry-stage.ts`, `src/panel/gantry-stage.css`) featuring 3D concrete plinth pedestals, bright concrete launch apron, flame trench, 4-column truss tower with drag-to-orbit 3D yaw rotation, rocket stage telemetry (`S1`/`S2`), umbilical arm ignition/liftoff choreography, and strict zero-idle-rAF power guardrails.
+- **Expanded Automated Test Suite**: Added `src/collab-worker-subcard.test.ts`, `src/office-view.acceptance.test.ts`, `src/gantry-view.acceptance.test.ts`, `src/gantry-tower-projection.test.ts`, `src/kanban-backend.test.ts`, `src/kanban-view.acceptance.test.ts`, `src/kanban-v1-regression.test.ts`, `src/needs-you-reply-b1.test.ts`, `src/needs-you-reply.unit.test.ts`, and `src/needs-you-reply-ui-b1.test.ts`, expanding automated coverage from 247 to **391 unit and integration tests** across **35 test files** (maintaining `engines.orca: ">=1.4.259"`, the same 4 capabilities, and zero new permissions or settings).
+
+### Changed
+
+- **Refreshed 15 Sanitized `v0.11.0` Showcase Screenshots**: Regenerated all showcase screenshots across `assets/` (4 `1600×1000` Community Directory views covering Command Deck, V1 Swiss Catalog Index Kanban, 2.5D Office, and Daylight 3D Launchpad Gantry) and `docs/screenshots/` (11 README views covering all 4 wide views, 4 compact sidebar themes, Magnetic Collab Spotlight, Organize Mode AI Grouping Assistant, and Detail Drawer inline `Needs you` reply) from the live `v0.11.0` UI on a neutral weekday clock using 100% synthetic fictional fleet data and zero personal information.
+
+### Fixed
+
+- **Unified 4-Column 3D Launch Tower Prism Projection & Anchor Bindings (PR #37)**: Unified 3D prism projection geometry and anchor bindings in `src/panel/gantry-stage.ts` so all 4 truss tower columns, diagonal cross-bracing, concrete plinth pedestals, umbilical arms, and spotlights remain geometrically locked across arbitrary 3D yaw angles.
+- **Collab-Derived Worker Subcard Docking (PR #32)**: Docked collaboration-derived workers directly inside their parent Bot's magnetic subcard instead of rendering orphan worker rows.
+- **Inline Reply & Kanban Resilience Hardening (PR #38, #39, #40)**: Guarded `pendingReply` pruning with `cliStartedAt`, versioned `itemDetail` cache invalidation, preserved Kanban strip/header DOM nodes and keyboard guards, handled empty history banners and narrow overlay cleanup, and synchronized visibility and uncertain reply states across all views and the Detail Drawer.
+
 ## [0.10.0] - 2026-12-25
 
 ### Added
