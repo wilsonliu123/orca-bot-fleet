@@ -425,6 +425,7 @@ export class FleetEngine {
     }
   >()
   private readonly itemDetailInFlight = new Map<string, Promise<FleetItemDetailResponse>>()
+  private itemDetailInvalidationSeq = 0
 
   // Per-itemNumber exclusive lock + at-most-once pending reply ledger for fleet.replyNeedsYou
   private readonly replyInFlightByItemNumber = new Map<number, Promise<void>>()
@@ -594,6 +595,7 @@ export class FleetEngine {
     this.globalBotItemsSeq = ++this.itemsDirtySeq
     this.doneHistoryCache.clear()
     this.doneHistoryInFlight.clear()
+    this.itemDetailInvalidationSeq += 1
     this.itemDetailCache.clear()
     this.itemDetailInFlight.clear()
   }
@@ -2028,7 +2030,7 @@ export class FleetEngine {
     bot.inProgressItems = parsed.inProgressItems
     bot.lastNeedsYouSyncAt = this.now()
     bot.syncedItemsSeq = Math.max(bot.syncedItemsSeq, fetchSeq ?? this.itemsDirtySeq)
-    this.prunePendingRepliesForBot(botId, parsed.needsYouItems)
+    this.prunePendingRepliesForBot(botId, parsed.needsYouItems, cliStartedAt)
     this.markBotDirty(botId)
   }
 
@@ -2060,7 +2062,7 @@ export class FleetEngine {
     }))
     bot.lastNeedsYouSyncAt = this.now()
     bot.syncedItemsSeq = Math.max(bot.syncedItemsSeq, fetchSeq ?? this.itemsDirtySeq)
-    this.prunePendingRepliesForBot(botId, items)
+    this.prunePendingRepliesForBot(botId, items, cliStartedAt)
     this.markBotDirty(botId)
   }
 
@@ -2591,7 +2593,8 @@ export class FleetEngine {
 
   private prunePendingRepliesForBot(
     botId: string,
-    activeNeedsYouItems: readonly FleetNeedsYouItem[]
+    activeNeedsYouItems: readonly FleetNeedsYouItem[],
+    cliStartedAt: number
   ): void {
     const activeNumbers = new Set<number>()
     for (const item of activeNeedsYouItems) {
@@ -2600,7 +2603,11 @@ export class FleetEngine {
       }
     }
     for (const [itemNumber, entry] of this.pendingRepliesByItemNumber) {
-      if (entry.botId === botId && !activeNumbers.has(itemNumber)) {
+      if (
+        entry.botId === botId &&
+        cliStartedAt > entry.sentAt &&
+        !activeNumbers.has(itemNumber)
+      ) {
         this.pendingRepliesByItemNumber.delete(itemNumber)
       }
     }
@@ -2631,6 +2638,7 @@ export class FleetEngine {
   }
 
   private invalidateItemDetailCacheForItem(itemNumber: number): void {
+    this.itemDetailInvalidationSeq += 1
     const suffix = `\u0000${itemNumber}`
     for (const key of this.itemDetailCache.keys()) {
       if (key.endsWith(suffix)) {
@@ -2749,6 +2757,7 @@ export class FleetEngine {
     }
 
     const startGlobalSeq = currentGlobalSeq
+    const startInvalidationSeq = this.itemDetailInvalidationSeq
     const task = (async (): Promise<FleetItemDetailResponse> => {
       try {
         const raw = await this.runWithItemDetailGate(() =>
@@ -2764,7 +2773,11 @@ export class FleetEngine {
           parsed.askEventId
         )
         const hydrated = this.cloneItemDetail(parsed, { pendingReply, fromCache: false })
-        if (!this.disposed && this.globalBotItemsSeq === startGlobalSeq) {
+        if (
+          !this.disposed &&
+          this.globalBotItemsSeq === startGlobalSeq &&
+          this.itemDetailInvalidationSeq === startInvalidationSeq
+        ) {
           this.itemDetailCache.delete(cacheKey)
           this.itemDetailCache.set(cacheKey, {
             detail: this.cloneItemDetail(hydrated, { fromCache: false }),

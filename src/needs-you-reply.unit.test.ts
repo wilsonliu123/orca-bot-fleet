@@ -424,4 +424,141 @@ describe('needs-you-reply pure logic & worker edge cases', () => {
     const bytes = Buffer.byteLength(JSON.stringify(hydrated), 'utf8')
     assert.ok(bytes < 16 * 1024, `Hydrated 4-byte emoji payload exceeded 16 KiB: ${bytes} bytes`)
   })
+
+  it('does not let stale open-items poll (cliStartedAt <= sentAt) clear pendingReply cooldown', async () => {
+    const nowRef = { value: BASE_NOW + 1_200 }
+    let sendCount = 0
+
+    await withUnitEngine(
+      nowRef,
+      async (args) => {
+        if (args[0] === 'bot' && args[1] === 'item' && args[2] === 'show') {
+          return makeShow(Number(args[3]))
+        }
+        if (args[0] === 'agent' && args[1] === 'show') {
+          return { ok: true, result: { places: [{ orcaSessionId: 'chat-a' }] } }
+        }
+        if (args[0] === 'agent' && args[1] === 'send') {
+          sendCount += 1
+          return { ok: true, result: { requestId: `req-stale-${sendCount}`, accepted: true } }
+        }
+        return { ok: true, result: {} }
+      },
+      async ({ engine, request }) => {
+        const sent = await request<FleetReplyNeedsYouResponse>('fleet.replyNeedsYou', {
+          botId: 'bot-a',
+          itemNumber: 401,
+          expectedVersion: 1,
+          expectedAskEventId: 'e-401',
+          mode: 'structured',
+          answers: [{ questionIndex: 0, optionIndices: [0] }]
+        })
+        assert.equal(sent.ok, true)
+        assert.equal(sendCount, 1)
+
+        // Older poll started at t=1000 (< sentAt=1200) returns empty needs_you list -> MUST NOT clear pendingReply
+        engine.applyOpenItems(
+          'bot-a',
+          parseBotOpenItemsPayload({ ok: true, result: { items: [] } }),
+          BASE_NOW + 1_000
+        )
+        // Equal timestamp (cliStartedAt === sentAt) -> MUST NOT clear pendingReply
+        engine.applyOpenItems(
+          'bot-a',
+          parseBotOpenItemsPayload({ ok: true, result: { items: [] } }),
+          sent.sentAt
+        )
+
+        const dup = await request<FleetReplyNeedsYouResponse>('fleet.replyNeedsYou', {
+          botId: 'bot-a',
+          itemNumber: 401,
+          expectedVersion: 1,
+          expectedAskEventId: 'e-401',
+          mode: 'structured',
+          answers: [{ questionIndex: 0, optionIndices: [0] }]
+        })
+        assert.equal(dup.ok, false)
+        assert.equal(dup.code, 'already_sent')
+        assert.equal(sendCount, 1, 'Stale poll must never break 60s at-most-once cooldown')
+
+        const detail = await request<FleetItemDetailResponse>('fleet.itemDetail', {
+          botId: 'bot-a',
+          itemNumber: 401
+        })
+        assert.equal(detail.ok, true)
+        assert.equal(detail.pendingReply?.askEventId, 'e-401')
+      }
+    )
+  })
+
+  it('prevents an in-flight pre-reply getItemDetail from repopulating cache after replyNeedsYou invalidation', async () => {
+    const nowRef = { value: BASE_NOW }
+    let showCalls = 0
+    let releaseFirstDetail!: () => void
+    const firstDetailGate = new Promise<void>((resolve) => {
+      releaseFirstDetail = resolve
+    })
+
+    await withUnitEngine(
+      nowRef,
+      async (args) => {
+        if (args[0] === 'bot' && args[1] === 'item' && args[2] === 'show') {
+          showCalls += 1
+          const callNum = showCalls
+          if (callNum === 1) {
+            await firstDetailGate
+            return makeShow(402, { version: 1, title: 'STALE_PRE_REPLY_TITLE' })
+          }
+          if (callNum === 2) {
+            // Fresh show called inside replyNeedsYou
+            return makeShow(402, { version: 1, title: 'FRESH_REPLY_SHOW_TITLE' })
+          }
+          // Subsequent itemDetail after reply
+          return makeShow(402, { version: 2, title: 'POST_REPLY_FRESH_TITLE' })
+        }
+        if (args[0] === 'agent' && args[1] === 'show') {
+          return { ok: true, result: { places: [{ orcaSessionId: 'chat-a' }] } }
+        }
+        if (args[0] === 'agent' && args[1] === 'send') {
+          return { ok: true, result: { requestId: 'req-402', accepted: true } }
+        }
+        return { ok: true, result: {} }
+      },
+      async ({ request }) => {
+        // 1. Start getItemDetail (in-flight before reply)
+        const preReplyDetailPromise = request<FleetItemDetailResponse>('fleet.itemDetail', {
+          botId: 'bot-a',
+          itemNumber: 402
+        })
+        for (let i = 0; i < 10; i += 1) await Promise.resolve()
+        assert.equal(showCalls, 1)
+
+        // 2. While detail #1 is in-flight, replyNeedsYou completes and invalidates itemDetailCache
+        const replyRes = await request<FleetReplyNeedsYouResponse>('fleet.replyNeedsYou', {
+          botId: 'bot-a',
+          itemNumber: 402,
+          expectedVersion: 1,
+          expectedAskEventId: 'e-402',
+          mode: 'structured',
+          answers: [{ questionIndex: 0, optionIndices: [0] }]
+        })
+        assert.equal(replyRes.ok, true)
+        assert.equal(showCalls, 2)
+
+        // 3. Now release pre-reply detail #1 -> must NOT repopulate itemDetailCache!
+        releaseFirstDetail()
+        await preReplyDetailPromise
+
+        // 4. Subsequent getItemDetail must bypass cache and fetch fresh POST_REPLY_FRESH_TITLE
+        const postDetail = await request<FleetItemDetailResponse>('fleet.itemDetail', {
+          botId: 'bot-a',
+          itemNumber: 402
+        })
+        assert.equal(postDetail.ok, true)
+        assert.notEqual(postDetail.fromCache, true)
+        assert.equal(postDetail.title, 'POST_REPLY_FRESH_TITLE')
+        assert.equal(showCalls, 3)
+      }
+    )
+  })
 })
