@@ -2294,6 +2294,12 @@ export class FleetEngine {
 
   async getKanbanData(input?: { includeAutomations?: boolean }): Promise<FleetKanbanDataResponse> {
     const includeAutomations = input?.includeAutomations !== false
+    const autoRes = includeAutomations
+      ? await this.getAutomationsCached()
+      : { automations: [] as FleetAutomationItem[], status: 'empty' as FleetAutomationStatus }
+
+    // Snapshot bots, seq, and generatedAt in the same synchronous turn after any await
+    // so returned bots never lag behind seq or drift from live-filtered automations.
     const bots: Record<string, FleetKanbanBotData> = {}
 
     for (const bot of this.botsById.values()) {
@@ -2320,17 +2326,6 @@ export class FleetEngine {
       }
     }
 
-    if (!includeAutomations) {
-      return {
-        generatedAt: this.now(),
-        seq: this.seq,
-        bots,
-        automations: [],
-        automationsStatus: 'empty'
-      }
-    }
-
-    const autoRes = await this.getAutomationsCached()
     return {
       generatedAt: this.now(),
       seq: this.seq,

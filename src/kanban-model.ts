@@ -290,7 +290,10 @@ export function buildBotKanbanColumns(input: BuildBotKanbanColumnsInput): BotKan
 
     if (normActiveChat !== null) {
       const coveredByItem = activeItemCards.some(
-        (c) => normalizeChatSessionId(c.item?.chatId) === normActiveChat
+        (c) =>
+          c.item != null &&
+          normalizeChatSessionId(c.item.chatId) === normActiveChat &&
+          (!isHomeChatItem(c.item) || c.item.status === 'in_progress')
       )
       shouldEmitSyntheticBot = !coveredByItem
     } else {
