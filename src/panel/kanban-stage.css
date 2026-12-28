@@ -339,6 +339,7 @@ html[data-bf-theme="terminal"] .bf-shell.is-kanban-view .bf-topbar .bf-filter-ch
 
 .bf-kanban-sidebar[hidden],
 .bf-kanban-bot-strip[hidden],
+.bf-kanban-idle-menu-wrap[hidden],
 .bf-kanban-filter-clear[hidden] {
   display: none !important;
 }

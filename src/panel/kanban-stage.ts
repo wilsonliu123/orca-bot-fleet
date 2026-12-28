@@ -342,8 +342,12 @@ export class KanbanStageController {
   private readonly sidebarNavBtnMap = new Map<string, HTMLButtonElement>()
   private readonly stripChipBtnMap = new Map<string, HTMLButtonElement>()
   private sidebarHeadEl: HTMLElement | null = null
+  private sidebarAllBtn: HTMLButtonElement | null = null
+  private sidebarToggleBtn: HTMLButtonElement | null = null
   private sidebarListEl: HTMLElement | null = null
   private stripRailEl: HTMLElement | null = null
+  private stripIdleWrapEl: HTMLElement | null = null
+  private stripIdleBtn: HTMLButtonElement | null = null
   private idleMenuEl: HTMLElement | null = null
   private readonly onDocumentClickBound: (ev: Event) => void
 
@@ -610,8 +614,12 @@ export class KanbanStageController {
     this.sidebarNavBtnMap.clear()
     this.stripChipBtnMap.clear()
     this.sidebarHeadEl = null
+    this.sidebarAllBtn = null
+    this.sidebarToggleBtn = null
     this.sidebarListEl = null
     this.stripRailEl = null
+    this.stripIdleWrapEl = null
+    this.stripIdleBtn = null
     this.idleMenuEl = null
     this.stageEl?.remove()
     this.stageEl = null
@@ -838,6 +846,8 @@ export class KanbanStageController {
       }
       this.stripChipBtnMap.clear()
       this.stripRailEl = null
+      this.stripIdleWrapEl = null
+      this.stripIdleBtn = null
       this.idleMenuEl = null
       if (this.sidebarEl) {
         this.sidebarEl.hidden = false
@@ -853,6 +863,8 @@ export class KanbanStageController {
       }
       this.sidebarNavBtnMap.clear()
       this.sidebarHeadEl = null
+      this.sidebarAllBtn = null
+      this.sidebarToggleBtn = null
       this.sidebarListEl = null
       if (this.botStripEl) {
         this.botStripEl.hidden = false
@@ -1019,23 +1031,47 @@ export class KanbanStageController {
     idleBots: readonly ResolvedBotState[],
     msg: UiMessages
   ): void {
-    if (!this.sidebarHeadEl || !this.sidebarListEl || this.sidebarHeadEl.parentElement !== sidebar) {
-      this.sidebarHeadEl = el('div', 'bf-kanban-sidebar-head')
-      this.sidebarListEl = el('div', 'bf-kanban-sidebar-list')
-      this.sidebarListEl.setAttribute('role', 'list')
-      sidebar.replaceChildren(this.sidebarHeadEl, this.sidebarListEl)
+    if (
+      !this.sidebarHeadEl ||
+      !this.sidebarListEl ||
+      !this.sidebarAllBtn ||
+      !this.sidebarToggleBtn ||
+      this.sidebarHeadEl.parentElement !== sidebar
+    ) {
+      const head = el('div', 'bf-kanban-sidebar-head')
+      const allBtn = el('button', 'bf-kanban-nav-item bf-kanban-nav-item--all')
+      allBtn.type = 'button'
+      allBtn.dataset.kanbanBotNav = 'all'
+      allBtn.addEventListener('click', () => this.selectBot('all'))
+
+      const toggleBtn = el('button', 'bf-kanban-sidebar-toggle')
+      toggleBtn.type = 'button'
+      toggleBtn.dataset.kanbanSidebarToggle = '1'
+      toggleBtn.appendChild(createSidebarToggleSvg('bf-kanban-sidebar-toggle-svg'))
+      toggleBtn.addEventListener('click', () => {
+        this.sidebarCollapsed = !this.sidebarCollapsed
+        this.renderCurrent()
+      })
+
+      head.append(allBtn, toggleBtn)
+
+      const list = el('div', 'bf-kanban-sidebar-list')
+      list.setAttribute('role', 'list')
+
+      sidebar.replaceChildren(head, list)
+      this.sidebarHeadEl = head
+      this.sidebarAllBtn = allBtn
+      this.sidebarToggleBtn = toggleBtn
+      this.sidebarListEl = list
     }
 
-    // Top row: [全部活躍] + [◧] collapse toggle
+    // Reconcile persistent [全部活躍] & [◧] head buttons strictly in-place (preserving focus)
     const totalUrgent = activeBots.reduce((sum, b) => sum + b.urgentCount, 0)
-    const allBtn = el(
-      'button',
-      `bf-kanban-nav-item bf-kanban-nav-item--all${this.selectedBotId === 'all' ? ' is-selected' : ''}`
-    )
-    allBtn.type = 'button'
-    allBtn.dataset.kanbanBotNav = 'all'
-    allBtn.dataset.active = this.selectedBotId === 'all' ? '1' : '0'
-    allBtn.setAttribute('aria-pressed', this.selectedBotId === 'all' ? 'true' : 'false')
+    const allBtn = this.sidebarAllBtn
+    const isAllSelected = this.selectedBotId === 'all'
+    allBtn.className = `bf-kanban-nav-item bf-kanban-nav-item--all${isAllSelected ? ' is-selected' : ''}`
+    allBtn.dataset.active = isAllSelected ? '1' : '0'
+    allBtn.setAttribute('aria-pressed', isAllSelected ? 'true' : 'false')
     allBtn.title = msg.kanbanAllActiveLabel
 
     const allDot = el(
@@ -1049,22 +1085,12 @@ export class KanbanStageController {
       'bf-kanban-nav-count bf-tabular-nums',
       String(activeBots.length)
     )
-    allBtn.append(allDot, allLabel, allCount)
-    allBtn.addEventListener('click', () => this.selectBot('all'))
+    allBtn.replaceChildren(allDot, allLabel, allCount)
 
-    const toggleBtn = el('button', 'bf-kanban-sidebar-toggle')
-    toggleBtn.type = 'button'
-    toggleBtn.dataset.kanbanSidebarToggle = '1'
+    const toggleBtn = this.sidebarToggleBtn
     toggleBtn.setAttribute('aria-expanded', this.sidebarCollapsed ? 'false' : 'true')
     toggleBtn.setAttribute('aria-label', msg.kanbanSidebarToggleTooltip)
     toggleBtn.title = msg.kanbanSidebarToggleTooltip
-    toggleBtn.appendChild(createSidebarToggleSvg('bf-kanban-sidebar-toggle-svg'))
-    toggleBtn.addEventListener('click', () => {
-      this.sidebarCollapsed = !this.sidebarCollapsed
-      this.renderCurrent()
-    })
-
-    this.sidebarHeadEl.replaceChildren(allBtn, toggleBtn)
 
     // Scrollable 21-Bot Radar list (reconciled in-place to preserve button references & focus)
     const list = this.sidebarListEl
@@ -1166,11 +1192,21 @@ export class KanbanStageController {
     selectedEntry: ResolvedBotState | null,
     msg: UiMessages
   ): void {
-    if (!this.stripRailEl || this.stripRailEl.parentElement !== strip) {
+    // Keep stripRailEl & stripIdleWrapEl permanently attached to strip (never detach rail on patch)
+    if (
+      !this.stripRailEl ||
+      !this.stripIdleWrapEl ||
+      this.stripRailEl.parentElement !== strip ||
+      this.stripIdleWrapEl.parentElement !== strip
+    ) {
       this.stripRailEl = el('div', 'bf-kanban-strip-rail')
-      strip.replaceChildren(this.stripRailEl)
+      this.stripIdleWrapEl = el('div', 'bf-kanban-idle-menu-wrap')
+      this.stripIdleBtn = null
+      this.idleMenuEl = null
+      strip.replaceChildren(this.stripRailEl, this.stripIdleWrapEl)
     }
     const rail = this.stripRailEl
+    const idleWrap = this.stripIdleWrapEl
 
     const railNodes: HTMLElement[] = []
     const liveIds = new Set<string>()
@@ -1219,39 +1255,50 @@ export class KanbanStageController {
       rail.replaceChildren(...railNodes)
     }
 
-    // Pin [待機 N ▾] trigger directly to the right of the scrollable strip rail (never clipped!)
-    const stripChildren: HTMLElement[] = [rail]
+    // Reconcile pinned [待機 N ▾] trigger in-place inside stripIdleWrapEl
     if (idleBots.length > 0) {
-      const idleWrap = el('div', 'bf-kanban-idle-menu-wrap')
-      const idleBtn = el(
-        'button',
-        `bf-kanban-strip-chip bf-kanban-idle-menu-btn${this.idleMenuOpen ? ' is-open' : ''}`
-      )
-      idleBtn.type = 'button'
-      idleBtn.dataset.kanbanIdleMenuBtn = '1'
+      idleWrap.hidden = false
+      if (!this.stripIdleBtn || this.stripIdleBtn.parentElement !== idleWrap) {
+        const idleBtn = el('button', 'bf-kanban-strip-chip bf-kanban-idle-menu-btn')
+        idleBtn.type = 'button'
+        idleBtn.dataset.kanbanIdleMenuBtn = '1'
+        idleBtn.setAttribute('aria-haspopup', 'menu')
+        idleBtn.addEventListener('click', (e) => {
+          e.stopPropagation()
+          this.idleMenuOpen = !this.idleMenuOpen
+          this.renderCurrent()
+        })
+        idleWrap.replaceChildren(idleBtn)
+        this.stripIdleBtn = idleBtn
+      }
+      const idleBtn = this.stripIdleBtn
+      idleBtn.className = `bf-kanban-strip-chip bf-kanban-idle-menu-btn${this.idleMenuOpen ? ' is-open' : ''}`
       idleBtn.setAttribute('aria-expanded', this.idleMenuOpen ? 'true' : 'false')
-      idleBtn.setAttribute('aria-haspopup', 'menu')
-      idleBtn.appendChild(
-        el('span', 'bf-kanban-idle-menu-label', msg.kanbanIdleMenuBtn(idleBots.length))
-      )
       const caret = el('span', 'bf-kanban-idle-menu-caret', '▾')
       caret.setAttribute('aria-hidden', 'true')
-      idleBtn.appendChild(caret)
-      idleBtn.addEventListener('click', (e) => {
-        e.stopPropagation()
-        this.idleMenuOpen = !this.idleMenuOpen
-        this.renderCurrent()
-      })
-      idleWrap.appendChild(idleBtn)
-      stripChildren.push(idleWrap)
+      idleBtn.replaceChildren(
+        el('span', 'bf-kanban-idle-menu-label', msg.kanbanIdleMenuBtn(idleBots.length)),
+        caret
+      )
+    } else {
+      idleWrap.hidden = true
+      if (idleWrap.children.length > 0) {
+        idleWrap.replaceChildren()
+      }
+      this.stripIdleBtn = null
     }
 
+    // Incrementally mount/update/remove idle menu popover without disturbing stripRailEl
     if (this.idleMenuOpen && idleBots.length > 0) {
-      const menu = el('div', 'bf-kanban-idle-menu')
-      menu.dataset.kanbanIdleMenu = '1'
-      menu.setAttribute('role', 'menu')
-      menu.addEventListener('click', (e) => e.stopPropagation())
-
+      if (!this.idleMenuEl || this.idleMenuEl.parentElement !== strip) {
+        const menu = el('div', 'bf-kanban-idle-menu')
+        menu.dataset.kanbanIdleMenu = '1'
+        menu.setAttribute('role', 'menu')
+        menu.addEventListener('click', (e) => e.stopPropagation())
+        strip.appendChild(menu)
+        this.idleMenuEl = menu
+      }
+      const menuItems: HTMLElement[] = []
       for (const entry of idleBots) {
         const opt = el(
           'button',
@@ -1269,15 +1316,13 @@ export class KanbanStageController {
 
         opt.append(av, el('span', 'bf-kanban-idle-option-name', entry.bot.name))
         opt.addEventListener('click', () => this.selectBot(entry.bot.id))
-        menu.appendChild(opt)
+        menuItems.push(opt)
       }
-      this.idleMenuEl = menu
-      stripChildren.push(menu)
-    } else {
+      this.idleMenuEl.replaceChildren(...menuItems)
+    } else if (this.idleMenuEl) {
+      this.idleMenuEl.remove()
       this.idleMenuEl = null
     }
-
-    strip.replaceChildren(...stripChildren)
   }
 
   private reconcileStripBotChip(entry: ResolvedBotState): HTMLButtonElement {
@@ -1743,7 +1788,12 @@ export class KanbanStageController {
         // Stage 3 full Done tab OR active inline filter auto-expanded Done
         const showSingleBotHistoryBtn =
           this.activeTab === 'done' && selectedEntry !== null && !isFiltering
-        if (totalDoneFiltered > 0 || showSingleBotHistoryBtn) {
+        const histBtn =
+          showSingleBotHistoryBtn && selectedEntry
+            ? this.buildLoadEarlierButton(selectedEntry.bot.id, msg)
+            : null
+
+        if (totalDoneFiltered > 0 || histBtn !== null) {
           renderedAnySection = true
           const sec = el('section', 'bf-kanban-section bf-kanban-section--done')
           if (this.activeTab === 'all' && totalDoneFiltered > 0) {
@@ -1768,11 +1818,8 @@ export class KanbanStageController {
             sec.appendChild(sheet)
           }
 
-          if (showSingleBotHistoryBtn && selectedEntry) {
-            const histBtn = this.buildLoadEarlierButton(selectedEntry.bot.id, msg)
-            if (histBtn) {
-              sec.appendChild(histBtn)
-            }
+          if (histBtn) {
+            sec.appendChild(histBtn)
           }
 
           frag.appendChild(sec)
@@ -1881,6 +1928,15 @@ export class KanbanStageController {
     row.tabIndex = 0
     row.addEventListener('click', () => onActivate())
     row.addEventListener('keydown', (ev) => {
+      const target = ev.target as HTMLElement | null
+      if (
+        target &&
+        target !== row &&
+        typeof target.closest === 'function' &&
+        target.closest('button, a, input')
+      ) {
+        return
+      }
       const keyEv = ev as KeyboardEvent
       if (keyEv.key === 'Enter' || keyEv.key === ' ') {
         keyEv.preventDefault()
