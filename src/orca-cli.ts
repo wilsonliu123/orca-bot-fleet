@@ -7,6 +7,7 @@ import {
   normalizeBotChatCloseId,
   normalizeBotChatOpenTarget
 } from './bot-chats.ts'
+import { normalizeChatSessionId } from './needs-you-reply.ts'
 import {
   type ParsedBotChatEntry,
   type ParsedInboxMessage,
@@ -37,6 +38,7 @@ const MAC_ORCA_BIN = '/Applications/Orca.app/Contents/Resources/bin/orca'
 export const DEFAULT_MAX_CONCURRENCY = 3
 export const DEFAULT_CLI_TIMEOUT_MS = 4_000
 export const BOT_CHAT_CLOSE_TIMEOUT_MS = 10_000
+export const AGENT_SEND_TIMEOUT_MS = 10_000
 
 export interface CliExecJsonOptions {
   allowNonZeroJson?: boolean
@@ -1691,5 +1693,146 @@ export async function closeBotChatsLocal(
     closedIds,
     refused,
     ...(errMsg && !ok ? { error: errMsg } : {})
+  }
+}
+
+/**
+ * On-demand single-item inspection via `orca bot item show <n> --environment local --json`.
+ * Never called on background polling hot paths.
+ */
+export async function fetchBotItemShowRawLocal(
+  runner: BoundedCliRunner,
+  itemNumber: number
+): Promise<unknown> {
+  if (!Number.isSafeInteger(itemNumber) || itemNumber <= 0) {
+    throw new Error('Invalid itemNumber')
+  }
+  return await runner.runJson(
+    ['bot', 'item', 'show', String(itemNumber), '--environment', 'local', '--json'],
+    DEFAULT_CLI_TIMEOUT_MS,
+    { allowNonZeroJson: true }
+  )
+}
+
+export type FetchAgentShowResult =
+  | { ok: true; mounted: boolean }
+  | { ok: false; error: string }
+
+const AGENT_SESSION_NOT_FOUND_RE = /not\s+found|no\s+such|unknown\s+session|unmounted/i
+
+/**
+ * Checks whether a bot chat session is currently mounted via `orca agent show --id orca_session_id:<id>`.
+ * Uses named `--id` flag only; never spawns `bot chats open`.
+ */
+export async function fetchAgentShowLocal(
+  runner: BoundedCliRunner,
+  chatId: string
+): Promise<FetchAgentShowResult> {
+  const cleanId = normalizeChatSessionId(chatId)
+  if (!cleanId) {
+    return { ok: true, mounted: false }
+  }
+  try {
+    const payload = (await runner.runJson(
+      [
+        'agent',
+        'show',
+        '--id',
+        `orca_session_id:${cleanId}`,
+        '--environment',
+        'local',
+        '--json'
+      ],
+      DEFAULT_CLI_TIMEOUT_MS,
+      { allowNonZeroJson: true }
+    )) as {
+      ok?: unknown
+      error?: unknown
+      result?: { places?: unknown }
+    } | null
+
+    if (!payload || typeof payload !== 'object') {
+      return { ok: false, error: 'Invalid agent show response' }
+    }
+    if (payload.ok !== true) {
+      const errMsg = extractCliErrorMessage(payload.error)
+      if (errMsg && AGENT_SESSION_NOT_FOUND_RE.test(errMsg)) {
+        return { ok: true, mounted: false }
+      }
+      return { ok: false, error: errMsg || 'agent show failed' }
+    }
+    const places = Array.isArray(payload.result?.places) ? payload.result!.places : []
+    return { ok: true, mounted: places.length > 0 }
+  } catch (err) {
+    return {
+      ok: false,
+      error: extractCliErrorMessage(err) || 'Failed to execute agent show'
+    }
+  }
+}
+
+export type SendAgentMessageResult =
+  | { ok: true; requestId: string }
+  | { ok: false; uncertain: true; error: string }
+
+/**
+ * Sends a sanitized reply into a mounted Orca bot chat via named `--id` and `--text` flags ONLY.
+ * Strictly forbids positional args, `--retry-request`, and `--now`. Zero auto-retries.
+ */
+export async function sendAgentMessageLocal(
+  runner: BoundedCliRunner,
+  chatId: string,
+  text: string
+): Promise<SendAgentMessageResult> {
+  const cleanId = normalizeChatSessionId(chatId)
+  if (!cleanId) {
+    return { ok: false, uncertain: true, error: 'Invalid target chatId' }
+  }
+  try {
+    const payload = (await runner.runJson(
+      [
+        'agent',
+        'send',
+        '--id',
+        `orca_session_id:${cleanId}`,
+        '--text',
+        text,
+        '--environment',
+        'local',
+        '--json'
+      ],
+      AGENT_SEND_TIMEOUT_MS,
+      { allowNonZeroJson: true }
+    )) as {
+      id?: unknown
+      ok?: unknown
+      error?: unknown
+      result?: { requestId?: unknown; accepted?: unknown }
+    } | null
+
+    if (payload && typeof payload === 'object' && payload.ok === true) {
+      if (payload.result && payload.result.accepted === false) {
+        return { ok: false, uncertain: true, error: 'Agent send was not accepted' }
+      }
+      const rawReqId =
+        typeof payload.result?.requestId === 'string' && payload.result.requestId.trim()
+          ? payload.result.requestId.trim()
+          : typeof payload.id === 'string' && payload.id.trim()
+            ? payload.id.trim()
+            : 'sent'
+      return { ok: true, requestId: rawReqId }
+    }
+    const errMsg = extractCliErrorMessage(payload?.error)
+    return {
+      ok: false,
+      uncertain: true,
+      error: errMsg || 'Uncertain agent send response'
+    }
+  } catch (err) {
+    return {
+      ok: false,
+      uncertain: true,
+      error: extractCliErrorMessage(err) || 'Agent send failed or timed out'
+    }
   }
 }

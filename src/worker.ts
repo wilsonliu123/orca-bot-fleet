@@ -49,6 +49,10 @@ import {
   validateGroupSuggestionEntries
 } from './grouping.ts'
 import {
+  parseBotItemDetail,
+  validateAndFormatNeedsYouReply
+} from './needs-you-reply.ts'
+import {
   BoundedCliRunner,
   type CliExecJsonFn,
   DEFAULT_INBOX_LIMIT,
@@ -60,9 +64,11 @@ import {
   clampDoneHistoryLimit,
   closeBotChatsLocal,
   detectBotChatsCloseSupport,
+  fetchAgentShowLocal,
   fetchAutomationsLocal,
   fetchBotChatsLocal,
   fetchBotDoneItemsLocal,
+  fetchBotItemShowRawLocal,
   fetchBotOpenItemsLocal,
   fetchOrchestrationInboxLocal,
   fetchOrchestrationWorkersLocal,
@@ -70,6 +76,7 @@ import {
   isPtyTerminalHandle,
   normalizeDoneHistoryCursor,
   openBotChatFocusLocal,
+  sendAgentMessageLocal,
   switchTerminalLocal
 } from './orca-cli.ts'
 import {
@@ -88,6 +95,9 @@ import {
   type FleetCloseBotChatsResponse,
   type FleetDetailItem,
   type FleetGroupsStoreV1,
+  type FleetItemDetailResponse,
+  type FleetItemDetailSuccess,
+  type FleetItemPendingReply,
   type FleetKanbanBotData,
   type FleetKanbanDataResponse,
   type FleetKanbanDoneItem,
@@ -96,6 +106,8 @@ import {
   type FleetPatch,
   type FleetRecentCompletion,
   type FleetRecentCompletionsStoreV1,
+  type FleetReplyNeedsYouInput,
+  type FleetReplyNeedsYouResponse,
   type FleetSnapshot,
   type FleetTheme,
   type FleetViewMode,
@@ -124,6 +136,11 @@ const KANBAN_BUCKET_CAP = 12
 const AUTOMATIONS_CACHE_TTL_MS = 60_000
 const DONE_HISTORY_CACHE_TTL_MS = 45_000
 const DONE_HISTORY_CACHE_MAX_ENTRIES = 60
+const ITEM_DETAIL_CACHE_TTL_MS = 15_000
+const ITEM_DETAIL_CACHE_MAX_ENTRIES = 30
+const PENDING_REPLY_TTL_MS = 180_000
+const PENDING_REPLY_COOLDOWN_MS = 60_000
+const PENDING_REPLY_UNCERTAIN_COOLDOWN_MS = 30_000
 
 interface WorkspaceHostRow {
   id: string
@@ -396,6 +413,32 @@ export class FleetEngine {
   private readonly doneHistoryInFlight = new Map<string, Promise<FleetBotDoneHistoryResponse>>()
   private readonly botCompletionGenByBotId = new Map<string, number>()
 
+  // Dedicated 1-slot FIFO gate + 15s TTL LRU cache (cap 30) + singleflight for fleet.itemDetail
+  private itemDetailGateActive = false
+  private readonly itemDetailGateWaiters: Array<() => void> = []
+  private readonly itemDetailCache = new Map<
+    string,
+    {
+      detail: FleetItemDetailSuccess
+      fetchedAt: number
+      globalItemsSeq: number
+    }
+  >()
+  private readonly itemDetailInFlight = new Map<string, Promise<FleetItemDetailResponse>>()
+  private itemDetailInvalidationSeq = 0
+
+  // Per-itemNumber exclusive lock + at-most-once pending reply ledger for fleet.replyNeedsYou
+  private readonly replyInFlightByItemNumber = new Map<number, Promise<void>>()
+  private readonly pendingRepliesByItemNumber = new Map<
+    number,
+    {
+      botId: string
+      askEventId: string
+      sentAt: number
+      uncertain: boolean
+    }
+  >()
+
   constructor(orca: OrcaWorkerApi, options?: FleetEngineOptions) {
     this.orca = orca
     this.botsRoot = options?.botsRoot ?? getDefaultBotsRoot()
@@ -465,9 +508,17 @@ export class FleetEngine {
     this.activePanels.clear()
     this.doneHistoryCache.clear()
     this.doneHistoryInFlight.clear()
+    this.itemDetailCache.clear()
+    this.itemDetailInFlight.clear()
+    this.pendingRepliesByItemNumber.clear()
+    this.replyInFlightByItemNumber.clear()
     this.automationsInFlight = null
     while (this.doneHistoryGateWaiters.length > 0) {
       const wake = this.doneHistoryGateWaiters.shift()
+      wake?.()
+    }
+    while (this.itemDetailGateWaiters.length > 0) {
+      const wake = this.itemDetailGateWaiters.shift()
       wake?.()
     }
     this.cliRunner.dispose()
@@ -544,6 +595,9 @@ export class FleetEngine {
     this.globalBotItemsSeq = ++this.itemsDirtySeq
     this.doneHistoryCache.clear()
     this.doneHistoryInFlight.clear()
+    this.itemDetailInvalidationSeq += 1
+    this.itemDetailCache.clear()
+    this.itemDetailInFlight.clear()
   }
 
   private isBotItemsDirectlyDirty(bot: InternalBotRecord): boolean {
@@ -1976,6 +2030,7 @@ export class FleetEngine {
     bot.inProgressItems = parsed.inProgressItems
     bot.lastNeedsYouSyncAt = this.now()
     bot.syncedItemsSeq = Math.max(bot.syncedItemsSeq, fetchSeq ?? this.itemsDirtySeq)
+    this.prunePendingRepliesForBot(botId, parsed.needsYouItems, cliStartedAt)
     this.markBotDirty(botId)
   }
 
@@ -2007,6 +2062,7 @@ export class FleetEngine {
     }))
     bot.lastNeedsYouSyncAt = this.now()
     bot.syncedItemsSeq = Math.max(bot.syncedItemsSeq, fetchSeq ?? this.itemsDirtySeq)
+    this.prunePendingRepliesForBot(botId, items, cliStartedAt)
     this.markBotDirty(botId)
   }
 
@@ -2485,6 +2541,471 @@ export class FleetEngine {
         this.doneHistoryInFlight.delete(cacheKey)
       }
     }
+  }
+
+  private async runWithItemDetailGate<T>(fn: () => Promise<T>): Promise<T> {
+    while (!this.disposed && this.itemDetailGateActive) {
+      await new Promise<void>((resolve) => {
+        this.itemDetailGateWaiters.push(resolve)
+      })
+    }
+    if (this.disposed) {
+      throw new Error('FleetEngine disposed')
+    }
+    this.itemDetailGateActive = true
+    try {
+      return await fn()
+    } finally {
+      this.itemDetailGateActive = false
+      const next = this.itemDetailGateWaiters.shift()
+      next?.()
+    }
+  }
+
+  private async runWithItemReplyLock<T>(itemNumber: number, fn: () => Promise<T>): Promise<T> {
+    const prev = this.replyInFlightByItemNumber.get(itemNumber) ?? Promise.resolve()
+    let release!: () => void
+    const next = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    const tail = prev.then(() => next)
+    this.replyInFlightByItemNumber.set(itemNumber, tail)
+    await prev
+    try {
+      return await fn()
+    } finally {
+      release()
+      if (this.replyInFlightByItemNumber.get(itemNumber) === tail) {
+        this.replyInFlightByItemNumber.delete(itemNumber)
+      }
+    }
+  }
+
+  private pruneExpiredPendingReplies(nowTs: number): void {
+    for (const [itemNumber, entry] of this.pendingRepliesByItemNumber) {
+      const age = nowTs - entry.sentAt
+      const ttlMs = entry.uncertain ? PENDING_REPLY_UNCERTAIN_COOLDOWN_MS : PENDING_REPLY_TTL_MS
+      if (age < 0 || age >= ttlMs) {
+        this.pendingRepliesByItemNumber.delete(itemNumber)
+      }
+    }
+  }
+
+  private prunePendingRepliesForBot(
+    botId: string,
+    activeNeedsYouItems: readonly FleetNeedsYouItem[],
+    cliStartedAt: number
+  ): void {
+    const activeNumbers = new Set<number>()
+    for (const item of activeNeedsYouItems) {
+      if (typeof item.number === 'number' && Number.isInteger(item.number) && item.number > 0) {
+        activeNumbers.add(item.number)
+      }
+    }
+    for (const [itemNumber, entry] of this.pendingRepliesByItemNumber) {
+      if (
+        entry.botId === botId &&
+        cliStartedAt > entry.sentAt &&
+        !activeNumbers.has(itemNumber)
+      ) {
+        this.pendingRepliesByItemNumber.delete(itemNumber)
+      }
+    }
+  }
+
+  private resolvePendingReplyForDetail(
+    itemNumber: number,
+    status: string,
+    askEventId: string | null
+  ): FleetItemPendingReply | null {
+    const entry = this.pendingRepliesByItemNumber.get(itemNumber)
+    if (!entry) return null
+    const age = this.now() - entry.sentAt
+    const ttlMs = entry.uncertain ? PENDING_REPLY_UNCERTAIN_COOLDOWN_MS : PENDING_REPLY_TTL_MS
+    if (age < 0 || age >= ttlMs) {
+      this.pendingRepliesByItemNumber.delete(itemNumber)
+      return null
+    }
+    if (status !== 'needs_you' || (askEventId !== null && askEventId !== entry.askEventId)) {
+      this.pendingRepliesByItemNumber.delete(itemNumber)
+      return null
+    }
+    return {
+      askEventId: entry.askEventId,
+      sentAt: entry.sentAt,
+      ...(entry.uncertain ? { uncertain: true } : {})
+    }
+  }
+
+  private invalidateItemDetailCacheForItem(itemNumber: number): void {
+    this.itemDetailInvalidationSeq += 1
+    const suffix = `\u0000${itemNumber}`
+    for (const key of this.itemDetailCache.keys()) {
+      if (key.endsWith(suffix)) {
+        this.itemDetailCache.delete(key)
+      }
+    }
+    for (const key of this.itemDetailInFlight.keys()) {
+      if (key.endsWith(suffix)) {
+        this.itemDetailInFlight.delete(key)
+      }
+    }
+  }
+
+  private cloneItemDetail(
+    detail: FleetItemDetailSuccess,
+    overrides?: { pendingReply?: FleetItemPendingReply | null; fromCache?: boolean }
+  ): FleetItemDetailSuccess {
+    const pendingReply =
+      overrides && 'pendingReply' in overrides
+        ? overrides.pendingReply ?? null
+        : detail.pendingReply
+          ? {
+              askEventId: detail.pendingReply.askEventId,
+              sentAt: detail.pendingReply.sentAt,
+              ...(detail.pendingReply.uncertain ? { uncertain: true } : {})
+            }
+          : null
+    return {
+      ok: true,
+      botId: detail.botId,
+      itemNumber: detail.itemNumber,
+      status: detail.status,
+      version: detail.version,
+      askEventId: detail.askEventId,
+      mode: detail.mode,
+      title: detail.title,
+      context: detail.context,
+      questions: detail.questions.map((q) => ({
+        prompt: q.prompt,
+        multi: q.multi,
+        recommended: q.recommended,
+        options: q.options.map((opt) => ({ label: opt.label, detail: opt.detail }))
+      })),
+      attachments: {
+        imageCount: detail.attachments.imageCount,
+        fileCount: detail.attachments.fileCount,
+        htmlRefCount: detail.attachments.htmlRefCount,
+        names: [...detail.attachments.names]
+      },
+      chatId: detail.chatId,
+      pendingReply,
+      ...(overrides?.fromCache !== undefined
+        ? { fromCache: overrides.fromCache }
+        : detail.fromCache !== undefined
+          ? { fromCache: detail.fromCache }
+          : {})
+    }
+  }
+
+  async getItemDetail(input: {
+    botId: string
+    itemNumber: number
+    forceRefresh?: boolean
+  }): Promise<FleetItemDetailResponse> {
+    const botId = typeof input?.botId === 'string' ? input.botId.trim() : ''
+    const itemNumber = input?.itemNumber
+    const forceRefresh = Boolean(input?.forceRefresh)
+
+    if (
+      !botId ||
+      /[\x00-\x1f\x7f]/.test(botId) ||
+      typeof itemNumber !== 'number' ||
+      !Number.isSafeInteger(itemNumber) ||
+      itemNumber <= 0
+    ) {
+      return { ok: false, code: 'invalid_input', error: 'Invalid botId or itemNumber' }
+    }
+
+    const cacheKey = `${botId}\u0000${itemNumber}`
+    const currentGlobalSeq = this.globalBotItemsSeq
+    const nowTs = this.now()
+
+    if (!forceRefresh) {
+      const cached = this.itemDetailCache.get(cacheKey)
+      if (cached) {
+        const age = nowTs - cached.fetchedAt
+        if (
+          cached.globalItemsSeq === currentGlobalSeq &&
+          age >= 0 &&
+          age < ITEM_DETAIL_CACHE_TTL_MS
+        ) {
+          // LRU refresh on hit
+          this.itemDetailCache.delete(cacheKey)
+          this.itemDetailCache.set(cacheKey, cached)
+          const pendingReply = this.resolvePendingReplyForDetail(
+            cached.detail.itemNumber,
+            cached.detail.status,
+            cached.detail.askEventId
+          )
+          return this.cloneItemDetail(cached.detail, { pendingReply, fromCache: true })
+        }
+        this.itemDetailCache.delete(cacheKey)
+      }
+
+      const existingInFlight = this.itemDetailInFlight.get(cacheKey)
+      if (existingInFlight) {
+        const shared = await existingInFlight
+        if (!shared.ok) return { ...shared }
+        const pendingReply = this.resolvePendingReplyForDetail(
+          shared.itemNumber,
+          shared.status,
+          shared.askEventId
+        )
+        return this.cloneItemDetail(shared, { pendingReply, fromCache: false })
+      }
+    }
+
+    const startGlobalSeq = currentGlobalSeq
+    const startInvalidationSeq = this.itemDetailInvalidationSeq
+    const task = (async (): Promise<FleetItemDetailResponse> => {
+      try {
+        const raw = await this.runWithItemDetailGate(() =>
+          fetchBotItemShowRawLocal(this.cliRunner, itemNumber)
+        )
+        const parsed = parseBotItemDetail(raw, botId, itemNumber)
+        if (!parsed.ok) {
+          return parsed
+        }
+        const pendingReply = this.resolvePendingReplyForDetail(
+          parsed.itemNumber,
+          parsed.status,
+          parsed.askEventId
+        )
+        const hydrated = this.cloneItemDetail(parsed, { pendingReply, fromCache: false })
+        if (
+          !this.disposed &&
+          this.globalBotItemsSeq === startGlobalSeq &&
+          this.itemDetailInvalidationSeq === startInvalidationSeq
+        ) {
+          this.itemDetailCache.delete(cacheKey)
+          this.itemDetailCache.set(cacheKey, {
+            detail: this.cloneItemDetail(hydrated, { fromCache: false }),
+            fetchedAt: this.now(),
+            globalItemsSeq: startGlobalSeq
+          })
+          while (this.itemDetailCache.size > ITEM_DETAIL_CACHE_MAX_ENTRIES) {
+            const oldestKey = this.itemDetailCache.keys().next().value
+            if (oldestKey === undefined) break
+            this.itemDetailCache.delete(oldestKey)
+          }
+        }
+        return hydrated
+      } catch (err) {
+        return {
+          ok: false,
+          code: 'cli_error',
+          error: err instanceof Error ? err.message : String(err)
+        }
+      }
+    })()
+
+    if (!forceRefresh) {
+      this.itemDetailInFlight.set(cacheKey, task)
+    }
+    try {
+      const res = await task
+      if (!res.ok) return { ...res }
+      const pendingReply = this.resolvePendingReplyForDetail(
+        res.itemNumber,
+        res.status,
+        res.askEventId
+      )
+      return this.cloneItemDetail(res, { pendingReply, fromCache: false })
+    } finally {
+      if (!forceRefresh && this.itemDetailInFlight.get(cacheKey) === task) {
+        this.itemDetailInFlight.delete(cacheKey)
+      }
+    }
+  }
+
+  async replyNeedsYou(input: FleetReplyNeedsYouInput): Promise<FleetReplyNeedsYouResponse> {
+    const botId = typeof input?.botId === 'string' ? input.botId.trim() : ''
+    const itemNumber = input?.itemNumber
+    const expectedVersion = input?.expectedVersion
+    const expectedAskEventId =
+      typeof input?.expectedAskEventId === 'string' ? input.expectedAskEventId.trim() : ''
+    const mode = input?.mode
+
+    if (
+      !botId ||
+      /[\x00-\x1f\x7f]/.test(botId) ||
+      typeof itemNumber !== 'number' ||
+      !Number.isSafeInteger(itemNumber) ||
+      itemNumber <= 0 ||
+      typeof expectedVersion !== 'number' ||
+      !Number.isInteger(expectedVersion) ||
+      expectedVersion < 0 ||
+      !expectedAskEventId ||
+      (mode !== 'structured' && mode !== 'free_text')
+    ) {
+      return { ok: false, code: 'invalid_input', error: 'Invalid replyNeedsYou parameters' }
+    }
+
+    return await this.runWithItemReplyLock(itemNumber, async (): Promise<FleetReplyNeedsYouResponse> => {
+      if (this.disposed) {
+        return { ok: false, code: 'cli_error', error: 'FleetEngine disposed' }
+      }
+
+      // 1. Worker-level at-most-once pending reply ledger check (0 CLI calls)
+      const existingPending = this.pendingRepliesByItemNumber.get(itemNumber)
+      if (existingPending) {
+        const age = this.now() - existingPending.sentAt
+        const ttlMs = existingPending.uncertain
+          ? PENDING_REPLY_UNCERTAIN_COOLDOWN_MS
+          : PENDING_REPLY_TTL_MS
+        if (age < 0 || age >= ttlMs) {
+          this.pendingRepliesByItemNumber.delete(itemNumber)
+        } else if (existingPending.askEventId === expectedAskEventId) {
+          const cooldownMs = existingPending.uncertain
+            ? PENDING_REPLY_UNCERTAIN_COOLDOWN_MS
+            : PENDING_REPLY_COOLDOWN_MS
+          if (age < cooldownMs) {
+            return {
+              ok: false,
+              code: 'already_sent',
+              error: 'Reply was already sent for this question'
+            }
+          }
+        }
+      }
+
+      // 2. Bypass cache and re-query fresh item detail
+      this.invalidateItemDetailCacheForItem(itemNumber)
+      let rawPayload: unknown
+      try {
+        rawPayload = await fetchBotItemShowRawLocal(this.cliRunner, itemNumber)
+      } catch (err) {
+        return {
+          ok: false,
+          code: 'cli_error',
+          error: err instanceof Error ? err.message : String(err)
+        }
+      }
+
+      const freshParsed = parseBotItemDetail(rawPayload, botId, itemNumber)
+      if (!freshParsed.ok) {
+        return {
+          ok: false,
+          code: freshParsed.code,
+          error: freshParsed.error
+        }
+      }
+
+      const freshPending = this.resolvePendingReplyForDetail(
+        freshParsed.itemNumber,
+        freshParsed.status,
+        freshParsed.askEventId
+      )
+      const freshDetail = this.cloneItemDetail(freshParsed, {
+        pendingReply: freshPending,
+        fromCache: false
+      })
+
+      // 3. Freshness guards in strict priority order:
+      // ownership_mismatch (above) -> not_needs_you -> stale_ask -> strict stale_version
+      if (freshDetail.status !== 'needs_you') {
+        return {
+          ok: false,
+          code: 'not_needs_you',
+          refreshedDetail: freshDetail,
+          error: 'Item is no longer waiting in needs_you state'
+        }
+      }
+      if (freshDetail.askEventId !== expectedAskEventId) {
+        return {
+          ok: false,
+          code: 'stale_ask',
+          refreshedDetail: freshDetail,
+          error: 'Item question round has changed'
+        }
+      }
+      if (freshDetail.version !== expectedVersion) {
+        return {
+          ok: false,
+          code: 'stale_version',
+          refreshedDetail: freshDetail,
+          error: 'Item version has changed'
+        }
+      }
+
+      // 4. Validate user input & reconstruct reply text server-side from freshDetail
+      const formatted = validateAndFormatNeedsYouReply(freshDetail, {
+        mode,
+        answers: input.answers,
+        customText: input.customText
+      })
+      if (!formatted.ok) {
+        return {
+          ok: false,
+          code: 'invalid_input',
+          error: formatted.error
+        }
+      }
+
+      // 5. Verify target chat is mounted via `agent show` (0 bot chats open, 0 agent send if unmounted)
+      if (!freshDetail.chatId) {
+        return {
+          ok: false,
+          code: 'chat_unmounted',
+          error: 'Item has no linked chat session'
+        }
+      }
+      const showRes = await fetchAgentShowLocal(this.cliRunner, freshDetail.chatId)
+      if (!showRes.ok) {
+        return {
+          ok: false,
+          code: 'cli_error',
+          error: showRes.error
+        }
+      }
+      if (!showRes.mounted) {
+        return {
+          ok: false,
+          code: 'chat_unmounted',
+          error: 'Target bot chat is not mounted'
+        }
+      }
+
+      // 6. Send reply at-most-once via `agent send` (0 auto-retries)
+      const sendRes = await sendAgentMessageLocal(
+        this.cliRunner,
+        freshDetail.chatId,
+        formatted.text
+      )
+      this.invalidateItemDetailCacheForItem(itemNumber)
+
+      if (sendRes.ok) {
+        const sentAt = this.now()
+        this.pruneExpiredPendingReplies(sentAt)
+        this.pendingRepliesByItemNumber.set(itemNumber, {
+          botId,
+          askEventId: expectedAskEventId,
+          sentAt,
+          uncertain: false
+        })
+        return {
+          ok: true,
+          code: 'sent',
+          sentAt,
+          requestId: sendRes.requestId
+        }
+      }
+
+      const sentAt = this.now()
+      this.pruneExpiredPendingReplies(sentAt)
+      this.pendingRepliesByItemNumber.set(itemNumber, {
+        botId,
+        askEventId: expectedAskEventId,
+        sentAt,
+        uncertain: true
+      })
+      return {
+        ok: false,
+        code: 'send_uncertain',
+        error: sendRes.error
+      }
+    })
   }
 
   buildSnapshot(): FleetSnapshot {
@@ -3691,6 +4212,14 @@ export class FleetEngine {
 
     this.disposables.push(
       this.orca.panels.handle('fleet.botDoneHistory', (input) => this.getBotDoneHistory(input))
+    )
+
+    this.disposables.push(
+      this.orca.panels.handle('fleet.itemDetail', (input) => this.getItemDetail(input))
+    )
+
+    this.disposables.push(
+      this.orca.panels.handle('fleet.replyNeedsYou', (input) => this.replyNeedsYou(input))
     )
   }
 }
