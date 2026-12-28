@@ -321,5 +321,23 @@ export const ko: UiMessages = {
   kanbanAllStandbyTitle: '모든 Bot이 대기 중입니다',
   kanbanMicroCountsAriaLabel: (planned, active, done) =>
     `예정 ${planned}건, 진행 중 ${active}건, 완료 ${done}건`,
-  kanbanTruncatedMore: (count) => `+${count}건 더 보기`
+  kanbanTruncatedMore: (count) => `+${count}건 더 보기`,
+  kanbanAllActiveLabel: '전체 활성',
+  kanbanTabAll: '전체',
+  kanbanFilterPlaceholder: '작업 필터링…',
+  kanbanSidebarToggleTooltip: 'Bot 사이드바 접기/펼치기',
+  kanbanDoneCollapse: '접기',
+  kanbanDoneEarlierDivider: '이전',
+  kanbanLoadEarlierBtn: '이전 기록 불러오기 (+5)',
+  kanbanScheduleWebhook: 'Webhook 이벤트',
+  kanbanScheduleFallback: '예약 실행',
+  kanbanUrgentSectionTitle: '확인 필요',
+  kanbanNoFilterMatches: '일치하는 작업이 없습니다',
+  kanbanIdleMenuBtn: (count) => `대기 ${count}`,
+  kanbanActiveExpandMore: (count) => `나머지 ${count}건 보기`,
+  kanbanDoneViewAll: (count) => `전체 ${count}건 보기`,
+  kanbanDoneUnreadBadge: (count) => `미읽음 ${count}`,
+  kanbanScheduleDaily: (times) => `매일 ${times}`,
+  kanbanScheduleEveryMinutes: (minutes) => `${minutes}분마다`,
+  kanbanScheduleWeekdays: (time) => `평일 ${time}`
 }

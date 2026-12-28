@@ -1011,6 +1011,111 @@ export function createScheduleSvg(className: string): SVGSVGElement {
 }
 
 /**
+ * Item 1051 V1: Crisp sidebar panel toggle icon ([◧]) for Kanban 21-Bot Radar collapse/expand.
+ */
+export function createSidebarToggleSvg(className: string): SVGSVGElement {
+  const svg = svgEl('svg')
+  svg.setAttribute('class', className)
+  svg.setAttribute('width', '14')
+  svg.setAttribute('height', '14')
+  svg.setAttribute('viewBox', '0 0 16 16')
+  svg.setAttribute('fill', 'none')
+  svg.setAttribute('stroke', 'currentColor')
+  svg.setAttribute('stroke-width', '1.45')
+  svg.setAttribute('stroke-linecap', 'round')
+  svg.setAttribute('stroke-linejoin', 'round')
+  svg.setAttribute('aria-hidden', 'true')
+
+  const frame = svgEl('rect')
+  frame.setAttribute('x', '1.75')
+  frame.setAttribute('y', '2.25')
+  frame.setAttribute('width', '12.5')
+  frame.setAttribute('height', '11.5')
+  frame.setAttribute('rx', '1.8')
+
+  const rail = svgEl('path')
+  rail.setAttribute('d', 'M5.75 2.5V13.5')
+
+  svg.appendChild(frame)
+  svg.appendChild(rail)
+  return svg
+}
+
+/**
+ * Item 1051 V1: Compact 12x12 search magnifier icon for Kanban inline task filter input.
+ */
+export function createFilterSearchSvg(className: string): SVGSVGElement {
+  const svg = svgEl('svg')
+  svg.setAttribute('class', className)
+  svg.setAttribute('width', '12')
+  svg.setAttribute('height', '12')
+  svg.setAttribute('viewBox', '0 0 16 16')
+  svg.setAttribute('fill', 'none')
+  svg.setAttribute('stroke', 'currentColor')
+  svg.setAttribute('stroke-width', '1.65')
+  svg.setAttribute('stroke-linecap', 'round')
+  svg.setAttribute('stroke-linejoin', 'round')
+  svg.setAttribute('aria-hidden', 'true')
+
+  const lens = svgEl('circle')
+  lens.setAttribute('cx', '7.2')
+  lens.setAttribute('cy', '7.2')
+  lens.setAttribute('r', '4.6')
+  const handle = svgEl('path')
+  handle.setAttribute('d', 'M10.8 10.8L13.8 13.8')
+  svg.appendChild(lens)
+  svg.appendChild(handle)
+  return svg
+}
+
+/**
+ * Item 1051 V1: Monochrome 11x11 lightning bolt icon for quiet webhook schedule metadata.
+ */
+export function createWebhookBoltSvg(className: string): SVGSVGElement {
+  const svg = svgEl('svg')
+  svg.setAttribute('class', className)
+  svg.setAttribute('width', '11')
+  svg.setAttribute('height', '11')
+  svg.setAttribute('viewBox', '0 0 16 16')
+  svg.setAttribute('fill', 'none')
+  svg.setAttribute('stroke', 'currentColor')
+  svg.setAttribute('stroke-width', '1.6')
+  svg.setAttribute('stroke-linecap', 'round')
+  svg.setAttribute('stroke-linejoin', 'round')
+  svg.setAttribute('aria-hidden', 'true')
+
+  const bolt = svgEl('path')
+  bolt.setAttribute('d', 'M9 1.8L3.8 8.8H8L7 14.2L12.2 7.2H8L9 1.8Z')
+  svg.appendChild(bolt)
+  return svg
+}
+
+/**
+ * Item 1051 V1: Monochrome 11x11 repeat cycle icon for quiet recurring schedule metadata.
+ */
+export function createRepeatCycleSvg(className: string): SVGSVGElement {
+  const svg = svgEl('svg')
+  svg.setAttribute('class', className)
+  svg.setAttribute('width', '11')
+  svg.setAttribute('height', '11')
+  svg.setAttribute('viewBox', '0 0 16 16')
+  svg.setAttribute('fill', 'none')
+  svg.setAttribute('stroke', 'currentColor')
+  svg.setAttribute('stroke-width', '1.55')
+  svg.setAttribute('stroke-linecap', 'round')
+  svg.setAttribute('stroke-linejoin', 'round')
+  svg.setAttribute('aria-hidden', 'true')
+
+  const top = svgEl('path')
+  top.setAttribute('d', 'M12.5 5.6A4.9 4.9 0 0 0 4 4.6M4 2.4V4.8H6.4')
+  const bot = svgEl('path')
+  bot.setAttribute('d', 'M3.5 10.4A4.9 4.9 0 0 0 12 11.4M12 13.6V11.2H9.6')
+  svg.appendChild(top)
+  svg.appendChild(bot)
+  return svg
+}
+
+/**
  * Item 993: Crisp 4-point sparkle + companion micro-star for Organize Mode AI Grouping trigger.
  */
 export function createSparkleSvg(className: string): SVGSVGElement {

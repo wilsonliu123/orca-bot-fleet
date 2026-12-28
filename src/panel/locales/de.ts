@@ -323,5 +323,23 @@ export const de: UiMessages = {
   kanbanAllStandbyTitle: 'Alle Bots sind in Bereitschaft',
   kanbanMicroCountsAriaLabel: (planned, active, done) =>
     `${planned} geplant, ${active} aktiv, ${done} erledigt`,
-  kanbanTruncatedMore: (count) => `+${count} weitere`
+  kanbanTruncatedMore: (count) => `+${count} weitere`,
+  kanbanAllActiveLabel: 'Alle aktiven',
+  kanbanTabAll: 'Alle',
+  kanbanFilterPlaceholder: 'Aufgaben filtern…',
+  kanbanSidebarToggleTooltip: 'Bot-Seitenleiste umschalten',
+  kanbanDoneCollapse: 'Einklappen',
+  kanbanDoneEarlierDivider: 'Früher',
+  kanbanLoadEarlierBtn: 'Frühere laden (+5)',
+  kanbanScheduleWebhook: 'Webhook-Auslöser',
+  kanbanScheduleFallback: 'Geplanter Lauf',
+  kanbanUrgentSectionTitle: 'Aktion erforderlich',
+  kanbanNoFilterMatches: 'Keine passenden Aufgaben',
+  kanbanIdleMenuBtn: (count) => `Bereit ${count}`,
+  kanbanActiveExpandMore: (count) => `${count} weitere anzeigen`,
+  kanbanDoneViewAll: (count) => `Alle ${count} anzeigen`,
+  kanbanDoneUnreadBadge: (count) => `${count} ungelesen`,
+  kanbanScheduleDaily: (times) => `Täglich ${times}`,
+  kanbanScheduleEveryMinutes: (minutes) => `Alle ${minutes} Min.`,
+  kanbanScheduleWeekdays: (time) => `Werktags ${time}`
 }

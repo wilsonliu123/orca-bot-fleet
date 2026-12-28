@@ -320,5 +320,23 @@ export const zhCN: UiMessages = {
   kanbanAllStandbyTitle: '全员待命中',
   kanbanMicroCountsAriaLabel: (planned, active, done) =>
     `计划中 ${planned} 项、执行中 ${active} 项、已完成 ${done} 项`,
-  kanbanTruncatedMore: (count) => `另有 +${count} 项`
+  kanbanTruncatedMore: (count) => `另有 +${count} 项`,
+  kanbanAllActiveLabel: '全部活跃',
+  kanbanTabAll: '全部',
+  kanbanFilterPlaceholder: '筛选任务…',
+  kanbanSidebarToggleTooltip: '收起或展开 Bot 侧栏',
+  kanbanDoneCollapse: '收起',
+  kanbanDoneEarlierDivider: '更早',
+  kanbanLoadEarlierBtn: '加载更早 (+5)',
+  kanbanScheduleWebhook: 'Webhook 事件触发',
+  kanbanScheduleFallback: '自动排程',
+  kanbanUrgentSectionTitle: '待处理',
+  kanbanNoFilterMatches: '找不到匹配的任务',
+  kanbanIdleMenuBtn: (count) => `待命 ${count}`,
+  kanbanActiveExpandMore: (count) => `显示其余 ${count} 项`,
+  kanbanDoneViewAll: (count) => `查看全部 ${count} 项`,
+  kanbanDoneUnreadBadge: (count) => `${count} 未读`,
+  kanbanScheduleDaily: (times) => `每天 ${times}`,
+  kanbanScheduleEveryMinutes: (minutes) => `每 ${minutes} 分钟`,
+  kanbanScheduleWeekdays: (time) => `工作日 ${time}`
 }

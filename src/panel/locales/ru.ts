@@ -321,5 +321,23 @@ export const ru: UiMessages = {
   kanbanAllStandbyTitle: 'Все боты в режиме ожидания',
   kanbanMicroCountsAriaLabel: (planned, active, done) =>
     `В плане: ${planned}, в работе: ${active}, готово: ${done}`,
-  kanbanTruncatedMore: (count) => `Ещё +${count}`
+  kanbanTruncatedMore: (count) => `Ещё +${count}`,
+  kanbanAllActiveLabel: 'Все активные',
+  kanbanTabAll: 'Все',
+  kanbanFilterPlaceholder: 'Фильтр задач…',
+  kanbanSidebarToggleTooltip: 'Свернуть или развернуть панель ботов',
+  kanbanDoneCollapse: 'Свернуть',
+  kanbanDoneEarlierDivider: 'Ранее',
+  kanbanLoadEarlierBtn: 'Загрузить ранее (+5)',
+  kanbanScheduleWebhook: 'Событие webhook',
+  kanbanScheduleFallback: 'По расписанию',
+  kanbanUrgentSectionTitle: 'Требуют внимания',
+  kanbanNoFilterMatches: 'Подходящих задач нет',
+  kanbanIdleMenuBtn: (count) => `Ожидание ${count}`,
+  kanbanActiveExpandMore: (count) => `Показать ещё ${count}`,
+  kanbanDoneViewAll: (count) => `Показать все (${count})`,
+  kanbanDoneUnreadBadge: (count) => `${count} непрочит.`,
+  kanbanScheduleDaily: (times) => `Ежедневно ${times}`,
+  kanbanScheduleEveryMinutes: (minutes) => `Каждые ${minutes} мин`,
+  kanbanScheduleWeekdays: (time) => `По будням ${time}`
 }

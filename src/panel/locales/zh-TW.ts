@@ -320,5 +320,23 @@ export const zhTW: UiMessages = {
   kanbanAllStandbyTitle: '全員待機中',
   kanbanMicroCountsAriaLabel: (planned, active, done) =>
     `計劃中 ${planned} 項、執行中 ${active} 項、已完成 ${done} 項`,
-  kanbanTruncatedMore: (count) => `另有 +${count} 項`
+  kanbanTruncatedMore: (count) => `另有 +${count} 項`,
+  kanbanAllActiveLabel: '全部活躍',
+  kanbanTabAll: '全部',
+  kanbanFilterPlaceholder: '篩選任務…',
+  kanbanSidebarToggleTooltip: '收合或展開 Bot 側欄',
+  kanbanDoneCollapse: '收起',
+  kanbanDoneEarlierDivider: '更早',
+  kanbanLoadEarlierBtn: '載入更早 (+5)',
+  kanbanScheduleWebhook: 'Webhook 事件觸發',
+  kanbanScheduleFallback: '自動排程',
+  kanbanUrgentSectionTitle: '待處理',
+  kanbanNoFilterMatches: '找不到符合的任務',
+  kanbanIdleMenuBtn: (count) => `待機 ${count}`,
+  kanbanActiveExpandMore: (count) => `顯示其餘 ${count} 筆`,
+  kanbanDoneViewAll: (count) => `查看全部 ${count} 筆`,
+  kanbanDoneUnreadBadge: (count) => `${count} 未讀`,
+  kanbanScheduleDaily: (times) => `每天 ${times}`,
+  kanbanScheduleEveryMinutes: (minutes) => `每 ${minutes} 分鐘`,
+  kanbanScheduleWeekdays: (time) => `平日 ${time}`
 }
