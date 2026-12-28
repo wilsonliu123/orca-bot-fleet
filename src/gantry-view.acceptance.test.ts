@@ -59,7 +59,7 @@ const REQUIRED_PR_B_I18N_FN_KEYS = [
 // Locked Item 1006 PR-B Contract Types & Dynamic Loader
 // ============================================================================
 
-type ExtendedFleetViewMode = 'deck' | 'office' | 'gantry'
+type ExtendedFleetViewMode = 'deck' | 'office' | 'gantry' | 'kanban'
 
 interface SnapshotWithExtendedViewMode extends Omit<FleetSnapshot, 'viewMode'> {
   viewMode: ExtendedFleetViewMode
@@ -1063,7 +1063,9 @@ async function mountBotFleetApp(options: {
         if (method === 'fleet.setViewMode') {
           const requested = (input as { viewMode?: string } | undefined)?.viewMode
           const nextMode: ExtendedFleetViewMode =
-            requested === 'office' || requested === 'gantry' ? requested : 'deck'
+            requested === 'office' || requested === 'gantry' || requested === 'kanban'
+              ? requested
+              : 'deck'
           currentSnap = { ...currentSnap, viewMode: nextMode }
           return { ok: true, viewMode: nextMode }
         }
@@ -1333,7 +1335,7 @@ describe('Module 1: Protocol, Three-View Persistence & Zero New Permissions', ()
     )
 
     assert.equal(key, 'fleet.viewMode.v1')
-    assert.deepEqual([...modes], ['deck', 'office', 'gantry'])
+    assert.deepEqual([...modes], ['deck', 'office', 'gantry', 'kanban'])
 
     assert.equal(validate('deck'), 'deck')
     assert.equal(validate('office'), 'office')
@@ -1545,7 +1547,21 @@ describe('Module 2: Topbar, More Menu & Persistent stageHost Integration (app.ts
         'Click 2 must cycle office -> gantry'
       )
 
-      // Click 3: gantry -> deck
+      // Click 3: gantry -> kanban
+      harness.requests.length = 0
+      harness.root.querySelector('[data-view-mode-toggle="1"]')?.dispatchClick(harness.docListeners)
+      await new Promise((r) => setTimeout(r, 20))
+      assert.equal(
+        harness.requests.some(
+          (r) =>
+            r.method === 'fleet.setViewMode' &&
+            (r.input as { viewMode?: string })?.viewMode === 'kanban'
+        ),
+        true,
+        'Click 3 must cycle gantry -> kanban'
+      )
+
+      // Click 4: kanban -> deck
       harness.requests.length = 0
       harness.root.querySelector('[data-view-mode-toggle="1"]')?.dispatchClick(harness.docListeners)
       await new Promise((r) => setTimeout(r, 20))
@@ -1556,7 +1572,7 @@ describe('Module 2: Topbar, More Menu & Persistent stageHost Integration (app.ts
             (r.input as { viewMode?: string })?.viewMode === 'deck'
         ),
         true,
-        'Click 3 must cycle gantry -> deck'
+        'Click 4 must cycle kanban -> deck'
       )
     } finally {
       harness.cleanup()
@@ -1603,7 +1619,7 @@ describe('Module 2: Topbar, More Menu & Persistent stageHost Integration (app.ts
       const allFocusable = popover!.querySelectorAll(
         '.bf-theme-item:not([disabled]), .bf-menu-item:not([disabled]), .bf-view-mode-item:not([disabled])'
       )
-      assert.equal(allFocusable.length, 9, 'Expected 5 themes + Organize + 3 view mode radios')
+      assert.equal(allFocusable.length, 10, 'Expected 5 themes + Organize + 4 view mode radios')
       allFocusable[0].focus()
 
       const visited: string[] = []
@@ -1613,7 +1629,7 @@ describe('Module 2: Topbar, More Menu & Persistent stageHost Integration (app.ts
         (el.dataset.viewModeOption ? `view:${el.dataset.viewModeOption}` : 'other')
 
       visited.push(labelOf(allFocusable[0]))
-      for (let step = 0; step < 9; step += 1) {
+      for (let step = 0; step < 10; step += 1) {
         const cur = g.__fakeActiveElement as FakeElement
         cur.dispatchEventWithBubble('keydown', { key: 'ArrowDown' }, harness.docListeners)
         visited.push(labelOf(g.__fakeActiveElement as FakeElement))
@@ -1628,6 +1644,7 @@ describe('Module 2: Topbar, More Menu & Persistent stageHost Integration (app.ts
         'view:deck',
         'view:office',
         'view:gantry',
+        'view:kanban',
         'follow'
       ])
 
@@ -1636,7 +1653,7 @@ describe('Module 2: Topbar, More Menu & Persistent stageHost Integration (app.ts
         { key: 'ArrowUp' },
         harness.docListeners
       )
-      assert.equal(labelOf(g.__fakeActiveElement as FakeElement), 'view:gantry')
+      assert.equal(labelOf(g.__fakeActiveElement as FakeElement), 'view:kanban')
 
       ;(g.__fakeActiveElement as FakeElement).dispatchEventWithBubble(
         'keydown',
@@ -1650,7 +1667,7 @@ describe('Module 2: Topbar, More Menu & Persistent stageHost Integration (app.ts
         { key: 'End' },
         harness.docListeners
       )
-      assert.equal(labelOf(g.__fakeActiveElement as FakeElement), 'view:gantry')
+      assert.equal(labelOf(g.__fakeActiveElement as FakeElement), 'view:kanban')
 
       // Select gantry radio -> calls fleet.setViewMode({ viewMode: 'gantry' }) and updates aria-checked
       harness.requests.length = 0

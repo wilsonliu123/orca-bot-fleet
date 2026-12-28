@@ -124,6 +124,9 @@ export function computeInitials(name: string): string {
   if (parts.length >= 2) {
     const a = Array.from(parts[0])[0] ?? ''
     const b = Array.from(parts[1])[0] ?? ''
+    if (/[\u4e00-\u9fff]/.test(a) || /[\u4e00-\u9fff]/.test(b)) {
+      return a.toUpperCase()
+    }
     return (a + b).toUpperCase()
   }
   const chars = Array.from(cleaned)

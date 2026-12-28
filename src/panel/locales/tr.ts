@@ -307,5 +307,19 @@ export const tr: UiMessages = {
   gantryHangarTitle: 'Bekleme Hangarı',
   gantryOrbitBadge: 'YÖRÜNGE ✓',
   gantryStageOverflow: (count) => `+${count} kademe daha`,
-  gantryHoloBadgeTooltip: (count) => `${count} fırlatma rampasını destekliyor`
+  gantryHoloBadgeTooltip: (count) => `${count} fırlatma rampasını destekliyor`,
+  viewModeToggleToKanban: 'Görev Kanban görünümüne geç',
+  viewModeKanban: 'Görev Kanban',
+  kanbanStageAriaLabel: 'Bot görev kanban panosu',
+  kanbanColPlanned: 'Planlı',
+  kanbanColActive: 'Aktif',
+  kanbanColDone: 'Tamamlandı',
+  kanbanAddTaskTooltip: 'Sohbette görev ata',
+  kanbanHistoryBtn: 'Geçmiş',
+  kanbanHistoryLoading: 'Yükleniyor…',
+  kanbanStandbyTitle: 'Beklemede',
+  kanbanAllStandbyTitle: 'Tüm botlar beklemede',
+  kanbanMicroCountsAriaLabel: (planned, active, done) =>
+    `${planned} planlı, ${active} aktif, ${done} tamamlandı`,
+  kanbanTruncatedMore: (count) => `+${count} daha`
 }

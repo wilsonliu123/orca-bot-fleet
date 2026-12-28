@@ -309,5 +309,19 @@ export const pt: UiMessages = {
   gantryHangarTitle: 'Hangar de reserva',
   gantryOrbitBadge: 'ÓRBITA ✓',
   gantryStageOverflow: (count) => `+${count} estágios extras`,
-  gantryHoloBadgeTooltip: (count) => `Apoiando ${count} plataformas`
+  gantryHoloBadgeTooltip: (count) => `Apoiando ${count} plataformas`,
+  viewModeToggleToKanban: 'Mudar para quadro Kanban de tarefas',
+  viewModeKanban: 'Kanban de tarefas',
+  kanbanStageAriaLabel: 'Quadro Kanban de tarefas dos bots',
+  kanbanColPlanned: 'Planejado',
+  kanbanColActive: 'Em andamento',
+  kanbanColDone: 'Concluído',
+  kanbanAddTaskTooltip: 'Atribuir tarefa no chat',
+  kanbanHistoryBtn: 'Histórico',
+  kanbanHistoryLoading: 'Carregando…',
+  kanbanStandbyTitle: 'Em espera',
+  kanbanAllStandbyTitle: 'Todos os bots estão em espera',
+  kanbanMicroCountsAriaLabel: (planned, active, done) =>
+    `${planned} planejadas, ${active} em andamento, ${done} concluídas`,
+  kanbanTruncatedMore: (count) => `+${count} mais`
 }
