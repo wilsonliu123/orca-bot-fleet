@@ -390,6 +390,34 @@ export interface UiMessages {
   kanbanScheduleDaily: (times: string) => string
   kanbanScheduleEveryMinutes: (minutes: number) => string
   kanbanScheduleWeekdays: (time: string) => string
+  // Item 1092 PR-B: Inline Needs-You Reply across 4 views + Detail Drawer
+  nyReplyExpandTooltip: string
+  nyReplyCollapseTooltip: string
+  nyReplyLoading: string
+  nyReplyRecommended: string
+  nyReplyCustomOption: string
+  nyReplyCustomPlaceholder: string
+  nyReplyNoteToggle: string
+  nyReplyNotePlaceholder: string
+  nyReplyFreeTextPlaceholder: string
+  nyReplySubmit: string
+  nyReplySubmitProgress: (answered: number, total: number) => string
+  nyReplySubmitting: string
+  nyReplyConfirmSend: string
+  nyReplyConfirmAttachmentsHint: string
+  nyReplyAttachmentCapsule: (count: number) => string
+  nyReplyDispatched: string
+  nyReplyDispatchedTimeout: string
+  nyReplyStaleBanner: string
+  nyReplyReloadLatest: string
+  nyReplyUnmountedBanner: string
+  nyReplyUncertainBanner: string
+  nyReplySendErrorBanner: string
+  nyReplyLoadErrorBanner: string
+  nyReplyRetryLoad: string
+  nyReplyOpenNativeChat: string
+  nyReplyDraftIndicatorTooltip: string
+  nyReplyShortcutHint: string
 }
 
 export const MESSAGES: Record<LocaleCode, UiMessages> = {

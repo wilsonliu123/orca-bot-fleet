@@ -1,6 +1,11 @@
 import { type FleetBotNode, type FleetGroup, getBotStatePriority } from '../protocol.ts'
 import { type LocaleCode, type UiMessages, getLocalizedGroupName } from './i18n.ts'
 import {
+  type NeedsYouReplyItemRef,
+  type NeedsYouReplyStore,
+  createPaperPlaneSvg
+} from './needs-you-reply.ts'
+import {
   createAlertTriangleSvg,
   createBellSvg,
   createCheckSvg,
@@ -32,6 +37,8 @@ export interface OfficeStageCallbacks {
     options?: { initialTab?: 'tasks' | 'chats' }
   ) => void
   onOpenBotMenu: (bot: FleetBotNode, anchorEl: HTMLElement) => void
+  onFocusNeedsYou?: (botId: string, itemUid?: string, chatId?: string | null) => void
+  nyReplyStore?: NeedsYouReplyStore
   prefersReducedMotion: () => boolean
 }
 
@@ -307,6 +314,12 @@ export class OfficeStageController {
   private gridEl: HTMLElement | null = null
   private resonanceSvg: SVGSVGElement | null = null
   private walkLayerEl: HTMLElement | null = null
+  private replySlotEl: HTMLElement | null = null
+  private lastMsg: UiMessages | null = null
+  private lastLayoutMode: OfficeLayoutMode = 'wide'
+  private lastNySurfaceSig = ''
+  private lastClickedPlacardEl: HTMLElement | null = null
+  private unsubscribeNyStore: (() => void) | null = null
 
   private hidden = false
   private disposed = false
@@ -314,6 +327,7 @@ export class OfficeStageController {
   private hoveredBotId: string | null = null
   private latestPresence = new Map<string, BotPresenceInfo>()
   private latestBotsById = new Map<string, FleetBotNode>()
+  private latestRoomColorById = new Map<string, string>()
 
   private prevPrimaryRoomByBot = new Map<string, string>()
   private lastWalkStartedAtByBot = new Map<string, number>()
@@ -334,6 +348,16 @@ export class OfficeStageController {
     }
     if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
       document.addEventListener('visibilitychange', this.boundVisibilityChange)
+    }
+    if (callbacks.nyReplyStore) {
+      this.unsubscribeNyStore = callbacks.nyReplyStore.subscribe(() => {
+        if (this.disposed || this.hidden) return
+        const sig = callbacks.nyReplyStore!.getSurfaceRenderSig('office')
+        if (sig === this.lastNySurfaceSig) return
+        this.lastNySurfaceSig = sig
+        this.syncPlacardDispatchedStates()
+        this.syncReplySlot()
+      })
     }
   }
 
@@ -370,10 +394,14 @@ export class OfficeStageController {
     const walkLayer = el('div', 'bf-office-walk-layer')
     walkLayer.setAttribute('aria-hidden', 'true')
 
+    const replySlot = el('div', 'bf-office-reply-slot')
+    replySlot.hidden = true
+
     stage.appendChild(corridor)
     stage.appendChild(grid)
     stage.appendChild(resonance)
     stage.appendChild(walkLayer)
+    stage.appendChild(replySlot)
     stage.addEventListener('mouseleave', () => this.setHoveredBot(null))
 
     this.host.replaceChildren(stage)
@@ -382,6 +410,7 @@ export class OfficeStageController {
     this.gridEl = grid
     this.resonanceSvg = resonance
     this.walkLayerEl = walkLayer
+    this.replySlotEl = replySlot
     return stage
   }
 
@@ -389,8 +418,10 @@ export class OfficeStageController {
     if (this.disposed) return
 
     const { groups, bots, width, locale, msg, organizeMode = false } = input
+    this.lastMsg = msg
     const stage = this.ensureStageScaffold(msg)
     const layoutMode = resolveOfficeLayoutMode(width)
+    this.lastLayoutMode = layoutMode
     const corridorPosition = layoutMode === 'wide' ? 'center' : 'left'
     stage.dataset.officeLayout = layoutMode
     stage.dataset.corridorPosition = corridorPosition
@@ -429,6 +460,7 @@ export class OfficeStageController {
       roomNameById.set(grp.id, getLocalizedGroupName(grp, locale))
       roomColorById.set(grp.id, hashRoomColor(grp.id, idx))
     })
+    this.latestRoomColorById = roomColorById
 
     // Capture pre-update anchor positions for bots that are about to move cross-office
     const prevPoints = new Map<string, Point2D>()
@@ -518,6 +550,7 @@ export class OfficeStageController {
       this.hoveredBotId = null
       this.clearResonanceBeams()
     }
+    this.syncReplySlot()
   }
 
   setHidden(hidden: boolean): void {
@@ -535,6 +568,8 @@ export class OfficeStageController {
 
   dispose(): void {
     this.disposed = true
+    this.unsubscribeNyStore?.()
+    this.unsubscribeNyStore = null
     this.hoveredBotId = null
     this.clearResonanceBeams()
     this.stopAllWalksAndCancelRaf()
@@ -575,23 +610,36 @@ export class OfficeStageController {
     const colClass = roomIndex % 2 === 0 ? 'bf-office-room--left' : 'bf-office-room--right'
     let residentsHere = 0
     let hasNeedsYou = false
+    let allNeedsYouDispatched = true
     let hasError = false
+    const nyStore = this.callbacks.nyReplyStore
 
     for (const bot of residents) {
       const p = presenceByBotId.get(bot.id)
       if (!p?.isDispatched) {
         residentsHere += 1
-        if (isNeedsYouState(bot.state)) hasNeedsYou = true
+        if (isNeedsYouState(bot.state)) {
+          hasNeedsYou = true
+          if (!nyStore || !nyStore.areAllBotItemsDispatched(bot)) {
+            allNeedsYouDispatched = false
+          }
+        }
         if (bot.state === 'error') hasError = true
       }
     }
     for (const v of visitors) {
-      if (isNeedsYouState(v.helper.state)) hasNeedsYou = true
+      if (isNeedsYouState(v.helper.state)) {
+        hasNeedsYou = true
+        if (!nyStore || !nyStore.areAllBotItemsDispatched(v.helper)) {
+          allNeedsYouDispatched = false
+        }
+      }
       if (v.helper.state === 'error') hasError = true
     }
 
     const roomClasses = ['bf-office-room', colClass]
     if (hasNeedsYou) roomClasses.push('has-needs-you')
+    if (hasNeedsYou && allNeedsYouDispatched) roomClasses.push('is-ny-dispatched')
     if (hasError) roomClasses.push('has-error')
 
     const roomEl = el('section', roomClasses.join(' '))
@@ -713,10 +761,16 @@ export class OfficeStageController {
     const isDispatched = Boolean(presence?.isDispatched)
     const visualState = normalizeVisualState(bot.state)
     const workingAtDesk = !isDispatched && isWorkingAtDeskState(bot.state)
+    const nyAllDispatched = Boolean(
+      isNeedsYouState(bot.state) &&
+        this.callbacks.nyReplyStore &&
+        this.callbacks.nyReplyStore.areAllBotItemsDispatched(bot)
+    )
 
     const deskClasses = ['bf-office-desk']
     if (workingAtDesk) deskClasses.push('is-working')
     if (isDispatched) deskClasses.push('is-dispatched')
+    if (nyAllDispatched) deskClasses.push('is-ny-dispatched')
     if (this.activeWalks.has(bot.id) && !isDispatched) deskClasses.push('is-walking-target')
 
     const desk = el('div', deskClasses.join(' '))
@@ -798,6 +852,7 @@ export class OfficeStageController {
       ghostBtn.addEventListener('blur', () => this.setHoveredBot(null))
       desk.appendChild(ghostBtn)
     } else {
+      const actorWrap = el('div', 'bf-office-actor-wrap')
       const actorBtn = el('button', 'bf-office-actor-btn')
       actorBtn.type = 'button'
       actorBtn.dataset.officeBotFocus = bot.id
@@ -813,7 +868,10 @@ export class OfficeStageController {
         e.stopPropagation()
         this.callbacks.onFocusBot(bot)
       })
-      desk.appendChild(actorBtn)
+      actorWrap.appendChild(actorBtn)
+      const placard = this.buildNeedsYouPlacard(bot, msg)
+      if (placard) actorWrap.appendChild(placard)
+      desk.appendChild(actorWrap)
     }
 
     // Desk front edge: laptop light bar + clickable Worker micro-dots (opens Tasks tab)
@@ -912,7 +970,13 @@ export class OfficeStageController {
     seatBtn.addEventListener('focus', () => this.setHoveredBot(bot.id))
     seatBtn.addEventListener('blur', () => this.setHoveredBot(null))
 
-    return seatBtn
+    const placard = this.buildNeedsYouPlacard(bot, msg)
+    if (!placard) return seatBtn
+
+    const wrap = el('div', 'bf-office-visitor-wrap')
+    wrap.appendChild(seatBtn)
+    wrap.appendChild(placard)
+    return wrap
   }
 
   private buildActorFigure(
@@ -940,15 +1004,8 @@ export class OfficeStageController {
     ring.appendChild(slot)
     figure.appendChild(ring)
 
-    // State indicator badges (never duplicate ×1 on single visits)
-    if (isNeedsYouState(bot.state)) {
-      const placard = el('span', 'bf-office-placard bf-tabular-nums')
-      placard.setAttribute('aria-hidden', 'true')
-      placard.appendChild(createBellSvg('bf-office-placard-svg', false))
-      const count = Math.max(1, bot.needsYouCount)
-      placard.appendChild(el('span', '', String(count)))
-      figure.appendChild(placard)
-    } else if (bot.state === 'error') {
+    // State indicator badges (never duplicate ×1 on single visits; Needs-You placard mounts as sibling <button> on actor/visitor wrap for valid HTML5)
+    if (bot.state === 'error') {
       const errBadge = el('span', 'bf-office-state-badge bf-office-state-badge--error')
       errBadge.setAttribute('aria-hidden', 'true')
       errBadge.appendChild(createAlertTriangleSvg('bf-office-badge-svg'))
@@ -972,6 +1029,225 @@ export class OfficeStageController {
     }
 
     return figure
+  }
+
+  private buildNeedsYouPlacard(bot: FleetBotNode, msg: UiMessages): HTMLButtonElement | null {
+    if (!isNeedsYouState(bot.state)) return null
+    const nyStore = this.callbacks.nyReplyStore
+    const firstOpenable = nyStore?.getFirstOpenableItem(bot) ?? null
+    const allDispatched = Boolean(nyStore && nyStore.areAllBotItemsDispatched(bot))
+    const count = Math.max(1, bot.needsYouCount)
+
+    const placard = el(
+      'button',
+      `bf-office-placard bf-tabular-nums${allDispatched ? ' bf-office-placard--dispatched' : ''}`
+    )
+    placard.type = 'button'
+    placard.dataset.officePlacardBot = bot.id
+    if (firstOpenable && firstOpenable.number !== null) {
+      placard.setAttribute('data-ny-toggle', String(firstOpenable.number))
+    } else {
+      placard.setAttribute('data-ny-native-jump', '1')
+    }
+    const label = allDispatched
+      ? `${bot.name} — ${msg.nyReplyDispatched}`
+      : `${bot.name} — ${msg.sealNeedsYouAriaLabel(count)}`
+    placard.title = label
+    placard.setAttribute('aria-label', label)
+
+    placard.appendChild(
+      allDispatched
+        ? createPaperPlaneSvg('bf-office-placard-svg')
+        : createBellSvg('bf-office-placard-svg', false)
+    )
+    placard.appendChild(el('span', '', String(count)))
+
+    const botId = bot.id
+    placard.addEventListener('click', (e) => {
+      e.stopPropagation()
+      this.lastClickedPlacardEl = placard
+      const liveBot = this.latestBotsById.get(botId) ?? bot
+      const liveItem = nyStore?.getFirstOpenableItem(liveBot) ?? null
+      if (nyStore && liveItem && liveItem.number !== null) {
+        const ref: NeedsYouReplyItemRef = {
+          botId: liveBot.id,
+          itemNumber: liveItem.number,
+          itemUid: liveItem.uid,
+          title: liveItem.title,
+          question: liveItem.question,
+          chatId: liveItem.chatId
+        }
+        nyStore.toggle('office', ref)
+        return
+      }
+      const fallback = liveBot.needsYouItems[0]
+      if (fallback && this.callbacks.onFocusNeedsYou) {
+        this.callbacks.onFocusNeedsYou(liveBot.id, fallback.uid, fallback.chatId)
+      } else {
+        this.callbacks.onFocusBot(liveBot)
+      }
+    })
+    return placard
+  }
+
+  private syncPlacardDispatchedStates(): void {
+    if (!this.gridEl || !this.callbacks.nyReplyStore || !this.lastMsg) return
+    const nyStore = this.callbacks.nyReplyStore
+    const msg = this.lastMsg
+
+    for (const placard of Array.from(
+      this.gridEl.querySelectorAll<HTMLButtonElement>('[data-office-placard-bot]')
+    )) {
+      const botId = placard.dataset.officePlacardBot
+      if (!botId) continue
+      const bot = this.latestBotsById.get(botId)
+      if (!bot) continue
+      const allDispatched = nyStore.areAllBotItemsDispatched(bot)
+      const nextOpenable = nyStore.getFirstOpenableItem(bot)
+      if (nextOpenable && nextOpenable.number !== null) {
+        placard.setAttribute('data-ny-toggle', String(nextOpenable.number))
+        placard.removeAttribute('data-ny-native-jump')
+      } else {
+        placard.removeAttribute('data-ny-toggle')
+        placard.setAttribute('data-ny-native-jump', '1')
+      }
+      const count = Math.max(1, bot.needsYouCount)
+      placard.classList.toggle('bf-office-placard--dispatched', allDispatched)
+      const deskEl = placard.closest<HTMLElement>('.bf-office-desk')
+      deskEl?.classList.toggle('is-ny-dispatched', allDispatched)
+      placard.replaceChildren(
+        allDispatched
+          ? createPaperPlaneSvg('bf-office-placard-svg')
+          : createBellSvg('bf-office-placard-svg', false),
+        el('span', '', String(count))
+      )
+      const label = allDispatched
+        ? `${bot.name} — ${msg.nyReplyDispatched}`
+        : `${bot.name} — ${msg.sealNeedsYouAriaLabel(count)}`
+      placard.title = label
+      placard.setAttribute('aria-label', label)
+    }
+
+    for (const roomEl of Array.from(
+      this.gridEl.querySelectorAll<HTMLElement>('.bf-office-room.has-needs-you')
+    )) {
+      const placards = Array.from(
+        roomEl.querySelectorAll<HTMLElement>('[data-office-placard-bot]')
+      )
+      const allDispatched =
+        placards.length > 0 &&
+        placards.every((p) => p.classList.contains('bf-office-placard--dispatched'))
+      roomEl.classList.toggle('is-ny-dispatched', allDispatched)
+    }
+  }
+
+  private syncReplySlot(): void {
+    const slot = this.replySlotEl
+    const nyStore = this.callbacks.nyReplyStore
+    const msg = this.lastMsg
+    if (!slot || !nyStore || !msg) return
+
+    const openKey = nyStore.getOpenKey('office')
+    if (!openKey) {
+      slot.hidden = true
+      slot.replaceChildren()
+      return
+    }
+    const entry = nyStore.getEntryByKey(openKey)
+    if (!entry) {
+      slot.hidden = true
+      slot.replaceChildren()
+      return
+    }
+    const bot = this.latestBotsById.get(entry.botId)
+    if (!bot) {
+      slot.hidden = true
+      slot.replaceChildren()
+      return
+    }
+
+    slot.hidden = false
+    slot.setAttribute('data-ny-office-dock', this.lastLayoutMode)
+
+    const ref: NeedsYouReplyItemRef = {
+      botId: entry.botId,
+      itemNumber: entry.itemNumber,
+      itemUid: entry.itemUid,
+      title: entry.title,
+      question: entry.snapshotQuestion,
+      chatId: entry.chatId
+    }
+    const initials =
+      bot.name
+        .split(/\s+/)
+        .filter(Boolean)
+        .slice(0, 2)
+        .map((w) => w[0]?.toUpperCase() ?? '')
+        .join('') || bot.name.slice(0, 2).toUpperCase()
+    const panel = nyStore.getOrCreatePanel('office', ref, msg, {
+      showHeader: true,
+      showNativeJumpInFooter: false,
+      attribution: {
+        botName: bot.name,
+        initials,
+        avatarColor: bot.avatarColor ?? '#0ea5e9',
+        roomColor: this.latestRoomColorById.get(bot.groupId)
+      },
+      onClose: () => nyStore.collapseSurface('office')
+    })
+
+    let popover = slot.querySelector<HTMLElement>('.bf-office-reply-popover')
+    if (!popover) {
+      popover = el('div', 'bf-office-reply-popover')
+      const caret = el('span', 'bf-office-reply-caret')
+      caret.setAttribute('aria-hidden', 'true')
+      popover.appendChild(caret)
+      popover.appendChild(panel.el)
+      slot.replaceChildren(popover)
+    } else if (panel.el.parentElement !== popover) {
+      const caret = popover.querySelector('.bf-office-reply-caret') ?? el('span', 'bf-office-reply-caret')
+      caret.setAttribute('aria-hidden', 'true')
+      popover.replaceChildren(caret, panel.el)
+    }
+
+    if (this.lastLayoutMode === 'wide' && this.stageEl) {
+      const stageRect = this.stageEl.getBoundingClientRect()
+      const clickedMatch =
+        this.lastClickedPlacardEl &&
+        this.lastClickedPlacardEl.isConnected &&
+        this.lastClickedPlacardEl.dataset.officePlacardBot === entry.botId
+          ? this.lastClickedPlacardEl
+          : null
+      const placardEl =
+        clickedMatch ??
+        this.gridEl?.querySelector<HTMLElement>(
+          `[data-office-placard-bot="${escapeAttr(entry.botId)}"]`
+        )
+      const anchor =
+        placardEl?.closest<HTMLElement>('.bf-office-visitor-wrap, .bf-office-desk') ??
+        placardEl ??
+        this.gridEl?.querySelector<HTMLElement>(
+          `[data-home-desk="${escapeAttr(entry.botId)}"]`
+        )
+      if (anchor && stageRect.width > 0) {
+        const aRect = anchor.getBoundingClientRect()
+        const popW = Math.min(320, Math.max(220, stageRect.width - 28))
+        const anchorCenterX = aRect.left - stageRect.left + aRect.width / 2
+        const rawLeft = anchorCenterX - popW / 2
+        const clampedLeft = Math.max(14, Math.min(rawLeft, Math.max(14, stageRect.width - popW - 14)))
+        const rawTop = aRect.bottom - stageRect.top + 10
+        const caretX = Math.max(22, Math.min(popW - 22, anchorCenterX - clampedLeft))
+        popover.style.left = `${Math.round(clampedLeft)}px`
+        popover.style.top = `${Math.max(14, Math.round(rawTop))}px`
+        popover.style.setProperty('--bf-ny-caret-x', `${Math.round(caretX)}px`)
+      } else {
+        popover.style.left = '14px'
+        popover.style.top = '14px'
+      }
+    } else {
+      popover.style.left = ''
+      popover.style.top = ''
+    }
   }
 
   private setHoveredBot(botId: string | null): void {
