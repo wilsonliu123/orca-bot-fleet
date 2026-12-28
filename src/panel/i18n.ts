@@ -371,6 +371,25 @@ export interface UiMessages {
   kanbanAllStandbyTitle: string
   kanbanMicroCountsAriaLabel: (planned: number, active: number, done: number) => string
   kanbanTruncatedMore: (count: number) => string
+  // Item 1051 V1: Swiss Catalog Index Kanban view
+  kanbanAllActiveLabel: string
+  kanbanTabAll: string
+  kanbanFilterPlaceholder: string
+  kanbanSidebarToggleTooltip: string
+  kanbanDoneCollapse: string
+  kanbanDoneEarlierDivider: string
+  kanbanLoadEarlierBtn: string
+  kanbanScheduleWebhook: string
+  kanbanScheduleFallback: string
+  kanbanUrgentSectionTitle: string
+  kanbanNoFilterMatches: string
+  kanbanIdleMenuBtn: (count: number) => string
+  kanbanActiveExpandMore: (count: number) => string
+  kanbanDoneViewAll: (count: number) => string
+  kanbanDoneUnreadBadge: (count: number) => string
+  kanbanScheduleDaily: (times: string) => string
+  kanbanScheduleEveryMinutes: (minutes: number) => string
+  kanbanScheduleWeekdays: (time: string) => string
 }
 
 export const MESSAGES: Record<LocaleCode, UiMessages> = {

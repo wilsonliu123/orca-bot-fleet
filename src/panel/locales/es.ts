@@ -323,5 +323,23 @@ export const es: UiMessages = {
   kanbanAllStandbyTitle: 'Todos los bots están en espera',
   kanbanMicroCountsAriaLabel: (planned, active, done) =>
     `${planned} planificadas, ${active} en curso, ${done} completadas`,
-  kanbanTruncatedMore: (count) => `+${count} más`
+  kanbanTruncatedMore: (count) => `+${count} más`,
+  kanbanAllActiveLabel: 'Todos activos',
+  kanbanTabAll: 'Todos',
+  kanbanFilterPlaceholder: 'Filtrar tareas…',
+  kanbanSidebarToggleTooltip: 'Alternar barra lateral de bots',
+  kanbanDoneCollapse: 'Contraer',
+  kanbanDoneEarlierDivider: 'Anteriores',
+  kanbanLoadEarlierBtn: 'Cargar anteriores (+5)',
+  kanbanScheduleWebhook: 'Evento webhook',
+  kanbanScheduleFallback: 'Ejecución programada',
+  kanbanUrgentSectionTitle: 'Requiere atención',
+  kanbanNoFilterMatches: 'Sin tareas coincidentes',
+  kanbanIdleMenuBtn: (count) => `En espera ${count}`,
+  kanbanActiveExpandMore: (count) => `Mostrar ${count} más`,
+  kanbanDoneViewAll: (count) => `Ver los ${count}`,
+  kanbanDoneUnreadBadge: (count) => `${count} sin leer`,
+  kanbanScheduleDaily: (times) => `Diario ${times}`,
+  kanbanScheduleEveryMinutes: (minutes) => `Cada ${minutes} min`,
+  kanbanScheduleWeekdays: (time) => `L–V ${time}`
 }

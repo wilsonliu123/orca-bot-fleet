@@ -879,7 +879,7 @@ export class BotFleetApp {
         if (this.viewMode === 'kanban' && !this.organizeMode) {
           return (
             this.stageHost.querySelector<HTMLElement>(`[data-stage-bot-id="${escaped}"]`) ??
-            this.stageHost.querySelector<HTMLElement>(`[data-kanban-lane="${escaped}"]`) ??
+            this.stageHost.querySelector<HTMLElement>(`[data-kanban-bot-nav="${escaped}"]`) ??
             this.stageHost.querySelector<HTMLElement>(`[data-bot-id="${escaped}"]`)
           )
         }
@@ -2720,6 +2720,17 @@ export class BotFleetApp {
     iconSvg.appendChild(line)
     searchBtn.appendChild(iconSvg)
     searchBtn.addEventListener('click', () => {
+      if (this.viewMode === 'kanban' && !this.organizeMode && this.width < 440) {
+        const hadOverlay = this.popover !== null || this.searchOpen
+        this.popover = null
+        this.popoverNeedsFocus = false
+        this.searchOpen = false
+        if (hadOverlay) {
+          this.render()
+        }
+        this.kanbanStage.toggleNarrowFilter()
+        return
+      }
       if (!this.searchOpen) this.captureOverlayFocus(searchBtn, '[data-search-toggle="1"]')
       this.searchOpen = !this.searchOpen
       this.searchQuery = ''

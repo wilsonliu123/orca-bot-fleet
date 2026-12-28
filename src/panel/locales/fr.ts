@@ -323,5 +323,23 @@ export const fr: UiMessages = {
   kanbanAllStandbyTitle: 'Tous les bots sont en veille',
   kanbanMicroCountsAriaLabel: (planned, active, done) =>
     `${planned} planifiées, ${active} en cours, ${done} terminées`,
-  kanbanTruncatedMore: (count) => `+${count} de plus`
+  kanbanTruncatedMore: (count) => `+${count} de plus`,
+  kanbanAllActiveLabel: 'Tous actifs',
+  kanbanTabAll: 'Tous',
+  kanbanFilterPlaceholder: 'Filtrer les tâches…',
+  kanbanSidebarToggleTooltip: 'Basculer la barre latérale des bots',
+  kanbanDoneCollapse: 'Réduire',
+  kanbanDoneEarlierDivider: 'Plus tôt',
+  kanbanLoadEarlierBtn: 'Charger plus tôt (+5)',
+  kanbanScheduleWebhook: 'Déclencheur webhook',
+  kanbanScheduleFallback: 'Exécution planifiée',
+  kanbanUrgentSectionTitle: 'Action requise',
+  kanbanNoFilterMatches: 'Aucune tâche correspondante',
+  kanbanIdleMenuBtn: (count) => `En veille ${count}`,
+  kanbanActiveExpandMore: (count) => `Afficher ${count} de plus`,
+  kanbanDoneViewAll: (count) => `Tout voir (${count})`,
+  kanbanDoneUnreadBadge: (count) => `${count} non lus`,
+  kanbanScheduleDaily: (times) => `Quotidien ${times}`,
+  kanbanScheduleEveryMinutes: (minutes) => `Toutes les ${minutes} min`,
+  kanbanScheduleWeekdays: (time) => `Lun–Ven ${time}`
 }

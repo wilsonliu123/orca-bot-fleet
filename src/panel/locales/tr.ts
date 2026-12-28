@@ -321,5 +321,23 @@ export const tr: UiMessages = {
   kanbanAllStandbyTitle: 'Tüm botlar beklemede',
   kanbanMicroCountsAriaLabel: (planned, active, done) =>
     `${planned} planlı, ${active} aktif, ${done} tamamlandı`,
-  kanbanTruncatedMore: (count) => `+${count} daha`
+  kanbanTruncatedMore: (count) => `+${count} daha`,
+  kanbanAllActiveLabel: 'Tümü aktif',
+  kanbanTabAll: 'Tümü',
+  kanbanFilterPlaceholder: 'Görevleri filtrele…',
+  kanbanSidebarToggleTooltip: 'Bot kenar çubuğunu aç/kapat',
+  kanbanDoneCollapse: 'Daralt',
+  kanbanDoneEarlierDivider: 'Daha önce',
+  kanbanLoadEarlierBtn: 'Daha öncekileri yükle (+5)',
+  kanbanScheduleWebhook: 'Webhook olayı',
+  kanbanScheduleFallback: 'Zamanlanmış çalışma',
+  kanbanUrgentSectionTitle: 'İlgi gerekiyor',
+  kanbanNoFilterMatches: 'Eşleşen görev yok',
+  kanbanIdleMenuBtn: (count) => `Beklemede ${count}`,
+  kanbanActiveExpandMore: (count) => `${count} tane daha göster`,
+  kanbanDoneViewAll: (count) => `Tümünü gör (${count})`,
+  kanbanDoneUnreadBadge: (count) => `${count} okunmamış`,
+  kanbanScheduleDaily: (times) => `Her gün ${times}`,
+  kanbanScheduleEveryMinutes: (minutes) => `Her ${minutes} dk`,
+  kanbanScheduleWeekdays: (time) => `Hafta içi ${time}`
 }

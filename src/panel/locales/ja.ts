@@ -321,5 +321,23 @@ export const ja: UiMessages = {
   kanbanAllStandbyTitle: 'すべての Bot が待機中です',
   kanbanMicroCountsAriaLabel: (planned, active, done) =>
     `予定 ${planned} 件、進行中 ${active} 件、完了 ${done} 件`,
-  kanbanTruncatedMore: (count) => `他 +${count} 件`
+  kanbanTruncatedMore: (count) => `他 +${count} 件`,
+  kanbanAllActiveLabel: 'すべて稼働中',
+  kanbanTabAll: 'すべて',
+  kanbanFilterPlaceholder: 'タスクを絞り込み…',
+  kanbanSidebarToggleTooltip: 'Bot サイドバーを切替',
+  kanbanDoneCollapse: '折りたたむ',
+  kanbanDoneEarlierDivider: '以前',
+  kanbanLoadEarlierBtn: '以前を読み込む (+5)',
+  kanbanScheduleWebhook: 'Webhook 起動',
+  kanbanScheduleFallback: '定時スケジュール',
+  kanbanUrgentSectionTitle: '要対応',
+  kanbanNoFilterMatches: '一致するタスクがありません',
+  kanbanIdleMenuBtn: (count) => `待機 ${count}`,
+  kanbanActiveExpandMore: (count) => `他 ${count} 件を表示`,
+  kanbanDoneViewAll: (count) => `全 ${count} 件を表示`,
+  kanbanDoneUnreadBadge: (count) => `未読 ${count}`,
+  kanbanScheduleDaily: (times) => `毎日 ${times}`,
+  kanbanScheduleEveryMinutes: (minutes) => `${minutes} 分ごと`,
+  kanbanScheduleWeekdays: (time) => `平日 ${time}`
 }
