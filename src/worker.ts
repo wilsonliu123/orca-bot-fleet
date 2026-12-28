@@ -52,18 +52,23 @@ import {
   BoundedCliRunner,
   type CliExecJsonFn,
   DEFAULT_INBOX_LIMIT,
+  MAX_ITEM_DISPATCH_REFS,
   type ParsedBotOpenItems,
   type ParsedOrchestrationWorker,
   type ParsedWorktreePsEntry,
   activateWorktreeLocal,
+  clampDoneHistoryLimit,
   closeBotChatsLocal,
   detectBotChatsCloseSupport,
+  fetchAutomationsLocal,
   fetchBotChatsLocal,
+  fetchBotDoneItemsLocal,
   fetchBotOpenItemsLocal,
   fetchOrchestrationInboxLocal,
   fetchOrchestrationWorkersLocal,
   fetchWorktreePsLocal,
   isPtyTerminalHandle,
+  normalizeDoneHistoryCursor,
   openBotChatFocusLocal,
   switchTerminalLocal
 } from './orca-cli.ts'
@@ -73,13 +78,20 @@ import {
   type BotChatState,
   type BotState,
   type CompletionOrigin,
+  type FleetAutomationItem,
+  type FleetAutomationStatus,
   type FleetBotChatsResponse,
   type FleetBotDetail,
+  type FleetBotDoneHistoryResponse,
   type FleetBotItem,
   type FleetBotNode,
   type FleetCloseBotChatsResponse,
   type FleetDetailItem,
   type FleetGroupsStoreV1,
+  type FleetKanbanBotData,
+  type FleetKanbanDataResponse,
+  type FleetKanbanDoneItem,
+  type FleetKanbanItem,
   type FleetNeedsYouItem,
   type FleetPatch,
   type FleetRecentCompletion,
@@ -108,6 +120,10 @@ import {
 
 const MAX_TRACKED_HANDOFF_IDS = 300
 const MIN_COLLAB_EXPIRY_TIMER_MS = 250
+const KANBAN_BUCKET_CAP = 12
+const AUTOMATIONS_CACHE_TTL_MS = 60_000
+const DONE_HISTORY_CACHE_TTL_MS = 45_000
+const DONE_HISTORY_CACHE_MAX_ENTRIES = 60
 
 interface WorkspaceHostRow {
   id: string
@@ -137,6 +153,7 @@ interface InternalBotRecord {
   lastActivityAt: number
   justFinishedAt: number | null
   needsYouItems: FleetNeedsYouItem[]
+  needsYouFullItems: FleetBotItem[]
   waitingItems: FleetBotItem[]
   plannedItems: FleetBotItem[]
   inProgressItems: FleetBotItem[]
@@ -351,6 +368,34 @@ export class FleetEngine {
   // Track open visible panels: panelId -> lastHeartbeatTs
   private readonly activePanels = new Map<string, number>()
 
+  // Kanban automations 60s TTL singleflight cache (never triggers outside explicit fleet.kanbanData)
+  private automationsCache: {
+    items: FleetAutomationItem[]
+    status: FleetAutomationStatus
+    fetchedAt: number
+  } | null = null
+  private automationsInFlight: Promise<{
+    automations: FleetAutomationItem[]
+    status: FleetAutomationStatus
+  }> | null = null
+
+  // Dedicated 1-slot FIFO concurrency gate + 45s TTL cache (cap 60) + singleflight for fleet.botDoneHistory
+  private doneHistoryGateActive = false
+  private readonly doneHistoryGateWaiters: Array<() => void> = []
+  private readonly doneHistoryCache = new Map<
+    string,
+    {
+      botId: string
+      items: FleetKanbanDoneItem[]
+      nextCursor: string | null
+      fetchedAt: number
+      globalItemsSeq: number
+      botCompletionGen: number
+    }
+  >()
+  private readonly doneHistoryInFlight = new Map<string, Promise<FleetBotDoneHistoryResponse>>()
+  private readonly botCompletionGenByBotId = new Map<string, number>()
+
   constructor(orca: OrcaWorkerApi, options?: FleetEngineOptions) {
     this.orca = orca
     this.botsRoot = options?.botsRoot ?? getDefaultBotsRoot()
@@ -418,6 +463,13 @@ export class FleetEngine {
     this.walWatcher = null
     this.walWatcherActive = false
     this.activePanels.clear()
+    this.doneHistoryCache.clear()
+    this.doneHistoryInFlight.clear()
+    this.automationsInFlight = null
+    while (this.doneHistoryGateWaiters.length > 0) {
+      const wake = this.doneHistoryGateWaiters.shift()
+      wake?.()
+    }
     this.cliRunner.dispose()
     for (const d of this.disposables) {
       try {
@@ -490,6 +542,8 @@ export class FleetEngine {
 
   private markAllBotItemsStale(): void {
     this.globalBotItemsSeq = ++this.itemsDirtySeq
+    this.doneHistoryCache.clear()
+    this.doneHistoryInFlight.clear()
   }
 
   private isBotItemsDirectlyDirty(bot: InternalBotRecord): boolean {
@@ -675,6 +729,7 @@ export class FleetEngine {
           lastActivityAt: 0,
           justFinishedAt: null,
           needsYouItems: [],
+          needsYouFullItems: [],
           waitingItems: [],
           plannedItems: [],
           inProgressItems: [],
@@ -846,7 +901,23 @@ export class FleetEngine {
     this.schedulePatchFlush()
   }
 
+  private invalidateBotDoneHistoryCache(botId: string): void {
+    this.botCompletionGenByBotId.set(botId, (this.botCompletionGenByBotId.get(botId) ?? 0) + 1)
+    for (const [key, entry] of this.doneHistoryCache) {
+      if (entry.botId === botId) {
+        this.doneHistoryCache.delete(key)
+      }
+    }
+    const prefix = `${botId}\u0000`
+    for (const key of this.doneHistoryInFlight.keys()) {
+      if (key.startsWith(prefix)) {
+        this.doneHistoryInFlight.delete(key)
+      }
+    }
+  }
+
   private recordCompletion(input: RecordCompletionInput, persistImmediately = false): boolean {
+    this.invalidateBotDoneHistoryCache(input.botId)
     const nowTs = this.now()
     const res = upsertRecentCompletion(this.completionsStore, input, nowTs)
     if (!res.changed) return false
@@ -1899,6 +1970,7 @@ export class FleetEngine {
     if (cliStartedAt < bot.lastNeedsYouCliStartedAt) return
     bot.lastNeedsYouCliStartedAt = cliStartedAt
     bot.needsYouItems = parsed.needsYouItems
+    bot.needsYouFullItems = parsed.allItems.filter((item) => item.status === 'needs_you')
     bot.waitingItems = parsed.waitingItems
     bot.plannedItems = parsed.plannedItems
     bot.inProgressItems = parsed.inProgressItems
@@ -1918,6 +1990,21 @@ export class FleetEngine {
     if (cliStartedAt < bot.lastNeedsYouCliStartedAt) return
     bot.lastNeedsYouCliStartedAt = cliStartedAt
     bot.needsYouItems = items
+    bot.needsYouFullItems = items.map((item) => ({
+      uid: item.uid,
+      number: item.number,
+      status: 'needs_you',
+      title: item.title,
+      doneMeans: null,
+      question: item.question,
+      wait: null,
+      chatId: item.chatId,
+      chatKind: item.chatKind,
+      prLink: item.prLink,
+      dispatchRefs: [],
+      createdAt: null,
+      updatedAt: cliStartedAt
+    }))
     bot.lastNeedsYouSyncAt = this.now()
     bot.syncedItemsSeq = Math.max(bot.syncedItemsSeq, fetchSeq ?? this.itemsDirtySeq)
     this.markBotDirty(botId)
@@ -2107,6 +2194,296 @@ export class FleetEngine {
         .filter((c) => c.botId === bot.meta.id)
         .slice(0, 5),
       generatedAt: nowTs
+    }
+  }
+
+  private toKanbanItem(item: FleetBotItem): FleetKanbanItem {
+    const title = truncateDetailText(item.title, 120) || 'Untitled item'
+    const doneMeans = item.doneMeans ? truncateDetailText(item.doneMeans, 120) || null : null
+    const question = item.question ? truncateDetailText(item.question, 160) || null : null
+    const waitText = item.wait?.text ? truncateDetailText(item.wait.text, 140) || null : null
+    const waitAt =
+      item.wait && typeof item.wait.at === 'number' && Number.isFinite(item.wait.at)
+        ? item.wait.at
+        : null
+    const dispatchRefs = Array.isArray(item.dispatchRefs)
+      ? item.dispatchRefs.slice(0, MAX_ITEM_DISPATCH_REFS)
+      : []
+    const createdAt =
+      typeof item.createdAt === 'number' && Number.isFinite(item.createdAt) ? item.createdAt : null
+    const updatedAt =
+      typeof item.updatedAt === 'number' && Number.isFinite(item.updatedAt) ? item.updatedAt : 0
+    return {
+      uid: item.uid,
+      number: item.number,
+      status: item.status,
+      title,
+      doneMeans,
+      question,
+      waitText,
+      waitAt,
+      chatId: item.chatId,
+      chatKind: item.chatKind,
+      prLink: item.prLink ? { label: item.prLink.label, url: item.prLink.url } : null,
+      dispatchRefs,
+      createdAt,
+      updatedAt
+    }
+  }
+
+  private async getAutomationsCached(): Promise<{
+    automations: FleetAutomationItem[]
+    status: FleetAutomationStatus
+  }> {
+    const filterLive = (items: readonly FleetAutomationItem[]): FleetAutomationItem[] =>
+      items.filter((a) => this.botsById.has(a.botId)).map((a) => ({ ...a }))
+
+    const nowTs = this.now()
+    if (this.automationsCache) {
+      if (this.automationsCache.status === 'unsupported') {
+        return { automations: [], status: 'unsupported' }
+      }
+      const age = nowTs - this.automationsCache.fetchedAt
+      if (age >= 0 && age < AUTOMATIONS_CACHE_TTL_MS) {
+        const live = filterLive(this.automationsCache.items)
+        return { automations: live, status: live.length > 0 ? 'ok' : 'empty' }
+      }
+    }
+
+    if (this.automationsInFlight) {
+      const res = await this.automationsInFlight
+      if (res.status === 'unsupported') return { automations: [], status: 'unsupported' }
+      const live = filterLive(res.automations)
+      if (res.status === 'stale') return { automations: live, status: 'stale' }
+      return { automations: live, status: live.length > 0 ? 'ok' : 'empty' }
+    }
+
+    const task = (async () => {
+      const res = await fetchAutomationsLocal(this.cliRunner)
+      if (res.status === 'unsupported') {
+        this.automationsCache = { items: [], status: 'unsupported', fetchedAt: this.now() }
+        return { automations: [] as FleetAutomationItem[], status: 'unsupported' as FleetAutomationStatus }
+      }
+      if (res.status === 'stale') {
+        return {
+          automations: this.automationsCache?.items ?? ([] as FleetAutomationItem[]),
+          status: 'stale' as FleetAutomationStatus
+        }
+      }
+      this.automationsCache = {
+        items: res.automations,
+        status: res.status,
+        fetchedAt: this.now()
+      }
+      return { automations: res.automations, status: res.status }
+    })()
+
+    this.automationsInFlight = task
+    try {
+      const res = await task
+      if (res.status === 'unsupported') return { automations: [], status: 'unsupported' }
+      const live = filterLive(res.automations)
+      if (res.status === 'stale') return { automations: live, status: 'stale' }
+      return { automations: live, status: live.length > 0 ? 'ok' : 'empty' }
+    } finally {
+      if (this.automationsInFlight === task) {
+        this.automationsInFlight = null
+      }
+    }
+  }
+
+  async getKanbanData(input?: { includeAutomations?: boolean }): Promise<FleetKanbanDataResponse> {
+    const includeAutomations = input?.includeAutomations !== false
+    const autoRes = includeAutomations
+      ? await this.getAutomationsCached()
+      : { automations: [] as FleetAutomationItem[], status: 'empty' as FleetAutomationStatus }
+
+    // Snapshot bots, seq, and generatedAt in the same synchronous turn after any await
+    // so returned bots never lag behind seq or drift from live-filtered automations.
+    const bots: Record<string, FleetKanbanBotData> = {}
+
+    for (const bot of this.botsById.values()) {
+      const plannedItems = bot.plannedItems.slice(0, KANBAN_BUCKET_CAP).map((i) => this.toKanbanItem(i))
+      const inProgressItems = bot.inProgressItems
+        .slice(0, KANBAN_BUCKET_CAP)
+        .map((i) => this.toKanbanItem(i))
+      const waitingItems = bot.waitingItems.slice(0, KANBAN_BUCKET_CAP).map((i) => this.toKanbanItem(i))
+      const needsYouItems = bot.needsYouFullItems
+        .slice(0, KANBAN_BUCKET_CAP)
+        .map((i) => this.toKanbanItem(i))
+      bots[bot.meta.id] = {
+        botId: bot.meta.id,
+        plannedItems,
+        inProgressItems,
+        waitingItems,
+        needsYouItems,
+        truncatedCounts: {
+          planned: Math.max(0, bot.plannedItems.length - plannedItems.length),
+          inProgress: Math.max(0, bot.inProgressItems.length - inProgressItems.length),
+          waiting: Math.max(0, bot.waitingItems.length - waitingItems.length),
+          needsYou: Math.max(0, bot.needsYouFullItems.length - needsYouItems.length)
+        }
+      }
+    }
+
+    return {
+      generatedAt: this.now(),
+      seq: this.seq,
+      bots,
+      automations: autoRes.automations,
+      automationsStatus: autoRes.status
+    }
+  }
+
+  private async runWithDoneHistoryGate<T>(fn: () => Promise<T>): Promise<T> {
+    while (this.doneHistoryGateActive && !this.disposed) {
+      await new Promise<void>((resolve) => {
+        this.doneHistoryGateWaiters.push(resolve)
+      })
+    }
+    if (this.disposed) {
+      throw new Error('Fleet engine disposed')
+    }
+    this.doneHistoryGateActive = true
+    try {
+      return await fn()
+    } finally {
+      this.doneHistoryGateActive = false
+      const next = this.doneHistoryGateWaiters.shift()
+      next?.()
+    }
+  }
+
+  async getBotDoneHistory(input: {
+    botId: string
+    limit?: number
+    cursor?: string
+  }): Promise<FleetBotDoneHistoryResponse> {
+    const botId = typeof input?.botId === 'string' ? input.botId.trim() : ''
+    const cursorCheck = normalizeDoneHistoryCursor(input?.cursor)
+    if (!cursorCheck.ok) {
+      return {
+        ok: false,
+        botId,
+        items: [],
+        nextCursor: null,
+        error: cursorCheck.error
+      }
+    }
+    const bot = this.botsById.get(botId)
+    if (!bot) {
+      return {
+        ok: false,
+        botId,
+        items: [],
+        nextCursor: null,
+        error: 'Bot not found'
+      }
+    }
+
+    const clampedLimit = clampDoneHistoryLimit(input?.limit)
+    const normalizedCursor = cursorCheck.cursor
+    const cacheKey = `${botId}\u0000${normalizedCursor ?? ''}\u0000${clampedLimit}`
+    const nowTs = this.now()
+    const currentGlobalSeq = this.globalBotItemsSeq
+    const currentBotGen = this.botCompletionGenByBotId.get(botId) ?? 0
+
+    const cloneDoneItem = (item: FleetKanbanDoneItem): FleetKanbanDoneItem => ({
+      ...item,
+      prLink: item.prLink ? { label: item.prLink.label, url: item.prLink.url } : null,
+      dispatchRefs: [...item.dispatchRefs]
+    })
+
+    const cached = this.doneHistoryCache.get(cacheKey)
+    if (cached) {
+      const age = nowTs - cached.fetchedAt
+      if (
+        cached.globalItemsSeq === currentGlobalSeq &&
+        cached.botCompletionGen === currentBotGen &&
+        age >= 0 &&
+        age < DONE_HISTORY_CACHE_TTL_MS
+      ) {
+        return {
+          ok: true,
+          botId,
+          items: cached.items.map(cloneDoneItem),
+          nextCursor: cached.nextCursor,
+          fromCache: true
+        }
+      }
+      this.doneHistoryCache.delete(cacheKey)
+    }
+
+    const existingInFlight = this.doneHistoryInFlight.get(cacheKey)
+    if (existingInFlight) {
+      const shared = await existingInFlight
+      return {
+        ...shared,
+        items: shared.items.map(cloneDoneItem)
+      }
+    }
+
+    const startGlobalSeq = currentGlobalSeq
+    const startBotGen = currentBotGen
+
+    const task = (async (): Promise<FleetBotDoneHistoryResponse> => {
+      try {
+        const page = await this.runWithDoneHistoryGate(() =>
+          fetchBotDoneItemsLocal(this.cliRunner, bot.meta.name, {
+            limit: clampedLimit,
+            ...(normalizedCursor !== undefined ? { cursor: normalizedCursor } : {})
+          })
+        )
+        if (
+          !this.disposed &&
+          this.globalBotItemsSeq === startGlobalSeq &&
+          (this.botCompletionGenByBotId.get(botId) ?? 0) === startBotGen
+        ) {
+          this.doneHistoryCache.delete(cacheKey)
+          this.doneHistoryCache.set(cacheKey, {
+            botId,
+            items: page.items.map(cloneDoneItem),
+            nextCursor: page.nextCursor,
+            fetchedAt: this.now(),
+            globalItemsSeq: startGlobalSeq,
+            botCompletionGen: startBotGen
+          })
+          while (this.doneHistoryCache.size > DONE_HISTORY_CACHE_MAX_ENTRIES) {
+            const oldestKey = this.doneHistoryCache.keys().next().value
+            if (oldestKey === undefined) break
+            this.doneHistoryCache.delete(oldestKey)
+          }
+        }
+        return {
+          ok: true,
+          botId,
+          items: page.items.map(cloneDoneItem),
+          nextCursor: page.nextCursor,
+          fromCache: false
+        }
+      } catch (err) {
+        const message = err instanceof Error ? err.message : String(err)
+        return {
+          ok: false,
+          botId,
+          items: [],
+          nextCursor: null,
+          error: message
+        }
+      }
+    })()
+
+    this.doneHistoryInFlight.set(cacheKey, task)
+    try {
+      const res = await task
+      return {
+        ...res,
+        items: res.items.map(cloneDoneItem)
+      }
+    } finally {
+      if (this.doneHistoryInFlight.get(cacheKey) === task) {
+        this.doneHistoryInFlight.delete(cacheKey)
+      }
     }
   }
 
@@ -3306,6 +3683,14 @@ export class FleetEngine {
 
     this.disposables.push(
       this.orca.panels.handle('fleet.focusCompletion', (input) => this.focusCompletion(input.id))
+    )
+
+    this.disposables.push(
+      this.orca.panels.handle('fleet.kanbanData', (input) => this.getKanbanData(input))
+    )
+
+    this.disposables.push(
+      this.orca.panels.handle('fleet.botDoneHistory', (input) => this.getBotDoneHistory(input))
     )
   }
 }

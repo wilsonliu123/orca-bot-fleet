@@ -63,12 +63,92 @@ export interface FleetBotItem {
   number: number | null
   status: BotItemStatus
   title: string
+  doneMeans?: string | null
   question: string | null
   wait: FleetItemWaitInfo | null
   chatId: string | null
   chatKind: string | null
   prLink: WorkerPrLink | null
+  dispatchRefs?: string[]
+  createdAt?: number | null
   updatedAt: number
+}
+
+export type FleetAutomationKind = 'schedule' | 'event' | 'once'
+
+export type FleetAutomationStatus = 'ok' | 'stale' | 'unsupported' | 'empty'
+
+export interface FleetKanbanItem {
+  uid: string
+  number: number | null
+  status: BotItemStatus
+  title: string
+  doneMeans: string | null
+  question: string | null
+  waitText: string | null
+  waitAt: number | null
+  chatId: string | null
+  chatKind: string | null
+  prLink: WorkerPrLink | null
+  dispatchRefs: string[]
+  createdAt: number | null
+  updatedAt: number
+}
+
+export interface FleetKanbanTruncatedCounts {
+  planned: number
+  inProgress: number
+  waiting: number
+  needsYou: number
+}
+
+export interface FleetKanbanBotData {
+  botId: string
+  plannedItems: FleetKanbanItem[]
+  inProgressItems: FleetKanbanItem[]
+  waitingItems: FleetKanbanItem[]
+  needsYouItems: FleetKanbanItem[]
+  truncatedCounts: FleetKanbanTruncatedCounts
+}
+
+export interface FleetAutomationItem {
+  id: string
+  botId: string
+  name: string
+  kind: FleetAutomationKind
+  scheduleLabel: string
+  nextRunAt: number | null
+}
+
+export interface FleetKanbanDataResponse {
+  generatedAt: number
+  seq: number
+  bots: Record<string, FleetKanbanBotData>
+  automations: FleetAutomationItem[]
+  automationsStatus: FleetAutomationStatus
+}
+
+export interface FleetKanbanDoneItem {
+  uid: string
+  number: number | null
+  title: string
+  doneMeans: string | null
+  chatId: string | null
+  chatKind: string | null
+  prLink: WorkerPrLink | null
+  dispatchRefs: string[]
+  createdAt: number | null
+  updatedAt: number
+  closedAt: number | null
+}
+
+export interface FleetBotDoneHistoryResponse {
+  ok: boolean
+  botId: string
+  items: FleetKanbanDoneItem[]
+  nextCursor: string | null
+  fromCache?: boolean
+  error?: string
 }
 
 export interface FleetPeerEdge {
@@ -643,6 +723,14 @@ declare module 'orca' {
     'fleet.focusCompletion': {
       input: { id: string }
       output: FocusResult
+    }
+    'fleet.kanbanData': {
+      input: { includeAutomations?: boolean } | undefined
+      output: FleetKanbanDataResponse
+    }
+    'fleet.botDoneHistory': {
+      input: { botId: string; limit?: number; cursor?: string }
+      output: FleetBotDoneHistoryResponse
     }
   }
 
