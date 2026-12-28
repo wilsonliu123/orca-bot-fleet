@@ -151,6 +151,104 @@ export interface FleetBotDoneHistoryResponse {
   error?: string
 }
 
+export interface FleetItemDetailOption {
+  label: string
+  detail: string
+}
+
+export interface FleetItemDetailQuestion {
+  prompt: string
+  multi: boolean
+  recommended: number | null
+  options: FleetItemDetailOption[]
+}
+
+export interface FleetItemDetailAttachments {
+  imageCount: number
+  fileCount: number
+  htmlRefCount: number
+  names: string[]
+}
+
+export interface FleetItemPendingReply {
+  askEventId: string
+  sentAt: number
+  uncertain?: boolean
+}
+
+export type FleetItemDetailMode = 'structured' | 'free_text' | 'not_needs_you'
+
+export type FleetItemDetailErrorCode = 'invalid_input' | 'ownership_mismatch' | 'cli_error'
+
+export interface FleetItemDetailSuccess {
+  ok: true
+  botId: string
+  itemNumber: number
+  status: string
+  version: number
+  askEventId: string | null
+  mode: FleetItemDetailMode
+  title: string
+  context: string
+  questions: FleetItemDetailQuestion[]
+  attachments: FleetItemDetailAttachments
+  chatId: string | null
+  pendingReply: FleetItemPendingReply | null
+  fromCache?: boolean
+}
+
+export interface FleetItemDetailFailure {
+  ok: false
+  code: FleetItemDetailErrorCode
+  error?: string
+}
+
+export type FleetItemDetailResponse = FleetItemDetailSuccess | FleetItemDetailFailure
+
+export interface FleetReplyAnswerInput {
+  questionIndex: number
+  optionIndices: number[]
+}
+
+export type FleetReplyNeedsYouMode = 'structured' | 'free_text'
+
+export interface FleetReplyNeedsYouInput {
+  botId: string
+  itemNumber: number
+  expectedVersion: number
+  expectedAskEventId: string
+  mode: FleetReplyNeedsYouMode
+  answers?: FleetReplyAnswerInput[]
+  customText?: string
+}
+
+export type FleetReplyNeedsYouErrorCode =
+  | 'invalid_input'
+  | 'ownership_mismatch'
+  | 'not_needs_you'
+  | 'stale_ask'
+  | 'stale_version'
+  | 'chat_unmounted'
+  | 'already_sent'
+  | 'send_uncertain'
+  | 'cli_error'
+
+export interface FleetReplyNeedsYouSuccess {
+  ok: true
+  code: 'sent'
+  sentAt: number
+  requestId: string
+}
+
+export interface FleetReplyNeedsYouFailure {
+  ok: false
+  code: FleetReplyNeedsYouErrorCode
+  refreshedDetail?: FleetItemDetailResponse
+  error?: string
+}
+
+export type FleetReplyNeedsYouResponse = FleetReplyNeedsYouSuccess | FleetReplyNeedsYouFailure
+
 export interface FleetPeerEdge {
   peerBotId: string
   peerBotName: string
@@ -731,6 +829,14 @@ declare module 'orca' {
     'fleet.botDoneHistory': {
       input: { botId: string; limit?: number; cursor?: string }
       output: FleetBotDoneHistoryResponse
+    }
+    'fleet.itemDetail': {
+      input: { botId: string; itemNumber: number; forceRefresh?: boolean }
+      output: FleetItemDetailResponse
+    }
+    'fleet.replyNeedsYou': {
+      input: FleetReplyNeedsYouInput
+      output: FleetReplyNeedsYouResponse
     }
   }
 
