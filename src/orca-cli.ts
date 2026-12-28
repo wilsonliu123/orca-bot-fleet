@@ -17,8 +17,12 @@ import { sanitizeCompletionSummary } from './completions.ts'
 import { extractCanonicalOriginChatId } from './collab.ts'
 import {
   type BotItemStatus,
+  type FleetAutomationItem,
+  type FleetAutomationKind,
+  type FleetAutomationStatus,
   type FleetBotItem,
   type FleetItemWaitInfo,
+  type FleetKanbanDoneItem,
   type FleetNeedsYouItem,
   type WorkerPrLink,
   type WorkerRunState,
@@ -906,6 +910,40 @@ function normalizeBotItemStatus(raw: unknown): BotItemStatus | null {
   return null
 }
 
+export const MAX_ITEM_DISPATCH_REFS = 8
+export const MAX_ITEM_TITLE_CHARS = 120
+export const MAX_ITEM_DONE_MEANS_CHARS = 120
+export const MAX_AUTOMATION_NAME_CHARS = 80
+export const MAX_AUTOMATION_SCHEDULE_LABEL_CHARS = 48
+export const DEFAULT_DONE_HISTORY_LIMIT = 5
+export const MIN_DONE_HISTORY_LIMIT = 1
+export const MAX_DONE_HISTORY_LIMIT = 10
+
+function truncateCliText(raw: unknown, maxLen: number): string {
+  if (typeof raw !== 'string') return ''
+  const clean = raw.replace(/\s+/g, ' ').trim()
+  if (!clean) return ''
+  const chars = Array.from(clean)
+  if (chars.length <= maxLen) return clean
+  return `${chars.slice(0, Math.max(1, maxLen - 1)).join('').trimEnd()}…`
+}
+
+function extractDispatchRefsFromItemLinks(links: unknown[]): string[] {
+  const refs: string[] = []
+  const seen = new Set<string>()
+  for (const l of links) {
+    if (!l || typeof l !== 'object') continue
+    const linkObj = l as Record<string, unknown>
+    if (linkObj.kind !== 'dispatch') continue
+    const ref = typeof linkObj.ref === 'string' ? linkObj.ref.trim() : ''
+    if (!ref || seen.has(ref)) continue
+    seen.add(ref)
+    refs.push(ref)
+    if (refs.length >= MAX_ITEM_DISPATCH_REFS) break
+  }
+  return refs
+}
+
 function extractPrLinkFromItemLinks(links: unknown[]): WorkerPrLink | null {
   for (const l of links) {
     if (!l || typeof l !== 'object') continue
@@ -972,13 +1010,17 @@ export function parseBotOpenItemsPayload(payload: unknown): ParsedBotOpenItems {
       item.chat && typeof item.chat === 'object' ? (item.chat as Record<string, unknown>) : null
     const links = Array.isArray(item.links) ? item.links : []
     const prLink = extractPrLinkFromItemLinks(links)
+    const dispatchRefs = extractDispatchRefsFromItemLinks(links)
     const number = typeof item.number === 'number' ? item.number : null
     const title =
       typeof item.title === 'string' && item.title.trim() ? item.title.trim() : 'Untitled item'
+    const doneMeans = truncateCliText(item.doneMeans, MAX_ITEM_DONE_MEANS_CHARS) || null
     const question = parseItemQuestion(item.question)
     const chatId = typeof chat?.id === 'string' && chat.id.trim() ? chat.id.trim() : null
     const chatKind = typeof chat?.kind === 'string' && chat.kind.trim() ? chat.kind.trim() : null
     const wait = parseWaitInfo(item.wait)
+    const createdAt =
+      typeof item.createdAt === 'number' && Number.isFinite(item.createdAt) ? item.createdAt : null
     const updatedAt =
       typeof item.updatedAt === 'number' && Number.isFinite(item.updatedAt)
         ? item.updatedAt
@@ -991,11 +1033,14 @@ export function parseBotOpenItemsPayload(payload: unknown): ParsedBotOpenItems {
       number,
       status,
       title,
+      doneMeans,
       question,
       wait,
       chatId,
       chatKind,
       prLink,
+      dispatchRefs,
+      createdAt,
       updatedAt
     }
     allItems.push(botItem)
@@ -1020,6 +1065,280 @@ export function parseBotOpenItemsPayload(payload: unknown): ParsedBotOpenItems {
   }
 
   return { needsYouItems, waitingItems, plannedItems, inProgressItems, allItems }
+}
+
+export interface ParsedBotDoneItemsPage {
+  items: FleetKanbanDoneItem[]
+  nextCursor: string | null
+}
+
+export function clampDoneHistoryLimit(raw: unknown): number {
+  if (typeof raw !== 'number' || !Number.isFinite(raw)) {
+    return DEFAULT_DONE_HISTORY_LIMIT
+  }
+  const intVal = Math.trunc(raw)
+  return Math.max(MIN_DONE_HISTORY_LIMIT, Math.min(MAX_DONE_HISTORY_LIMIT, intVal))
+}
+
+export function normalizeDoneHistoryCursor(
+  raw: unknown
+): { ok: true; cursor: string | undefined } | { ok: false; error: string } {
+  if (raw === undefined) {
+    return { ok: true, cursor: undefined }
+  }
+  if (typeof raw !== 'string') {
+    return { ok: false, error: 'Invalid cursor: expected string' }
+  }
+  if (/[\x00-\x1f\x7f]/.test(raw)) {
+    return { ok: false, error: 'Invalid cursor: control characters are not allowed' }
+  }
+  const trimmed = raw.trim()
+  if (trimmed.length === 0) {
+    return { ok: false, error: 'Invalid cursor: cannot be empty' }
+  }
+  if (trimmed.startsWith('-')) {
+    return { ok: false, error: 'Invalid cursor: cannot start with "-"' }
+  }
+  return { ok: true, cursor: trimmed }
+}
+
+export function parseBotDoneItemsPayload(payload: unknown): ParsedBotDoneItemsPage {
+  const root = payload as {
+    ok?: boolean
+    result?: { items?: unknown[]; nextCursor?: unknown }
+  } | null
+  if (!root?.ok || !Array.isArray(root.result?.items)) {
+    return { items: [], nextCursor: null }
+  }
+
+  const rawCursor = root.result.nextCursor
+  const nextCursor = typeof rawCursor === 'string' && rawCursor.trim() ? rawCursor.trim() : null
+  const items: FleetKanbanDoneItem[] = []
+
+  for (const raw of root.result.items) {
+    if (!raw || typeof raw !== 'object') continue
+    const item = raw as Record<string, unknown>
+    const uid = typeof item.uid === 'string' && item.uid.trim() ? item.uid.trim() : ''
+    if (!uid) continue
+    const chat =
+      item.chat && typeof item.chat === 'object' ? (item.chat as Record<string, unknown>) : null
+    const links = Array.isArray(item.links) ? item.links : []
+    const prLink = extractPrLinkFromItemLinks(links)
+    const dispatchRefs = extractDispatchRefsFromItemLinks(links)
+    const number = typeof item.number === 'number' && Number.isFinite(item.number) ? item.number : null
+    const title = truncateCliText(item.title, MAX_ITEM_TITLE_CHARS) || 'Untitled item'
+    const doneMeans = truncateCliText(item.doneMeans, MAX_ITEM_DONE_MEANS_CHARS) || null
+    const chatId = typeof chat?.id === 'string' && chat.id.trim() ? chat.id.trim() : null
+    const chatKind = typeof chat?.kind === 'string' && chat.kind.trim() ? chat.kind.trim() : null
+    const createdAt =
+      typeof item.createdAt === 'number' && Number.isFinite(item.createdAt) ? item.createdAt : null
+    const closedAt =
+      typeof item.closedAt === 'number' && Number.isFinite(item.closedAt) ? item.closedAt : null
+    const updatedAt =
+      typeof item.updatedAt === 'number' && Number.isFinite(item.updatedAt)
+        ? item.updatedAt
+        : closedAt ?? createdAt ?? 0
+
+    items.push({
+      uid,
+      number,
+      title,
+      doneMeans,
+      chatId,
+      chatKind,
+      prLink,
+      dispatchRefs,
+      createdAt,
+      updatedAt,
+      closedAt
+    })
+  }
+
+  return { items, nextCursor }
+}
+
+export async function fetchBotDoneItemsLocal(
+  runner: BoundedCliRunner,
+  botName: string,
+  options?: { limit?: number; cursor?: string }
+): Promise<ParsedBotDoneItemsPage> {
+  const cursorCheck = normalizeDoneHistoryCursor(options?.cursor)
+  if (!cursorCheck.ok) {
+    throw new Error(cursorCheck.error)
+  }
+  const limit = clampDoneHistoryLimit(options?.limit)
+  const args = [
+    'bot',
+    'item',
+    'list',
+    '--bot',
+    botName,
+    '--status',
+    'done',
+    '--limit',
+    String(limit)
+  ]
+  if (cursorCheck.cursor !== undefined) {
+    args.push('--cursor', cursorCheck.cursor)
+  }
+  args.push('--environment', 'local', '--json')
+  const payload = (await runner.runJson(args)) as { ok?: unknown; error?: unknown } | null
+  if (payload && typeof payload === 'object' && payload.ok === false) {
+    throw new Error(extractCliErrorMessage(payload.error) || 'Failed to fetch bot done items')
+  }
+  return parseBotDoneItemsPayload(payload)
+}
+
+function buildEventScheduleLabel(rawTriggers: unknown[]): string {
+  for (const raw of rawTriggers) {
+    if (!raw || typeof raw !== 'object') continue
+    const rec = raw as Record<string, unknown>
+    const source = typeof rec.source === 'string' ? rec.source.trim() : ''
+    const event = typeof rec.event === 'string' ? rec.event.trim() : ''
+    if (source && event) {
+      return truncateCliText(`${source}:${event}`, MAX_AUTOMATION_SCHEDULE_LABEL_CHARS) || 'event'
+    }
+    if (event || source) {
+      return truncateCliText(event || source, MAX_AUTOMATION_SCHEDULE_LABEL_CHARS) || 'event'
+    }
+  }
+  return 'event'
+}
+
+function buildOnceScheduleLabel(onceRaw: unknown, nextRunAt: number | null): string {
+  let targetTs = nextRunAt
+  if (targetTs === null && onceRaw && typeof onceRaw === 'object') {
+    const by = (onceRaw as Record<string, unknown>).by
+    if (typeof by === 'number' && Number.isFinite(by)) {
+      targetTs = by
+    }
+  }
+  if (targetTs !== null) {
+    const iso = new Date(targetTs).toISOString()
+    return truncateCliText(`Once ${iso.slice(0, 16).replace('T', ' ')}Z`, MAX_AUTOMATION_SCHEDULE_LABEL_CHARS) || 'Once'
+  }
+  return 'Once'
+}
+
+export function parseAutomationsPayload(
+  payload: unknown,
+  knownBotIds?: ReadonlySet<string>
+): FleetAutomationItem[] {
+  const root = payload as {
+    ok?: boolean
+    result?: { automations?: unknown[]; items?: unknown[] }
+  } | null
+  const rawList = Array.isArray(root?.result?.automations)
+    ? root!.result!.automations
+    : Array.isArray(root?.result?.items)
+      ? root!.result!.items
+      : null
+  if (!root?.ok || !rawList) return []
+
+  const out: FleetAutomationItem[] = []
+  for (const raw of rawList) {
+    if (!raw || typeof raw !== 'object') continue
+    const rec = raw as Record<string, unknown>
+    if (rec.enabled !== true) continue
+
+    const id = typeof rec.id === 'string' && rec.id.trim() ? rec.id.trim() : ''
+    if (!id) continue
+
+    const botObj =
+      rec.bot && typeof rec.bot === 'object' ? (rec.bot as Record<string, unknown>) : null
+    const botId =
+      typeof botObj?.botId === 'string' && botObj.botId.trim() ? botObj.botId.trim() : ''
+    if (!botId) continue
+    if (knownBotIds && !knownBotIds.has(botId)) continue
+
+    const name = truncateCliText(rec.name, MAX_AUTOMATION_NAME_CHARS) || 'Automation'
+    const nextRunAt =
+      typeof rec.nextRunAt === 'number' && Number.isFinite(rec.nextRunAt) ? rec.nextRunAt : null
+
+    const rrule = typeof rec.rrule === 'string' ? rec.rrule.trim() : ''
+    const onList = Array.isArray(rec.on) ? rec.on : []
+    const hasOnce = rec.once !== undefined && rec.once !== null
+
+    let kind: FleetAutomationKind
+    let scheduleLabel: string
+    if (rrule) {
+      kind = 'schedule'
+      scheduleLabel = truncateCliText(rrule, MAX_AUTOMATION_SCHEDULE_LABEL_CHARS) || 'Scheduled'
+    } else if (onList.length > 0) {
+      kind = 'event'
+      scheduleLabel = buildEventScheduleLabel(onList)
+    } else if (hasOnce) {
+      kind = 'once'
+      scheduleLabel = buildOnceScheduleLabel(rec.once, nextRunAt)
+    } else {
+      kind = 'schedule'
+      scheduleLabel = 'Scheduled'
+    }
+
+    out.push({
+      id,
+      botId,
+      name,
+      kind,
+      scheduleLabel,
+      nextRunAt
+    })
+  }
+  return out
+}
+
+export interface FetchAutomationsResult {
+  automations: FleetAutomationItem[]
+  status: FleetAutomationStatus
+}
+
+const automationsUnsupportedCache = new WeakMap<BoundedCliRunner, boolean>()
+const AUTOMATIONS_UNSUPPORTED_RE = /unknown\s+command|unknown\s+option/i
+
+export async function fetchAutomationsLocal(
+  runner: BoundedCliRunner,
+  knownBotIds?: ReadonlySet<string>
+): Promise<FetchAutomationsResult> {
+  if (automationsUnsupportedCache.get(runner) === true) {
+    return { automations: [], status: 'unsupported' }
+  }
+
+  try {
+    const payload = (await runner.runJson(
+      ['automations', 'list', '--environment', 'local', '--json'],
+      DEFAULT_CLI_TIMEOUT_MS,
+      { allowNonZeroJson: true }
+    )) as { ok?: unknown; error?: unknown } | null
+
+    if (!payload || typeof payload !== 'object') {
+      return { automations: [], status: 'stale' }
+    }
+    if (payload.ok !== true) {
+      const errMsg = extractCliErrorMessage(payload.error)
+      if (AUTOMATIONS_UNSUPPORTED_RE.test(errMsg)) {
+        automationsUnsupportedCache.set(runner, true)
+        return { automations: [], status: 'unsupported' }
+      }
+      return { automations: [], status: 'stale' }
+    }
+
+    const automations = parseAutomationsPayload(payload, knownBotIds)
+    return {
+      automations,
+      status: automations.length > 0 ? 'ok' : 'empty'
+    }
+  } catch (err) {
+    const errMsg = extractCliErrorMessage(err)
+    const stderr =
+      err && typeof err === 'object' && typeof (err as { stderr?: unknown }).stderr === 'string'
+        ? (err as { stderr: string }).stderr
+        : ''
+    if (AUTOMATIONS_UNSUPPORTED_RE.test(errMsg) || AUTOMATIONS_UNSUPPORTED_RE.test(stderr)) {
+      automationsUnsupportedCache.set(runner, true)
+      return { automations: [], status: 'unsupported' }
+    }
+    return { automations: [], status: 'stale' }
+  }
 }
 
 export function parseBotNeedsYouItemsPayload(payload: unknown): FleetNeedsYouItem[] {
