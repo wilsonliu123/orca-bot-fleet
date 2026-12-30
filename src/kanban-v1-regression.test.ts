@@ -699,18 +699,18 @@ describe('Item 1051 V1 Kanban PR-Review R1 Regression Guards', () => {
       host.querySelector('[data-more-menu="1"]')!.dispatch('click', {}, docListeners)
       assert.ok(host.querySelector('.bf-more-menu'), 'Expected .bf-more-menu popover to be open')
 
-      // Click topbar search button at 360px -> must unmount .bf-more-menu AND open narrow filter
+      // Click topbar search button at 360px -> must unmount .bf-more-menu AND open search overlay
       host.querySelector('[data-search-toggle="1"]')!.dispatch('click', {}, docListeners)
       assert.equal(
         host.querySelector('.bf-more-menu'),
         null,
         'Clicking narrow search toggle must unmount previously open .bf-more-menu popover'
       )
-      assert.equal(
-        host.querySelector('[data-kanban-stage="1"]')?.getAttribute('data-kanban-filter-open'),
-        '1',
-        'Clicking narrow search toggle must open Kanban narrow inline filter'
+      assert.ok(
+        host.querySelector('.bf-search-overlay'),
+        'Clicking narrow search toggle in unified flow view must open .bf-search-overlay'
       )
+      app.destroy()
     })
   })
 })

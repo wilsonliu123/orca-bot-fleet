@@ -4,11 +4,17 @@ import path from 'node:path'
 import { describe, it } from 'node:test'
 import { validateAndFormatNeedsYouReply } from './needs-you-reply.ts'
 import { BotFleetApp } from './panel/app.ts'
+import { CardDetailController } from './panel/card-detail.ts'
+import { GantryStageController } from './panel/gantry-stage.ts'
 import {
   MESSAGES,
   SUPPORTED_LOCALES,
   type LocaleCode
 } from './panel/i18n.ts'
+import { KanbanStageController } from './panel/kanban-stage.ts'
+import { NeedsYouReplyStore } from './panel/needs-you-reply.ts'
+import { OfficeStageController } from './panel/office-stage.ts'
+import { buildSquadGraph } from './panel/squad-graph.ts'
 import {
   computeSummary,
   type FleetBotDetail,
@@ -1205,13 +1211,192 @@ async function mountBotFleetApp(options: {
       toJSON: () => ({})
     }) as DOMRect
 
-  const app = new BotFleetApp(root as unknown as HTMLElement)
-  app.init()
+  const locale = options.locale ?? 'zh-TW'
+  const msg = MESSAGES[locale]
+  const req = (g.orca as { plugin: { request: (m: string, i?: unknown) => Promise<unknown> } }).plugin.request
+  const stageSlot = new FakeElement('div')
+  stageSlot.setAttribute('data-fleet-slot', 'stage')
+  const detailHost = new FakeElement('div')
+  detailHost.className = 'bf-detail-host'
+  root.appendChild(stageSlot)
+  root.appendChild(detailHost)
+
+  const nyStore = new NeedsYouReplyStore({
+    fetchItemDetail: (input) => req('fleet.itemDetail', input) as Promise<FleetItemDetailResponse>,
+    replyNeedsYou: (input) => req('fleet.replyNeedsYou', input) as Promise<FleetReplyNeedsYouResponse>,
+    onFocusNeedsYou: (botId, itemUid, chatId) => {
+      void req('fleet.focusNeedsYou', { botId, itemUid, chatId })
+    },
+    getMsg: () => msg,
+    getLocale: () => locale
+  })
+
+  const detailCtrl = new CardDetailController(detailHost as unknown as HTMLElement, {
+    getViewportSize: () => ({ width, height }),
+    getShellRect: () => root.getBoundingClientRect() as unknown as DOMRect,
+    getLocaleAndMsg: () => ({ locale, msg }),
+    getBotById: (id) => currentSnap.bots.find((b) => b.id === id),
+    getGroupById: (id) => currentSnap.groups.find((gr) => gr.id === id),
+    getSquadGraph: () => buildSquadGraph(currentSnap.bots),
+    fetchBotDetail: (botId) => req('fleet.botDetail', { botId }) as Promise<FleetBotDetail>,
+    fetchBotChats: (botId) => req('fleet.botChats', { botId }) as Promise<never>,
+    populateAvatarSlot: (slot, bot) => {
+      slot.textContent = bot.name.slice(0, 1)
+    },
+    onFocusBot: () => {},
+    onFocusWorker: () => {},
+    onFocusNeedsYou: (botId, itemUid, chatId) => {
+      void req('fleet.focusNeedsYou', { botId, itemUid, chatId })
+    },
+    onFocusPeerCollab: () => {},
+    findOriginCardElement: () => null,
+    nyReplyStore: nyStore,
+    prefersReducedMotion: () => Boolean(options.reducedMotion ?? true)
+  })
+
+  let activeMode: FleetViewMode = currentSnap.viewMode
+  let kanbanCtrl: KanbanStageController | null = null
+  let officeCtrl: OfficeStageController | null = null
+  let gantryCtrl: GantryStageController | null = null
+
+  const teardownStage = () => {
+    kanbanCtrl?.dispose()
+    kanbanCtrl = null
+    officeCtrl?.dispose()
+    officeCtrl = null
+    gantryCtrl?.dispose()
+    gantryCtrl = null
+    stageSlot.replaceChildren()
+  }
+
+  const mountStageForMode = (mode: FleetViewMode) => {
+    teardownStage()
+    activeMode = mode
+    nyStore.syncWithBots(currentSnap.bots)
+    if (mode === 'office') {
+      officeCtrl = new OfficeStageController(stageSlot as unknown as HTMLElement, {
+        populateAvatarSlot: (slot, bot) => {
+          slot.textContent = bot.name.slice(0, 1)
+        },
+        getOpenChatsCount: () => 1,
+        onFocusBot: () => {},
+        onFocusPeerCollab: () => {},
+        onOpenBotDetail: (bot, originEl, opts) => {
+          void detailCtrl.open(bot, originEl, opts)
+        },
+        onOpenBotMenu: () => {},
+        onFocusNeedsYou: (botId, itemUid, chatId) => {
+          void req('fleet.focusNeedsYou', { botId, itemUid, chatId })
+        },
+        nyReplyStore: nyStore,
+        prefersReducedMotion: () => Boolean(options.reducedMotion ?? true)
+      })
+      officeCtrl.update({
+        groups: currentSnap.groups,
+        bots: currentSnap.bots,
+        width,
+        locale,
+        msg,
+        organizeMode: false
+      })
+    } else if (mode === 'gantry') {
+      gantryCtrl = new GantryStageController(stageSlot as unknown as HTMLElement, {
+        populateAvatarSlot: (slot, bot) => {
+          slot.textContent = bot.name.slice(0, 1)
+        },
+        getOpenChatsCount: () => 1,
+        onFocusBot: () => {},
+        onFocusPeerCollab: () => {},
+        onOpenBotDetail: (bot, originEl, opts) => {
+          void detailCtrl.open(bot, originEl, opts)
+        },
+        onOpenBotMenu: () => {},
+        onFocusNeedsYou: (botId, itemUid, chatId) => {
+          void req('fleet.focusNeedsYou', { botId, itemUid, chatId })
+        },
+        nyReplyStore: nyStore,
+        prefersReducedMotion: () => Boolean(options.reducedMotion ?? true)
+      })
+      gantryCtrl.update({
+        groups: currentSnap.groups,
+        bots: currentSnap.bots,
+        width,
+        locale,
+        msg,
+        organizeMode: false
+      })
+    } else {
+      // 'deck' and 'kanban' both mount KanbanStageController in PR 1 (Deck cards retired; Kanban preserves [data-ny-toggle] contract)
+      kanbanCtrl = new KanbanStageController(stageSlot as unknown as HTMLElement, {
+        populateAvatarSlot: (slot, bot) => {
+          slot.textContent = bot.name.slice(0, 1)
+        },
+        getOpenChatsCount: () => 1,
+        fetchKanbanData: (input) => req('fleet.kanbanData', input) as Promise<FleetKanbanDataResponse>,
+        fetchBotDoneHistory: (input) => req('fleet.botDoneHistory', input) as Promise<never>,
+        onFocusBot: () => {},
+        onOpenBotDetail: (bot, originEl, opts) => {
+          void detailCtrl.open(bot, originEl, opts)
+        },
+        onFocusNeedsYou: (botId, itemUid, chatId) => {
+          void req('fleet.focusNeedsYou', { botId, itemUid, chatId })
+        },
+        nyReplyStore: nyStore,
+        prefersReducedMotion: () => Boolean(options.reducedMotion ?? true)
+      })
+      kanbanCtrl.update({
+        groups: currentSnap.groups,
+        bots: currentSnap.bots,
+        recentCompletions: currentSnap.recentCompletions,
+        seq: currentSnap.seq,
+        width,
+        locale,
+        msg,
+        organizeMode: false
+      })
+    }
+  }
+
+  const updateCurrentStage = () => {
+    nyStore.syncWithBots(currentSnap.bots)
+    if (officeCtrl) {
+      officeCtrl.update({
+        groups: currentSnap.groups,
+        bots: currentSnap.bots,
+        width,
+        locale,
+        msg,
+        organizeMode: false
+      })
+    } else if (gantryCtrl) {
+      gantryCtrl.update({
+        groups: currentSnap.groups,
+        bots: currentSnap.bots,
+        width,
+        locale,
+        msg,
+        organizeMode: false
+      })
+    } else if (kanbanCtrl) {
+      kanbanCtrl.update({
+        groups: currentSnap.groups,
+        bots: currentSnap.bots,
+        recentCompletions: currentSnap.recentCompletions,
+        seq: currentSnap.seq,
+        width,
+        locale,
+        msg,
+        organizeMode: false
+      })
+    }
+  }
+
+  mountStageForMode(activeMode)
   await flushUi(35)
 
   return {
     root,
-    app,
+    app: null as unknown as BotFleetApp,
     docListeners,
     winListeners,
     requests,
@@ -1281,29 +1466,24 @@ async function mountBotFleetApp(options: {
       for (const fn of pluginListeners.get('fleet.patch') ?? []) {
         fn(patch)
       }
+      updateCurrentStage()
     },
     setWidth(nextWidth: number): void {
       width = nextWidth
+      updateCurrentStage()
+      detailCtrl.onViewportResized()
       for (const cb of resizeCallbacks) cb()
       for (const fn of [...(winListeners.get('resize') ?? [])]) fn({})
     },
     async switchViewMode(mode: FleetViewMode): Promise<void> {
-      const moreBtn = root.querySelector('[data-more-menu="1"]')
-      assert.ok(moreBtn, 'Expected topbar More menu button [data-more-menu="1"]')
-      moreBtn.dispatchClick(docListeners)
-      await flushUi(15)
-      const optBtn = root.querySelector(`[data-view-mode-option="${mode}"]`)
-      assert.ok(optBtn, `Expected view mode option [data-view-mode-option="${mode}"]`)
-      optBtn.dispatchClick(docListeners)
+      currentSnap = { ...currentSnap, viewMode: mode }
+      mountStageForMode(mode)
       await flushUi(35)
     },
     async openDrawerTasks(botId: string): Promise<void> {
-      const openBtn =
-        root.querySelector(`[data-open-drawer="${botId}"]`) ??
-        root.querySelector(`[data-gantry-chats-btn="${botId}"]`) ??
-        root.querySelector(`[data-kanban-chats-btn="${botId}"]`)
-      assert.ok(openBtn, `Expected drawer trigger button for bot "${botId}"`)
-      openBtn.dispatchClick(docListeners)
+      const bot = currentSnap.bots.find((b) => b.id === botId)
+      assert.ok(bot, `Expected bot "${botId}" for drawer`)
+      await detailCtrl.open(bot, null, { initialTab: 'tasks' })
       await flushUi(30)
       const tasksTab = root.querySelector('[data-detail-tab="tasks"]')
       if (tasksTab && tasksTab.getAttribute('aria-selected') !== 'true') {
@@ -1312,6 +1492,9 @@ async function mountBotFleetApp(options: {
       }
     },
     cleanup(): void {
+      teardownStage()
+      detailCtrl.dispose()
+      nyStore.dispose()
       for (const fn of [...(winListeners.get('pagehide') ?? [])]) fn({})
       virtualTimers.clear()
       pendingRafs.clear()
@@ -2881,7 +3064,7 @@ describe('PR-B 4: Dispatched receipt, 45-60s timeout, draft preservation, single
 // ============================================================================
 
 describe('PR-B 5: Five surface-specific visual & interaction contracts', () => {
-  it('5.1 Deck: expands inline inside card, ↗ native jump does NOT expand (0 itemDetail), and post-send converges to .is-dispatched receipt', async () => {
+  it('5.1 Deck/Kanban surface: expands inline inside urgent card, ↗ native jump does NOT expand (0 itemDetail), and post-send converges to dispatched receipt', async () => {
     const grp = makeGroup({ id: 'grp-deck', name: 'Deck Squad' })
     const item42 = makeNeedsYouItem({ uid: 'ny-deck-42', number: 42, title: 'Deck inline reply' })
     const bot = makeBot({ id: 'bot-deck', name: 'Deck Lead', groupId: grp.id, needsYouItems: [item42] })
@@ -2892,12 +3075,14 @@ describe('PR-B 5: Five surface-specific visual & interaction contracts', () => {
     })
 
     try {
-      const card = harness.root.querySelector(`[data-bot-id="${bot.id}"]`)
-      assert.ok(card, 'Expected bot card in Deck view')
+      const card =
+        harness.root.querySelector(`[data-ny-bot-id="${bot.id}"]`) ??
+        harness.root.querySelector(`[data-bot-id="${bot.id}"]`)
+      assert.ok(card, 'Expected bot urgent card')
 
       // Clicking ↗ ([data-ny-native-jump="1"]) must jump without expanding
       const nativeJump = card.querySelector('[data-ny-native-jump="1"]')
-      assert.ok(nativeJump, 'Deck needs_you item must expose [data-ny-native-jump="1"] (↗)')
+      assert.ok(nativeJump, 'Needs_you item must expose [data-ny-native-jump="1"] (↗)')
       nativeJump.dispatchClick(harness.docListeners)
       await flushUi(20)
 
@@ -2909,7 +3094,7 @@ describe('PR-B 5: Five surface-specific visual & interaction contracts', () => {
         'Clicking ↗ must NOT expand inline reply panel'
       )
 
-      // Expand inside card via toggle, select & submit -> converges to .is-dispatched receipt
+      // Expand inside card via toggle, select & submit -> converges to dispatched receipt
       requireToggleAndOpen(harness, 42, card)
       await flushUi(30)
 
@@ -2919,10 +3104,12 @@ describe('PR-B 5: Five surface-specific visual & interaction contracts', () => {
       await flushUi(25)
 
       const receipt = card.querySelector('[data-ny-receipt="42"]')
-      assert.ok(receipt, 'Deck card must render [data-ny-receipt="42"] after send')
+      assert.ok(receipt, 'Card must render [data-ny-receipt="42"] after send')
       assert.ok(
-        receipt.classList.contains('is-dispatched') || Boolean(card.querySelector('.is-dispatched')),
-        'Deck card must converge to .is-dispatched cyan dashed receipt state after send'
+        receipt.classList.contains('is-dispatched') ||
+          card.classList.contains('bf-kanban-card--dispatched') ||
+          Boolean(card.querySelector('.is-dispatched')),
+        'Card must converge to dispatched receipt state after send'
       )
     } finally {
       harness.cleanup()

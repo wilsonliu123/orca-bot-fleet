@@ -929,90 +929,47 @@ describe('Route A (Item 981): Task-First Single-Page Command Panel', () => {
       root.getBoundingClientRect = () =>
         ({ left: 0, top: 0, width: 380, height: 720, right: 380, bottom: 720, x: 0, y: 0, toJSON: () => ({}) }) as DOMRect
       const app = new BotFleetApp(root as unknown as HTMLElement)
-      app.init()
-      await new Promise((r) => setTimeout(r, 30))
+      try {
+        app.init()
+        await new Promise((r) => setTimeout(r, 30))
 
-      // Single-column narrow grid (<560px) & 0 group filter bar (only 1 non-empty group)
-      assert.equal(root.querySelector('.bf-active-grid')?.dataset.cols, '1')
-      assert.equal(root.querySelector('.bf-group-filter-bar'), null)
+        // PR 1 5->1 unified flow view: mounts single stage, removes duplicate topbar chips / group bar / ReceiptDock
+        assert.ok(root.querySelector('[data-unified-flow-stage="1"]'), 'Unified flow stage must mount')
+        assert.equal(root.querySelector('.bf-group-filter-bar'), null)
+        assert.equal(root.querySelector('[data-filter-error="1"]'), null)
+        assert.equal(root.querySelector('[data-receipt-dock="1"]'), null)
 
-      // Topbar exposes error filter chip when errorBots > 0
-      assert.ok(root.querySelector('[data-filter-error="1"]'), 'Topbar must show Error filter chip')
+        // Urgent card renders full needsYou question text inline
+        const urgentCard = root.querySelector('[data-flow-urgent-card="bot-backend"]')
+        assert.ok(
+          urgentCard?.textContent.includes('退避上限採用 30 秒還是 60 秒'),
+          'Urgent card must render full needsYou question'
+        )
 
-      // Card renders BOTH needsYou title AND full question text + PR chip + single-line collab
-      const questionEl = root.querySelector('.bf-tc-ny-question')
-      assert.ok(questionEl?.textContent.includes('退避上限採用 30 秒還是 60 秒'), 'Card must render full needsYou question')
-      const prBtn = root.querySelector('.bf-tc-pr-chip')
-      assert.ok(prBtn, 'Card must render independent PR chip')
-      prBtn!.dispatchClick()
-      assert.deepEqual(openedUrls, ['https://github.com/example/repo/pull/142'])
-      assert.equal(
-        requests.some((r) => r.method === 'fleet.focusNeedsYou'),
-        false,
-        'Clicking PR chip must NOT trigger parent needsYou jump'
-      )
+        // Clicking bot token focuses bot and provides chat & detail buttons
+        const backendToken = root.querySelector('[data-flow-bot-id="bot-backend"]')
+        assert.ok(backendToken)
+        backendToken!.dispatchClick()
+        const openChatBtn = root.querySelector('[data-flow-open-chat="bot-backend"]')
+        assert.ok(openChatBtn)
+        openChatBtn!.dispatchClick()
+        assert.equal(requests.some((r) => r.method === 'fleet.focusBot'), true)
 
-      // Clicking single-line collab row jumps directly to peer collab
-      const collabBtn = root.querySelector('.bf-tc-collab-btn')
-      assert.ok(collabBtn, 'Card must render single-line collab row')
-      collabBtn!.dispatchClick()
-      assert.equal(requests.some((r) => r.method === 'fleet.focusPeerCollab'), true)
+        const openDetailBtn = root.querySelector('[data-flow-open-detail="bot-backend"]')
+        assert.ok(openDetailBtn)
+        openDetailBtn!.dispatchClick()
+        await new Promise((r) => setTimeout(r, 25))
+        assert.ok(root.querySelector('#bf-detail-tab-tasks'), 'Detail button must open flat CardDetailController')
+        root.querySelector('.bf-detail-flip-btn')?.dispatchClick()
+        await new Promise((r) => setTimeout(r, 200))
 
-      // Primary click on active card identity jumps straight to Main Chat
-      const idBtn = root.querySelector('.bf-tc-identity')
-      assert.ok(idBtn)
-      idBtn!.dispatchClick()
-      assert.equal(requests.some((r) => r.method === 'fleet.focusBot'), true)
-
-      // Secondary click on [視窗] button opens flat drawer directly on Chats tab
-      const drawerBtn = root.querySelector('[data-open-drawer="bot-backend"]')
-      assert.ok(drawerBtn)
-      drawerBtn!.dispatchClick()
-      await new Promise((r) => setTimeout(r, 25))
-      const chatsTab = root.querySelector('#bf-detail-tab-chats')
-      assert.equal(chatsTab?.getAttribute('aria-selected'), 'true', '[視窗] button must open Chats tab')
-      root.querySelector('.bf-detail-flip-btn')?.dispatchClick()
-      await new Promise((r) => setTimeout(r, 240))
-
-      // Clicking +1 項待拍板 opens flat drawer directly on Tasks tab
-      const moreNyBtn = root.querySelector('[data-open-tasks-drawer="bot-backend"]')
-      assert.ok(moreNyBtn)
-      moreNyBtn!.dispatchClick()
-      await new Promise((r) => setTimeout(r, 25))
-      const tasksTab = root.querySelector('#bf-detail-tab-tasks')
-      assert.equal(tasksTab?.getAttribute('aria-selected'), 'true', '+k 待拍板 must open Tasks tab')
-      root.querySelector('.bf-detail-flip-btn')?.dispatchClick()
-      await new Promise((r) => setTimeout(r, 240))
-
-      // Clicking standby unread completion badge jumps to rc-1 and marks ONLY rc-1 read (rc-2 stays unread!)
-      assert.ok(root.querySelector('[data-receipt-dock="1"]'), 'Bottom dock must show when unread > 0')
-      const unreadBadge = root.querySelector('[data-unread-completion="rc-1"]')
-      assert.ok(unreadBadge, 'Standby bot with unread completion must show clickable unread badge')
-      unreadBadge!.dispatchClick()
-      await new Promise((r) => setTimeout(r, 20))
-      assert.equal(
-        requests.some((r) => r.method === 'fleet.focusCompletion' && (r.input as { id: string }).id === 'rc-1'),
-        true
-      )
-      // Second unread completion rc-2 must STILL remain unread (single-item precision!)
-      assert.ok(
-        root.querySelector('[data-unread-completion="rc-2"]'),
-        'Clicking rc-1 must NOT wipe sibling unread completion rc-2 for the same bot'
-      )
-
-      // Mark rc-2 read too -> unread becomes 0 -> bottom dock auto-hides, while ⋯ More menu still offers 近期完成!
-      root.querySelector('[data-unread-completion="rc-2"]')?.dispatchClick()
-      await new Promise((r) => setTimeout(r, 20))
-      assert.equal(
-        root.querySelector('[data-receipt-dock="1"]'),
-        null,
-        'Bottom dock must auto-hide when unreadCount === 0'
-      )
-      root.querySelector('[data-more-menu="1"]')?.dispatchClick()
-      assert.ok(
-        root.querySelector('[data-more-completions="1"]'),
-        '⋯ More menu must still provide 1-click access to read recent completions'
-      )
+        // ⋯ More menu contains theme switcher only (no legacy organize or completions items)
+        root.querySelector('[data-more-menu="1"]')?.dispatchClick()
+        assert.ok(root.querySelector('.bf-more-menu'))
+        assert.equal(root.querySelector('[data-more-completions="1"]'), null)
+      } finally {
+        app.destroy()
+      }
     } finally {
       g.document = prev.doc
       g.window = prev.win
@@ -1173,55 +1130,34 @@ describe('Route A (Item 981): Task-First Single-Page Command Panel', () => {
       root.getBoundingClientRect = () =>
         ({ left: 0, top: 0, width: 380, height: 720, right: 380, bottom: 720, x: 0, y: 0, toJSON: () => ({}) }) as DOMRect
       const app = new BotFleetApp(root as unknown as HTMLElement)
-      app.init()
-      await new Promise((r) => setTimeout(r, 25))
+      try {
+        app.init()
+        await new Promise((r) => setTimeout(r, 25))
 
-      // 9a. Open More menu and traverse ALL 7 items (5 themes + Organize + Recent completions) with ArrowDown bubbling
-      const moreBtn = root.querySelector('[data-more-menu="1"]')!
-      moreBtn.dispatchEventWithBubble('click', {}, docListeners)
-      const popover = root.querySelector('.bf-more-menu')
-      assert.ok(popover, 'More menu must open')
-      const focusOrder: string[] = []
-      const allMenuItems = popover!.querySelectorAll('.bf-theme-item, .bf-menu-item')
-      assert.equal(allMenuItems.length, 7, 'Expected 5 theme items + Organize + Recent completions')
-      allMenuItems[0].focus()
-      focusOrder.push(allMenuItems[0].dataset.themeOption || allMenuItems[0].className)
-      for (let step = 0; step < 6; step += 1) {
-        const cur = g.__fakeActiveElement as FakeElement
-        cur.dispatchEventWithBubble('keydown', { key: 'ArrowDown' }, docListeners)
-        const next = g.__fakeActiveElement as FakeElement
-        focusOrder.push(
-          next.dataset.themeOption ||
-            (next.dataset.moreOrganize ? 'organize' : next.dataset.moreCompletions ? 'completions' : 'other')
+        // 9a. Open More menu and traverse ALL 5 theme items cleanly 1-by-1 with ArrowDown
+        const moreBtn = root.querySelector('[data-more-menu="1"]')!
+        moreBtn.dispatchEventWithBubble('click', {}, docListeners)
+        const popover = root.querySelector('.bf-more-menu')
+        assert.ok(popover, 'More menu must open')
+        const focusOrder: string[] = []
+        const allMenuItems = popover!.querySelectorAll('.bf-theme-item, .bf-menu-item')
+        assert.equal(allMenuItems.length, 5, 'PR 1 streamlined More menu contains strictly 5 theme items')
+        allMenuItems[0].focus()
+        focusOrder.push(allMenuItems[0].dataset.themeOption || allMenuItems[0].className)
+        for (let step = 0; step < 4; step += 1) {
+          const cur = g.__fakeActiveElement as FakeElement
+          cur.dispatchEventWithBubble('keydown', { key: 'ArrowDown' }, docListeners)
+          const next = g.__fakeActiveElement as FakeElement
+          focusOrder.push(next.dataset.themeOption || 'other')
+        }
+        assert.deepEqual(
+          focusOrder,
+          ['follow', 'glass-light', 'glass-dark', 'terminal', 'cvd'],
+          'ArrowDown inside More menu must step cleanly 1-by-1 across all 5 themes without double-skipping'
         )
+      } finally {
+        app.destroy()
       }
-      assert.deepEqual(
-        focusOrder,
-        ['follow', 'glass-light', 'glass-dark', 'terminal', 'cvd', 'organize', 'completions'],
-        'ArrowDown inside More menu must step cleanly 1-by-1 without double-skipping or trapping in themes'
-      )
-
-      // 9b. Enter Organize Mode -> click active card & standby row WITH full bubbling to document -> bot-menu stays open!
-      const orgBtn = root.querySelector('[data-more-organize="1"]')!
-      orgBtn.dispatchEventWithBubble('click', {}, docListeners)
-      assert.ok(root.classList.contains('is-organize'), 'Must enter organize mode')
-
-      const activeIdBtn = root.querySelector('.bf-tc-identity')!
-      activeIdBtn.dispatchEventWithBubble('click', {}, docListeners)
-      assert.ok(
-        root.querySelector('.bf-popover'),
-        'Clicking active card in organize mode must stopPropagation so bot-menu stays open'
-      )
-
-      // Close popover via document click, then click standby bot row with bubbling
-      root.dispatchEventWithBubble('click', {}, docListeners)
-      assert.equal(root.querySelector('.bf-popover'), null)
-      const standbyBtn = root.querySelector('.bf-standby-main')!
-      standbyBtn.dispatchEventWithBubble('click', {}, docListeners)
-      assert.ok(
-        root.querySelector('.bf-popover'),
-        'Clicking standby bot row in organize mode must stopPropagation so bot-menu stays open'
-      )
 
       // 9c. Stale async task jump on Bot A must NEVER close a newly opened Bot B drawer
       let resolveSlowFocus!: (val: { ok: boolean; method: 'bot.chats.open' }) => void
@@ -1462,21 +1398,25 @@ describe('Route A (Item 981): Task-First Single-Page Command Panel', () => {
       root.getBoundingClientRect = () =>
         ({ left: 0, top: 0, width: 380, height: 720, right: 380, bottom: 720, x: 0, y: 0, toJSON: () => ({}) }) as DOMRect
       const app = new BotFleetApp(root as unknown as HTMLElement)
-      app.init()
-      await new Promise((r) => setTimeout(r, 30))
+      try {
+        app.init()
+        await new Promise((r) => setTimeout(r, 30))
 
-      const activeSlot = root.querySelector('.bf-tc-avatar-slot')
-      assert.ok(activeSlot, 'Active card must mount .bf-tc-avatar-slot')
-      assert.ok(activeSlot!.querySelector('.bf-avatar-img'), 'Active card slot must render img.bf-avatar-img')
+        const activeTok = root.querySelector('[data-flow-bot-id="bot-photo-active"]')
+        assert.ok(activeTok?.querySelector('.bf-avatar-img'), 'Active flow token must render img.bf-avatar-img')
 
-      const standbySlot = root.querySelector('.bf-standby-av')
-      assert.ok(standbySlot?.querySelector('.bf-avatar-img'), 'Standby row must render img.bf-avatar-img')
+        const idleTok = root.querySelector('[data-flow-bot-id="bot-photo-idle"]')
+        assert.ok(idleTok?.querySelector('.bf-avatar-img'), 'Standby flow token must render img.bf-avatar-img')
 
-      // Open detail drawer and verify circular header avatar mounts img.bf-avatar-img
-      root.querySelector('[data-open-drawer="bot-photo-active"]')?.dispatchClick()
-      await new Promise((r) => setTimeout(r, 30))
-      const detailSlot = root.querySelector('.bf-detail-avatar-slot')
-      assert.ok(detailSlot?.querySelector('.bf-avatar-img'), 'Detail drawer header must render img.bf-avatar-img')
+        // Focus bot and open detail drawer -> verify circular header avatar mounts img.bf-avatar-img
+        activeTok!.dispatchClick()
+        root.querySelector('[data-flow-open-detail="bot-photo-active"]')?.dispatchClick()
+        await new Promise((r) => setTimeout(r, 30))
+        const detailSlot = root.querySelector('.bf-detail-avatar-slot')
+        assert.ok(detailSlot?.querySelector('.bf-avatar-img'), 'Detail drawer header must render img.bf-avatar-img')
+      } finally {
+        app.destroy()
+      }
     } finally {
       g.document = prev.doc
       g.window = prev.win

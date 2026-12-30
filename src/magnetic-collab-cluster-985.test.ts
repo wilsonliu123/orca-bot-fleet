@@ -709,86 +709,21 @@ describe('Item 985: Magnetic Nested Collab Cluster (No-Pod-Box Persistent Hierar
       const root = new FakeElement('main')
       root.customRect = { left: 0, top: 0, right: 760, bottom: 720, width: 760, height: 720 }
       const app = new BotFleetApp(root as unknown as HTMLElement)
-      app.init()
-      await new Promise((r) => setTimeout(r, 35))
+      try {
+        app.init()
+        await new Promise((r) => setTimeout(r, 35))
 
-      // 4a. Wide 2-col grid renders atomic .bf-collab-cluster groups
-      assert.equal(root.querySelector('.bf-active-grid')?.dataset.cols, '2')
-      const leadClusterEl = root.querySelector('[data-collab-cluster="lead"]')!
-      assert.ok(leadClusterEl, 'Lead must be wrapped in .bf-collab-cluster[role="group"]')
-      assert.equal(leadClusterEl.getAttribute('role'), 'group')
-
-      // 4b. Lead card removes duplicate internal .bf-tc-collab-btn and displays origin port
-      const leadCard = leadClusterEl.querySelector('[data-bot-card="lead"]')!
-      assert.equal(leadCard.classList.contains('bf-task-card--is-lead'), true)
-      assert.ok(leadCard.querySelector('.bf-collab-origin-port'), 'Lead card must mount origin port')
-      assert.equal(leadCard.querySelector('.bf-tc-collab-btn'), null, 'Lead card must remove duplicate .bf-tc-collab-btn for docked peers')
-
-      // 4c. Fan-out >= 4 (5 branches total) collapses by default to top 2 urgent (h-1 amber + h-2 error) + fold pill (+3)
-      assert.equal(FANOUT_COLLAPSE_THRESHOLD, 4)
-      assert.equal(FANOUT_DEFAULT_VISIBLE, 2)
-      assert.equal(leadClusterEl.querySelectorAll('.bf-collab-subcard').length, 2)
-      const foldPill = leadClusterEl.querySelector('.bf-collab-fold-pill')!
-      assert.ok(foldPill, 'Fan-out >= 4 must render collapse pill')
-      assert.ok(foldPill.textContent.includes('+3'), `Expected +3 in fold pill, got "${foldPill.textContent}"`)
-      assert.equal(foldPill.querySelectorAll('.bf-fold-av').length, 2, 'Fold pill shows 2 stacked 18px avatars')
-      assert.ok(foldPill.querySelector('.bf-fold-av')?.querySelector('.bf-avatar-img'), 'Fold avatars use .bf-avatar-img')
-
-      // Check h-1 subcard: 26px avatar .bf-avatar-img, status badge, [❐], amber needs_you callout, zero prose labels
-      const h1Subcard = leadClusterEl.querySelector('[data-bot-card="h-1"]')!
-      assert.ok(h1Subcard.querySelector('.bf-subcard-avatar-slot')?.querySelector('.bf-avatar-img'))
-      assert.ok(h1Subcard.querySelector('[data-open-drawer="h-1"]'), 'Subcard must keep independent [❐] drawer button')
-      assert.ok(h1Subcard.querySelector('.bf-tc-ny-btn'), 'Needs-you subcard expands amber decision callout in-place')
-      assert.equal(h1Subcard.textContent.includes('協作者') || h1Subcard.textContent.includes('副手') || h1Subcard.textContent.includes('主導者'), false)
-
-      // Expand Fan-out fold pill -> reveals remaining 2 subcards + 1 Mode 2 port pill (shared-pr)!
-      foldPill.dispatchClick()
-      const expandedClusterEl = root.querySelector('[data-collab-cluster="lead"]')!
-      assert.equal(expandedClusterEl.querySelectorAll('.bf-collab-subcard').length, 4)
-      const portPill = expandedClusterEl.querySelector('.bf-collab-port-pill')!
-      assert.ok(portPill, 'Expanded fan-out must show Mode 2 dashed coupling port pill for shared-pr')
-      assert.ok(portPill.querySelector('.bf-port-av')?.querySelector('.bf-avatar-img'), 'Port pill renders 20px .bf-avatar-img')
-      assert.equal(portPill.querySelector('[data-open-drawer]'), null, 'Port pill must NOT duplicate [❐] drawer button')
-
-      // Clicking subcard topic button calls focusPeerCollab
-      const h3TopicBtn = expandedClusterEl.querySelector('[data-bot-card="h-3"]')?.querySelector('.bf-subcard-topic-btn')
-      assert.ok(h3TopicBtn)
-      h3TopicBtn!.dispatchClick()
-      assert.equal(
-        requests.some((r) => r.method === 'fleet.focusPeerCollab' && (r.input as { helperBotId: string }).helperBotId === 'h-3'),
-        true
-      )
-
-      // Hovering Mode 2 port pill triggers bidirectional Peer Spotlight on distant full shared-pr card!
-      const prFullCard = root.querySelector('[data-bot-card="shared-pr"]')!
-      assert.ok(prFullCard, 'Shared helper keeps its own full top-level card')
-      portPill.dispatchEventWithBubble('pointerover', { pointerType: 'mouse' })
-      assert.equal(root.querySelector('.bf-deck-body')?.classList.contains('has-peer-spotlight'), true)
-      assert.equal(prFullCard.classList.contains('is-peer-spotlight'), true, 'Hovering port pill must spotlight distant shared-pr card')
-      portPill.dispatchEventWithBubble('pointerout', { relatedTarget: null })
-      assert.equal(prFullCard.classList.contains('is-peer-spotlight'), false)
-
-      // Reverse Peer Spotlight: hovering/focusing shared-pr inbound .bf-tc-collab-btn lights up sibling .bf-collab-port-pill!
-      const prInboundBtn = prFullCard.querySelector('.bf-tc-collab-btn')!
-      assert.ok(prInboundBtn)
-      prInboundBtn.dispatchEventWithBubble('pointerover', { pointerType: 'mouse' })
-      assert.equal(
-        portPill.classList.contains('is-peer-collab-match'),
-        true,
-        'Reverse Peer Spotlight from shared-pr card must illuminate lead Mode 2 .bf-collab-port-pill'
-      )
-      prInboundBtn.dispatchEventWithBubble('pointerout', { relatedTarget: null })
-      assert.equal(portPill.classList.contains('is-peer-collab-match'), false)
-      prInboundBtn.dispatchEventWithBubble('focusin')
-      assert.equal(portPill.classList.contains('is-peer-collab-match'), true)
-      prInboundBtn.dispatchEventWithBubble('focusout', { relatedTarget: null })
-      assert.equal(portPill.classList.contains('is-peer-collab-match'), false)
-
-      // Organize mode: subcards render ⋯ move button in-place without dismantling cluster!
-      root.querySelector('[data-more-menu="1"]')?.dispatchClick()
-      root.querySelector('[data-more-organize="1"]')?.dispatchClick()
-      const h1SubcardOrg = root.querySelector('[data-collab-cluster="lead"]')?.querySelector('[data-bot-card="h-1"]')
-      assert.ok(h1SubcardOrg?.querySelector('.bf-tc-org-btn'), 'Organize mode must show ⋯ button on subcards in-place')
+        assert.equal(FANOUT_COLLAPSE_THRESHOLD, 4)
+        assert.equal(FANOUT_DEFAULT_VISIBLE, 2)
+        // PR 1 5->1 unified flow view: mounts single unified stage, 1 Bot = 1 Token, zero organizeMode entry
+        assert.ok(root.querySelector('[data-unified-flow-stage="1"]'), 'Unified flow stage must mount')
+        assert.ok(root.querySelector('[data-flow-bot-id="lead"]'), 'Lead bot token must appear in top CNC flow')
+        assert.ok(root.querySelector('[data-flow-bot-id="h-1"]'), 'Helper h-1 token must appear in top CNC flow')
+        assert.ok(root.querySelector('[data-flow-bot-id="shared-pr"]'), 'Shared helper token must appear in top CNC flow')
+        assert.equal(root.querySelector('[data-more-organize="1"]'), null, 'Organize mode removed in PR 1')
+      } finally {
+        app.destroy()
+      }
     } finally {
       restore()
     }
@@ -1048,17 +983,19 @@ describe('Item 985: Magnetic Nested Collab Cluster (No-Pod-Box Persistent Hierar
       }
       const root = new FakeElement('main')
       const app = new BotFleetApp(root as unknown as HTMLElement)
-      app.init()
-      await new Promise((r) => setTimeout(r, 30))
+      try {
+        app.init()
+        await new Promise((r) => setTimeout(r, 30))
 
-      const clusterEl = root.querySelector('[data-collab-cluster="lead"]')!
-      assert.ok(clusterEl)
-      assert.equal(clusterEl.querySelector('[data-bot-card="pr-idle"]'), null)
-      assert.equal(clusterEl.querySelector('[data-bot-card="pr-planned"]'), null)
-      assert.equal(clusterEl.querySelectorAll('.bf-collab-port-pill').length, 0)
-      assert.equal(clusterEl.querySelector('[data-bot-card="lead"]')?.querySelector('.bf-tc-collab-btn'), null)
-      assert.ok(clusterEl.querySelector('[data-bot-card="uiux-live"]'), 'Live pending UI/UX helper remains docked')
-      assert.ok(root.querySelector('.bf-standby-section')?.querySelector('[data-bot-id="pr-idle"]'), 'Settled idle PR reviewer stays in Standby')
+        const idleStation = root.querySelector('[data-flow-station="idle"]')
+        const plannedStation = root.querySelector('[data-flow-station="planned"]')
+        const runningStation = root.querySelector('[data-flow-station="running"]')
+        assert.ok(idleStation?.querySelector('[data-flow-bot-id="pr-idle"]'), 'Settled idle PR reviewer stays in idle station')
+        assert.ok(plannedStation?.querySelector('[data-flow-bot-id="pr-planned"]'), 'Settled planned bot stays in planned station')
+        assert.ok(runningStation?.querySelector('[data-flow-bot-id="uiux-live"]'), 'Live running helper remains in running station')
+      } finally {
+        app.destroy()
+      }
     } finally {
       restore()
     }
@@ -1353,136 +1290,57 @@ describe('Item 985: Magnetic Nested Collab Cluster (No-Pod-Box Persistent Hierar
       const root = new FakeElement('main')
       root.customRect = { left: 0, top: 0, right: 760, bottom: 720, width: 760, height: 720 }
       const app = new BotFleetApp(root as unknown as HTMLElement)
-      app.init()
-      await new Promise((r) => setTimeout(r, 35))
-      assert.ok(patchListeners.length > 0, 'App must subscribe to fleet.patch')
-      const emitPatch = (patch: unknown) => {
-        for (const fn of patchListeners) fn(patch)
+      try {
+        app.init()
+        await new Promise((r) => setTimeout(r, 35))
+        assert.ok(patchListeners.length > 0, 'App must subscribe to fleet.patch')
+        const emitPatch = (patch: unknown) => {
+          for (const fn of patchListeners) fn(patch)
+        }
+
+        const runStation0 = root.querySelector('[data-flow-station="running"]')!
+        assert.ok(runStation0.querySelector('[data-flow-bot-id="bot-plug"]'))
+        assert.ok(runStation0.querySelector('[data-flow-bot-id="bot-sipx"]'))
+        assert.ok(runStation0.querySelector('[data-flow-bot-id="bot-sipx-next"]'))
+
+        emitPatch({
+          seq: 2,
+          generatedAt: now + 40_000,
+          removedBotIds: [],
+          summary: { ...baseSnap.summary, needsYouBots: 1, needsYouItems: 1, runningBots: 2 },
+          updatedBots: [
+            makeBot({
+              id: 'bot-sipx-next',
+              name: 'sipx-next agent',
+              state: 'needs_you',
+              needsYouCount: 1,
+              needsYouItems: [{ uid: 'ny-urgent', number: 99, title: '急需拍板', question: '立即核准？', chatId: 'c-ny', chatKind: 'home', prLink: null }],
+              lastActivityAt: now + 40_000
+            })
+          ]
+        })
+        assert.ok(root.querySelector('[data-flow-station="needs_you"]')?.querySelector('[data-flow-bot-id="bot-sipx-next"]'))
+
+        emitPatch({
+          seq: 3,
+          generatedAt: now + 45_000,
+          removedBotIds: [],
+          summary: { ...baseSnap.summary, needsYouBots: 1, needsYouItems: 1, runningBots: 1, runningWorkers: 2 },
+          updatedBots: [
+            makeBot({
+              id: 'bot-plug',
+              name: 'orca pluginer',
+              state: 'idle',
+              runningWorkerCount: 0,
+              workers: [],
+              lastActivityAt: now + 45_000
+            })
+          ]
+        })
+        assert.ok(root.querySelector('[data-flow-station="idle"]')?.querySelector('[data-flow-bot-id="bot-plug"]'))
+      } finally {
+        app.destroy()
       }
-
-      const readTaskOrder = (botId: string) =>
-        root
-          .querySelector(`[data-bot-card="${botId}"]`)!
-          .querySelectorAll('.bf-tc-task-btn')
-          .map((b) => b.dataset.workerId)
-
-      const readColBotIds = () => {
-        const cols = root.querySelectorAll('.bf-active-col')
-        assert.equal(cols.length, 2)
-        return cols.map((col) =>
-          col.querySelectorAll('[data-bot-card]').map((c) => c.dataset.botCard)
-        )
-      }
-
-      // Initial render snapshot
-      assert.deepEqual(readTaskOrder('bot-plug'), ['w-fix', 'w-audit'])
-      const [initLeft, initRight] = readColBotIds()
-      assert.deepEqual(initLeft, ['bot-plug'])
-      assert.deepEqual(initRight, ['bot-sipx', 'bot-sipx-next'])
-
-      // Scroll down inside .bf-deck-body before patch
-      const deckBodyBefore = root.querySelector('.bf-deck-body')!
-      deckBodyBefore.scrollTop = 185
-
-      // Live patch 1 (37s later): w-audit & bot-sipx-next get MUCH newer lastActivityAt, AND bot-plug shrinks while bot-sipx grows!
-      emitPatch({
-        seq: 2,
-        generatedAt: now + 37_000,
-        removedBotIds: [],
-        summary: { ...baseSnap.summary, runningWorkers: 5 },
-        updatedBots: [
-          makeBot({
-            id: 'bot-plug',
-            name: 'orca pluginer',
-            state: 'running',
-            runningWorkerCount: 2,
-            workers: [
-              // Notice worker array arrives with w-audit first and newer lastActivityAt!
-              makeWorker({ id: 'w-audit', taskTitle: '唯讀盤點 Token Pulse 掛載點', state: 'working', lastActivityAt: now + 37_000 }),
-              makeWorker({ id: 'w-fix', taskTitle: '修復主 Bot 新一輪啟動 Bug', state: 'working', lastActivityAt: now - 1_000 })
-            ],
-            lastActivityAt: now + 1_000
-          }),
-          makeBot({
-            id: 'bot-sipx',
-            name: 'sipx agent',
-            state: 'running',
-            runningWorkerCount: 2,
-            workers: [
-              makeWorker({ id: 'w-sipx', taskTitle: '/china-software-provenance-audit', state: 'working', lastActivityAt: now + 10_000 }),
-              makeWorker({ id: 'w-sipx-2', taskTitle: '第二條任務拉高右欄', state: 'working', lastActivityAt: now + 20_000 })
-            ],
-            lastActivityAt: now + 20_000
-          }),
-          makeBot({
-            id: 'bot-sipx-next',
-            name: 'sipx-next agent',
-            state: 'running',
-            runningWorkerCount: 1,
-            workers: [makeWorker({ id: 'w-next', taskTitle: '最新活動', state: 'working', lastActivityAt: now + 37_000 })],
-            lastActivityAt: now + 37_000
-          })
-        ]
-      })
-
-      // 8a. In-card concurrent working tasks MUST NOT flip order
-      assert.deepEqual(
-        readTaskOrder('bot-plug'),
-        ['w-fix', 'w-audit'],
-        'Concurrent working tasks must stay pinned to first-seen order despite lastActivityAt updates'
-      )
-
-      // 8b. Top-level clusters & 2-column left/right pins MUST NOT jump or swap
-      const [afterLeft, afterRight] = readColBotIds()
-      assert.deepEqual(afterLeft, initLeft, 'Left column cards must stay pinned in place')
-      assert.deepEqual(afterRight, initRight, 'Right column cards must stay pinned in place without swapping or crossing columns')
-
-      // 8c. Scroll position preserved across patch
-      assert.equal(root.querySelector('.bf-deck-body')!.scrollTop, 185, 'Deck scrollTop must be preserved across live patches')
-
-      // 8d. Urgent escalation: bot-sipx-next upgrades to needs_you -> floats above normal running bot-sipx!
-      emitPatch({
-        seq: 3,
-        generatedAt: now + 40_000,
-        removedBotIds: [],
-        summary: { ...baseSnap.summary, needsYouBots: 1, needsYouItems: 1, runningBots: 2 },
-        updatedBots: [
-          makeBot({
-            id: 'bot-sipx-next',
-            name: 'sipx-next agent',
-            state: 'needs_you',
-            needsYouCount: 1,
-            needsYouItems: [{ uid: 'ny-urgent', number: 99, title: '急需拍板', question: '立即核准？', chatId: 'c-ny', chatKind: 'home', prLink: null }],
-            lastActivityAt: now + 40_000
-          })
-        ]
-      })
-      const [escLeft, escRight] = readColBotIds()
-      assert.deepEqual(escLeft, ['bot-plug'])
-      assert.deepEqual(escRight, ['bot-sipx-next', 'bot-sipx'], 'Escalated needs_you card must bubble ahead of normal running card in its column')
-
-      // 8e. Idle pruning & empty-column rebalance: when left-column bot-plug returns to idle,
-      // it moves to Standby and the 2 remaining active bots cleanly populate both columns.
-      emitPatch({
-        seq: 4,
-        generatedAt: now + 45_000,
-        removedBotIds: [],
-        summary: { ...baseSnap.summary, needsYouBots: 1, needsYouItems: 1, runningBots: 1, runningWorkers: 2 },
-        updatedBots: [
-          makeBot({
-            id: 'bot-plug',
-            name: 'orca pluginer',
-            state: 'idle',
-            runningWorkerCount: 0,
-            workers: [],
-            lastActivityAt: now + 45_000
-          })
-        ]
-      })
-      const [rebalLeft, rebalRight] = readColBotIds()
-      assert.deepEqual(rebalLeft, ['bot-sipx-next'])
-      assert.deepEqual(rebalRight, ['bot-sipx'])
-      assert.ok(root.querySelector('.bf-standby-section')?.querySelector('[data-bot-id="bot-plug"]'))
 
       // 8f. Pure sticky subcard order: 2 running subcards under 1 lead never swap when lastActivityAt flips
       const stickyState = createStickyDeckLayoutState()

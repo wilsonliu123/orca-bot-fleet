@@ -602,6 +602,10 @@ export const GROUPS_STORAGE_KEY = 'fleet.groups.v1'
 export const OWNER_AVATAR_STORAGE_KEY = 'fleet.ownerAvatar.v1'
 export const THEME_STORAGE_KEY = 'fleet.theme.v1'
 export const VIEW_MODE_STORAGE_KEY = 'fleet.viewMode.v1'
+export const FLOW_SPLIT_RATIO_STORAGE_KEY = 'fleet.flowSplitRatio.v1'
+export const DEFAULT_FLOW_SPLIT_RATIO = 0.38
+export const MIN_FLOW_SPLIT_RATIO = 0.20
+export const MAX_FLOW_SPLIT_RATIO = 0.56
 export const RECENT_COMPLETIONS_STORAGE_KEY = 'fleet.recentCompletions.v1'
 export const MAX_OWNER_AVATAR_BYTES = 65_536 // 64 KiB
 export const MAX_RECENT_COMPLETIONS = 20
@@ -625,10 +629,17 @@ export function validateFleetTheme(raw: unknown): FleetTheme {
   return 'follow'
 }
 
-export function validateFleetViewMode(raw: unknown): FleetViewMode {
-  return raw === 'office' || raw === 'gantry' || raw === 'kanban' || raw === 'state'
-    ? raw
-    : 'deck'
+export function validateFleetViewMode(_raw: unknown): FleetViewMode {
+  return 'deck'
+}
+
+export function clampFlowSplitRatio(raw: unknown): number {
+  if (typeof raw !== 'number' || !Number.isFinite(raw)) {
+    return DEFAULT_FLOW_SPLIT_RATIO
+  }
+  if (raw < MIN_FLOW_SPLIT_RATIO) return MIN_FLOW_SPLIT_RATIO
+  if (raw > MAX_FLOW_SPLIT_RATIO) return MAX_FLOW_SPLIT_RATIO
+  return raw
 }
 
 const OWNER_AVATAR_DATA_URL_RE = /^data:image\/(png|jpeg|webp);base64,([A-Za-z0-9+/]+={0,2})$/
@@ -843,8 +854,16 @@ declare module 'orca' {
       output: { ok: boolean; theme: FleetTheme; error?: string }
     }
     'fleet.setViewMode': {
-      input: { viewMode: FleetViewMode }
+      input: { viewMode?: FleetViewMode | string } | undefined
       output: { ok: boolean; viewMode: FleetViewMode; error?: string }
+    }
+    'fleet.getFlowSplitRatio': {
+      input: undefined
+      output: { ok: true; ratio: number }
+    }
+    'fleet.setFlowSplitRatio': {
+      input: { ratio: number }
+      output: { ok: boolean; ratio: number; error?: string }
     }
     'fleet.markCompletionRead': {
       input: { id?: string; botId?: string }

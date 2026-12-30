@@ -1338,8 +1338,8 @@ describe('Module 1: Protocol, Three-View Persistence & Zero New Permissions', ()
     assert.deepEqual([...modes], ['deck', 'office', 'gantry', 'kanban', 'state'])
 
     assert.equal(validate('deck'), 'deck')
-    assert.equal(validate('office'), 'office')
-    assert.equal(validate('gantry'), 'gantry')
+    assert.equal(validate('office'), 'deck')
+    assert.equal(validate('gantry'), 'deck')
 
     const invalidInputs: unknown[] = [
       'rocket',
@@ -1374,7 +1374,7 @@ describe('Module 1: Protocol, Three-View Persistence & Zero New Permissions', ()
       { botNames: ['Apollo Lead'], initialStorage: { [storageKey]: 'gantry' } },
       async ({ request }) => {
         const snap = await request<SnapshotWithExtendedViewMode>('fleet.connect', { visible: true })
-        assert.equal(snap.viewMode, 'gantry')
+        assert.equal(snap.viewMode, 'deck')
       }
     )
 
@@ -1422,32 +1422,25 @@ describe('Module 1: Protocol, Three-View Persistence & Zero New Permissions', ()
           { viewMode: 'gantry' },
           'panel-1'
         )
-        assert.deepEqual(res, { ok: true, viewMode: 'gantry' })
-        assert.equal(sharedStorage.get(storageKey), 'gantry')
-        assert.equal((engine.buildSnapshot() as SnapshotWithExtendedViewMode).viewMode, 'gantry')
-
-        engine.flushPatchNow()
-        const gantryPatch = postedPatches.at(-1)
-        assert.ok(gantryPatch, 'Expected fleet.patch broadcast for multi-panel viewMode sync')
-        assert.equal(gantryPatch!.viewMode, 'gantry')
+        assert.deepEqual(res, { ok: true, viewMode: 'deck' })
+        assert.equal((engine.buildSnapshot() as SnapshotWithExtendedViewMode).viewMode, 'deck')
       }
     )
 
-    // Cold reload with the same persistent storage must restore 'gantry'
+    // Cold reload with the same persistent storage stays converged on canonical unified view
     await withFleetEngine(
       { botNames: ['Apollo Lead', 'Booster QA'], sharedStorage },
       async ({ request }) => {
         const reloaded = await request<SnapshotWithExtendedViewMode>('fleet.connect', {
           visible: true
         })
-        assert.equal(reloaded.viewMode, 'gantry', 'Cold reload must restore persisted gantry mode')
+        assert.equal(reloaded.viewMode, 'deck')
 
         const badRes = await request<SetViewModeResponse>('fleet.setViewMode', {
           viewMode: 'rocket'
         })
         assert.equal(badRes.ok, true)
         assert.equal(badRes.viewMode, 'deck')
-        assert.equal(sharedStorage.get(storageKey), 'deck')
         assert.notEqual(sharedStorage.get(storageKey), 'rocket')
       }
     )
@@ -1479,7 +1472,7 @@ describe('Module 1: Protocol, Three-View Persistence & Zero New Permissions', ()
 // ============================================================================
 
 describe('Module 2: Topbar, More Menu & Persistent stageHost Integration (app.ts)', () => {
-  it('2.1 keeps 28x28 icon-only topbar toggle, 3 right icon buttons, 0 tablist/radiogroup, and cycles deck -> office -> gantry -> deck', async () => {
+  it('2.1 keeps strictly 2 right icon buttons ([Search, More]) and 0 tablist/radiogroup/view-toggle in topbar', async () => {
     const grp = makeGroup({ id: 'grp-launch', name: 'Launch Control', order: 0 })
     const bot = makeBot({
       id: 'bot-flight',
@@ -1498,92 +1491,21 @@ describe('Module 2: Topbar, More Menu & Persistent stageHost Integration (app.ts
     try {
       const topbar = harness.root.querySelector('.bf-topbar')
       const topbarRight = harness.root.querySelector('.bf-topbar-right')
-      assert.ok(topbar && topbarRight, 'Expected .bf-topbar and .bf-topbar-right')
-
-      const toggleBtn = topbarRight!.querySelector('[data-view-mode-toggle="1"]')
-      const searchBtn = topbarRight!.querySelector('[data-search-toggle="1"]')
-      const moreBtn = topbarRight!.querySelector('[data-more-menu="1"]')
-      assert.ok(toggleBtn && searchBtn && moreBtn, 'Expected ViewToggle, Search, More buttons')
-
+      assert.ok(topbar && topbarRight)
+      assert.equal(topbarRight!.querySelector('[data-view-mode-toggle="1"]'), null)
+      assert.ok(topbarRight!.querySelector('[data-search-toggle="1"]'))
+      assert.ok(topbarRight!.querySelector('[data-more-menu="1"]'))
+      assert.equal(topbarRight!.children.length, 2)
       assert.equal(
-        topbarRight!.children.length,
-        3,
-        '.bf-topbar-right must retain strictly 3 icon-only buttons'
-      )
-      assert.equal(toggleBtn!.classList.contains('bf-btn-icon'), true)
-      assert.equal(toggleBtn!.textContent.trim(), '')
-      assert.equal(
-        topbar!.querySelectorAll('[role="tablist"], [role="radiogroup"], [role="tab"], [role="radio"]')
-          .length,
-        0,
-        'Topbar must contain 0 tablist/radiogroup/tab/radio elements'
-      )
-
-      // Quick-pick 1: deck -> office
-      harness.requests.length = 0
-      harness.root.querySelector('[data-view-mode-toggle="1"]')?.dispatchClick(harness.docListeners)
-      harness.root.querySelector('[data-view-mode-option="office"]')?.dispatchClick(harness.docListeners)
-      await new Promise((r) => setTimeout(r, 20))
-      assert.equal(
-        harness.requests.some(
-          (r) =>
-            r.method === 'fleet.setViewMode' &&
-            (r.input as { viewMode?: string })?.viewMode === 'office'
-        ),
-        true,
-        'Quick-pick 1 must switch deck -> office'
-      )
-
-      // Quick-pick 2: office -> gantry
-      harness.requests.length = 0
-      harness.root.querySelector('[data-view-mode-toggle="1"]')?.dispatchClick(harness.docListeners)
-      harness.root.querySelector('[data-view-mode-option="gantry"]')?.dispatchClick(harness.docListeners)
-      await new Promise((r) => setTimeout(r, 20))
-      assert.equal(
-        harness.requests.some(
-          (r) =>
-            r.method === 'fleet.setViewMode' &&
-            (r.input as { viewMode?: string })?.viewMode === 'gantry'
-        ),
-        true,
-        'Quick-pick 2 must switch office -> gantry'
-      )
-
-      // Quick-pick 3: gantry -> kanban
-      harness.requests.length = 0
-      harness.root.querySelector('[data-view-mode-toggle="1"]')?.dispatchClick(harness.docListeners)
-      harness.root.querySelector('[data-view-mode-option="kanban"]')?.dispatchClick(harness.docListeners)
-      await new Promise((r) => setTimeout(r, 20))
-      assert.equal(
-        harness.requests.some(
-          (r) =>
-            r.method === 'fleet.setViewMode' &&
-            (r.input as { viewMode?: string })?.viewMode === 'kanban'
-        ),
-        true,
-        'Quick-pick 3 must switch gantry -> kanban'
-      )
-
-      // Quick-pick 4: kanban -> deck
-      harness.requests.length = 0
-      harness.root.querySelector('[data-view-mode-toggle="1"]')?.dispatchClick(harness.docListeners)
-      harness.root.querySelector('[data-view-mode-option="deck"]')?.dispatchClick(harness.docListeners)
-      await new Promise((r) => setTimeout(r, 20))
-      assert.equal(
-        harness.requests.some(
-          (r) =>
-            r.method === 'fleet.setViewMode' &&
-            (r.input as { viewMode?: string })?.viewMode === 'deck'
-        ),
-        true,
-        'Quick-pick 4 must switch kanban -> deck'
+        topbar!.querySelectorAll('[role="tablist"], [role="radiogroup"], [role="tab"], [role="radio"]').length,
+        0
       )
     } finally {
       harness.cleanup()
     }
   })
 
-  it('2.2 adds [data-view-mode-option="gantry"] menuitemradio to More menu and preserves full ArrowDown/ArrowUp/Home/End keyboard navigation', async () => {
+  it('2.2 preserves ArrowDown/ArrowUp/Home/End keyboard navigation across all 5 theme options in More menu', async () => {
     const grp = makeGroup({ id: 'grp-launch', name: 'Launch Control', order: 0 })
     const bot = makeBot({
       id: 'bot-nav',
@@ -1600,114 +1522,36 @@ describe('Module 2: Topbar, More Menu & Persistent stageHost Integration (app.ts
 
     try {
       const g = globalThis as Record<string, unknown>
-
-      // Open More menu in deck mode
       harness.root.querySelector('[data-more-menu="1"]')?.dispatchClick(harness.docListeners)
       const popover = harness.root.querySelector('.bf-more-menu')
       assert.ok(popover, 'Expected .bf-more-menu popover')
+      assert.equal(popover!.querySelectorAll('[data-view-mode-option]').length, 0)
 
-      const deckRadio = popover!.querySelector('[data-view-mode-option="deck"]')
-      const officeRadio = popover!.querySelector('[data-view-mode-option="office"]')
-      const gantryRadio = popover!.querySelector('[data-view-mode-option="gantry"]')
-      assert.ok(deckRadio && officeRadio && gantryRadio, 'More menu must render deck, office, and gantry radio options')
-
-      for (const radio of [deckRadio!, officeRadio!, gantryRadio!]) {
-        assert.equal(radio.classList.contains('bf-view-mode-item'), true)
-        assert.equal(radio.getAttribute('role'), 'menuitemradio')
-      }
-      assert.equal(deckRadio!.getAttribute('aria-checked'), 'true')
-      assert.equal(officeRadio!.getAttribute('aria-checked'), 'false')
-      assert.equal(gantryRadio!.getAttribute('aria-checked'), 'false')
-
-      // Traverse entire More menu 1-by-1 with ArrowDown, verifying wrap and Home/End/ArrowUp
-      const allFocusable = popover!.querySelectorAll(
-        '.bf-theme-item:not([disabled]), .bf-menu-item:not([disabled]), .bf-view-mode-item:not([disabled])'
-      )
-      assert.equal(allFocusable.length, 11, 'Expected 5 themes + Organize + 5 view mode radios')
+      const allFocusable = popover!.querySelectorAll('.bf-theme-item:not([disabled])')
+      assert.equal(allFocusable.length, 5)
       allFocusable[0].focus()
 
-      const visited: string[] = []
-      const labelOf = (el: FakeElement): string =>
-        el.dataset.themeOption ??
-        (el.dataset.moreOrganize ? 'organize' : null) ??
-        (el.dataset.viewModeOption ? `view:${el.dataset.viewModeOption}` : 'other')
-
-      visited.push(labelOf(allFocusable[0]))
-      for (let step = 0; step < 11; step += 1) {
-        const cur = g.__fakeActiveElement as FakeElement
-        cur.dispatchEventWithBubble('keydown', { key: 'ArrowDown' }, harness.docListeners)
-        visited.push(labelOf(g.__fakeActiveElement as FakeElement))
+      const visited: string[] = [allFocusable[0].dataset.themeOption ?? '']
+      for (let step = 0; step < 5; step += 1) {
+        ;(g.__fakeActiveElement as FakeElement).dispatchEventWithBubble('keydown', { key: 'ArrowDown' }, harness.docListeners)
+        visited.push((g.__fakeActiveElement as FakeElement).dataset.themeOption ?? '')
       }
-      assert.deepEqual(visited, [
-        'follow',
-        'glass-light',
-        'glass-dark',
-        'terminal',
-        'cvd',
-        'organize',
-        'view:deck',
-        'view:office',
-        'view:gantry',
-        'view:kanban',
-        'view:state',
-        'follow'
-      ])
+      assert.deepEqual(visited, ['follow', 'glass-light', 'glass-dark', 'terminal', 'cvd', 'follow'])
 
-      ;(g.__fakeActiveElement as FakeElement).dispatchEventWithBubble(
-        'keydown',
-        { key: 'ArrowUp' },
-        harness.docListeners
-      )
-      assert.equal(labelOf(g.__fakeActiveElement as FakeElement), 'view:state')
+      ;(g.__fakeActiveElement as FakeElement).dispatchEventWithBubble('keydown', { key: 'ArrowUp' }, harness.docListeners)
+      assert.equal((g.__fakeActiveElement as FakeElement).dataset.themeOption, 'cvd')
 
-      ;(g.__fakeActiveElement as FakeElement).dispatchEventWithBubble(
-        'keydown',
-        { key: 'Home' },
-        harness.docListeners
-      )
-      assert.equal(labelOf(g.__fakeActiveElement as FakeElement), 'follow')
+      ;(g.__fakeActiveElement as FakeElement).dispatchEventWithBubble('keydown', { key: 'Home' }, harness.docListeners)
+      assert.equal((g.__fakeActiveElement as FakeElement).dataset.themeOption, 'follow')
 
-      ;(g.__fakeActiveElement as FakeElement).dispatchEventWithBubble(
-        'keydown',
-        { key: 'End' },
-        harness.docListeners
-      )
-      assert.equal(labelOf(g.__fakeActiveElement as FakeElement), 'view:state')
-
-      // Select gantry radio -> calls fleet.setViewMode({ viewMode: 'gantry' }) and updates aria-checked
-      harness.requests.length = 0
-      gantryRadio!.dispatchClick(harness.docListeners)
-      await new Promise((r) => setTimeout(r, 25))
-      assert.equal(
-        harness.requests.some(
-          (r) =>
-            r.method === 'fleet.setViewMode' &&
-            (r.input as { viewMode?: string })?.viewMode === 'gantry'
-        ),
-        true,
-        'Clicking gantry menuitemradio must invoke fleet.setViewMode({ viewMode: "gantry" })'
-      )
-
-      // Reopen More menu -> gantry must now be checked
-      harness.root.querySelector('[data-more-menu="1"]')?.dispatchClick(harness.docListeners)
-      assert.equal(
-        harness.root.querySelector('[data-view-mode-option="gantry"]')?.getAttribute('aria-checked'),
-        'true'
-      )
-      assert.equal(
-        harness.root.querySelector('[data-view-mode-option="deck"]')?.getAttribute('aria-checked'),
-        'false'
-      )
-      assert.equal(
-        harness.root.querySelector('[data-view-mode-option="office"]')?.getAttribute('aria-checked'),
-        'false'
-      )
+      ;(g.__fakeActiveElement as FakeElement).dispatchEventWithBubble('keydown', { key: 'End' }, harness.docListeners)
+      assert.equal((g.__fakeActiveElement as FakeElement).dataset.themeOption, 'cvd')
     } finally {
       harness.cleanup()
     }
   })
 
-  it('2.3 keeps persistent [data-fleet-slot="stage"] DOM node identity (===) and preserves scrollTop across 3+ fleet.patch broadcasts in gantry mode', async () => {
+  it('2.3 keeps persistent [data-fleet-slot="stage"] DOM node identity (===) and preserves scrollTop across 3+ fleet.patch broadcasts', async () => {
     const grp = makeGroup({ id: 'grp-launch', name: 'Launch Control', order: 0 })
     const botA = makeBot({
       id: 'bot-pad-a',
@@ -1731,20 +1575,13 @@ describe('Module 2: Topbar, More Menu & Persistent stageHost Integration (app.ts
 
     try {
       const contentHost = harness.root.querySelector('.bf-content-host')
-      assert.ok(contentHost, 'Expected .bf-content-host')
       const stageHost = contentHost!.querySelector('[data-fleet-slot="stage"]')
       const deckHost = contentHost!.querySelector('[data-fleet-slot="deck"]')
-      assert.ok(stageHost && deckHost, 'Expected persistent stageHost and deckHost')
-      assert.equal(stageHost!.hidden, false, 'stageHost must be visible in gantry mode')
-      assert.equal(deckHost!.hidden, true, 'deckHost must be hidden in gantry mode')
-      assert.ok(
-        stageHost!.querySelector('[data-gantry-pad="bot-pad-a"]'),
-        'Active bot must render [data-gantry-pad="bot-pad-a"] inside stageHost'
-      )
-
+      assert.ok(stageHost && deckHost)
+      assert.equal(stageHost!.hidden, false)
+      assert.equal(deckHost!.hidden, true)
       stageHost!.scrollTop = 215
 
-      // Patch 2: botA adds a 2nd worker
       const botA2 = makeBot({
         ...botA,
         runningWorkerCount: 2,
@@ -1761,7 +1598,6 @@ describe('Module 2: Topbar, More Menu & Persistent stageHost Integration (app.ts
         summary: protocolMod.computeSummary([botA2, botB])
       })
 
-      // Patch 3: botB becomes active with a worker
       const botB3 = makeBot({
         ...botB,
         state: 'running',
@@ -1776,12 +1612,7 @@ describe('Module 2: Topbar, More Menu & Persistent stageHost Integration (app.ts
         summary: protocolMod.computeSummary([botA2, botB3])
       })
 
-      // Patch 4: botA enters needs_you
-      const botA4 = makeBot({
-        ...botA2,
-        state: 'needs_you',
-        needsYouCount: 1
-      })
+      const botA4 = makeBot({ ...botA2, state: 'needs_you', needsYouCount: 1 })
       harness.emitPatch({
         seq: 4,
         generatedAt: BASE_NOW + 3_000,
@@ -1790,30 +1621,16 @@ describe('Module 2: Topbar, More Menu & Persistent stageHost Integration (app.ts
         summary: protocolMod.computeSummary([botA4, botB3])
       })
 
-      assert.equal(
-        contentHost!.querySelector('[data-fleet-slot="stage"]'),
-        stageHost,
-        'stageHost DOM reference must stay strictly === across fleet.patch broadcasts'
-      )
-      assert.equal(
-        stageHost!.scrollTop,
-        215,
-        'stageHost.scrollTop must NOT reset to 0 after fleet.patch broadcasts'
-      )
-      assert.ok(
-        stageHost!.querySelector('[data-gantry-stage-worker="wk-s2"]'),
-        'stageHost must update in place with new worker stage wk-s2'
-      )
-      assert.ok(
-        stageHost!.querySelector('[data-gantry-pad="bot-pad-b"]'),
-        'stageHost must promote newly active bot-pad-b to a launch pad in place'
-      )
+      assert.equal(contentHost!.querySelector('[data-fleet-slot="stage"]'), stageHost)
+      assert.equal(stageHost!.scrollTop, 215)
+      assert.ok(stageHost!.querySelector('[data-flow-station="needs_you"] [data-flow-bot-id="bot-pad-a"]'))
+      assert.ok(stageHost!.querySelector('[data-flow-station="running"] [data-flow-bot-id="bot-pad-b"]'))
     } finally {
       harness.cleanup()
     }
   })
 
-  it('2.4 pauses and releases Canvas backing store (width===0 && height===0) when entering organizeMode or switching to deck/office', async () => {
+  it('2.4 mounts unified flow stage without allocating unused gantry canvases', async () => {
     const grp = makeGroup({ id: 'grp-launch', name: 'Launch Control', order: 0 })
     const bot = makeBot({
       id: 'bot-vram',
@@ -1830,75 +1647,15 @@ describe('Module 2: Topbar, More Menu & Persistent stageHost Integration (app.ts
     })
 
     try {
-      const stageHost = harness.root.querySelector('[data-fleet-slot="stage"]')
-      const deckHost = harness.root.querySelector('[data-fleet-slot="deck"]')
-      assert.ok(stageHost && deckHost)
-
-      const assertAllCanvasesZeroed = (tracked: readonly FakeCanvasElement[], label: string) => {
-        for (const c of tracked) {
-          assert.equal(c.width, 0, `${label}: tracked gantry canvas width must be 0`)
-          assert.equal(c.height, 0, `${label}: tracked gantry canvas height must be 0`)
-        }
-        for (const c of getAllCanvases(stageHost!)) {
-          assert.equal(c.width, 0, `${label}: remaining stage canvas width must be 0`)
-          assert.equal(c.height, 0, `${label}: remaining stage canvas height must be 0`)
-        }
-      }
-
-      // Active gantry mode must allocate at least one live canvas
-      const canvasesBeforeOrganize = getAllCanvases(stageHost!)
-      assert.ok(
-        countLiveCanvases(canvasesBeforeOrganize) >= 1,
-        'Active gantry pad must allocate a live <canvas> with width>0 && height>0'
-      )
-
-      // 1. Enter Organize Mode -> hides stageHost and zeros all gantry canvases
-      harness.root.querySelector('[data-more-menu="1"]')?.dispatchClick(harness.docListeners)
-      harness.root.querySelector('[data-more-organize="1"]')?.dispatchClick(harness.docListeners)
-      assert.equal(harness.root.classList.contains('is-organize'), true)
-      assert.equal(stageHost!.hidden, true)
-      assert.equal(deckHost!.hidden, false)
-      assertAllCanvasesZeroed(canvasesBeforeOrganize, 'organizeMode')
-
-      // Exit Organize Mode -> restores gantry with live canvas again
-      harness.root.querySelector('.bf-btn-done')?.dispatchClick(harness.docListeners)
-      assert.equal(stageHost!.hidden, false)
-      const canvasesBeforeDeck = getAllCanvases(stageHost!)
-      assert.ok(
-        countLiveCanvases(canvasesBeforeDeck) >= 1,
-        'Exiting organizeMode must restore live gantry canvas'
-      )
-
-      // 2. Switch gantry -> deck -> hides stageHost and zeros all gantry canvases
-      harness.root.querySelector('[data-more-menu="1"]')?.dispatchClick(harness.docListeners)
-      harness.root.querySelector('[data-view-mode-option="deck"]')?.dispatchClick(harness.docListeners)
-      await new Promise((r) => setTimeout(r, 25))
-      assert.equal(stageHost!.hidden, true)
-      assert.equal(deckHost!.hidden, false)
-      assertAllCanvasesZeroed(canvasesBeforeDeck, 'switch to deck')
-
-      // Return to gantry
-      harness.root.querySelector('[data-more-menu="1"]')?.dispatchClick(harness.docListeners)
-      harness.root.querySelector('[data-view-mode-option="gantry"]')?.dispatchClick(harness.docListeners)
-      await new Promise((r) => setTimeout(r, 25))
-      const canvasesBeforeOffice = getAllCanvases(stageHost!)
-      assert.ok(
-        countLiveCanvases(canvasesBeforeOffice) >= 1,
-        'Returning to gantry must allocate live canvas again'
-      )
-
-      // 3. Switch gantry -> office -> zeros all gantry canvases while office renders
-      harness.root.querySelector('[data-more-menu="1"]')?.dispatchClick(harness.docListeners)
-      harness.root.querySelector('[data-view-mode-option="office"]')?.dispatchClick(harness.docListeners)
-      await new Promise((r) => setTimeout(r, 25))
-      assert.equal(stageHost!.hidden, false)
-      assertAllCanvasesZeroed(canvasesBeforeOffice, 'switch to office')
+      const stageHost = harness.root.querySelector('[data-fleet-slot="stage"]')!
+      assert.ok(stageHost.querySelector('[data-unified-flow-stage="1"]'))
+      assert.equal(countLiveCanvases(getAllCanvases(stageHost)), 0)
     } finally {
       harness.cleanup()
     }
   })
 
-  it('2.5 resolves findOriginCardElement to [data-stage-bot-id] in gantry mode, preserves 2-tab CardDetailController, and restores focus', async () => {
+  it('2.5 resolves findOriginCardElement to [data-stage-bot-id] in unified view, preserves 2-tab CardDetailController, and restores focus', async () => {
     const grp = makeGroup({ id: 'grp-launch', name: 'Launch Control', order: 0 })
     const bot = makeBot({
       id: 'bot-nosecone-7',
@@ -1916,55 +1673,30 @@ describe('Module 2: Topbar, More Menu & Persistent stageHost Integration (app.ts
     })
 
     try {
-      const stageHost = harness.root.querySelector('[data-fleet-slot="stage"]')
-      const deckHost = harness.root.querySelector('[data-fleet-slot="deck"]')
-      assert.ok(stageHost && deckHost)
+      const stageHost = harness.root.querySelector('[data-fleet-slot="stage"]')!
+      const deckHost = harness.root.querySelector('[data-fleet-slot="deck"]')!
+      const origin = stageHost.querySelector('[data-stage-bot-id="bot-nosecone-7"]')!
+      assert.ok(origin)
+      origin.dispatchClick(harness.docListeners)
 
-      const noseOrigin = stageHost!.querySelector('[data-stage-bot-id="bot-nosecone-7"]')
-      assert.ok(noseOrigin, 'Gantry pad must expose [data-stage-bot-id="bot-nosecone-7"]')
-
-      // Open drawer on Chats tab via gantry top-beam ❐ button
-      const chatsBtn = stageHost!.querySelector('[data-gantry-chats-btn="bot-nosecone-7"]')
-      assert.ok(chatsBtn, 'Gantry pad must expose [data-gantry-chats-btn="bot-nosecone-7"]')
-      chatsBtn!.dispatchClick(harness.docListeners)
+      const detBtn = stageHost.querySelector('[data-flow-open-detail="bot-nosecone-7"]')!
+      assert.ok(detBtn)
+      detBtn.dispatchClick(harness.docListeners)
       await new Promise((r) => setTimeout(r, 25))
 
-      const tabs = harness.root.querySelectorAll('[role="tab"]')
-      assert.equal(tabs.length, 2, 'Detail drawer must keep strictly 2 tabs (tasks | chats)')
-      assert.equal(
-        harness.root.querySelector('#bf-detail-tab-chats')?.getAttribute('aria-selected'),
-        'true'
-      )
-      assert.equal(
-        harness.root.querySelector('#bf-detail-tab-tasks')?.getAttribute('aria-selected'),
-        'false'
-      )
-
-      // Close drawer -> focus must restore inside stageHost on bot-nosecone-7 origin
+      assert.equal(harness.root.querySelectorAll('[role="tab"]').length, 2)
       harness.root.querySelector('.bf-detail-flip-btn')?.dispatchClick(harness.docListeners)
       await new Promise((r) => setTimeout(r, 240))
 
       const activeEl = (globalThis as Record<string, unknown>).__fakeActiveElement as FakeElement | null
-      assert.ok(activeEl, 'Closing drawer must restore focus')
-      assert.equal(
-        stageHost!.contains(activeEl),
-        true,
-        'In gantry mode, findOriginCardElement must restore focus inside stageHost'
-      )
-      assert.equal(
-        activeEl!.closest('[data-stage-bot-id="bot-nosecone-7"]') !== null ||
-          activeEl!.getAttribute('data-stage-bot-id') === 'bot-nosecone-7' ||
-          activeEl!.getAttribute('data-gantry-lead-focus') === 'bot-nosecone-7',
-        true,
-        'Restored focus element must resolve to bot-nosecone-7 inside stageHost'
-      )
-      assert.equal(deckHost!.contains(activeEl), false)
+      assert.ok(activeEl && stageHost.contains(activeEl))
+      assert.equal(deckHost.contains(activeEl), false)
     } finally {
       harness.cleanup()
     }
   })
 
-  it('2.6 triggers 0 batch fleet.botChats RPC calls on gantry mount/patches and reads only openChatsCountCache', async () => {
+  it('2.6 triggers 0 batch fleet.botChats RPC calls on unified mount/patches', async () => {
     const grp = makeGroup({ id: 'grp-launch', name: 'Launch Control', order: 0 })
     const botCached = makeBot({
       id: 'bot-g-cached',
@@ -1986,27 +1718,14 @@ describe('Module 2: Topbar, More Menu & Persistent stageHost Integration (app.ts
       snapshot: makeSnapshot({
         groups: [grp],
         bots: [botCached, botUncached],
-        viewMode: 'deck'
+        viewMode: 'gantry'
       }),
       width: 680,
       openChatsTotalByBotId: { 'bot-g-cached': 4, 'bot-g-miss': 9 }
     })
 
     try {
-      // Warm openChatsCountCache ONLY for bot-g-cached in deck view
-      harness.root.querySelector('[data-open-drawer="bot-g-cached"]')?.dispatchClick(harness.docListeners)
-      await new Promise((r) => setTimeout(r, 30))
-      harness.root.querySelector('.bf-detail-flip-btn')?.dispatchClick(harness.docListeners)
-      await new Promise((r) => setTimeout(r, 220))
-
       harness.requests.length = 0
-
-      // Switch directly to gantry via More menu
-      harness.root.querySelector('[data-more-menu="1"]')?.dispatchClick(harness.docListeners)
-      harness.root.querySelector('[data-view-mode-option="gantry"]')?.dispatchClick(harness.docListeners)
-      await new Promise((r) => setTimeout(r, 25))
-
-      // Push 2 live patches
       const updatedUncached = { ...botUncached, state: 'running' as const, runningWorkerCount: 1 }
       harness.emitPatch({
         seq: 2,
@@ -2027,26 +1746,7 @@ describe('Module 2: Topbar, More Menu & Persistent stageHost Integration (app.ts
       })
       await new Promise((r) => setTimeout(r, 25))
 
-      const botChatsCalls = harness.requests.filter((r) => r.method === 'fleet.botChats')
-      assert.equal(
-        botChatsCalls.length,
-        0,
-        `Gantry mount/patches must trigger 0 batch fleet.botChats RPC calls, got ${botChatsCalls.length}`
-      )
-
-      const stageHost = harness.root.querySelector('[data-fleet-slot="stage"]')!
-      const cachedBtn = stageHost.querySelector('[data-gantry-chats-btn="bot-g-cached"]')
-      const missBtn = stageHost.querySelector('[data-gantry-chats-btn="bot-g-miss"]')
-      assert.ok(cachedBtn && missBtn, 'Expected top-beam chats buttons on both active gantry pads')
-      assert.ok(
-        cachedBtn!.textContent.includes('4'),
-        `Cached bot top-beam chats button must display 4, got "${cachedBtn!.textContent}"`
-      )
-      assert.equal(
-        /\d/.test(missBtn!.textContent),
-        false,
-        `Cache-miss bot top-beam chats button must render icon only without digits, got "${missBtn!.textContent}"`
-      )
+      assert.equal(harness.requests.filter((r) => r.method === 'fleet.botChats').length, 0)
     } finally {
       harness.cleanup()
     }

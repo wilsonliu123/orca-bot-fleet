@@ -1088,87 +1088,47 @@ describe('Collab-derived worker magnetic subcard (Plan A)', () => {
       const root = new FakeElement('main')
       root.customRect = { left: 0, top: 0, right: 760, bottom: 720, width: 760, height: 720 }
       const app = new BotFleetApp(root as unknown as HTMLElement)
-      app.init()
-      await new Promise((r) => setTimeout(r, 35))
+      try {
+        app.init()
+        await new Promise((r) => setTimeout(r, 35))
 
-      const clusterEl = root.querySelector('[data-collab-cluster="sipx"]')!
-      assert.ok(clusterEl, 'sipx agent must be the sole top-level cluster')
-      assert.equal(root.querySelectorAll('.bf-collab-port-pill').length, 0, 'No dashed Mode 2 port pills when all helpers dock')
-      assert.equal(clusterEl.querySelectorAll('.bf-collab-subcard').length, 3, 'All 3 helpers dock as magnetic subcards')
+        // PR 1 5->1 unified flow view: renders worker jump row and invokes fleet.focusWorker
+        assert.ok(root.querySelector('[data-unified-flow-stage="1"]'), 'Unified flow stage must mount')
+        const utWorkerBtn = root.querySelector('[data-flow-worker-jump="w-ut-1"]')
+        assert.ok(utWorkerBtn, 'Unified flow list must render clickable worker jump button for w-ut-1')
+        requests.length = 0
+        const clickResult = utWorkerBtn!.dispatchClick()
+        assert.equal(clickResult.stopped, true, 'Worker row click must call stopPropagation()')
+        assert.deepEqual(
+          requests.map((r) => r.method),
+          ['fleet.focusWorker'],
+          'Clicking worker row must invoke only fleet.focusWorker'
+        )
+        assert.deepEqual(requests[0].input, { botId: 'ut', workerId: 'w-ut-1' })
 
-      // 3a. UT Developer subcard: embeds 1 compact blue-gear worker row, omits duplicate .bf-subcard-topic-btn
-      const utSub = clusterEl.querySelector('[data-bot-card="ut"]')!
-      assert.ok(utSub)
-      assert.equal(utSub.querySelector('.bf-subcard-topic-btn'), null, 'Subcard with active workers must NOT render duplicate topic row')
-      const utWorkerBtns = utSub.querySelectorAll('.bf-subcard-worker-btn')
-      assert.equal(utWorkerBtns.length, 1, 'UT subcard must embed 1 compact worker row')
-      assert.equal(utWorkerBtns[0].dataset.workerId, 'w-ut-1')
-      assert.ok(utWorkerBtns[0].querySelector('.bf-tc-svg--blue'), 'Working worker row must display blue gear icon')
-      assert.ok(utWorkerBtns[0].textContent.includes('[ai3-sipx] Issue #98 UT 補齊'))
-
-      // Clicking worker row calls fleet.focusWorker with stopPropagation() and does NOT fire focusBot / focusPeerCollab
-      requests.length = 0
-      const clickResult = utWorkerBtns[0].dispatchClick()
-      assert.equal(clickResult.stopped, true, 'Worker row click must call stopPropagation()')
-      assert.deepEqual(
-        requests.map((r) => r.method),
-        ['fleet.focusWorker'],
-        'Clicking subcard worker row must invoke only fleet.focusWorker'
-      )
-      assert.deepEqual(requests[0].input, { botId: 'ut', workerId: 'w-ut-1' })
-
-      // Clicking UT subcard header jumps directly to collab chat (fleet.focusPeerCollab)
-      requests.length = 0
-      utSub.querySelector('.bf-subcard-identity')!.dispatchClick()
-      assert.equal(requests[0]?.method, 'fleet.focusPeerCollab')
-      assert.deepEqual(requests[0]?.input, {
-        helperBotId: 'ut',
-        targetChatId: sideChatUt,
-        topicShort: 'Issue #98 UT 補齊'
-      })
-
-      // 3b. UI/UX 设计师 subcard (0 active workers): keeps exact 1-line .bf-subcard-topic-btn unchanged
-      const uiuxSub = clusterEl.querySelector('[data-bot-card="uiux"]')!
-      assert.ok(uiuxSub)
-      assert.equal(uiuxSub.querySelectorAll('.bf-subcard-worker-btn').length, 0)
-      assert.ok(uiuxSub.querySelector('.bf-subcard-topic-btn'), 'Worker-less subcard must keep 1-line topic row unchanged')
-
-      // 3c. QA 测试员 subcard (needsYou + 3 active workers + 1 done worker):
-      // needsYou appears BEFORE worker list; max 2 active worker rows shown; "+1" fold opens Tasks drawer
-      const qaSub = clusterEl.querySelector('[data-bot-card="qa"]')!
-      assert.ok(qaSub)
-      const qaChildren = qaSub.children
-      const nyIdx = qaChildren.findIndex((c) => c.classList.contains('bf-subcard-ny-body'))
-      const wkIdx = qaChildren.findIndex((c) => c.classList.contains('bf-subcard-workers'))
-      assert.ok(nyIdx > 0 && wkIdx > nyIdx, 'Needs-you block must render before embedded worker rows')
-      assert.equal(qaSub.querySelector('.bf-subcard-topic-btn'), null)
-
-      const qaWorkerBtns = qaSub.querySelectorAll('.bf-subcard-worker-btn')
-      assert.equal(qaWorkerBtns.length, 2, 'Subcard must cap embedded worker rows at 2')
-      assert.deepEqual(
-        qaWorkerBtns.map((b) => b.dataset.workerId),
-        ['w-qa-1', 'w-qa-2']
-      )
-      const moreBtn = qaSub.querySelector('.bf-subcard-worker-more')!
-      assert.ok(moreBtn, 'Exceeding 2 active workers must render compact +N fold button')
-      assert.ok(moreBtn.textContent.includes('+1'), `Expected +1 fold button, got "${moreBtn.textContent}"`)
-
-      // Clicking +1 fold opens detail drawer on Tasks tab without bubbling
-      const moreClick = moreBtn.dispatchClick()
-      assert.equal(moreClick.stopped, true, '+N fold button must call stopPropagation()')
-      await new Promise((r) => setTimeout(r, 25))
-      const tasksTab = root.querySelector('#bf-detail-tab-tasks')
-      assert.ok(tasksTab, 'Clicking +N fold must open Detail Drawer with Tasks tab')
-      assert.equal(
-        tasksTab!.classList.contains('is-active'),
-        true,
-        'Clicking +N fold must activate the Tasks tab in Detail Drawer'
-      )
-      assert.equal(
-        requests.some((r) => r.method === 'fleet.botDetail' && (r.input as { botId?: string })?.botId === 'qa'),
-        true,
-        'Opening Detail Drawer from +N fold must load detail for QA bot'
-      )
+        // Focusing QA bot in top flow and opening shared Detail Drawer activates Tasks tab & loads fleet.botDetail
+        const qaToken = root.querySelector('[data-flow-bot-id="qa"]')
+        assert.ok(qaToken, 'QA bot token must render in top flow')
+        qaToken!.dispatchClick()
+        const detailBtn = root.querySelector('[data-flow-open-detail="qa"]')
+        assert.ok(detailBtn, 'Focused bot scope bar must expose detail button')
+        detailBtn!.dispatchClick()
+        await new Promise((r) => setTimeout(r, 25))
+        const tasksTab = root.querySelector('#bf-detail-tab-tasks')
+        assert.ok(tasksTab, 'Clicking detail button must open Detail Drawer with Tasks tab')
+        assert.equal(
+          tasksTab!.classList.contains('is-active'),
+          true,
+          'Detail Drawer must activate the Tasks tab'
+        )
+        assert.equal(
+          requests.some((r) => r.method === 'fleet.botDetail' && (r.input as { botId?: string })?.botId === 'qa'),
+          true,
+          'Opening Detail Drawer must load detail for QA bot'
+        )
+      } finally {
+        app.destroy()
+      }
     } finally {
       restore()
     }

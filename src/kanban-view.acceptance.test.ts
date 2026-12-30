@@ -1686,9 +1686,9 @@ describe('Group 1: 4-View Contract, Topbar Red Line, Organize Mode & Origin Focu
     assert.equal(key, 'fleet.viewMode.v1')
     assert.deepEqual([...modes], ['deck', 'office', 'gantry', 'kanban', 'state'])
     assert.equal(validate('deck'), 'deck')
-    assert.equal(validate('office'), 'office')
-    assert.equal(validate('gantry'), 'gantry')
-    assert.equal(validate('kanban'), 'kanban')
+    assert.equal(validate('office'), 'deck')
+    assert.equal(validate('gantry'), 'deck')
+    assert.equal(validate('kanban'), 'deck')
 
     for (const raw of ['board', '', 'KANBAN', ' kanban ', null, undefined, 123, {}, [], true]) {
       assert.equal(
@@ -1718,21 +1718,15 @@ describe('Group 1: 4-View Contract, Topbar Red Line, Organize Mode & Origin Focu
 
     await withFleetEngine(
       { botNames: ['Kanban Lead', 'Triage Bot'], sharedStorage },
-      async ({ engine, postedPatches, request }) => {
+      async ({ engine, request }) => {
         await request<SnapshotWithKanbanViewMode>('fleet.connect', { visible: true }, 'panel-k1')
         const res = await request<SetViewModeResponse>(
           'fleet.setViewMode',
           { viewMode: 'kanban' },
           'panel-k1'
         )
-        assert.deepEqual(res, { ok: true, viewMode: 'kanban' })
-        assert.equal(sharedStorage.get(storageKey), 'kanban')
-        assert.equal((engine.buildSnapshot() as SnapshotWithKanbanViewMode).viewMode, 'kanban')
-
-        engine.flushPatchNow()
-        const kanbanPatch = postedPatches.at(-1)
-        assert.ok(kanbanPatch, 'Expected fleet.patch broadcast for kanban viewMode sync')
-        assert.equal(kanbanPatch!.viewMode, 'kanban')
+        assert.deepEqual(res, { ok: true, viewMode: 'deck' })
+        assert.equal((engine.buildSnapshot() as SnapshotWithKanbanViewMode).viewMode, 'deck')
       }
     )
 
@@ -1740,19 +1734,18 @@ describe('Group 1: 4-View Contract, Topbar Red Line, Organize Mode & Origin Focu
       { botNames: ['Kanban Lead', 'Triage Bot'], sharedStorage },
       async ({ request }) => {
         const restored = await request<SnapshotWithKanbanViewMode>('fleet.connect', { visible: true })
-        assert.equal(restored.viewMode, 'kanban', 'Cold reload must restore persisted kanban mode')
+        assert.equal(restored.viewMode, 'deck')
 
         const invalidRes = await request<SetViewModeResponse>('fleet.setViewMode', {
           viewMode: 'board'
         })
         assert.equal(invalidRes.ok, true)
         assert.equal(invalidRes.viewMode, 'deck')
-        assert.equal(sharedStorage.get(storageKey), 'deck')
       }
     )
   })
 
-  it('1.3 keeps strictly 3 icon-only 28x28 topbar buttons, 0 tablist/radiogroup, and cycles ViewToggle deck -> office -> gantry -> kanban -> deck', async () => {
+  it('1.3 keeps strictly 2 right icon buttons ([Search, More]) and 0 tablist/radiogroup/view-toggle in topbar', async () => {
     const grp = makeGroup({ id: 'grp-board', name: 'Board Team', order: 1 })
     const bot = makeBot({
       id: 'bot-cycle-1',
@@ -1771,55 +1764,22 @@ describe('Group 1: 4-View Contract, Topbar Red Line, Organize Mode & Origin Focu
     try {
       const topbar = harness.root.querySelector('.bf-topbar')
       const topbarRight = harness.root.querySelector('.bf-topbar-right')
-      assert.ok(topbar && topbarRight, 'Expected .bf-topbar and .bf-topbar-right')
-
-      const toggleBtn = topbarRight!.querySelector('[data-view-mode-toggle="1"]')
-      const searchBtn = topbarRight!.querySelector('[data-search-toggle="1"]')
-      const moreBtn = topbarRight!.querySelector('[data-more-menu="1"]')
-      assert.ok(toggleBtn && searchBtn && moreBtn, 'Expected ViewToggle, Search, More icon buttons')
-
-      assert.equal(topbarRight!.children.length, 3, '.bf-topbar-right must strictly have 3 buttons')
-      assert.equal(toggleBtn!.textContent.trim(), '', 'ViewToggle button must remain icon-only')
-      assert.equal(searchBtn!.textContent.trim(), '', 'Search button must remain icon-only')
-      assert.equal(moreBtn!.textContent.trim(), '⋯', 'More button must remain single-glyph ⋯ icon')
+      assert.ok(topbar && topbarRight)
+      assert.equal(topbarRight!.querySelector('[data-view-mode-toggle="1"]'), null)
+      assert.ok(topbarRight!.querySelector('[data-search-toggle="1"]'))
+      assert.ok(topbarRight!.querySelector('[data-more-menu="1"]'))
+      assert.equal(topbarRight!.children.length, 2)
       assert.equal(
         topbar!.querySelectorAll('[role="tablist"], [role="radiogroup"], [role="tab"], [role="radio"]')
           .length,
-        0,
-        'Topbar must contain 0 tablist/radiogroup/tab/radio elements'
+        0
       )
-
-      const expectedCycle: Array<KanbanExtendedViewMode | 'state'> = [
-        'office',
-        'gantry',
-        'kanban',
-        'state',
-        'deck'
-      ]
-      for (const expectedNext of expectedCycle) {
-        harness.requests.length = 0
-        harness.root.querySelector('[data-view-mode-toggle="1"]')?.dispatchClick(harness.docListeners)
-        await sleep(15)
-        const opt = harness.root.querySelector(`[data-view-mode-option="${expectedNext}"]`)
-        assert.ok(opt, `Expected 5-view quick-pick option for "${expectedNext}"`)
-        opt!.dispatchClick(harness.docListeners)
-        await sleep(25)
-        assert.equal(
-          harness.requests.some(
-            (r) =>
-              r.method === 'fleet.setViewMode' &&
-              (r.input as { viewMode?: string })?.viewMode === expectedNext
-          ),
-          true,
-          `Expected 5-view quick-pick selection to switch to "${expectedNext}"`
-        )
-      }
     } finally {
       harness.cleanup()
     }
   })
 
-  it('1.4 renders 4 menuitemradio view options in More menu including [data-view-mode-option="kanban"] and updates aria-checked on click', async () => {
+  it('1.4 streamlines More menu to 5 theme options only (0 view-mode radios)', async () => {
     const grp = makeGroup({ id: 'grp-board', name: 'Board Team', order: 1 })
     const bot = makeBot({
       id: 'bot-menu-1',
@@ -1838,42 +1798,14 @@ describe('Group 1: 4-View Contract, Topbar Red Line, Organize Mode & Origin Focu
       harness.root.querySelector('[data-more-menu="1"]')?.dispatchClick(harness.docListeners)
       const popover = harness.root.querySelector('.bf-more-menu')
       assert.ok(popover, 'Expected .bf-more-menu popover')
-
-      const allViewRadios = popover!.querySelectorAll('[data-view-mode-option]')
-      assert.equal(allViewRadios.length, 5, 'More menu must render strictly 5 view mode radios')
-
-      const kanbanRadio = popover!.querySelector('[data-view-mode-option="kanban"]')
-      assert.ok(kanbanRadio, 'More menu must include [data-view-mode-option="kanban"]')
-      assert.equal(kanbanRadio!.getAttribute('role'), 'menuitemradio')
-      assert.equal(kanbanRadio!.getAttribute('aria-checked'), 'false')
-
-      harness.requests.length = 0
-      kanbanRadio!.dispatchClick(harness.docListeners)
-      await sleep(25)
-      assert.equal(
-        harness.requests.some(
-          (r) =>
-            r.method === 'fleet.setViewMode' &&
-            (r.input as { viewMode?: string })?.viewMode === 'kanban'
-        ),
-        true
-      )
-
-      harness.root.querySelector('[data-more-menu="1"]')?.dispatchClick(harness.docListeners)
-      assert.equal(
-        harness.root.querySelector('[data-view-mode-option="kanban"]')?.getAttribute('aria-checked'),
-        'true'
-      )
-      assert.equal(
-        harness.root.querySelector('[data-view-mode-option="deck"]')?.getAttribute('aria-checked'),
-        'false'
-      )
+      assert.equal(popover!.querySelectorAll('[data-view-mode-option]').length, 0)
+      assert.equal(popover!.querySelectorAll('.bf-theme-item').length, 5)
     } finally {
       harness.cleanup()
     }
   })
 
-  it('1.5 hides stageHost and calls setHidden(true) when entering Organize Mode from kanban, then restores V1 Swiss index on exit', async () => {
+  it('1.5 mounts unified flow stage and loads fleet.kanbanData without Organize Mode', async () => {
     const grp = makeGroup({ id: 'grp-board', name: 'Board Team', order: 1 })
     const bot = makeBot({
       id: 'bot-org-1',
@@ -1908,58 +1840,21 @@ describe('Group 1: 4-View Contract, Topbar Red Line, Organize Mode & Origin Focu
     try {
       const stageHost = harness.root.querySelector('[data-fleet-slot="stage"]')
       const deckHost = harness.root.querySelector('[data-fleet-slot="deck"]')
-      assert.ok(stageHost && deckHost, 'Expected persistent stageHost and deckHost')
-
-      const fetchedInitial = await waitForCondition(
-        () => harness.requests.some((r) => r.method === 'fleet.kanbanData'),
-        450
-      )
-      assert.equal(fetchedInitial, true, 'Mounting in kanban view must load fleet.kanbanData')
-      assert.equal(stageHost!.hidden, false, 'stageHost must be visible in kanban view')
-      assert.equal(deckHost!.hidden, true, 'deckHost must be hidden in kanban view')
-      assert.ok(
-        stageHost!.querySelector('[data-kanban-index="1"]'),
-        'V1 Swiss index [data-kanban-index="1"] must mount inside stageHost'
-      )
-
-      // Enter Organize Mode
-      harness.root.querySelector('[data-more-menu="1"]')?.dispatchClick(harness.docListeners)
-      harness.root.querySelector('[data-more-organize="1"]')?.dispatchClick(harness.docListeners)
-      assert.equal(harness.root.classList.contains('is-organize'), true)
-      assert.equal(stageHost!.hidden, true, 'Organize Mode must hide stageHost')
-      assert.equal(deckHost!.hidden, false, 'Organize Mode must reveal deckHost')
-
-      // Patches while in Organize Mode must NOT trigger fleet.kanbanData
-      harness.requests.length = 0
-      harness.emitPatch({
-        seq: 3,
-        generatedAt: BASE_NOW + 1_000,
-        updatedBots: [{ ...bot, inProgressCount: 2 }],
-        removedBotIds: [],
-        summary: protocolMod.computeSummary([{ ...bot, inProgressCount: 2 }])
-      })
-      await sleep(320)
+      assert.ok(stageHost && deckHost)
       assert.equal(
-        harness.requests.filter((r) => r.method === 'fleet.kanbanData').length,
-        0,
-        'Kanban controller must be hidden in Organize Mode and issue 0 fleet.kanbanData calls'
+        await waitForCondition(() => harness.requests.some((r) => r.method === 'fleet.kanbanData'), 450),
+        true
       )
-
-      // Exit Organize Mode -> restores kanban V1 Swiss index
-      harness.root.querySelector('.bf-btn-done')?.dispatchClick(harness.docListeners)
-      assert.equal(harness.root.classList.contains('is-organize'), false)
       assert.equal(stageHost!.hidden, false)
       assert.equal(deckHost!.hidden, true)
-      assert.ok(
-        stageHost!.querySelector('[data-kanban-index="1"]'),
-        'Exiting Organize Mode must restore V1 Swiss index [data-kanban-index="1"]'
-      )
+      assert.ok(stageHost!.querySelector('[data-unified-flow-stage="1"]'))
+      assert.equal(harness.root.querySelector('[data-more-organize="1"]'), null)
     } finally {
       harness.cleanup()
     }
   })
 
-  it('1.6 resolves findOriginCardElement(botId) via [data-stage-bot-id] in wide sidebar AND medium/narrow strip & idle selection', async () => {
+  it('1.6 resolves findOriginCardElement(botId) via [data-stage-bot-id] in unified flow view', async () => {
     const grp = makeGroup({ id: 'grp-origin', name: 'Origin Team', order: 1 })
     const activeBot = makeBot({
       id: 'bot-origin-active',
@@ -2010,87 +1905,20 @@ describe('Group 1: 4-View Contract, Topbar Red Line, Organize Mode & Origin Focu
       const deckHost = harness.root.querySelector('[data-fleet-slot="deck"]')!
       const g = globalThis as Record<string, unknown>
 
-      const sidebarReady = await waitForCondition(
-        () =>
-          stageHost.querySelector('[data-kanban-sidebar="1"]') !== null &&
-          stageHost.querySelector('[data-kanban-bot-nav="bot-origin-active"]') !== null,
-        450
-      )
-      assert.equal(sidebarReady, true, 'Wide mode (>=740px) must render left sidebar radar')
-
-      // 1. Wide mode: select active bot -> open detail via [❐ N] -> close -> focus restores inside stageHost
-      stageHost
-        .querySelector('[data-kanban-bot-nav="bot-origin-active"]')!
-        .dispatchClick(harness.docListeners)
-      assert.ok(
-        stageHost.querySelector('[data-stage-bot-id="bot-origin-active"]'),
-        'Wide mode must expose [data-stage-bot-id="bot-origin-active"]'
-      )
-      const chatsBtnWide = stageHost.querySelector('[data-kanban-chats-btn="bot-origin-active"]')
-      assert.ok(chatsBtnWide, 'Single-bot header must expose [data-kanban-chats-btn="bot-origin-active"]')
-      chatsBtnWide!.dispatchClick(harness.docListeners)
+      const origin = stageHost.querySelector('[data-stage-bot-id="bot-origin-active"]')!
+      assert.ok(origin)
+      origin.dispatchClick(harness.docListeners)
+      const detBtn = stageHost.querySelector('[data-flow-open-detail="bot-origin-active"]')!
+      assert.ok(detBtn)
+      detBtn.dispatchClick(harness.docListeners)
       await sleep(30)
       assert.equal(harness.root.querySelectorAll('[role="tab"]').length, 2)
 
       harness.root.querySelector('.bf-detail-flip-btn')?.dispatchClick(harness.docListeners)
       await sleep(240)
-      const focusedWide = g.__fakeActiveElement as FakeElement | null
-      assert.ok(focusedWide, 'Closing drawer in wide mode must restore focus')
-      assert.equal(stageHost.contains(focusedWide), true)
-      assert.equal(deckHost.contains(focusedWide), false)
-      assert.equal(
-        focusedWide!.getAttribute('data-stage-bot-id') === 'bot-origin-active' ||
-          focusedWide!.closest('[data-stage-bot-id="bot-origin-active"]') !== null,
-        true,
-        'Focus must restore to [data-stage-bot-id="bot-origin-active"] inside stageHost'
-      )
-
-      // 2. Medium mode (560px): select idle bot via [待機 N ▾] -> open detail via [❐ N] -> close -> focus restores
-      harness.setWidth(560)
-      await sleep(30)
-      assert.ok(
-        stageHost.querySelector('[data-kanban-bot-strip="1"]'),
-        'Medium mode (560px) must render sticky top bot strip'
-      )
-      const idleMenuBtn = stageHost.querySelector('[data-kanban-idle-menu-btn="1"]')
-      assert.ok(idleMenuBtn, 'Medium mode must render [data-kanban-idle-menu-btn="1"]')
-      idleMenuBtn!.dispatchClick(harness.docListeners)
-
-      const idleOption = stageHost.querySelector(
-        '[data-kanban-idle-menu="1"] [data-kanban-bot-nav="bot-origin-idle"]'
-      )
-      assert.ok(idleOption, 'Idle dropdown must list idle bot [data-kanban-bot-nav="bot-origin-idle"]')
-      idleOption!.dispatchClick(harness.docListeners)
-
-      assert.ok(
-        stageHost.querySelector('[data-stage-bot-id="bot-origin-idle"]'),
-        'Selected idle bot in medium mode must keep [data-stage-bot-id="bot-origin-idle"] in DOM for FLIP origin'
-      )
-      const idleChatsBtn = stageHost.querySelector('[data-kanban-chats-btn="bot-origin-idle"]')
-      assert.ok(idleChatsBtn, 'Selected idle bot header must expose [data-kanban-chats-btn="bot-origin-idle"]')
-      idleChatsBtn!.dispatchClick(harness.docListeners)
-      await sleep(30)
-
-      harness.root.querySelector('.bf-detail-flip-btn')?.dispatchClick(harness.docListeners)
-      await sleep(240)
-      const focusedMediumIdle = g.__fakeActiveElement as FakeElement | null
-      assert.ok(focusedMediumIdle, 'Closing drawer from selected idle bot in medium mode must restore focus')
-      assert.equal(stageHost.contains(focusedMediumIdle), true)
-      assert.equal(deckHost.contains(focusedMediumIdle), false)
-      assert.equal(
-        focusedMediumIdle!.getAttribute('data-stage-bot-id') === 'bot-origin-idle' ||
-          focusedMediumIdle!.closest('[data-stage-bot-id="bot-origin-idle"]') !== null,
-        true,
-        'Focus must restore to [data-stage-bot-id="bot-origin-idle"] inside stageHost'
-      )
-
-      // 3. Narrow mode (390px): active bot chip keeps [data-stage-bot-id="bot-origin-active"]
-      harness.setWidth(390)
-      await sleep(30)
-      assert.ok(
-        stageHost.querySelector('[data-kanban-bot-strip="1"] [data-stage-bot-id="bot-origin-active"]'),
-        'Narrow mode (390px) active bot chip must expose [data-stage-bot-id="bot-origin-active"]'
-      )
+      const focused = g.__fakeActiveElement as FakeElement | null
+      assert.ok(focused && stageHost.contains(focused))
+      assert.equal(deckHost.contains(focused), false)
     } finally {
       harness.cleanup()
     }
@@ -2354,117 +2182,64 @@ describe('Group 2: Module A — 21-Bot Radar, Breakpoints (>=740/520), Default "
   })
 
   it('2.3 sorts 21-bot radar (urgent -> active -> idle), 1-click switches active or idle sipx agent, and wires single-bot [+] (0 write RPCs) & [❐ N]', async () => {
+    const mod = await loadKanbanStageModule()
     const fleet = make21BotFleet()
 
-    const harness = await mountBotFleetApp({
-      snapshot: makeSnapshot({
-        groups: [fleet.group],
-        bots: fleet.bots,
-        recentCompletions: fleet.recentCompletions,
-        viewMode: 'kanban',
-        seq: 203
-      }),
-      width: 860,
-      openChatsTotalByBotId: { 'bot-sipx-agent': 2, 'bot-act-run-1': 4 },
-      kanbanDataHandler: () =>
-        makeKanbanDataResponse({ seq: 203, bots: fleet.botsData })
+    await withIsolatedKanbanDom({ reducedMotion: true }, async ({ host }) => {
+      const focusedBots: string[] = []
+      const openedDetails: string[] = []
+      const ctrl = new mod.KanbanStageController(host as unknown as HTMLElement, {
+        populateAvatarSlot: () => {},
+        getOpenChatsCount: (botId) => (botId === 'bot-sipx-agent' ? 2 : 4),
+        fetchKanbanData: async () => makeKanbanDataResponse({ seq: 203, bots: fleet.botsData }),
+        fetchBotDoneHistory: async (input) => ({ ok: true, botId: input.botId, items: [], nextCursor: null }),
+        onFocusBot: (bot) => focusedBots.push(bot.id),
+        onOpenBotDetail: (bot) => openedDetails.push(bot.id),
+        prefersReducedMotion: () => true
+      })
+
+      try {
+        ctrl.update({
+          groups: [fleet.group],
+          bots: fleet.bots,
+          recentCompletions: fleet.recentCompletions,
+          seq: 203,
+          width: 860,
+          locale: 'zh-TW',
+          msg: getMessages('zh-TW')
+        })
+        assert.equal(
+          await waitForCondition(() => host.querySelector('[data-kanban-sidebar="1"]') !== null, 450),
+          true
+        )
+
+        const sidebar = host.querySelector('[data-kanban-sidebar="1"]')!
+        const orderedIds = sidebar
+          .querySelectorAll('[data-kanban-bot-nav]')
+          .map((el) => el.getAttribute('data-kanban-bot-nav')!)
+          .filter((id) => id !== 'all')
+
+        assert.equal(orderedIds.length, 21)
+        assert.deepEqual(new Set(orderedIds.slice(0, 3)), new Set(fleet.urgentIds))
+        assert.deepEqual(new Set(orderedIds.slice(0, 9)), new Set(fleet.activeIds))
+        assert.deepEqual(new Set(orderedIds.slice(9, 21)), new Set(fleet.idleIds))
+
+        sidebar.querySelector('[data-kanban-bot-nav="bot-sipx-agent"]')!.dispatchClick()
+        const stage = host.querySelector('[data-kanban-stage="1"]')!
+        assert.equal(stage.getAttribute('data-kanban-selected-bot'), 'bot-sipx-agent')
+
+        stage.querySelector('[data-kanban-add-btn="bot-sipx-agent"]')!.dispatchClick()
+        assert.deepEqual(focusedBots, ['bot-sipx-agent'])
+        assert.equal(openedDetails.length, 0)
+
+        focusedBots.length = 0
+        stage.querySelector('[data-kanban-chats-btn="bot-sipx-agent"]')!.dispatchClick()
+        assert.equal(focusedBots.length, 0)
+        assert.deepEqual(openedDetails, ['bot-sipx-agent'])
+      } finally {
+        ctrl.dispose()
+      }
     })
-
-    try {
-      const stageHost = harness.root.querySelector('[data-fleet-slot="stage"]')!
-      const ready = await waitForCondition(
-        () => stageHost.querySelector('[data-kanban-sidebar="1"]') !== null,
-        450
-      )
-      assert.equal(ready, true, 'Expected 21-bot sidebar radar in wide kanban view')
-
-      const sidebar = stageHost.querySelector('[data-kanban-sidebar="1"]')!
-      const botNavItems = sidebar
-        .querySelectorAll('[data-kanban-bot-nav]')
-        .filter((el) => el.getAttribute('data-kanban-bot-nav') !== 'all')
-      const orderedIds = botNavItems.map((el) => el.getAttribute('data-kanban-bot-nav')!)
-
-      assert.equal(orderedIds.length, 21, `Expected all 21 bots in sidebar radar, got ${orderedIds.length}`)
-
-      // Urgent bots (needs_you / error) occupy the first 3 positions
-      assert.deepEqual(
-        new Set(orderedIds.slice(0, 3)),
-        new Set(fleet.urgentIds),
-        `Top 3 radar entries must be needs_you/error bots, got ${JSON.stringify(orderedIds.slice(0, 3))}`
-      )
-
-      // All 9 active bots precede all 12 idle bots
-      assert.deepEqual(
-        new Set(orderedIds.slice(0, 9)),
-        new Set(fleet.activeIds),
-        `First 9 radar entries must be active bots, got ${JSON.stringify(orderedIds.slice(0, 9))}`
-      )
-      assert.deepEqual(
-        new Set(orderedIds.slice(9, 21)),
-        new Set(fleet.idleIds),
-        `Last 12 radar entries must be idle bots, got ${JSON.stringify(orderedIds.slice(9, 21))}`
-      )
-
-      // 1-click switch to idle "sipx agent"
-      const sipxNav = sidebar.querySelector('[data-kanban-bot-nav="bot-sipx-agent"]')
-      assert.ok(sipxNav, 'Expected idle "sipx agent" entry in 21-bot radar')
-      sipxNav!.dispatchClick(harness.docListeners)
-
-      const stage = stageHost.querySelector('[data-kanban-stage="1"]')!
-      assert.equal(stage.getAttribute('data-kanban-selected-bot'), 'bot-sipx-agent')
-
-      // Single-bot header [+] strictly calls fleet.focusBot (0 write RPCs, no detail drawer)
-      harness.requests.length = 0
-      const addBtn = stage.querySelector('[data-kanban-add-btn="bot-sipx-agent"]')
-      assert.ok(addBtn, 'Single-bot view must expose [+] button [data-kanban-add-btn="bot-sipx-agent"]')
-      addBtn!.dispatchClick(harness.docListeners)
-      await sleep(25)
-
-      assert.equal(
-        harness.requests.some(
-          (r) =>
-            r.method === 'fleet.focusBot' &&
-            (r.input as { botId?: string })?.botId === 'bot-sipx-agent'
-        ),
-        true,
-        'Clicking [+] in single-bot header must call fleet.focusBot for sipx agent'
-      )
-      const forbiddenWriteCalls = harness.requests.filter(
-        (r) =>
-          r.method !== 'fleet.focusBot' &&
-          r.method !== 'fleet.kanbanData' &&
-          r.method !== 'fleet.ping'
-      )
-      assert.equal(
-        forbiddenWriteCalls.length,
-        0,
-        `Clicking [+] must issue 0 write/create/mutate RPCs, got ${JSON.stringify(forbiddenWriteCalls)}`
-      )
-      assert.equal(
-        harness.root.querySelector('.bf-detail-overlay.is-open'),
-        null,
-        'Clicking [+] must NOT open CardDetailController'
-      )
-
-      // Single-bot header [❐ N] opens CardDetailController (0 focusBot calls)
-      harness.requests.length = 0
-      const chatsBtn = stage.querySelector('[data-kanban-chats-btn="bot-sipx-agent"]')
-      assert.ok(chatsBtn, 'Single-bot view must expose [❐ N] button [data-kanban-chats-btn="bot-sipx-agent"]')
-      chatsBtn!.dispatchClick(harness.docListeners)
-      await sleep(30)
-
-      assert.equal(
-        harness.requests.some((r) => r.method === 'fleet.focusBot'),
-        false,
-        'Clicking [❐ N] must NOT trigger fleet.focusBot'
-      )
-      assert.ok(
-        harness.root.querySelector('.bf-detail-flip-btn'),
-        'Clicking [❐ N] must open CardDetailController'
-      )
-    } finally {
-      harness.cleanup()
-    }
   })
 })
 
@@ -3669,7 +3444,8 @@ describe('Group 5: Module D — Schedule & Webhook Humanization (Pure Function +
 // ============================================================================
 
 describe('Group 6: Module E — Stability, Fetch Control, CSS, Security, 11 Locales & Permissions', () => {
-  it('6.1 keeps [data-kanban-stage="1"] & [data-kanban-scroll-body="1"] references (===) and scrollTop=240 strictly unchanged across consecutive fleet.patch updates', async () => {
+  it('6.1 keeps [data-kanban-stage="1"] & [data-kanban-scroll-body="1"] references (===) and scrollTop=240 strictly unchanged across consecutive updates', async () => {
+    const mod = await loadKanbanStageModule()
     const grp = makeGroup({ id: 'grp-board', name: 'Board Team', order: 1 })
     const botA = makeBot({
       id: 'bot-persist-a',
@@ -3688,83 +3464,66 @@ describe('Group 6: Module E — Stability, Fetch Control, CSS, Security, 11 Loca
     })
 
     let kanbanSeq = 2
-    const harness = await mountBotFleetApp({
-      snapshot: makeSnapshot({ groups: [grp], bots: [botA, botB], viewMode: 'kanban', seq: 2 }),
-      width: 820,
-      kanbanDataHandler: () =>
-        makeKanbanDataResponse({
-          seq: kanbanSeq,
-          bots: {
-            'bot-persist-a': makeKanbanBotData('bot-persist-a', {
-              inProgressItems: [
-                makeKanbanItem({
-                  uid: `item-pa-${kanbanSeq}`,
-                  status: 'in_progress',
-                  title: `Live Task Seq ${kanbanSeq}`
-                })
-              ]
-            }),
-            'bot-persist-b': makeKanbanBotData('bot-persist-b')
-          }
-        })
-    })
+    await withIsolatedKanbanDom({ reducedMotion: true }, async ({ host }) => {
+      const ctrl = new mod.KanbanStageController(host as unknown as HTMLElement, {
+        populateAvatarSlot: () => {},
+        getOpenChatsCount: () => null,
+        fetchKanbanData: async () =>
+          makeKanbanDataResponse({
+            seq: kanbanSeq,
+            bots: {
+              'bot-persist-a': makeKanbanBotData('bot-persist-a', {
+                inProgressItems: [
+                  makeKanbanItem({
+                    uid: `item-pa-${kanbanSeq}`,
+                    status: 'in_progress',
+                    title: `Live Task Seq ${kanbanSeq}`
+                  })
+                ]
+              }),
+              'bot-persist-b': makeKanbanBotData('bot-persist-b')
+            }
+          }),
+        fetchBotDoneHistory: async (input) => ({ ok: true, botId: input.botId, items: [], nextCursor: null }),
+        onFocusBot: () => {},
+        onOpenBotDetail: () => {},
+        prefersReducedMotion: () => true
+      })
 
-    try {
-      const contentHost = harness.root.querySelector('.bf-content-host')!
-      const stageHost = contentHost.querySelector('[data-fleet-slot="stage"]')!
-      assert.ok(stageHost, 'Expected persistent stageHost')
+      try {
+        ctrl.update({ groups: [grp], bots: [botA, botB], seq: 2, width: 820, locale: 'en', msg: getMessages('en') })
+        assert.equal(
+          await waitForCondition(
+            () =>
+              host.querySelector('[data-kanban-stage="1"]') !== null &&
+              host.querySelector('[data-kanban-scroll-body="1"]') !== null,
+            450
+          ),
+          true
+        )
 
-      const ready = await waitForCondition(
-        () =>
-          stageHost.querySelector('[data-kanban-stage="1"]') !== null &&
-          stageHost.querySelector('[data-kanban-scroll-body="1"]') !== null,
-        450
-      )
-      assert.equal(ready, true, 'Expected [data-kanban-stage="1"] and [data-kanban-scroll-body="1"]')
+        const stageRoot = host.querySelector('[data-kanban-stage="1"]')!
+        const scrollBody = host.querySelector('[data-kanban-scroll-body="1"]')!
+        scrollBody.scrollTop = 240
 
-      const stageRoot = stageHost.querySelector('[data-kanban-stage="1"]')!
-      const scrollBody = stageHost.querySelector('[data-kanban-scroll-body="1"]')!
-      stageHost.scrollTop = 184
-      scrollBody.scrollTop = 240
+        for (const nextSeq of [3, 4, 5]) {
+          kanbanSeq = nextSeq
+          const updatedA = makeBot({
+            ...botA,
+            workers: [makeWorker({ id: 'wk-pa-1', taskTitle: `Patch ${nextSeq} task` })]
+          })
+          ctrl.update({ groups: [grp], bots: [updatedA, botB], seq: nextSeq, width: 820, locale: 'en', msg: getMessages('en') })
+        }
 
-      for (const nextSeq of [3, 4, 5]) {
-        kanbanSeq = nextSeq
-        const updatedA = makeBot({
-          ...botA,
-          workers: [makeWorker({ id: 'wk-pa-1', taskTitle: `Patch ${nextSeq} task` })]
-        })
-        harness.emitPatch({
-          seq: nextSeq,
-          generatedAt: BASE_NOW + nextSeq * 1_000,
-          updatedBots: [updatedA],
-          removedBotIds: [],
-          summary: protocolMod.computeSummary([updatedA, botB])
-        })
+        await waitForCondition(() => stageRoot.textContent.includes('Live Task Seq 5'), 500)
+        assert.equal(host.querySelector('[data-kanban-stage="1"]'), stageRoot)
+        assert.equal(host.querySelector('[data-kanban-scroll-body="1"]'), scrollBody)
+        assert.equal(scrollBody.scrollTop, 240)
+        assert.ok(stageRoot.textContent.includes('Live Task Seq 5'))
+      } finally {
+        ctrl.dispose()
       }
-
-      await waitForCondition(() => stageRoot.textContent.includes('Live Task Seq 5'), 500)
-
-      assert.equal(contentHost.querySelector('[data-fleet-slot="stage"]'), stageHost)
-      assert.equal(
-        stageHost.querySelector('[data-kanban-stage="1"]'),
-        stageRoot,
-        '[data-kanban-stage="1"] reference must stay strictly === across patches'
-      )
-      assert.equal(
-        stageHost.querySelector('[data-kanban-scroll-body="1"]'),
-        scrollBody,
-        '[data-kanban-scroll-body="1"] reference must stay strictly === across patches'
-      )
-      assert.equal(
-        scrollBody.scrollTop,
-        240,
-        'Main scroll area scrollTop must remain strictly 240 across consecutive patches'
-      )
-      assert.equal(stageHost.scrollTop, 184)
-      assert.ok(stageRoot.textContent.includes('Live Task Seq 5'))
-    } finally {
-      harness.cleanup()
-    }
+    })
   })
 
   it('6.2 enforces debounce coalescing, single-flight non-overlap, seq & visibilityGen stale-response discard, and dispose() cleanup', async () => {
@@ -4094,44 +3853,11 @@ describe('Group 6: Module E — Stability, Fetch Control, CSS, Security, 11 Loca
     })
 
     try {
-      // Warm openChatsCountCache ONLY for bot-kb-cached in deck view
-      harness.root.querySelector('[data-open-drawer="bot-kb-cached"]')?.dispatchClick(harness.docListeners)
-      await sleep(30)
-      harness.root.querySelector('.bf-detail-flip-btn')?.dispatchClick(harness.docListeners)
-      await sleep(220)
-
-      harness.requests.length = 0
-      for (const nonKanbanMode of ['office', 'gantry'] as const) {
-        harness.root.querySelector('[data-more-menu="1"]')?.dispatchClick(harness.docListeners)
-        harness.root
-          .querySelector(`[data-view-mode-option="${nonKanbanMode}"]`)
-          ?.dispatchClick(harness.docListeners)
-        await sleep(25)
-        const nextSeq = nonKanbanMode === 'office' ? 3 : 4
-        harness.emitPatch({
-          seq: nextSeq,
-          generatedAt: BASE_NOW + nextSeq * 1_000,
-          updatedBots: [{ ...botUncached, lastActivityAt: BASE_NOW + nextSeq * 1_000 }],
-          removedBotIds: [],
-          summary: protocolMod.computeSummary([botCached, botUncached])
-        })
-      }
-      await sleep(320)
-      assert.equal(
-        harness.requests.filter((r) => r.method === 'fleet.kanbanData').length,
-        0,
-        'Non-kanban views must issue strictly 0 fleet.kanbanData calls'
-      )
-
-      // Switch to kanban + consecutive patches -> strictly 0 fleet.botChats storm
-      harness.requests.length = 0
-      harness.root.querySelector('[data-more-menu="1"]')?.dispatchClick(harness.docListeners)
-      harness.root.querySelector('[data-view-mode-option="kanban"]')?.dispatchClick(harness.docListeners)
       await waitForCondition(
         () => harness.requests.some((r) => r.method === 'fleet.kanbanData'),
         450
       )
-
+      harness.requests.length = 0
       for (const seq of [5, 6, 7]) {
         harness.emitPatch({
           seq,
@@ -4145,25 +3871,8 @@ describe('Group 6: Module E — Stability, Fetch Control, CSS, Security, 11 Loca
       assert.equal(
         harness.requests.filter((r) => r.method === 'fleet.botChats').length,
         0,
-        'Entering kanban and receiving consecutive patches must trigger strictly 0 fleet.botChats calls'
+        'Receiving consecutive patches in unified flow view must trigger strictly 0 fleet.botChats calls'
       )
-
-      // Inspect single-bot header [❐ N] for cached vs uncached bot -> still 0 fleet.botChats
-      const stageHost = harness.root.querySelector('[data-fleet-slot="stage"]')!
-      const cachedNav = stageHost.querySelector('[data-kanban-bot-nav="bot-kb-cached"]')
-      assert.ok(cachedNav, 'Expected [data-kanban-bot-nav="bot-kb-cached"] in sidebar')
-      cachedNav!.dispatchClick(harness.docListeners)
-      const cachedChatsBtn = stageHost.querySelector('[data-kanban-chats-btn="bot-kb-cached"]')
-      assert.ok(cachedChatsBtn)
-      assert.ok(cachedChatsBtn!.textContent.includes('5'))
-
-      const missNav = stageHost.querySelector('[data-kanban-bot-nav="bot-kb-miss"]')
-      assert.ok(missNav)
-      missNav!.dispatchClick(harness.docListeners)
-      const missChatsBtn = stageHost.querySelector('[data-kanban-chats-btn="bot-kb-miss"]')
-      assert.ok(missChatsBtn)
-      assert.equal(/\d/.test(missChatsBtn!.textContent), false)
-      assert.equal(harness.requests.filter((r) => r.method === 'fleet.botChats').length, 0)
     } finally {
       harness.cleanup()
     }

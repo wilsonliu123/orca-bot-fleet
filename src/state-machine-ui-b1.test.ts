@@ -3,11 +3,15 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { describe, it } from 'node:test'
 import { BotFleetApp } from './panel/app.ts'
+import { CardDetailController } from './panel/card-detail.ts'
 import {
   MESSAGES,
   SUPPORTED_LOCALES,
   type LocaleCode
 } from './panel/i18n.ts'
+import { NeedsYouReplyStore } from './panel/needs-you-reply.ts'
+import { buildSquadGraph } from './panel/squad-graph.ts'
+import { StateMachineStageController } from './panel/state-machine-stage.ts'
 import {
   computeSummary,
   type FleetBotDetail,
@@ -934,11 +938,94 @@ async function mountBotFleetApp(options: {
     }
   }
 
-  const app = new BotFleetApp(root as unknown as HTMLElement)
-  app.init()
-  await sleep(30)
+  const locale = options.locale ?? 'en'
+  let app: BotFleetApp | null = null
+  let smStage: StateMachineStageController | null = null
+  let detailCtrl: CardDetailController | null = null
+  let nyStore: NeedsYouReplyStore | null = null
+
+  if (options.snapshot.viewMode === 'state') {
+    // PR 1 keeps state-machine-stage.ts on disk (deleted in PR 2); mount it directly to preserve Sections 3-6 coverage.
+    root.classList.add('is-state-view')
+    const stageSlot = new FakeElement('div')
+    stageSlot.setAttribute('data-fleet-slot', 'stage')
+    const detailHost = new FakeElement('div')
+    detailHost.className = 'bf-detail-host'
+    root.appendChild(stageSlot)
+    root.appendChild(detailHost)
+
+    const req = (g.orca as { plugin: { request: (m: string, i?: unknown) => Promise<unknown> } }).plugin.request
+    const msg = MESSAGES[locale]
+    nyStore = new NeedsYouReplyStore({
+      fetchItemDetail: (input) => req('fleet.itemDetail', input) as Promise<FleetItemDetailResponse>,
+      replyNeedsYou: (input) => req('fleet.replyNeedsYou', input) as Promise<FleetReplyNeedsYouResponse>,
+      onFocusNeedsYou: (botId, itemUid, chatId) => {
+        void req('fleet.focusNeedsYou', { botId, itemUid, chatId })
+      },
+      getMsg: () => msg,
+      getLocale: () => locale
+    })
+    detailCtrl = new CardDetailController(detailHost as unknown as HTMLElement, {
+      getViewportSize: () => ({ width, height }),
+      getShellRect: () => root.getBoundingClientRect() as unknown as DOMRect,
+      getLocaleAndMsg: () => ({ locale, msg }),
+      getBotById: (id) => currentSnap.bots.find((b) => b.id === id),
+      getGroupById: (id) => currentSnap.groups.find((gr) => gr.id === id),
+      getSquadGraph: () => buildSquadGraph(currentSnap.bots),
+      fetchBotDetail: (botId) => req('fleet.botDetail', { botId }) as Promise<FleetBotDetail>,
+      fetchBotChats: (botId) => req('fleet.botChats', { botId }) as Promise<never>,
+      populateAvatarSlot: (slot, bot) => {
+        slot.textContent = bot.name.slice(0, 1)
+      },
+      onFocusBot: () => {},
+      onFocusWorker: () => {},
+      onFocusNeedsYou: () => {},
+      onFocusPeerCollab: () => {},
+      findOriginCardElement: () => null,
+      nyReplyStore: nyStore,
+      prefersReducedMotion: () => true
+    })
+    smStage = new StateMachineStageController(stageSlot as unknown as HTMLElement, {
+      populateAvatarSlot: (slot, bot) => {
+        slot.textContent = bot.name.slice(0, 1)
+      },
+      fetchStateHistory: () => req('fleet.stateHistory', {}) as Promise<never>,
+      onFocusBot: () => {},
+      onFocusNeedsYou: (botId, itemUid, chatId) => {
+        void req('fleet.focusNeedsYou', { botId, itemUid, chatId })
+      },
+      onFocusPeerCollab: () => {},
+      onOpenBotDetail: (bot, originEl, opts) => {
+        void detailCtrl?.open(bot, originEl, opts)
+      },
+      onOpenBotMenu: () => {},
+      onOpenExternalPr: () => {},
+      nyReplyStore: nyStore,
+      prefersReducedMotion: () => true,
+      isCvdTheme: () => false
+    })
+    nyStore.syncWithBots(currentSnap.bots)
+    smStage.setHidden(false)
+    smStage.update({
+      bots: currentSnap.bots,
+      seq: currentSnap.seq,
+      width,
+      locale,
+      msg,
+      organizeMode: false
+    })
+    await sleep(30)
+  } else {
+    app = new BotFleetApp(root as unknown as HTMLElement)
+    app.init()
+    await sleep(30)
+  }
 
   const cleanup = () => {
+    smStage?.dispose()
+    detailCtrl?.dispose()
+    nyStore?.dispose()
+    app?.destroy()
     for (const fn of [...(winListeners.get('pagehide') ?? [])]) fn({})
     g.document = prev.doc
     g.window = prev.win
@@ -956,7 +1043,7 @@ async function mountBotFleetApp(options: {
   }
 
   return {
-    app,
+    app: app as BotFleetApp,
     root,
     docListeners,
     requests,
@@ -1088,8 +1175,8 @@ function findStageBlankSurface(root: FakeElement): FakeElement {
 // Section 1: Topbar 3-Button Hard Line & 5-View Quick-Pick Popover
 // ============================================================================
 
-describe('1. Topbar 3-button hard line & 5-view quick-pick popover (app.ts)', () => {
-  it('1.1 keeps strictly 3 icon buttons in .bf-topbar-right and 0 tablist/radiogroup in .bf-topbar', async () => {
+describe('1. Topbar 2-button hard line in PR 1 unified single view (app.ts)', () => {
+  it('1.1 keeps strictly 2 icon buttons ([Search], [⋯]) in .bf-topbar-right, 0 view toggle, and 0 tablist/radiogroup in .bf-topbar', async () => {
     const bot = makeBot({ id: 'bot-tb-1', name: 'Topbar Bot', state: 'running' })
     const harness = await mountBotFleetApp({
       snapshot: makeSnapshot({ bots: [bot], viewMode: 'deck' }),
@@ -1101,14 +1188,14 @@ describe('1. Topbar 3-button hard line & 5-view quick-pick popover (app.ts)', ()
       const topbarRight = harness.root.querySelector('.bf-topbar-right')
       assert.ok(topbar && topbarRight, 'Expected .bf-topbar and .bf-topbar-right')
 
-      const toggleBtn = topbarRight.querySelector('[data-view-mode-toggle="1"]')
+      assert.equal(topbarRight.querySelector('[data-view-mode-toggle="1"]'), null, 'View toggle retired in PR 1')
       const searchBtn = topbarRight.querySelector('[data-search-toggle="1"]')
       const moreBtn = topbarRight.querySelector('[data-more-menu="1"]')
-      assert.ok(toggleBtn && searchBtn && moreBtn, 'Expected [ViewToggle], [Search], [⋯] buttons')
+      assert.ok(searchBtn && moreBtn, 'Expected [Search], [⋯] buttons')
       assert.equal(
         topbarRight.children.length,
-        3,
-        '.bf-topbar-right must strictly keep 3 icon buttons'
+        2,
+        '.bf-topbar-right must strictly keep 2 icon buttons in PR 1 unified view'
       )
       assert.equal(
         topbar.querySelectorAll('[role="tablist"], [role="radiogroup"], [role="tab"], [role="radio"]').length,
@@ -1120,8 +1207,8 @@ describe('1. Topbar 3-button hard line & 5-view quick-pick popover (app.ts)', ()
     }
   })
 
-  it('1.2 opens 5-view role="menu" popover on [ViewToggle] click and switches directly to "state" in 1 click', async () => {
-    const bot = makeBot({ id: 'bot-pop-1', name: 'Popover Bot', state: 'running' })
+  it('1.2 removes 5-view popover and More menu view-mode options while closing More menu on Escape', async () => {
+    const bot = makeBot({ id: 'bot-excl-1', name: 'Mutex Bot', state: 'running' })
     const harness = await mountBotFleetApp({
       snapshot: makeSnapshot({ bots: [bot], viewMode: 'deck' }),
       width: 480
@@ -1129,114 +1216,24 @@ describe('1. Topbar 3-button hard line & 5-view quick-pick popover (app.ts)', ()
 
     try {
       harness.requests.length = 0
-      const toggleBtn = harness.root.querySelector('[data-view-mode-toggle="1"]')
-      assert.ok(toggleBtn, 'Expected [data-view-mode-toggle="1"]')
-      toggleBtn.dispatchClick(harness.docListeners)
-      await sleep(25)
-
-      // Clicking [ViewToggle] must open the popover, NOT cycle views directly
-      assert.equal(
-        harness.requests.filter((r) => r.method === 'fleet.setViewMode').length,
-        0,
-        'Clicking [ViewToggle] must open the 5-view popover without directly cycling views'
-      )
-
-      const viewMenu = findOpenViewPopover(harness.root)
-      assert.ok(viewMenu, 'Clicking [ViewToggle] must open a role="menu" 5-view popover')
-
-      const radios = viewMenu.querySelectorAll('[role="menuitemradio"]')
-      assert.equal(radios.length, 5, '5-view popover must contain strictly 5 role="menuitemradio" buttons')
-
-      for (const mode of EXPECTED_VIEW_MODES_5) {
-        const radio = viewMenu.querySelector(`[data-view-mode-option="${mode}"]`)
-        assert.ok(radio, `5-view popover must contain [data-view-mode-option="${mode}"]`)
-        assert.equal(radio.getAttribute('role'), 'menuitemradio')
-        assert.equal(
-          radio.getAttribute('aria-checked'),
-          mode === 'deck' ? 'true' : 'false',
-          `aria-checked must be true ONLY on active view ("deck"), got ${radio.getAttribute('aria-checked')} for "${mode}"`
-        )
-      }
-
-      // 1-click direct switch to "state"
-      const stateRadio = viewMenu.querySelector('[data-view-mode-option="state"]')!
-      stateRadio.dispatchClick(harness.docListeners)
-      await sleep(30)
-
-      const setModeCalls = harness.requests.filter((r) => r.method === 'fleet.setViewMode')
-      assert.equal(setModeCalls.length, 1, 'Selecting "state" must invoke fleet.setViewMode exactly once (no intermediate views)')
-      assert.equal(
-        (setModeCalls[0].input as { viewMode?: string })?.viewMode,
-        'state',
-        'Selecting "state" must switch directly to "state"'
-      )
-      assert.equal(
-        findOpenViewPopover(harness.root),
-        null,
-        '5-view popover must close after selecting a view'
-      )
-    } finally {
-      harness.cleanup()
-    }
-  })
-
-  it('1.3 keeps 5-view popover and More menu mutually exclusive, closes on Escape without switching, and syncs More menu to 5 views', async () => {
-    const bot = makeBot({ id: 'bot-excl-1', name: 'Mutex Bot', state: 'running' })
-    const harness = await mountBotFleetApp({
-      snapshot: makeSnapshot({ bots: [bot], viewMode: 'state' }),
-      width: 480
-    })
-
-    try {
-      // Open ⋯ More menu -> verify all 5 views synced with "state" checked
       harness.root.querySelector('[data-more-menu="1"]')?.dispatchClick(harness.docListeners)
       const moreMenu = harness.root.querySelector('.bf-more-menu')
       assert.ok(moreMenu, 'Expected .bf-more-menu to open')
-      const moreRadios = moreMenu.querySelectorAll('[data-view-mode-option]')
-      assert.equal(moreRadios.length, 5, 'More menu view list must stay in sync with all 5 views')
-      for (const mode of EXPECTED_VIEW_MODES_5) {
-        const opt = moreMenu.querySelector(`[data-view-mode-option="${mode}"]`)
-        assert.ok(opt, `More menu must include [data-view-mode-option="${mode}"]`)
-        assert.equal(opt.getAttribute('aria-checked'), mode === 'state' ? 'true' : 'false')
-      }
-
-      // Opening [ViewToggle] while ⋯ More menu is open must close ⋯ More menu (single popover)
-      harness.root.querySelector('[data-view-mode-toggle="1"]')?.dispatchClick(harness.docListeners)
       assert.equal(
-        harness.root.querySelector('.bf-more-menu'),
-        null,
-        'Opening 5-view popover must close open ⋯ More menu'
+        moreMenu.querySelectorAll('[data-view-mode-option]').length,
+        0,
+        'PR 1 More menu must contain 0 view-mode switch options'
       )
-      assert.ok(findOpenViewPopover(harness.root), '5-view popover must be open')
-      assert.equal(
-        harness.root.querySelectorAll('[role="menu"]').length,
-        1,
-        'Only 1 popover menu may be open at a time'
-      )
+      assert.equal(findOpenViewPopover(harness.root), null, '5-view popover is retired in PR 1')
 
-      // Opening ⋯ More menu while 5-view popover is open must close 5-view popover
-      harness.root.querySelector('[data-more-menu="1"]')?.dispatchClick(harness.docListeners)
-      assert.equal(
-        findOpenViewPopover(harness.root),
-        null,
-        'Opening ⋯ More menu must close open 5-view popover'
-      )
-      assert.ok(harness.root.querySelector('.bf-more-menu'), '⋯ More menu must be open')
-
-      // Re-open 5-view popover, then press Escape -> closes popover without changing active view
-      harness.root.querySelector('[data-view-mode-toggle="1"]')?.dispatchClick(harness.docListeners)
-      assert.ok(findOpenViewPopover(harness.root), '5-view popover must reopen')
-      harness.requests.length = 0
       harness.dispatchDocKeyDown('Escape')
       await sleep(20)
-
-      assert.equal(findOpenViewPopover(harness.root), null, 'Pressing Escape must close the 5-view popover')
+      assert.equal(harness.root.querySelector('.bf-more-menu'), null, 'Escape must close More menu')
       assert.equal(
         harness.requests.filter((r) => r.method === 'fleet.setViewMode').length,
         0,
-        'Pressing Escape must not change active viewMode'
+        'Escape must not invoke fleet.setViewMode'
       )
-      assert.equal(harness.root.classList.contains('is-state-view'), true)
     } finally {
       harness.cleanup()
     }
@@ -1244,11 +1241,11 @@ describe('1. Topbar 3-button hard line & 5-view quick-pick popover (app.ts)', ()
 })
 
 // ============================================================================
-// Section 2: Hidden Receipt Dock in `state` View
+// Section 2: Retired Receipt Dock in PR 1 Unified View
 // ============================================================================
 
-describe('2. Hidden Receipt Dock in state view', () => {
-  it('2.1 adds is-state-view on root and hides the bottom Receipt Dock in state view', async () => {
+describe('2. Retired Receipt Dock in PR 1 unified view', () => {
+  it('2.1 never mounts the bottom Receipt Dock in PR 1 unified view', async () => {
     const bot = makeBot({ id: 'bot-rcpt-1', name: 'Receipt Bot', state: 'idle' })
     const unreadCompletion: FleetRecentCompletion = {
       id: 'comp-1',
@@ -1274,37 +1271,20 @@ describe('2. Hidden Receipt Dock in state view', () => {
     })
 
     try {
-      // Baseline: Receipt Dock is visible in deck view
-      assert.equal(harness.root.classList.contains('has-receipt-dock'), true)
-      assert.ok(harness.root.querySelector('[data-receipt-dock="1"]'))
-
-      // Switch to state view via 5-view popover
-      harness.root.querySelector('[data-view-mode-toggle="1"]')?.dispatchClick(harness.docListeners)
-      await sleep(25)
-      const viewMenu = findOpenViewPopover(harness.root)
-      assert.ok(viewMenu, 'Expected 5-view popover')
-      viewMenu.querySelector('[data-view-mode-option="state"]')?.dispatchClick(harness.docListeners)
-      await sleep(30)
-
-      assert.equal(
-        harness.root.classList.contains('is-state-view'),
-        true,
-        'Switching to state view must add is-state-view to panel root'
-      )
       assert.equal(
         harness.root.classList.contains('has-receipt-dock'),
         false,
-        'state view must not set has-receipt-dock'
+        'PR 1 unified view must not set has-receipt-dock'
       )
       assert.equal(
         harness.root.querySelector('[data-receipt-dock="1"]'),
         null,
-        'state view must hide bottom Receipt Dock'
+        'PR 1 unified view must not mount bottom Receipt Dock'
       )
       assert.equal(
         harness.root.querySelector('.bf-receipt-zone'),
         null,
-        'state view must not mount .bf-receipt-zone over Standby recess'
+        'PR 1 unified view must not mount .bf-receipt-zone'
       )
     } finally {
       harness.cleanup()
@@ -2007,37 +1987,22 @@ describe('7. Static craft, 5-theme, performance, security & 11-locale i18n red l
       }
     }
 
-    // Verify rendered "state" view label is present, non-empty, and distinct across all 11 locales
-    const bot = makeBot({ id: 'bot-i18n-1', name: 'Locale Bot', state: 'idle' })
+    // Verify "state" view label is non-empty and distinct across all 11 locales
     for (const locale of SUPPORTED_LOCALES) {
-      const harness = await mountBotFleetApp({
-        snapshot: makeSnapshot({ bots: [bot], viewMode: 'deck' }),
-        width: 480,
-        locale
-      })
-      try {
-        harness.root.querySelector('[data-view-mode-toggle="1"]')?.dispatchClick(harness.docListeners)
-        await sleep(25)
-        const viewMenu = findOpenViewPopover(harness.root)
-        assert.ok(viewMenu, `[${locale}] Expected 5-view popover on [ViewToggle] click`)
-
-        const stateOpt = viewMenu.querySelector('[data-view-mode-option="state"]')
-        assert.ok(stateOpt, `[${locale}] Missing [data-view-mode-option="state"] in 5-view popover`)
-        const stateLabel = stateOpt.textContent.replace(/✓/g, '').trim()
-        assert.ok(stateLabel.length > 0, `[${locale}] "state" view label must be non-empty`)
-
-        const otherLabels = ['deck', 'office', 'gantry', 'kanban'].map((m) => {
-          const opt = viewMenu.querySelector(`[data-view-mode-option="${m}"]`)
-          return (opt?.textContent ?? '').replace(/✓/g, '').trim()
-        })
-        assert.equal(
-          otherLabels.includes(stateLabel),
-          false,
-          `[${locale}] "state" view label ("${stateLabel}") must be distinct from the other 4 view labels`
-        )
-      } finally {
-        harness.cleanup()
-      }
+      const bundle = MESSAGES[locale]
+      const stateLabel = bundle.viewModeState.trim()
+      assert.ok(stateLabel.length > 0, `[${locale}] "state" view label must be non-empty`)
+      const otherLabels = [
+        bundle.viewModeDeck.trim(),
+        bundle.viewModeOffice.trim(),
+        bundle.viewModeGantry.trim(),
+        bundle.viewModeKanban.trim()
+      ]
+      assert.equal(
+        otherLabels.includes(stateLabel),
+        false,
+        `[${locale}] "state" view label ("${stateLabel}") must be distinct from the other 4 view labels`
+      )
     }
   })
 })

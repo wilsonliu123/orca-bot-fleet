@@ -403,5 +403,22 @@ export const es: UiMessages = {
   stateSheetDwellBaseline: '—',
   stateSheetEmpty: 'No hay bots en este estado',
   stateSheetWorkerCount: (count) => `${count}W`,
-  stateSheetNeedsYouPager: (index, total) => `${index} / ${total}`
+  stateSheetNeedsYouPager: (index, total) => `${index} / ${total}`,
+  flowStageAriaLabel: 'Flujo de ciclo de vida de la flota',
+  flowSplitterAriaLabel: 'Ajustar proporción entre flujo y lista (doble clic para restablecer)',
+  flowSplitterTitle: 'Arrastra para ajustar · Doble clic para 38:62',
+  flowWhisperIdle: 'En vivo',
+  flowScopeAllActive: (count) => `Todo activo · ${count}`,
+  flowScopeClearAriaLabel: 'Quitar filtro',
+  flowDetailBtn: 'Detalles',
+  flowIdleColBot: 'Bot en espera y entrega reciente',
+  flowIdleCol24h: '24h',
+  flowIdleColActions: 'Acciones',
+  flowIdleReady: 'Listo',
+  flowIdleNoDelivery: 'Sin entregas en 24h',
+  flowDoneColTime: 'Completado',
+  flowDoneArchiveHint: 'Archivado 24h',
+  flowPlannedStandbyHint: 'Programado',
+  flowJustFinishedTag: 'Recién terminado · 30s',
+  flowAllNeedsYouReplied: 'Todas las decisiones enviadas'
 }

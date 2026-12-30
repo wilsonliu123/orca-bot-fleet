@@ -671,7 +671,7 @@ function getActiveTierRank(card: KanbanCard): number {
 describe('PR-A 4.0: scope invariants, zero schema drift, non-kanban & hidden isolation', () => {
   it('exports 4 FLEET_VIEW_MODES including kanban and preserves exact FleetBotNode / FleetSnapshot / FleetPatch field sets', async () => {
     assert.deepEqual([...protocolMod.FLEET_VIEW_MODES], ['deck', 'office', 'gantry', 'kanban', 'state'])
-    assert.equal(protocolMod.validateFleetViewMode('kanban'), 'kanban')
+    assert.equal(protocolMod.validateFleetViewMode('kanban'), 'deck')
 
     const nowRef = { value: BASE_NOW }
     await withFleetEngine(
@@ -712,11 +712,11 @@ describe('PR-A 4.0: scope invariants, zero schema drift, non-kanban & hidden iso
         assert.deepEqual(Object.keys(botPatch).sort(), EXPECTED_PATCH_BOT_KEYS)
         assert.deepEqual(Object.keys(botPatch.updatedBots[0]).sort(), EXPECTED_BOT_NODE_KEYS)
 
-        // Trigger a groups/viewMode patch and verify FleetPatch keys remain untouched
-        await request('fleet.setViewMode', { viewMode: 'office' })
+        // Trigger a groups/theme patch and verify FleetPatch keys remain untouched
+        await request('fleet.setTheme', { theme: 'glass-dark' })
         engine.flushPatchNow()
         const groupPatch = posts.at(-1)?.payload as FleetPatch
-        assert.ok(groupPatch, 'Expected flushed FleetPatch after setViewMode')
+        assert.ok(groupPatch, 'Expected flushed FleetPatch after setTheme')
         assert.deepEqual(Object.keys(groupPatch).sort(), EXPECTED_PATCH_GROUP_KEYS)
       }
     )
@@ -818,9 +818,13 @@ describe('PR-A 4.0: scope invariants, zero schema drift, non-kanban & hidden iso
         )
 
         for (const mode of ['deck', 'office', 'gantry'] as const) {
-          await request('fleet.setViewMode', { viewMode: mode })
+          const res = (await request('fleet.setViewMode', { viewMode: mode })) as {
+            ok: boolean
+            viewMode: string
+          }
+          assert.equal(res.ok, true)
           const snap = (await request('fleet.snapshot', { forceRefresh: true })) as FleetSnapshot
-          assert.equal(snap.viewMode, mode)
+          assert.equal(snap.viewMode, 'deck')
           assert.equal(snap.bots.length, 30)
           const bytes = Buffer.byteLength(JSON.stringify(snap), 'utf8')
           assert.ok(

@@ -132,6 +132,8 @@ import {
   type FleetWaitingDetailItem,
   type FleetWorkerNode,
   type FocusResult,
+  DEFAULT_FLOW_SPLIT_RATIO,
+  FLOW_SPLIT_RATIO_STORAGE_KEY,
   GROUPS_STORAGE_KEY,
   type GroupActionResult,
   JUST_FINISHED_TTL_MS,
@@ -141,6 +143,7 @@ import {
   THEME_STORAGE_KEY,
   VIEW_MODE_STORAGE_KEY,
   type WorkerRunState,
+  clampFlowSplitRatio,
   computeSummary,
   normalizeFsPath,
   validateFleetTheme,
@@ -448,6 +451,7 @@ export class FleetEngine {
   private ownerAvatarDataUrl: string | null = null
   private theme: FleetTheme = 'follow'
   private viewMode: FleetViewMode = 'deck'
+  private flowSplitRatio = DEFAULT_FLOW_SPLIT_RATIO
   private seq = 0
   private readonly dirtyBotIds = new Set<string>()
   private readonly removedBotIds = new Set<string>()
@@ -1052,6 +1056,12 @@ export class FleetEngine {
       this.viewMode = validateFleetViewMode(rawViewMode)
     } catch {
       this.viewMode = 'deck'
+    }
+    try {
+      const rawSplitRatio = await this.orca.storage.get(FLOW_SPLIT_RATIO_STORAGE_KEY)
+      this.flowSplitRatio = clampFlowSplitRatio(rawSplitRatio)
+    } catch {
+      this.flowSplitRatio = DEFAULT_FLOW_SPLIT_RATIO
     }
     try {
       const rawCompletions = await this.orca.storage.get(RECENT_COMPLETIONS_STORAGE_KEY)
@@ -4488,23 +4498,36 @@ export class FleetEngine {
     )
 
     this.disposables.push(
-      this.orca.panels.handle('fleet.setViewMode', async (input) => {
-        const validated = validateFleetViewMode(input?.viewMode)
+      this.orca.panels.handle('fleet.setViewMode', () => ({
+        ok: true,
+        viewMode: this.viewMode
+      }))
+    )
+
+    this.disposables.push(
+      this.orca.panels.handle('fleet.getFlowSplitRatio', () => ({
+        ok: true as const,
+        ratio: this.flowSplitRatio
+      }))
+    )
+
+    this.disposables.push(
+      this.orca.panels.handle('fleet.setFlowSplitRatio', async (input) => {
+        const clamped = clampFlowSplitRatio((input as { ratio?: unknown } | undefined)?.ratio)
         try {
-          await this.orca.storage.set(VIEW_MODE_STORAGE_KEY, validated)
+          await this.orca.storage.set(FLOW_SPLIT_RATIO_STORAGE_KEY, clamped)
         } catch (err) {
           this.orca.log(
-            `orca-bot-fleet: failed to persist viewMode: ${err instanceof Error ? err.message : String(err)}`
+            `orca-bot-fleet: failed to persist flowSplitRatio: ${err instanceof Error ? err.message : String(err)}`
           )
           return {
             ok: false,
-            viewMode: this.viewMode,
+            ratio: this.flowSplitRatio,
             error: err instanceof Error ? err.message : String(err)
           }
         }
-        this.viewMode = validated
-        this.markGroupsDirty()
-        return { ok: true, viewMode: validated }
+        this.flowSplitRatio = clamped
+        return { ok: true, ratio: clamped }
       })
     )
 

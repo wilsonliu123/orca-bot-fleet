@@ -20,7 +20,7 @@ export type NeedsYouReplyPhase =
   | 'send_error'
   | 'load_error'
 
-export type NeedsYouReplySurface = 'deck' | 'kanban' | 'office' | 'gantry' | 'drawer' | 'state'
+export type NeedsYouReplySurface = 'deck' | 'kanban' | 'office' | 'gantry' | 'drawer' | 'state' | 'flow'
 
 export type NeedsYouReplyBannerKind = 'stale' | 'unmounted' | 'uncertain' | 'error'
 
@@ -284,7 +284,7 @@ export class NeedsYouReplyStore {
       const sepIdx = cacheKey.indexOf(':')
       const surface = cacheKey.slice(0, sepIdx) as NeedsYouReplySurface
       const entryKey = cacheKey.slice(sepIdx + 1)
-      if (this.openKeyBySurface.get(surface) === entryKey) {
+      if (surface === 'flow' || this.openKeyBySurface.get(surface) === entryKey) {
         panel.sync()
       }
     }
@@ -600,7 +600,7 @@ export class NeedsYouReplyStore {
       if (!live) return
       this.inFlightLoadKeys.delete(key)
 
-      if (!res || !res.ok) {
+      if (!res || !res.ok || !Array.isArray(res.questions) || !res.attachments) {
         live.phase = 'load_error'
         live.banner = 'error'
         live.errorMessage = res && !res.ok ? (res.error ?? '') : ''

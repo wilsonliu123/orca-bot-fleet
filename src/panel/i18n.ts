@@ -455,6 +455,24 @@ export interface UiMessages {
   stateSheetEmpty: string
   stateSheetWorkerCount: (count: number) => string
   stateSheetNeedsYouPager: (index: number, total: number) => string
+  // Item 1187 PR 1: Unified Flow-on-Top, List-Below single view
+  flowStageAriaLabel: string
+  flowSplitterAriaLabel: string
+  flowSplitterTitle: string
+  flowWhisperIdle: string
+  flowScopeAllActive: (count: number) => string
+  flowScopeClearAriaLabel: string
+  flowDetailBtn: string
+  flowIdleColBot: string
+  flowIdleCol24h: string
+  flowIdleColActions: string
+  flowIdleReady: string
+  flowIdleNoDelivery: string
+  flowDoneColTime: string
+  flowDoneArchiveHint: string
+  flowPlannedStandbyHint: string
+  flowJustFinishedTag: string
+  flowAllNeedsYouReplied: string
 }
 
 export const MESSAGES: Record<LocaleCode, UiMessages> = {

@@ -541,134 +541,30 @@ describe('Item 983: Icon-as-Language (Zero Prose Clutter) & Bidirectional Peer S
     try {
       const root = new FakeElement('main')
       const app = new BotFleetApp(root as unknown as HTMLElement)
-      app.init()
-      await new Promise((r) => setTimeout(r, 35))
+      try {
+        app.init()
+        await new Promise((r) => setTimeout(r, 35))
 
-      // 3a. Zero .bf-standby-sub grey specialty prose on surface, moved into mainBtn.title!
-      assert.equal(root.querySelector('.bf-standby-sub'), null, 'Standby rows must NOT render .bf-standby-sub')
-      const standbyMain = root.querySelector('[data-bot-id="bot-standby-peer"]')!
-      assert.ok(standbyMain.title.includes('負責桌面與行動端高信噪比介面設計'), 'Specialty must move to hover title')
+        // PR 1 5->1 unified flow view: zero .bf-standby-sub, zero duplicate topbar alert chips, zero ReceiptDock
+        assert.ok(root.querySelector('[data-unified-flow-stage="1"]'), 'Unified flow stage must mount')
+        assert.equal(root.querySelector('.bf-standby-sub'), null, 'Standby rows must NOT render .bf-standby-sub')
+        assert.equal(root.querySelector('[data-filter-ny="1"]'), null, 'Duplicate topbar NeedsYou chip removed in PR 1')
+        assert.equal(root.querySelector('[data-filter-error="1"]'), null, 'Duplicate topbar Error chip removed in PR 1')
+        assert.equal(root.querySelector('[data-receipt-dock="1"]'), null, 'Bottom ReceiptDock removed in PR 1')
 
-      // 3b. Needs-You callout removes repeated '去拍板' text while preserving aria-label & title
-      const nyBtn = root.querySelector('.bf-tc-ny-btn')!
-      assert.equal(nyBtn.querySelector('.bf-tc-ny-cta')?.textContent, '↗')
-      assert.equal(nyBtn.textContent.includes('去拍板'), false)
-      assert.ok(nyBtn.title.includes('去拍板') && (nyBtn.getAttribute('aria-label') ?? '').includes('去拍板'))
+        // Photo avatar renders cleanly inside top CNC flow token
+        const leadToken = root.querySelector('[data-flow-bot-id="bot-lead"]')
+        assert.ok(leadToken, 'Lead bot token must render in top flow')
+        assert.ok(leadToken!.querySelector('.bf-avatar-img'), 'Flow token must render .bf-avatar-img for photo avatar')
 
-      // 3c. Topbar filter chips are icon+number only with full aria-label & title
-      const nyChip = root.querySelector('[data-filter-ny="1"]')!
-      const errChip = root.querySelector('[data-filter-error="1"]')!
-      assert.equal(nyChip.textContent.trim(), '3')
-      assert.equal(errChip.textContent.trim(), '1')
-      assert.ok((nyChip.getAttribute('aria-label') ?? '').length > 0 && nyChip.title.length > 0)
-      assert.ok((errChip.getAttribute('aria-label') ?? '').length > 0 && errChip.title.length > 0)
-
-      // 3d. Standby unread badge: 2 unread -> shows '2' beside CheckSvg; 1 unread -> icon only (no '新完成' prose)
-      const multiUnread = root.querySelector('[data-unread-completion="rc-1"]')!
-      assert.equal(multiUnread.textContent.trim(), '2')
-      assert.equal(multiUnread.textContent.includes('新完成'), false)
-      const singleUnread = root.querySelector('[data-unread-completion="rc-3"]')!
-      assert.equal(singleUnread.textContent.trim(), '')
-      assert.ok((singleUnread.getAttribute('aria-label') ?? '').includes('完成單筆檢查'))
-
-      // 3e. Prime cached chat counts (2 vs 1) via drawer open/close: >=2 shows count, <=1 hides '1' (.is-quiet)
-      root.querySelector('[data-open-drawer="bot-standby-peer"]')?.dispatchClick()
-      await new Promise((r) => setTimeout(r, 25))
-      root.querySelector('.bf-detail-flip-btn')?.dispatchClick()
-      await new Promise((r) => setTimeout(r, 150))
-      root.querySelector('[data-open-drawer="bot-single-win"]')?.dispatchClick()
-      await new Promise((r) => setTimeout(r, 25))
-      root.querySelector('.bf-detail-flip-btn')?.dispatchClick()
-      await new Promise((r) => setTimeout(r, 150))
-
-      const multiWinBtn = root.querySelector('[data-open-drawer="bot-standby-peer"]')!
-      assert.equal(multiWinBtn.classList.contains('has-multi'), true)
-      assert.equal(multiWinBtn.textContent.trim(), '2')
-      const singleWinBtn = root.querySelector('[data-open-drawer="bot-single-win"]')!
-      assert.equal(singleWinBtn.classList.contains('is-quiet'), true)
-      assert.equal(singleWinBtn.textContent.trim(), '', 'Single-window standby button must hide digit 1')
-      assert.ok((singleWinBtn.getAttribute('aria-label') ?? '').length > 0 && singleWinBtn.title.length > 0)
-
-      // 3f. Collab row (for non-docked peers) + Item 985 Mode 2 port pill (for active multi-role peer)
-      const leadCluster = root.querySelector('[data-collab-cluster="bot-lead"]')!
-      const leadCard = root.querySelector('[data-bot-card="bot-lead"]')!
-      const leadCollab = leadCard.querySelector('.bf-tc-collab-btn')!
-      assert.ok(leadCollab.querySelector('.bf-tc-collab-dir--out'), 'Outbound collab must render hourglass SVG')
-      assert.equal(leadCollab.textContent.includes('等待'), false, 'Collab surface must not print 等待 prose')
-      assert.ok(leadCollab.title.includes('等待 UI/UX 设计师'), 'Full human collab sentence stays on title')
-      assert.ok(leadCollab.querySelector('.bf-tc-collab-av')?.querySelector('.bf-avatar-img'), 'Primary peer mini-avatar must render .bf-avatar-img')
-      assert.equal(leadCollab.querySelectorAll('.bf-tc-collab-stack-av').length, 2, 'Secondary stack caps at 2 mini-avatars')
-      assert.equal(leadCollab.querySelector('.bf-tc-collab-more')?.textContent, '+1', '3rd secondary peer shows +1 overflow')
-
-      const prPortPill = leadCluster.querySelector('.bf-collab-port-pill')!
-      assert.ok(prPortPill, 'Active multi-role peer renders as Mode 2 coupling port pill')
-      assert.ok(prPortPill.title.includes('等待 PR 审查员'), 'Port pill preserves full human collab sentence on title')
-
-      const prCard = root.querySelector('[data-bot-card="bot-active-peer"]')!
-      const prCollab = prCard.querySelector('.bf-tc-collab-btn')!
-      assert.ok(prCollab.querySelector('.bf-tc-collab-dir--in'), 'Inbound collab must render reply assist SVG')
-      assert.equal(prCollab.textContent.includes('協助'), false, 'Inbound surface must not print 協助 prose')
-
-      // 3g. Bidirectional Hover Peer Spotlight: active <-> standby + Edge Peer Beacon, AND Mode 2 port <-> active peer!
-      const deckBody = root.querySelector('.bf-deck-body')!
-      deckBody.customRect = { left: 0, top: 40, right: 380, bottom: 680, width: 380, height: 640 }
-      leadCard.customRect = { left: 10, top: 50, right: 370, bottom: 200, width: 360, height: 150 }
-      prCard.customRect = { left: 10, top: 210, right: 370, bottom: 320, width: 360, height: 110 }
-      const standbyPeerCard = root.querySelector('[data-bot-card="bot-standby-peer"]')!
-      standbyPeerCard.customRect = { left: 10, top: 340, right: 370, bottom: 376, width: 360, height: 36 }
-      const offscreenCard = root.querySelector('[data-bot-card="bot-offscreen"]')!
-      offscreenCard.customRect = { left: 10, top: 760, right: 370, bottom: 796, width: 360, height: 36 }
-
-      leadCollab.dispatchEventWithBubble('pointerover', { pointerType: 'mouse' })
-      assert.equal(deckBody.classList.contains('has-peer-spotlight'), true)
-      assert.equal(leadCard.classList.contains('is-peer-spotlight'), true, 'Source active card lights up')
-      assert.equal(standbyPeerCard.classList.contains('is-peer-spotlight'), true, 'Standby peer row lights up too!')
-
-      const bottomBeacon = root.querySelector('.bf-peer-beacon--bottom')
-      assert.ok(bottomBeacon, 'Off-viewport peer below deck must show bottom Edge Peer Beacon')
-      assert.equal(bottomBeacon!.dataset.peerBeacon, 'bot-offscreen')
-      assert.ok(bottomBeacon!.querySelector('.bf-peer-beacon-av')?.querySelector('.bf-avatar-img'), 'Beacon renders peer mini-avatar')
-
-      // Pointerout clears spotlight & beacons cleanly
-      leadCollab.dispatchEventWithBubble('pointerout', { relatedTarget: null })
-      assert.equal(deckBody.classList.contains('has-peer-spotlight'), false)
-      assert.equal(standbyPeerCard.classList.contains('is-peer-spotlight'), false)
-      assert.equal(root.querySelector('.bf-peer-beacon'), null)
-
-      // Hovering Mode 2 port pill lights up lead + active peer card + reciprocal collab button
-      prPortPill.dispatchEventWithBubble('pointerover', { pointerType: 'mouse' })
-      assert.equal(leadCard.classList.contains('is-peer-spotlight'), true)
-      assert.equal(prCard.classList.contains('is-peer-spotlight'), true, 'Active peer card lights up from port pill')
-      assert.equal(prCollab.classList.contains('is-peer-collab-match'), true, 'Reciprocal collab button lights up')
-      prPortPill.dispatchEventWithBubble('pointerout', { relatedTarget: null })
-      assert.equal(prCard.classList.contains('is-peer-spotlight'), false)
-      assert.equal(prCollab.classList.contains('is-peer-collab-match'), false)
-
-      // Keyboard focusin / focusout triggers and clears spotlight identically (including reverse match on sibling port pill!)
-      prCollab.dispatchEventWithBubble('focusin')
-      assert.equal(prCard.classList.contains('is-peer-spotlight'), true)
-      assert.equal(leadCard.classList.contains('is-peer-spotlight'), true)
-      assert.equal(prPortPill.classList.contains('is-peer-collab-match'), true, 'Reverse focusin must illuminate sibling Mode 2 port pill')
-      prCollab.dispatchEventWithBubble('focusout', { relatedTarget: null })
-      assert.equal(deckBody.classList.contains('has-peer-spotlight'), false)
-      assert.equal(prPortPill.classList.contains('is-peer-collab-match'), false)
-
-      // 3h. Bottom receipt dock & tray: zero prose filler, CheckSvg + mini-avatars + count + summary, tray has CheckDoubleSvg & WindowsStackSvg
-      const dock = root.querySelector('[data-receipt-dock="1"]')!
-      assert.equal(dock.textContent.includes('等 '), false, 'Dock must not print 等 N 項已完成 prose')
-      assert.equal(dock.textContent.includes('檢視'), false, 'Dock must not print 檢視 prose')
-      assert.ok(dock.querySelector('.bf-receipt-dock-check-svg'))
-      assert.ok(dock.querySelector('.bf-receipt-mini-av')?.querySelector('.bf-avatar-img'))
-
-      dock.dispatchClick()
-      assert.equal(root.querySelector('.bf-receipt-section-divider'), null, 'Tray must not print 未讀/稍早已讀 section headers')
-      const markAllBtn = root.querySelector('.bf-receipt-mark-all-btn')!
-      assert.ok(markAllBtn.querySelector('.bf-receipt-action-svg'), 'Tray Mark All Read must use CheckDoubleSvg')
-      assert.ok((markAllBtn.getAttribute('aria-label') ?? '').length > 0)
-      const detailIconBtn = root.querySelector('.bf-receipt-detail-btn')!
-      assert.ok(detailIconBtn.querySelector('.bf-receipt-detail-svg'), 'Tray row detail button must use WindowsStackSvg')
-      assert.equal(detailIconBtn.textContent.trim(), '', 'Tray row detail button must omit text 詳情')
-      assert.ok((detailIconBtn.getAttribute('aria-label') ?? '').length > 0)
+        // Done bar exposes built-in mark-all-read without bottom ReceiptDock
+        assert.ok(
+          root.querySelector('[data-flow-mark-all-read="1"]'),
+          'Unread completions must expose built-in mark-all-read in list pane'
+        )
+      } finally {
+        app.destroy()
+      }
     } finally {
       restore()
     }

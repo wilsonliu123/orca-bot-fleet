@@ -401,5 +401,22 @@ export const tr: UiMessages = {
   stateSheetDwellBaseline: '—',
   stateSheetEmpty: 'Bu durumda bot yok',
   stateSheetWorkerCount: (count) => `${count}W`,
-  stateSheetNeedsYouPager: (index, total) => `${index} / ${total}`
+  stateSheetNeedsYouPager: (index, total) => `${index} / ${total}`,
+  flowStageAriaLabel: 'Filo yaşam döngüsü akışı',
+  flowSplitterAriaLabel: 'Akış ve liste oranını ayarla (sıfırlamak için çift tıkla)',
+  flowSplitterTitle: 'Ayarlamak için sürükle · 38:62 için çift tıkla',
+  flowWhisperIdle: 'Canlı',
+  flowScopeAllActive: (count) => `Tüm aktif · ${count}`,
+  flowScopeClearAriaLabel: 'Filtreyi temizle',
+  flowDetailBtn: 'Detay',
+  flowIdleColBot: 'Hazır bot ve son teslimat',
+  flowIdleCol24h: '24s',
+  flowIdleColActions: 'İşlemler',
+  flowIdleReady: 'Hazır',
+  flowIdleNoDelivery: '24 saatte teslimat yok',
+  flowDoneColTime: 'Tamamlandı',
+  flowDoneArchiveHint: '24s arşivlendi',
+  flowPlannedStandbyHint: 'Planlı',
+  flowJustFinishedTag: 'Az önce bitti · 30sn',
+  flowAllNeedsYouReplied: 'Tüm kararlar gönderildi'
 }

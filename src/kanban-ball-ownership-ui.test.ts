@@ -1631,11 +1631,11 @@ describe('B6: App wiring, 3 cross-Bot jump entry points, stopPropagation, auto-f
     try {
       await app.mount()
       const ready = await waitForCondition(
-        () => root.querySelector('button[data-kanban-holder-btn="bot-app-peer"]') !== null
+        () => root.querySelector('button[data-flow-holder-jump="bot-app-peer"]') !== null
       )
-      assert.ok(ready, 'BotFleetApp kanban view must render clickable cross-Bot holder button')
+      assert.ok(ready, 'BotFleetApp unified flow view must render clickable cross-Bot holder button')
 
-      const holderBtn = root.querySelector('button[data-kanban-holder-btn="bot-app-peer"]')!
+      const holderBtn = root.querySelector('button[data-flow-holder-jump="bot-app-peer"]')!
       holderBtn.dispatchClick()
       await sleep(30)
 

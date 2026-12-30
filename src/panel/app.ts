@@ -54,9 +54,6 @@ import {
   createCollabElbowSvg,
   createCopySvg,
   createDeckViewSvg,
-  createFestiveFlakeSvg,
-  createFestiveGiftSvg,
-  createFestiveHatSvg,
   createGantryViewSvg,
   createGearSvg,
   createHourglassSvg,
@@ -94,7 +91,8 @@ import {
   formatRelativeTime,
   hasActiveTextSelection
 } from './card-detail.ts'
-import { type SquadGraph, buildSquadGraph } from './squad-stage.ts'
+import { type SquadGraph, buildSquadGraph } from './squad-graph.ts'
+import { UnifiedFlowStageController } from './unified-flow-stage.ts'
 import { OfficeStageController } from './office-stage.ts'
 import { GantryStageController } from './gantry-stage.ts'
 import { KanbanStageController } from './kanban-stage.ts'
@@ -664,6 +662,7 @@ export class BotFleetApp {
   private readonly gantryStage: GantryStageController
   private readonly kanbanStage: KanbanStageController
   private readonly stateStage: StateMachineStageController
+  private readonly unifiedFlowStage: UnifiedFlowStageController
   private readonly nyReplyStore: NeedsYouReplyStore
   private unsubscribeNyStore: (() => void) | null = null
   private lastNyDeckSig = ''
@@ -721,9 +720,6 @@ export class BotFleetApp {
   private stickyDeckLayout = createStickyDeckLayoutState()
   private stickyWorkerSeq = new Map<string, number>()
   private nextWorkerStickySeq = 1
-  private festiveActive = false
-  private festiveExpiryTimer: ReturnType<typeof setTimeout> | null = null
-  private festiveExpiryTargetMs: number | null = null
   private onLocaleSyncHandler: (() => void) | null = null
   private onVisibilityChangeHandler: (() => void) | null = null
   private onUnloadHandler: (() => void) | null = null
@@ -910,6 +906,37 @@ export class BotFleetApp {
     })
     this.stateStage.setHidden(true)
 
+    this.unifiedFlowStage = new UnifiedFlowStageController(this.stageHost, {
+      populateAvatarSlot: (slot, bot) => this.populateAvatarSlot(slot, bot),
+      fetchStateHistory: () => orca.plugin.request('fleet.stateHistory', undefined),
+      fetchKanbanData: (input) => orca.plugin.request('fleet.kanbanData', input),
+      fetchFlowSplitRatio: () => orca.plugin.request('fleet.getFlowSplitRatio', undefined),
+      persistFlowSplitRatio: (ratio) =>
+        orca.plugin.request('fleet.setFlowSplitRatio', { ratio }),
+      onFocusBot: (bot) => {
+        void this.focusBot(bot)
+      },
+      onFocusWorker: (botId, workerId) => {
+        void this.focusWorker(botId, workerId)
+      },
+      onFocusNeedsYou: (botId, itemUid, chatId) => {
+        void this.focusNeedsYou(botId, itemUid, chatId)
+      },
+      onFocusPeerCollab: (helperBotId, targetChatId, topicShort) => {
+        void this.focusPeerCollab(helperBotId, targetChatId, topicShort)
+      },
+      onFocusCompletion: (completionId) => {
+        void this.focusCompletion(completionId)
+      },
+      onMarkAllCompletionsRead: () => {
+        void this.markAllCompletionsRead()
+      },
+      onOpenBotDetail: (bot, originEl, options) => this.openBotDetail(bot, originEl, options),
+      onWhisperStateChanged: () => this.refreshTopbarWhisper(),
+      nyReplyStore: this.nyReplyStore,
+      now: () => this.nowProvider().getTime()
+    })
+
     this.cardDetail = new CardDetailController(this.detailHost, {
       getViewportSize: () => ({ width: this.width, height: this.height }),
       getShellRect: () => this.root.getBoundingClientRect(),
@@ -942,35 +969,11 @@ export class BotFleetApp {
       },
       findOriginCardElement: (botId) => {
         const escaped = escapeCssAttrValue(botId)
-        if (this.viewMode === 'office' && !this.organizeMode) {
-          return (
-            this.stageHost.querySelector<HTMLElement>(`[data-office-bot-focus="${escaped}"]`) ??
-            this.stageHost.querySelector<HTMLElement>(`[data-stage-bot-id="${escaped}"]`) ??
-            this.stageHost.querySelector<HTMLElement>(`[data-bot-id="${escaped}"]`)
-          )
-        }
-        if (this.viewMode === 'gantry' && !this.organizeMode) {
-          return (
-            this.stageHost.querySelector<HTMLElement>(`[data-gantry-lead-focus="${escaped}"]`) ??
-            this.stageHost.querySelector<HTMLElement>(`[data-stage-bot-id="${escaped}"]`) ??
-            this.stageHost.querySelector<HTMLElement>(`[data-bot-id="${escaped}"]`)
-          )
-        }
-        if (this.viewMode === 'kanban' && !this.organizeMode) {
-          return (
-            this.stageHost.querySelector<HTMLElement>(`[data-stage-bot-id="${escaped}"]`) ??
-            this.stageHost.querySelector<HTMLElement>(`[data-kanban-bot-nav="${escaped}"]`) ??
-            this.stageHost.querySelector<HTMLElement>(`[data-bot-id="${escaped}"]`)
-          )
-        }
-        if (this.viewMode === 'state' && !this.organizeMode) {
-          return (
-            this.stageHost.querySelector<HTMLElement>(`[data-stage-bot-id="${escaped}"]`) ??
-            this.stageHost.querySelector<HTMLElement>(`[data-sm-bot-id="${escaped}"]`) ??
-            this.stageHost.querySelector<HTMLElement>(`[data-bot-id="${escaped}"]`)
-          )
-        }
         return (
+          this.stageHost.querySelector<HTMLElement>(`[data-flow-open-detail="${escaped}"]`) ??
+          this.stageHost.querySelector<HTMLElement>(`[data-flow-bot-id="${escaped}"]`) ??
+          this.stageHost.querySelector<HTMLElement>(`[data-flow-idle-bot="${escaped}"]`) ??
+          this.stageHost.querySelector<HTMLElement>(`[data-stage-bot-id="${escaped}"]`) ??
           this.deckHost.querySelector<HTMLElement>(`[data-open-drawer="${escaped}"]`) ??
           this.deckHost.querySelector<HTMLElement>(`[data-bot-id="${escaped}"]`)
         )
@@ -1022,7 +1025,6 @@ export class BotFleetApp {
 
   async mount(): Promise<void> {
     this.syncLocale()
-    this.syncFestiveSeason(true)
     this.applyThemeToDocument(this.theme)
     this.measureRoot()
     this.setupResizeObserver()
@@ -1046,7 +1048,7 @@ export class BotFleetApp {
     this.gantryStage.dispose()
     this.kanbanStage.dispose()
     this.stateStage.dispose()
-    this.clearFestiveExpiryTimer()
+    this.unifiedFlowStage.dispose()
     this.clearFadeTimers()
     if (this.undoState) {
       clearTimeout(this.undoState.timer)
@@ -1079,55 +1081,6 @@ export class BotFleetApp {
       window.removeEventListener('beforeunload', this.onUnloadHandler)
       this.onUnloadHandler = null
     }
-  }
-
-  private clearFestiveExpiryTimer(): void {
-    if (this.festiveExpiryTimer !== null) {
-      clearTimeout(this.festiveExpiryTimer)
-      this.festiveExpiryTimer = null
-    }
-    this.festiveExpiryTargetMs = null
-  }
-
-  private syncFestiveSeason(forceRescheduleTimer = false): boolean {
-    const now = this.nowProvider()
-    const active = isChristmasWindowLocal(now)
-    this.festiveActive = active
-    const docEl = typeof document !== 'undefined' ? document.documentElement : null
-    if (docEl) {
-      if (active) {
-        docEl.setAttribute('data-bf-festive', '1')
-      } else {
-        docEl.removeAttribute('data-bf-festive')
-      }
-    }
-    if (!active) {
-      this.clearFestiveExpiryTimer()
-      return false
-    }
-    const targetMs = new Date(now.getFullYear(), 11, 26, 0, 0, 0, 0).getTime()
-    const delayMs = Math.max(0, targetMs - now.getTime())
-    if (
-      forceRescheduleTimer ||
-      this.festiveExpiryTimer === null ||
-      this.festiveExpiryTargetMs !== targetMs
-    ) {
-      this.clearFestiveExpiryTimer()
-      this.festiveExpiryTargetMs = targetMs
-      this.festiveExpiryTimer = setTimeout(() => {
-        this.festiveExpiryTimer = null
-        this.festiveExpiryTargetMs = null
-        const stillActive = this.syncFestiveSeason(true)
-        if (!stillActive) {
-          if (this.shouldDeferLiveRender()) {
-            this.deferredRenderPending = true
-          } else {
-            this.render()
-          }
-        }
-      }, delayMs)
-    }
-    return true
   }
 
   private measureRoot(): void {
@@ -1407,10 +1360,8 @@ export class BotFleetApp {
       syncVisibilityPauseClass(this.root, document.visibilityState)
     }
     const syncLocaleIfChanged = () => {
-      const prevFestive = this.festiveActive
-      const nextFestive = this.syncFestiveSeason(true)
       const next = this.syncLocale()
-      if ((this.lastRenderedLocale && this.lastRenderedLocale !== next) || prevFestive !== nextFestive) {
+      if (this.lastRenderedLocale && this.lastRenderedLocale !== next) {
         if (this.shouldDeferLiveRender()) {
           this.deferredRenderPending = true
         } else {
@@ -1432,22 +1383,19 @@ export class BotFleetApp {
 
     const onVisibilityChange = () => {
       syncVisibilityPause()
-      const prevFestive = this.festiveActive
-      const nextFestive = this.syncFestiveSeason(true)
-      if (prevFestive !== nextFestive && !this.shouldDeferLiveRender()) {
-        this.render()
-      }
       if (document.visibilityState === 'hidden') {
         this.officeStage.setHidden(true)
         this.gantryStage.setHidden(true)
         this.kanbanStage.setHidden(true)
         this.stateStage.setHidden(true)
+        this.unifiedFlowStage.setHidden(true)
         void orca.plugin.request('fleet.ping', { visible: false }).catch(() => {})
       } else {
-        this.officeStage.setHidden(!(this.viewMode === 'office' && !this.organizeMode))
-        this.gantryStage.setHidden(!(this.viewMode === 'gantry' && !this.organizeMode))
-        this.kanbanStage.setHidden(!(this.viewMode === 'kanban' && !this.organizeMode))
-        this.stateStage.setHidden(!(this.viewMode === 'state' && !this.organizeMode))
+        this.officeStage.setHidden(true)
+        this.gantryStage.setHidden(true)
+        this.kanbanStage.setHidden(true)
+        this.stateStage.setHidden(true)
+        this.unifiedFlowStage.setHidden(false)
         syncLocaleIfChanged()
         void orca.plugin
           .request('fleet.connect', { visible: true })
@@ -1479,7 +1427,7 @@ export class BotFleetApp {
       this.gantryStage.dispose()
       this.kanbanStage.dispose()
       this.stateStage.dispose()
-      this.clearFestiveExpiryTimer()
+      this.unifiedFlowStage.dispose()
       this.clearFadeTimers()
       if (this.undoState) {
         clearTimeout(this.undoState.timer)
@@ -2409,21 +2357,30 @@ export class BotFleetApp {
     }
   }
 
-  render(): void {
-    this.syncFestiveSeason(false)
-    this.clearPeerSpotlight()
-    if (!this.deckHost.hidden) {
-      const existingBody = this.deckHost.querySelector<HTMLElement>('.bf-deck-body')
-      if (existingBody) {
-        this.lastDeckScrollTop = existingBody.scrollTop
+  private refreshTopbarWhisper(): void {
+    if (!this.snapshot) return
+    const { msg } = this.getMsg()
+    const existing = this.topbarHost.querySelector<HTMLElement>('.bf-whisper-anchor')
+    const next = this.unifiedFlowStage.buildWhisperElement(this.snapshot.bots, msg)
+    if (existing && existing.parentElement) {
+      existing.parentElement.replaceChild(next, existing)
+    } else {
+      const topbar = this.topbarHost.querySelector<HTMLElement>('.bf-topbar')
+      const right = topbar?.querySelector<HTMLElement>('.bf-topbar-right') ?? null
+      if (topbar) {
+        topbar.insertBefore(next, right)
       }
     }
+  }
+
+  render(): void {
+    this.clearPeerSpotlight()
 
     const { locale, msg } = this.getMsg()
     this.lastRenderedLocale = locale
     this.clearFadeTimers()
     const cols = computeTaskDeckColumns(this.width)
-    this.root.classList.toggle('is-organize', this.organizeMode)
+    this.root.classList.toggle('is-organize', false)
     this.root.classList.toggle('is-wide', cols === 2)
     this.root.classList.toggle('is-ultrawide', this.width >= 720)
     this.root.classList.toggle('is-narrow-360', this.width < 360)
@@ -2455,6 +2412,7 @@ export class BotFleetApp {
       this.gantryStage.setHidden(true)
       this.kanbanStage.setHidden(true)
       this.stateStage.setHidden(true)
+      this.unifiedFlowStage.setHidden(true)
       this.deckHost.hidden = false
       this.deckHost.replaceChildren(errBox)
       return
@@ -2462,162 +2420,47 @@ export class BotFleetApp {
 
     const snap = this.snapshot
     this.syncStickyWorkerSeq(snap.bots)
-    this.latestSquadGraph = buildSquadGraph(snap.bots, Date.now())
+    this.latestSquadGraph = buildSquadGraph(snap.bots, this.nowProvider().getTime())
 
-    const settledCompletions = this.getSettledCompletions(snap)
-    if (this.popover?.kind === 'receipt-tray' && settledCompletions.length === 0) {
-      this.popover = null
-    }
-
-    const showOfficeStage = this.viewMode === 'office' && !this.organizeMode
-    const showGantryStage = this.viewMode === 'gantry' && !this.organizeMode
-    const showKanbanStage = this.viewMode === 'kanban' && !this.organizeMode
-    const showStateStage = this.viewMode === 'state' && !this.organizeMode
-    this.root.classList.toggle('is-office-view', showOfficeStage)
-    this.root.classList.toggle('is-gantry-view', showGantryStage)
-    this.root.classList.toggle('is-kanban-view', showKanbanStage)
-    this.root.classList.toggle('is-state-view', showStateStage)
-
-    const hasBottomDock =
-      !this.organizeMode &&
-      !showKanbanStage &&
-      !showStateStage &&
-      shouldShowBottomCompletionsDock(settledCompletions)
-    this.root.classList.toggle('has-receipt-dock', hasBottomDock)
-    const shouldAnimateDockEntry = hasBottomDock && !this.receiptDockWasVisible
-    this.receiptDockWasVisible = hasBottomDock
+    const settledCompletions = snap.recentCompletions ?? []
+    this.root.classList.toggle('is-office-view', false)
+    this.root.classList.toggle('is-gantry-view', false)
+    this.root.classList.toggle('is-kanban-view', false)
+    this.root.classList.toggle('is-state-view', false)
+    this.root.classList.toggle('is-unified-flow-view', true)
+    this.root.classList.toggle('has-receipt-dock', false)
+    this.receiptDockWasVisible = false
 
     this.topbarHost.replaceChildren(this.buildTopbar(snap, settledCompletions, msg))
 
-    if (showOfficeStage) {
-      this.gantryStage.setHidden(true)
-      this.kanbanStage.setHidden(true)
-      this.stateStage.setHidden(true)
-      this.deckHost.hidden = true
-      this.stageHost.hidden = false
-      this.officeStage.setHidden(
-        typeof document !== 'undefined' && document.visibilityState === 'hidden'
-      )
-      const officeBots = this.filterNeedsYouOnly
-        ? snap.bots.filter((b) => b.state === 'needs_you' || b.state === 'running_needs_you')
-        : this.filterErrorOnly
-          ? snap.bots.filter((b) => b.state === 'error')
-          : snap.bots
-      this.officeStage.update({
-        groups: snap.groups,
-        bots: officeBots,
-        width: this.width,
-        locale,
-        msg,
-        organizeMode: this.organizeMode
-      })
-    } else if (showGantryStage) {
-      this.officeStage.setHidden(true)
-      this.kanbanStage.setHidden(true)
-      this.stateStage.setHidden(true)
-      this.deckHost.hidden = true
-      this.stageHost.hidden = false
-      this.gantryStage.setHidden(
-        typeof document !== 'undefined' && document.visibilityState === 'hidden'
-      )
-      const gantryBots = this.filterNeedsYouOnly
-        ? snap.bots.filter((b) => b.state === 'needs_you' || b.state === 'running_needs_you')
-        : this.filterErrorOnly
-          ? snap.bots.filter((b) => b.state === 'error')
-          : snap.bots
-      this.gantryStage.update({
-        groups: snap.groups,
-        bots: gantryBots,
-        width: this.width,
-        locale,
-        msg,
-        organizeMode: this.organizeMode
-      })
-    } else if (showKanbanStage) {
-      this.officeStage.setHidden(true)
-      this.gantryStage.setHidden(true)
-      this.stateStage.setHidden(true)
-      this.deckHost.hidden = true
-      this.stageHost.hidden = false
-      this.kanbanStage.setHidden(
-        typeof document !== 'undefined' && document.visibilityState === 'hidden'
-      )
-      const kanbanBots = this.filterNeedsYouOnly
-        ? snap.bots.filter((b) => b.state === 'needs_you' || b.state === 'running_needs_you')
-        : this.filterErrorOnly
-          ? snap.bots.filter((b) => b.state === 'error')
-          : snap.bots
-      this.kanbanStage.update({
-        groups: snap.groups,
-        bots: kanbanBots,
-        recentCompletions: settledCompletions,
-        seq: snap.seq,
-        width: this.width,
-        locale,
-        msg,
-        organizeMode: this.organizeMode
-      })
-    } else if (showStateStage) {
-      this.officeStage.setHidden(true)
-      this.gantryStage.setHidden(true)
-      this.kanbanStage.setHidden(true)
-      this.deckHost.hidden = true
-      this.stageHost.hidden = false
-      this.stateStage.setHidden(
-        typeof document !== 'undefined' && document.visibilityState === 'hidden'
-      )
-      const stateBots = this.filterNeedsYouOnly
-        ? snap.bots.filter((b) => b.state === 'needs_you' || b.state === 'running_needs_you')
-        : this.filterErrorOnly
-          ? snap.bots.filter((b) => b.state === 'error')
-          : snap.bots
-      this.stateStage.update({
-        bots: stateBots,
-        seq: snap.seq,
-        width: this.width,
-        locale,
-        msg,
-        organizeMode: this.organizeMode
-      })
-    } else {
-      this.stageHost.hidden = true
-      this.officeStage.setHidden(true)
-      this.gantryStage.setHidden(true)
-      this.kanbanStage.setHidden(true)
-      this.stateStage.setHidden(true)
-      this.deckHost.hidden = false
-
-      const deckFrag = document.createDocumentFragment()
-      if (shouldShowGroupFilterBar(snap.groups, snap.bots, this.organizeMode)) {
-        deckFrag.appendChild(this.buildGroupFilterBar(snap, locale, msg))
-      }
-      deckFrag.appendChild(this.buildDeckBody(snap, cols, locale, msg))
-      this.deckHost.replaceChildren(deckFrag)
-
-      const nextBody = this.deckHost.querySelector<HTMLElement>('.bf-deck-body')
-      if (nextBody && this.lastDeckScrollTop > 0) {
-        nextBody.scrollTop = this.lastDeckScrollTop
-      }
-    }
+    this.officeStage.setHidden(true)
+    this.gantryStage.setHidden(true)
+    this.kanbanStage.setHidden(true)
+    this.stateStage.setHidden(true)
+    this.deckHost.hidden = true
+    this.stageHost.hidden = false
+    this.unifiedFlowStage.setHidden(
+      typeof document !== 'undefined' && document.visibilityState === 'hidden'
+    )
+    this.unifiedFlowStage.update({
+      bots: snap.bots,
+      recentCompletions: settledCompletions,
+      generatedAt: snap.generatedAt,
+      seq: snap.seq,
+      width: this.width,
+      height: this.height,
+      locale,
+      msg
+    })
 
     const overlayFrag = document.createDocumentFragment()
-    if (hasBottomDock) {
-      overlayFrag.appendChild(
-        this.buildReceiptZone(snap, settledCompletions, shouldAnimateDockEntry, msg)
-      )
-    }
-
     if (this.searchOpen) {
       overlayFrag.appendChild(this.buildSearchOverlay(snap, locale, msg))
     }
 
-    if (this.popover) {
+    if (this.popover && this.popover.kind === 'more-menu') {
       const popEl = this.buildPopover(snap, settledCompletions, locale, msg)
       if (popEl) overlayFrag.appendChild(popEl)
-    }
-
-    if (this.organizeMode && this.aiGroupOpen) {
-      overlayFrag.appendChild(this.buildAiGroupSheet(snap, locale, msg))
     }
 
     if (this.undoState) {
@@ -2627,26 +2470,14 @@ export class BotFleetApp {
     this.overlayHost.replaceChildren(overlayFrag)
 
     this.cardDetail.syncGhostSlot()
-    this.scheduleJustFinishedFadeOuts(snap.bots)
 
-    if (this.organizeMode && this.aiGroupOpen && this.aiGroupNeedsFocus) {
-      this.aiGroupNeedsFocus = false
-      const sheet = this.overlayHost.querySelector<HTMLElement>('.bf-ai-group-sheet')
-      const firstFocus = sheet?.querySelector<HTMLElement>(
-        '[data-ai-group-copy="1"], [data-ai-group-paste="1"]'
-      )
-      firstFocus?.focus()
-    } else if (this.searchOpen) {
+    if (this.searchOpen) {
       const input = this.overlayHost.querySelector<HTMLInputElement>('.bf-search-input')
-      input?.focus()
-    } else if (this.popover?.inlineInputOpen) {
-      this.popoverNeedsFocus = false
-      const input = this.overlayHost.querySelector<HTMLInputElement>('.bf-inline-input')
       input?.focus()
     } else if (this.popover && this.popoverNeedsFocus) {
       this.popoverNeedsFocus = false
       const firstItem = this.overlayHost.querySelector<HTMLElement>(
-        '.bf-popover .bf-menu-item:not([disabled]), .bf-popover .bf-theme-item:not([disabled]), .bf-popover .bf-view-mode-item:not([disabled])'
+        '.bf-popover .bf-menu-item:not([disabled]), .bf-popover .bf-theme-item:not([disabled])'
       )
       const popBox = this.overlayHost.querySelector<HTMLElement>('.bf-popover')
       ;(firstItem ?? popBox)?.focus()
@@ -2673,201 +2504,24 @@ export class BotFleetApp {
 
   private buildTopbar(
     snap: FleetSnapshot,
-    settledCompletions: readonly FleetRecentCompletion[],
+    _settledCompletions: readonly FleetRecentCompletion[],
     msg: UiMessages
   ): HTMLElement {
     const bar = el('header', 'bf-topbar')
     const left = el('div', 'bf-topbar-left')
     const right = el('div', 'bf-topbar-right')
 
-    const nyBotsCount = snap.summary.needsYouBots
-    const nyCount = Math.max(nyBotsCount, snap.summary.needsYouItems)
-    const errorCount =
-      typeof snap.summary.errorBots === 'number'
-        ? snap.summary.errorBots
-        : snap.bots.filter((b) => b.state === 'error').length
-    const runCount = snap.summary.runningBots
-    const activeCount = snap.bots.filter((b) => isBotActiveState(b.state)).length
+    const brand = el('span', 'bf-brand')
+    const dot = el('span', 'bf-brand-dot')
+    dot.setAttribute('aria-hidden', 'true')
+    brand.appendChild(dot)
+    brand.appendChild(el('span', '', 'Bot Fleet'))
+    left.appendChild(brand)
 
-    if (this.organizeMode) {
-      const modeLead = el('span', 'bf-topbar-mode-title')
-      modeLead.appendChild(createOrganizeGridSvg('bf-topbar-svg'))
-      modeLead.appendChild(el('span', '', msg.moreMenuOrganizeGroups))
-      left.appendChild(modeLead)
+    // Whisper transition pill sits beside right tools without inflating .bf-topbar-right button count
+    const whisper = this.unifiedFlowStage.buildWhisperElement(snap.bots, msg)
 
-      const aiBtn = el(
-        'button',
-        `bf-btn bf-btn-ai-group${this.aiGroupOpen ? ' is-active' : ''}`
-      )
-      aiBtn.type = 'button'
-      aiBtn.dataset.aiGroupOpen = '1'
-      aiBtn.title = msg.aiGroupTriggerTooltip
-      aiBtn.setAttribute('aria-label', msg.aiGroupTriggerTooltip)
-      aiBtn.setAttribute('aria-expanded', String(this.aiGroupOpen))
-      aiBtn.appendChild(createSparkleSvg('bf-topbar-svg'))
-      aiBtn.appendChild(el('span', '', msg.aiGroupBtnShort))
-      aiBtn.addEventListener('click', (e) => {
-        e.stopPropagation()
-        this.popover = null
-        if (this.aiGroupOpen) {
-          this.resetAiGroupState()
-        } else {
-          this.captureOverlayFocus(aiBtn, '[data-ai-group-open="1"]')
-          this.aiGroupOpen = true
-          this.aiGroupNeedsFocus = true
-          this.aiGroupDraftText = ''
-          this.aiGroupRespectLocked = true
-          this.aiGroupPromptExpanded = false
-          this.aiGroupCopyStatus = 'idle'
-          this.aiGroupSubmitting = false
-        }
-        this.render()
-      })
-      right.appendChild(aiBtn)
-
-      const doneBtn = el('button', 'bf-btn is-active bf-btn-done')
-      doneBtn.type = 'button'
-      doneBtn.title = msg.done
-      doneBtn.setAttribute('aria-label', msg.done)
-      doneBtn.appendChild(createCheckSvg('bf-topbar-svg', false))
-      doneBtn.appendChild(el('span', '', msg.done))
-      doneBtn.addEventListener('click', () => {
-        this.organizeMode = false
-        this.popover = null
-        this.resetAiGroupState()
-        this.render()
-      })
-      right.appendChild(doneBtn)
-      bar.appendChild(left)
-      bar.appendChild(right)
-      return bar
-    }
-
-    if (activeCount === 0 && !this.filterNeedsYouOnly && !this.filterErrorOnly) {
-      const standbyLabel = msg.topbarAllStandby(snap.bots.length)
-      const calm = el('span', 'bf-topbar-calm bf-tabular-nums')
-      calm.title = standbyLabel
-      calm.setAttribute('aria-label', standbyLabel)
-      calm.appendChild(createStandbyIconSvg('bf-topbar-svg bf-topbar-svg--muted'))
-      calm.appendChild(el('span', '', String(snap.bots.length)))
-      if (this.festiveActive) {
-        calm.appendChild(createFestiveFlakeSvg('bf-festive-flake bf-festive-flake--topbar'))
-      }
-      left.appendChild(calm)
-    } else {
-      // Icon-first Needs-you filter chip: [BellSvg N]
-      if (nyCount > 0 || this.filterNeedsYouOnly) {
-        const nyBtn = el(
-          'button',
-          `bf-filter-chip bf-filter-chip--ny${this.filterNeedsYouOnly ? ' is-active' : ''}${nyCount > 0 ? ' has-count' : ''}`
-        )
-        nyBtn.type = 'button'
-        nyBtn.dataset.filterNy = '1'
-        nyBtn.setAttribute('aria-pressed', String(this.filterNeedsYouOnly))
-        const nyAria = msg.filterNeedsYouChipLabel(nyCount)
-        nyBtn.title = this.filterNeedsYouOnly ? msg.hubTooltipShowAll : `${nyAria} — ${msg.hubTooltipFilterNy}`
-        nyBtn.setAttribute('aria-label', nyAria)
-        nyBtn.appendChild(createBellSvg('bf-topbar-svg bf-topbar-svg--ny', false))
-        nyBtn.appendChild(
-          el('span', 'bf-filter-chip-text bf-tabular-nums', String(nyCount))
-        )
-        nyBtn.addEventListener('click', () => {
-          this.filterNeedsYouOnly = !this.filterNeedsYouOnly
-          if (this.filterNeedsYouOnly) this.filterErrorOnly = false
-          this.announce(
-            this.filterNeedsYouOnly
-              ? msg.liveFilterNeedsYouOn(nyCount)
-              : msg.liveFilterNeedsYouOff(snap.bots.length)
-          )
-          this.render()
-        })
-        left.appendChild(nyBtn)
-      }
-
-      // Icon-first Error filter chip: [AlertTriangleSvg N]
-      if (errorCount > 0 || this.filterErrorOnly) {
-        const errBtn = el(
-          'button',
-          `bf-filter-chip bf-filter-chip--error${this.filterErrorOnly ? ' is-active' : ''}${errorCount > 0 ? ' has-count' : ''}`
-        )
-        errBtn.type = 'button'
-        errBtn.dataset.filterError = '1'
-        errBtn.setAttribute('aria-pressed', String(this.filterErrorOnly))
-        const errAria = msg.filterErrorChipLabel(errorCount)
-        errBtn.title = this.filterErrorOnly ? msg.hubTooltipShowAll : errAria
-        errBtn.setAttribute('aria-label', errAria)
-        errBtn.appendChild(createAlertTriangleSvg('bf-topbar-svg bf-topbar-svg--error'))
-        errBtn.appendChild(
-          el('span', 'bf-filter-chip-text bf-tabular-nums', String(errorCount))
-        )
-        errBtn.addEventListener('click', () => {
-          this.filterErrorOnly = !this.filterErrorOnly
-          if (this.filterErrorOnly) this.filterNeedsYouOnly = false
-          this.announce(
-            this.filterErrorOnly
-              ? msg.liveFilterErrorOn(errorCount)
-              : msg.liveFilterNeedsYouOff(snap.bots.length)
-          )
-          this.render()
-        })
-        left.appendChild(errBtn)
-      }
-
-      // Icon-first Running metric: [GearSvg N]
-      if (runCount > 0) {
-        const runPill = el('span', 'bf-summary-pill bf-summary-pill--icon')
-        runPill.title = msg.topbarRunningSummary(runCount)
-        runPill.setAttribute('aria-label', msg.summaryAriaLabel(nyCount, runCount))
-        const runSpan = el('span', 'bf-summary-run bf-tabular-nums')
-        runSpan.appendChild(createGearSvg('bf-topbar-svg bf-topbar-svg--blue'))
-        runSpan.appendChild(el('span', '', String(runCount)))
-        runPill.appendChild(runSpan)
-        left.appendChild(runPill)
-      } else if (nyCount === 0 && errorCount === 0) {
-        const calm = el('span', 'bf-topbar-calm bf-tabular-nums')
-        calm.title = `${activeCount} / ${snap.bots.length}`
-        calm.setAttribute('aria-label', `${activeCount} / ${snap.bots.length}`)
-        calm.appendChild(createGearSvg('bf-topbar-svg bf-topbar-svg--blue'))
-        calm.appendChild(el('span', '', `${activeCount}/${snap.bots.length}`))
-        left.appendChild(calm)
-      }
-    }
-
-    // Right side: ONLY [ViewToggle], [Search], and [⋯] More menu (3 icon-only 28x28 buttons)
-    const isViewPopoverOpen = this.popover?.kind === 'view-mode'
-    const viewToggleBtn = el(
-      'button',
-      `bf-btn bf-btn-icon bf-view-toggle-btn${isViewPopoverOpen ? ' is-active' : ''}`
-    )
-    viewToggleBtn.type = 'button'
-    viewToggleBtn.dataset.viewModeToggle = '1'
-    viewToggleBtn.title = msg.viewModePickerTooltip
-    viewToggleBtn.setAttribute('aria-label', msg.viewModePickerAriaLabel)
-    viewToggleBtn.setAttribute('aria-haspopup', 'menu')
-    viewToggleBtn.setAttribute('aria-expanded', String(isViewPopoverOpen))
-    viewToggleBtn.appendChild(this.createViewModeIconSvg(this.viewMode, 'bf-view-toggle-svg'))
-    const caretDot = el('span', 'bf-view-toggle-caret')
-    caretDot.setAttribute('aria-hidden', 'true')
-    viewToggleBtn.appendChild(caretDot)
-    viewToggleBtn.addEventListener('click', (e) => {
-      e.stopPropagation()
-      if (this.popover?.kind === 'view-mode') {
-        this.popover = null
-        this.popoverNeedsFocus = false
-        this.render()
-        this.restoreOverlayFocus()
-        return
-      }
-      this.captureOverlayFocus(viewToggleBtn, '[data-view-mode-toggle="1"]')
-      this.setExclusivePopover({
-        kind: 'view-mode',
-        anchorX: Math.max(8, this.width - 216),
-        anchorY: 42
-      })
-      this.render()
-    })
-    right.appendChild(viewToggleBtn)
-
+    // Right side: STRICTLY 2 icon buttons ([Search] and [⋯])
     const searchBtn = el('button', `bf-btn bf-btn-icon${this.searchOpen ? ' is-active' : ''}`)
     searchBtn.type = 'button'
     searchBtn.title = msg.searchLabel
@@ -2895,17 +2549,6 @@ export class BotFleetApp {
     iconSvg.appendChild(line)
     searchBtn.appendChild(iconSvg)
     searchBtn.addEventListener('click', () => {
-      if (this.viewMode === 'kanban' && !this.organizeMode && this.width < 440) {
-        const hadOverlay = this.popover !== null || this.searchOpen
-        this.popover = null
-        this.popoverNeedsFocus = false
-        this.searchOpen = false
-        if (hadOverlay) {
-          this.render()
-        }
-        this.kanbanStage.toggleNarrowFilter()
-        return
-      }
       if (!this.searchOpen) this.captureOverlayFocus(searchBtn, '[data-search-toggle="1"]')
       this.searchOpen = !this.searchOpen
       this.searchQuery = ''
@@ -2927,9 +2570,6 @@ export class BotFleetApp {
     moreBtn.setAttribute('aria-label', msg.moreMenuAriaLabel)
     moreBtn.setAttribute('aria-haspopup', 'menu')
     moreBtn.setAttribute('aria-expanded', String(isMoreOpen))
-    if (settledCompletions.length > 0 && !shouldShowBottomCompletionsDock(settledCompletions)) {
-      moreBtn.dataset.hasReadCompletions = '1'
-    }
     moreBtn.addEventListener('click', (e) => {
       e.stopPropagation()
       if (this.popover?.kind === 'more-menu') {
@@ -2950,6 +2590,7 @@ export class BotFleetApp {
     right.appendChild(moreBtn)
 
     bar.appendChild(left)
+    bar.appendChild(whisper)
     bar.appendChild(right)
     return bar
   }
@@ -4002,9 +3643,6 @@ export class BotFleetApp {
     avSlot.dataset.avatarBot = bot.id
     this.populateAvatarSlot(avSlot, bot)
     avWrap.appendChild(avSlot)
-    if (this.festiveActive && bot.state !== 'error') {
-      avWrap.appendChild(createFestiveHatSvg())
-    }
     idBtn.appendChild(avWrap)
 
     const idText = el('span', 'bf-tc-id-text')
@@ -4409,14 +4047,8 @@ export class BotFleetApp {
       const chip = el('span', 'bf-standby-divider-chip bf-tabular-nums')
       chip.title = secTitle
       chip.setAttribute('aria-label', secTitle)
-      if (this.festiveActive) {
-        chip.appendChild(createFestiveFlakeSvg())
-      }
       chip.appendChild(createStandbyIconSvg('bf-standby-divider-svg'))
       chip.appendChild(el('span', '', String(idleBots.length)))
-      if (this.festiveActive) {
-        chip.appendChild(createFestiveFlakeSvg())
-      }
       divider.appendChild(chip)
       sec.appendChild(divider)
     }
@@ -4607,9 +4239,6 @@ export class BotFleetApp {
     btn.appendChild(
       el('span', 'bf-receipt-dock-count bf-tabular-nums', String(isUnread ? unread : total))
     )
-    if (this.festiveActive && isUnread) {
-      btn.appendChild(createFestiveGiftSvg())
-    }
     btn.appendChild(el('span', 'bf-receipt-dock-summary', summaryText))
     btn.appendChild(createChevronUpSvg('bf-receipt-dock-chevron'))
 
@@ -4882,45 +4511,6 @@ export class BotFleetApp {
       themeList.setAttribute('role', 'group')
       themeList.setAttribute('aria-label', msg.moreMenuThemeSection)
       box.appendChild(themeList)
-
-      box.appendChild(el('div', 'bf-popover-sep'))
-
-      const orgItem = makeIconMenuBtn(
-        msg.moreMenuOrganizeGroups,
-        createOrganizeGridSvg('bf-menu-icon')
-      )
-      orgItem.dataset.moreOrganize = '1'
-      orgItem.addEventListener('click', () => {
-        this.popover = null
-        this.organizeMode = true
-        this.render()
-      })
-      box.appendChild(orgItem)
-
-      if (settledCompletions.length > 0) {
-        const compItem = makeIconMenuBtn(
-          msg.moreMenuRecentCompletions(settledCompletions.length),
-          createCheckSvg('bf-menu-icon', false),
-          'bf-tabular-nums'
-        )
-        compItem.dataset.moreCompletions = '1'
-        compItem.addEventListener('click', (e) => {
-          e.stopPropagation()
-          const moreBtn =
-            this.contentHost.querySelector<HTMLElement>('[data-more-menu="1"]') ?? compItem
-          this.toggleReceiptTray(Math.round(this.width / 2), 42, moreBtn, true)
-        })
-        box.appendChild(compItem)
-      }
-
-      box.appendChild(el('div', 'bf-popover-sep'))
-
-      const viewTitle = el('div', 'bf-popover-title bf-popover-title--icon')
-      viewTitle.appendChild(this.createViewModeIconSvg(this.viewMode, 'bf-menu-icon'))
-      viewTitle.appendChild(el('span', '', msg.moreMenuViewSection))
-      box.appendChild(viewTitle)
-
-      box.appendChild(this.buildViewModeList(msg, false))
 
       return box
     }

@@ -547,13 +547,13 @@ describe('1. Protocol, 5-view mode, NeedsYouReplySurface, zero schema bloat & ma
     )
 
     assert.equal(protocolMod.validateFleetViewMode('deck'), 'deck')
-    assert.equal(protocolMod.validateFleetViewMode('office'), 'office')
-    assert.equal(protocolMod.validateFleetViewMode('gantry'), 'gantry')
-    assert.equal(protocolMod.validateFleetViewMode('kanban'), 'kanban')
+    assert.equal(protocolMod.validateFleetViewMode('office'), 'deck')
+    assert.equal(protocolMod.validateFleetViewMode('gantry'), 'deck')
+    assert.equal(protocolMod.validateFleetViewMode('kanban'), 'deck')
     assert.equal(
       protocolMod.validateFleetViewMode('state'),
-      'state' as FleetViewMode,
-      'validateFleetViewMode("state") must return "state"'
+      'deck',
+      'PR 1 5->1 unification: validateFleetViewMode converges legacy modes to canonical "deck"'
     )
 
     for (const invalid of ['matrix', 'STATE', ' state ', '', null, undefined, 42, {}, [], '__proto__']) {

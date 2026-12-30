@@ -405,5 +405,22 @@ export const en: UiMessages = {
   stateSheetDwellBaseline: '—',
   stateSheetEmpty: 'No bots in this state',
   stateSheetWorkerCount: (count) => `${count}W`,
-  stateSheetNeedsYouPager: (index, total) => `${index} / ${total}`
+  stateSheetNeedsYouPager: (index, total) => `${index} / ${total}`,
+  flowStageAriaLabel: 'Fleet lifecycle flow',
+  flowSplitterAriaLabel: 'Resize flow and list split ratio (double-click to reset)',
+  flowSplitterTitle: 'Drag to resize · Double-click to reset 38:62',
+  flowWhisperIdle: 'Live',
+  flowScopeAllActive: (count) => `All active · ${count}`,
+  flowScopeClearAriaLabel: 'Clear filter',
+  flowDetailBtn: 'Details',
+  flowIdleColBot: 'Standby bot & recent delivery',
+  flowIdleCol24h: '24h',
+  flowIdleColActions: 'Actions',
+  flowIdleReady: 'Ready',
+  flowIdleNoDelivery: 'No delivery in 24h',
+  flowDoneColTime: 'Completed',
+  flowDoneArchiveHint: '24h archived',
+  flowPlannedStandbyHint: 'Scheduled',
+  flowJustFinishedTag: 'Just finished · 30s',
+  flowAllNeedsYouReplied: 'All decisions sent'
 }
