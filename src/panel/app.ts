@@ -765,7 +765,10 @@ export class BotFleetApp {
 
     this.officeStage = new OfficeStageController(this.stageHost, {
       populateAvatarSlot: (slot, bot) => this.populateAvatarSlot(slot, bot),
-      getOpenChatsCount: (botId) => this.openChatsCountCache.get(botId) ?? null,
+      getOpenChatsCount: (botId) =>
+        this.openChatsCountCache.get(botId) ??
+        this.snapshot?.bots.find((b) => b.id === botId)?.openChatsCount ??
+        null,
       onFocusBot: (bot) => {
         void this.focusBot(bot)
       },
@@ -794,7 +797,10 @@ export class BotFleetApp {
 
     this.gantryStage = new GantryStageController(this.stageHost, {
       populateAvatarSlot: (slot, bot) => this.populateAvatarSlot(slot, bot),
-      getOpenChatsCount: (botId) => this.openChatsCountCache.get(botId) ?? null,
+      getOpenChatsCount: (botId) =>
+        this.openChatsCountCache.get(botId) ??
+        this.snapshot?.bots.find((b) => b.id === botId)?.openChatsCount ??
+        null,
       onFocusBot: (bot) => {
         void this.focusBot(bot)
       },
@@ -823,7 +829,10 @@ export class BotFleetApp {
 
     this.kanbanStage = new KanbanStageController(this.stageHost, {
       populateAvatarSlot: (slot, bot) => this.populateAvatarSlot(slot, bot),
-      getOpenChatsCount: (botId) => this.openChatsCountCache.get(botId) ?? null,
+      getOpenChatsCount: (botId) =>
+        this.openChatsCountCache.get(botId) ??
+        this.snapshot?.bots.find((b) => b.id === botId)?.openChatsCount ??
+        null,
       fetchKanbanData: (input) => orca.plugin.request('fleet.kanbanData', input),
       fetchBotDoneHistory: (input) => orca.plugin.request('fleet.botDoneHistory', input),
       onFocusBot: (bot) => {
@@ -1259,8 +1268,26 @@ export class BotFleetApp {
     }
   }
 
+  private syncOpenChatsCountCacheFromSnapshot(
+    prevBots: readonly FleetBotNode[] | undefined,
+    nextBots: readonly FleetBotNode[]
+  ): void {
+    const prevById = new Map<string, number | undefined>()
+    if (prevBots) {
+      for (const b of prevBots) prevById.set(b.id, b.openChatsCount)
+    }
+    for (const bot of nextBots) {
+      if (typeof bot.openChatsCount !== 'number') continue
+      if (!prevById.has(bot.id) || bot.openChatsCount !== prevById.get(bot.id)) {
+        this.openChatsCountCache.set(bot.id, bot.openChatsCount)
+      }
+    }
+  }
+
   private finishLoading(snap: FleetSnapshot): void {
+    const prevBots = this.snapshot?.bots
     this.snapshot = snap
+    this.syncOpenChatsCountCacheFromSnapshot(prevBots, snap.bots)
     this.nyReplyStore.syncWithBots(snap.bots)
     this.applyThemeToDocument(snap.theme)
     this.viewMode = validateFleetViewMode(snap.viewMode)
@@ -1366,7 +1393,9 @@ export class BotFleetApp {
         void orca.plugin
           .request('fleet.connect', { visible: true })
           .then((snap) => {
+            const prevBots = this.snapshot?.bots
             this.snapshot = snap
+            this.syncOpenChatsCountCacheFromSnapshot(prevBots, snap.bots)
             this.nyReplyStore.syncWithBots(snap.bots)
             this.applyThemeToDocument(snap.theme)
             this.viewMode = validateFleetViewMode(snap.viewMode)
@@ -1435,9 +1464,16 @@ export class BotFleetApp {
 
     let announcedBot: { name: string; count: number } | null = null
     for (const updated of patch.updatedBots) {
+      const prevBot = botMap.get(updated.id)
       const prevCount = prevNeedsYouById.get(updated.id) ?? 0
       if (updated.needsYouCount > prevCount) {
         announcedBot = { name: updated.name, count: updated.needsYouCount }
+      }
+      if (
+        typeof updated.openChatsCount === 'number' &&
+        updated.openChatsCount !== prevBot?.openChatsCount
+      ) {
+        this.openChatsCountCache.set(updated.id, updated.openChatsCount)
       }
       botMap.set(updated.id, updated)
       const cached = this.avatarCache.get(updated.id)
@@ -3210,7 +3246,7 @@ export class BotFleetApp {
       actions.appendChild(moveBtn)
     }
 
-    const cachedChats = this.openChatsCountCache.get(helper.id) ?? null
+    const cachedChats = this.openChatsCountCache.get(helper.id) ?? helper.openChatsCount ?? null
     actions.appendChild(
       this.buildDrawerIconButton(helper, cachedChats, 'bf-tc-drawer-btn', msg)
     )
@@ -3497,6 +3533,16 @@ export class BotFleetApp {
     const group = el('span', 'bf-tc-status-group')
     const st = bot.state
 
+    const appendPausedIfNeeded = () => {
+      if (!bot.paused) return
+      const pausedBadge = el('span', 'bf-tc-status bf-tc-status--paused')
+      pausedBadge.dataset.botPaused = '1'
+      pausedBadge.title = msg.badgePaused
+      pausedBadge.setAttribute('aria-label', msg.badgePaused)
+      pausedBadge.appendChild(createStandbyIconSvg('bf-tc-status-svg'))
+      group.appendChild(pausedBadge)
+    }
+
     if (st === 'running_needs_you' || st === 'needs_you') {
       const cnt = Math.max(1, bot.needsYouCount)
       const label = `${msg.badgeNeedsYou} ${cnt}`
@@ -3516,6 +3562,7 @@ export class BotFleetApp {
         runBadge.appendChild(el('span', 'bf-tc-status-count', String(bot.runningWorkerCount)))
         group.appendChild(runBadge)
       }
+      appendPausedIfNeeded()
       return group
     }
 
@@ -3525,6 +3572,7 @@ export class BotFleetApp {
       badge.setAttribute('aria-label', msg.badgeError)
       badge.appendChild(createAlertTriangleSvg('bf-tc-status-svg'))
       group.appendChild(badge)
+      appendPausedIfNeeded()
       return group
     }
 
@@ -3537,6 +3585,7 @@ export class BotFleetApp {
       badge.appendChild(createGearSvg('bf-tc-status-svg'))
       badge.appendChild(el('span', 'bf-tc-status-count', String(cnt)))
       group.appendChild(badge)
+      appendPausedIfNeeded()
       return group
     }
 
@@ -3547,6 +3596,7 @@ export class BotFleetApp {
       badge.setAttribute('aria-label', label)
       badge.appendChild(createHourglassSvg('bf-tc-status-svg', false))
       group.appendChild(badge)
+      appendPausedIfNeeded()
       return group
     }
 
@@ -3556,6 +3606,7 @@ export class BotFleetApp {
       badge.setAttribute('aria-label', msg.badgeJustFinished)
       badge.appendChild(createCheckSvg('bf-tc-status-svg', false))
       group.appendChild(badge)
+      appendPausedIfNeeded()
       return group
     }
 
@@ -3567,6 +3618,7 @@ export class BotFleetApp {
     badge.appendChild(createPlannedSvg('bf-tc-status-svg'))
     badge.appendChild(el('span', 'bf-tc-status-count', String(cnt)))
     group.appendChild(badge)
+    appendPausedIfNeeded()
     return group
   }
 
@@ -3905,7 +3957,7 @@ export class BotFleetApp {
       headerActions.appendChild(moveBtn)
     }
 
-    const cachedChats = this.openChatsCountCache.get(bot.id) ?? null
+    const cachedChats = this.openChatsCountCache.get(bot.id) ?? bot.openChatsCount ?? null
     headerActions.appendChild(
       this.buildDrawerIconButton(bot, cachedChats, 'bf-tc-drawer-btn', msg)
     )
@@ -4277,7 +4329,10 @@ export class BotFleetApp {
     for (const bot of idleBots) {
       const unreadItems = this.getUnreadCompletionsForBot(snap, bot.id)
       const latestUnread = unreadItems[0] ?? null
-      const row = el('div', `bf-standby-row${latestUnread ? ' has-unread' : ''}`)
+      const row = el(
+        'div',
+        `bf-standby-row${latestUnread ? ' has-unread' : ''}${bot.paused ? ' is-paused' : ''}`
+      )
       row.dataset.botCard = bot.id
 
       // Primary action: click Bot body -> direct jump to Main Chat (zero grey specialty prose!)
@@ -4336,8 +4391,17 @@ export class BotFleetApp {
         row.appendChild(unreadBtn)
       }
 
+      if (bot.paused) {
+        const pausedBadge = el('span', 'bf-standby-paused-badge')
+        pausedBadge.dataset.botPaused = '1'
+        pausedBadge.title = msg.badgePaused
+        pausedBadge.setAttribute('aria-label', msg.badgePaused)
+        pausedBadge.appendChild(createStandbyIconSvg('bf-standby-paused-svg'))
+        row.appendChild(pausedBadge)
+      }
+
       // Secondary action: icon-only quiet [❐] for <=1/uncached, [❐ N] for >=2 cached windows
-      const cachedChats = this.openChatsCountCache.get(bot.id) ?? null
+      const cachedChats = this.openChatsCountCache.get(bot.id) ?? bot.openChatsCount ?? null
       row.appendChild(
         this.buildDrawerIconButton(bot, cachedChats, 'bf-standby-drawer-btn', msg)
       )

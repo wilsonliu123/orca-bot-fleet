@@ -54,6 +54,7 @@ import {
   createLockSvg,
   createPlannedSvg,
   createReplyAssistSvg,
+  createStandbyIconSvg,
   createWindowsStackSvg
 } from './svg-icons.ts'
 
@@ -2579,7 +2580,17 @@ export class CardDetailController {
     }
 
     const displayTitle = this.getLocalizedChatDisplayTitle(chat, msg)
-    const stateLabel = this.getChatStateLabel(chat.state, msg)
+    const lastTurnOutcome = !chat.closed && chat.state === 'idle' ? (chat.lastTurn?.outcome ?? null) : null
+    const baseStateLabel = this.getChatStateLabel(chat.state, msg)
+    const stateLabel =
+      lastTurnOutcome === 'failure'
+        ? `${baseStateLabel} · ${msg.detailChatsLastTurnFailed}`
+        : lastTurnOutcome === 'interruption'
+          ? `${baseStateLabel} · ${msg.detailChatsLastTurnInterrupted}`
+          : baseStateLabel
+    if (lastTurnOutcome) {
+      row.dataset.lastTurnOutcome = lastTurnOutcome
+    }
     const isHomeChat = Boolean(chat.home || chat.source === 'home')
 
     const mainBtn = el('button', 'bf-chat-main')
@@ -2599,7 +2610,13 @@ export class CardDetailController {
     const leadSlot = el('span', `bf-chat-lead-icon bf-chat-lead-icon--${chat.state}`)
     leadSlot.setAttribute('aria-hidden', 'true')
     if (isHomeChat) {
-      leadSlot.appendChild(createHomeChatSvg(`bf-chat-icon bf-chat-icon--home bf-chat-icon--${chat.state}`))
+      const homeOutcomeCls =
+        lastTurnOutcome === 'failure' || lastTurnOutcome === 'interruption'
+          ? ` bf-chat-icon--${lastTurnOutcome}`
+          : ''
+      leadSlot.appendChild(
+        createHomeChatSvg(`bf-chat-icon bf-chat-icon--home bf-chat-icon--${chat.state}${homeOutcomeCls}`)
+      )
     } else if (chat.source === 'collab') {
       const peerBot = this.resolveCollabPeerBotForChat(bot, chat)
       if (peerBot) {
@@ -2618,6 +2635,12 @@ export class CardDetailController {
       leadSlot.appendChild(createHourglassSvg('bf-chat-icon bf-chat-icon--waiting', false))
     } else if (chat.state === 'unread') {
       leadSlot.appendChild(createCheckSvg('bf-chat-icon bf-chat-icon--unread', false))
+    } else if (lastTurnOutcome === 'failure') {
+      leadSlot.appendChild(createAlertTriangleSvg('bf-chat-icon bf-chat-icon--failure'))
+    } else if (lastTurnOutcome === 'interruption') {
+      leadSlot.appendChild(createStandbyIconSvg('bf-chat-icon bf-chat-icon--interruption'))
+    } else if (lastTurnOutcome === 'success') {
+      leadSlot.appendChild(createCheckSvg('bf-chat-icon bf-chat-icon--success', false))
     } else {
       leadSlot.appendChild(createChatBubbleSvg('bf-chat-icon bf-chat-icon--idle'))
     }
@@ -2968,6 +2991,18 @@ export class CardDetailController {
         return
       }
 
+      if (res.ok && res.tabClosedIds?.includes(chat.id)) {
+        this.applyPostCloseChatsUpdate(bot, res)
+        this.showFeedback({
+          botId: bot.id,
+          kind: 'success',
+          role: 'status',
+          text: msg.detailChatsTabClosedSingle(displayTitle),
+          durationMs: DETAIL_FEEDBACK_SUCCESS_MS
+        })
+        return
+      }
+
       if (res.refused.length > 0) {
         if (res.chats && res.chats.ok) {
           this.applyPostCloseChatsUpdate(bot, res)
@@ -3085,16 +3120,25 @@ export class CardDetailController {
 
       this.applyPostCloseChatsUpdate(bot, res)
 
-      if (res.closedIds.length > 0 && res.refused.length === 0) {
+      const tabClosedCount = res.tabClosedIds?.length ?? 0
+      const succeededCount = res.closedIds.length + tabClosedCount
+
+      if (succeededCount > 0 && res.refused.length === 0) {
+        const text =
+          res.closedIds.length > 0 && tabClosedCount > 0
+            ? `${latestMsg.detailChatsClosedBatch(res.closedIds.length)} · ${latestMsg.detailChatsTabClosedBatch(tabClosedCount)}`
+            : res.closedIds.length > 0
+              ? latestMsg.detailChatsClosedBatch(res.closedIds.length)
+              : latestMsg.detailChatsTabClosedBatch(tabClosedCount)
         this.showFeedback({
           botId: bot.id,
           kind: 'success',
           role: 'status',
-          text: latestMsg.detailChatsClosedBatch(res.closedIds.length),
-          showViewHistory: true,
+          text,
+          showViewHistory: res.closedIds.length > 0,
           durationMs: DETAIL_FEEDBACK_SUCCESS_MS
         })
-      } else if (res.closedIds.length > 0 && res.refused.length > 0) {
+      } else if (succeededCount > 0 && res.refused.length > 0) {
         this.triggerRefusedFlash(
           bot,
           res.refused.map((r) => r.id)
@@ -3103,7 +3147,7 @@ export class CardDetailController {
           botId: bot.id,
           kind: 'warning',
           role: 'status',
-          text: latestMsg.detailChatsClosedPartial(res.closedIds.length, res.refused.length),
+          text: latestMsg.detailChatsClosedPartial(succeededCount, res.refused.length),
           refusedDetails: this.buildRefusedDetailEntries(res.refused, titleById, latestMsg),
           reasonsExpanded: false,
           durationMs: DETAIL_FEEDBACK_WARNING_MS

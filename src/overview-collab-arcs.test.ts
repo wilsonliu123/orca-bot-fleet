@@ -184,10 +184,10 @@ describe('overview-collab-arcs: Fix A1/A2 data pipeline, Scheme A under-card arc
     await fetchOrchestrationInboxLocal(runner, 120)
     runner.dispose()
 
-    assert.deepEqual(seenArgs[0], ['orchestration', 'inbox', '--limit', '150', '--json'])
-    assert.deepEqual(seenArgs[1], ['orchestration', 'inbox', '--limit', '150', '--json'])
-    assert.deepEqual(seenArgs[2], ['orchestration', 'inbox', '--limit', '1', '--json'])
-    assert.deepEqual(seenArgs[3], ['orchestration', 'inbox', '--limit', '120', '--json'])
+    assert.deepEqual(seenArgs[0], ['orchestration', 'inbox', '--limit', '150', '--environment', 'local', '--json'])
+    assert.deepEqual(seenArgs[1], ['orchestration', 'inbox', '--limit', '150', '--environment', 'local', '--json'])
+    assert.deepEqual(seenArgs[2], ['orchestration', 'inbox', '--limit', '1', '--environment', 'local', '--json'])
+    assert.deepEqual(seenArgs[3], ['orchestration', 'inbox', '--limit', '120', '--environment', 'local', '--json'])
     for (const args of seenArgs) {
       assert.equal(args.includes('--full'), false, 'Inbox fetch must NEVER pass --full')
     }
@@ -495,7 +495,7 @@ describe('overview-collab-arcs: Fix A1/A2 data pipeline, Scheme A under-card arc
 
       const inboxCall = cliCalls.find((c) => c[0] === 'orchestration' && c[1] === 'inbox')
       assert.ok(inboxCall, 'Expected orchestration inbox CLI call')
-      assert.deepEqual(inboxCall, ['orchestration', 'inbox', '--limit', '150', '--json'])
+      assert.deepEqual(inboxCall, ['orchestration', 'inbox', '--limit', '150', '--environment', 'local', '--json'])
       assert.equal(
         cliCalls.some((c) => c[0] === 'bot' && c[1] === 'chats'),
         false,

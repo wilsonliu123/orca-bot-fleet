@@ -66,6 +66,7 @@ export interface FleetBotItem {
   doneMeans?: string | null
   question: string | null
   wait: FleetItemWaitInfo | null
+  snoozedUntil?: number | null
   chatId: string | null
   chatKind: string | null
   prLink: WorkerPrLink | null
@@ -357,6 +358,8 @@ export interface FleetBotNode {
   lastActivityAt: number
   justFinishedAt: number | null
   specialty: string
+  paused?: boolean
+  openChatsCount?: number
 }
 
 export interface FleetGroup {
@@ -450,6 +453,14 @@ export interface FocusResult {
 
 export type BotChatState = 'blocked' | 'working' | 'waiting' | 'unread' | 'idle' | 'ended'
 
+export type BotChatLastTurnOutcome = 'success' | 'failure' | 'interruption'
+
+export interface BotChatLastTurn {
+  state: string
+  at: number | null
+  outcome: BotChatLastTurnOutcome | null
+}
+
 export type BotChatSource = 'home' | 'collab' | 'side'
 
 export type BotChatCloseRefusalCategory =
@@ -476,6 +487,7 @@ export interface FleetBotChatItem {
   closed: boolean
   source: BotChatSource
   lastActivityAt: number
+  lastTurn?: BotChatLastTurn
 }
 
 export interface FleetBotChatsResponse {
@@ -494,6 +506,7 @@ export interface FleetCloseBotChatsResponse {
   ok: boolean
   botId: string
   closedIds: string[]
+  tabClosedIds?: string[]
   refused: BotChatCloseRefusal[]
   chats?: FleetBotChatsResponse
   error?: string

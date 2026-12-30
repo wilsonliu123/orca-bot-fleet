@@ -1,5 +1,6 @@
 import type {
   BotChatCloseRefusalCategory,
+  BotChatLastTurn,
   BotChatSource,
   BotChatState,
   FleetBotChatItem
@@ -53,6 +54,7 @@ export interface RawBotChatInput {
   lastAsked?: string | null
   lastSaid?: string | null
   reason?: string | null
+  lastTurn?: BotChatLastTurn
 }
 
 export interface LiveChatStateHint {
@@ -380,6 +382,25 @@ function compareStringAsc(a: string, b: string): number {
   return a < b ? -1 : a > b ? 1 : 0
 }
 
+function inferColdStartStateFromLastTurn(
+  lastTurn: BotChatLastTurn | undefined
+): BotChatState | null {
+  if (!lastTurn) return null
+  const st = lastTurn.state.trim().toLowerCase()
+  if (st === 'blocked' || st === 'permission') return 'blocked'
+  if (
+    st === 'running' ||
+    st === 'working' ||
+    st === 'streaming' ||
+    st === 'in_progress' ||
+    st === 'in-progress'
+  ) {
+    return 'working'
+  }
+  if (st === 'waiting') return 'waiting'
+  return null
+}
+
 /**
  * Splits raw bot chats into sorted `openChats` and `closedChats`, merging live states & collab tags,
  * guaranteeing strict `home: true` uniqueness and deterministic 6-tier priority ordering.
@@ -427,7 +448,7 @@ export function buildBotChatItems(input: BuildBotChatItemsInput): BuildBotChatIt
       ? 'ended'
       : liveHint && liveHint.state !== 'ended'
         ? liveHint.state
-        : 'idle'
+        : (inferColdStartStateFromLastTurn(chat.lastTurn) ?? 'idle')
 
     const sanitized = sanitizeBotChatTitleAndSummary({
       title: chat.title,
@@ -450,7 +471,8 @@ export function buildBotChatItems(input: BuildBotChatItemsInput): BuildBotChatIt
       homeOf,
       closed: Boolean(chat.closed),
       source,
-      lastActivityAt: Number.isFinite(chat.lastActivityAt) ? chat.lastActivityAt : 0
+      lastActivityAt: Number.isFinite(chat.lastActivityAt) ? chat.lastActivityAt : 0,
+      ...(chat.lastTurn ? { lastTurn: chat.lastTurn } : {})
     }
 
     if (item.closed) {

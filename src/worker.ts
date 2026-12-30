@@ -69,6 +69,7 @@ import {
   fetchBotChatsLocal,
   fetchBotDoneItemsLocal,
   fetchBotItemShowRawLocal,
+  fetchBotListLocal,
   fetchBotOpenItemsLocal,
   fetchOrchestrationInboxLocal,
   fetchOrchestrationWorkersLocal,
@@ -179,6 +180,8 @@ interface InternalBotRecord {
   lastNeedsYouSyncAt: number
   itemsDirtySeq: number
   syncedItemsSeq: number
+  paused: boolean
+  openChatsCount: number | null
 }
 
 interface InternalWorkerRecord {
@@ -215,8 +218,16 @@ export interface FleetEngineOptions {
   panelTtlMs?: number
   justFinishedTtlMs?: number
   idleWalSweepCooldownMs?: number
+  botListSyncTtlMs?: number
   now?: () => number
   enableWatchers?: boolean
+}
+
+export function supportsAgentsListWorkspaceId(
+  api: { major?: number; minor?: number } | null | undefined
+): boolean {
+  if (!api || typeof api.major !== 'number' || typeof api.minor !== 'number') return false
+  return api.major > 1 || (api.major === 1 && api.minor >= 10)
 }
 
 export function getDefaultOrcaAppSupportDir(): string {
@@ -319,7 +330,9 @@ export class FleetEngine {
   private readonly panelTtlMs: number
   private readonly justFinishedTtlMs: number
   private readonly idleWalSweepCooldownMs: number
+  private readonly botListSyncTtlMs: number
   private readonly enableWatchers: boolean
+  private lastBotListSyncAt = 0
 
   readonly cliRunner: BoundedCliRunner
   readonly avatarLoader: AvatarLoader
@@ -449,6 +462,7 @@ export class FleetEngine {
     this.panelTtlMs = options?.panelTtlMs ?? 35_000
     this.justFinishedTtlMs = options?.justFinishedTtlMs ?? JUST_FINISHED_TTL_MS
     this.idleWalSweepCooldownMs = options?.idleWalSweepCooldownMs ?? 5_000
+    this.botListSyncTtlMs = options?.botListSyncTtlMs ?? 60_000
     this.enableWatchers = options?.enableWatchers ?? true
 
     this.cliRunner = new BoundedCliRunner({
@@ -661,6 +675,9 @@ export class FleetEngine {
     const priorityBots: InternalBotRecord[] = []
     const staleIdleBots: InternalBotRecord[] = []
     for (const bot of this.botsById.values()) {
+      if (bot.paused && bot.syncedItemsSeq >= 0 && !this.isBotItemsDirectlyDirty(bot)) {
+        continue
+      }
       const derived = deriveBotState(
         bot,
         this.getWorkersForBot(bot.meta.name),
@@ -691,7 +708,11 @@ export class FleetEngine {
       if (!this.hasActivePanels() || this.disposed) return
       this.lastIdleWalSweepAt = this.now()
       const stillStale = [...this.botsById.values()]
-        .filter((b) => this.isBotItemsWalStale(b) || this.isBotItemsDirectlyDirty(b))
+        .filter(
+          (b) =>
+            !(b.paused && b.syncedItemsSeq >= 0 && !this.isBotItemsDirectlyDirty(b)) &&
+            (this.isBotItemsWalStale(b) || this.isBotItemsDirectlyDirty(b))
+        )
         .sort((a, b) => b.lastActivityAt - a.lastActivityAt)
       for (const bot of stillStale) {
         this.scheduleBotNeedsYouRefresh(bot.meta.id)
@@ -723,15 +744,73 @@ export class FleetEngine {
     }
   }
 
+  private scheduleBotListSync(options?: { force?: boolean }): void {
+    if (!this.hasActivePanels() || this.disposed) return
+    const force = Boolean(options?.force)
+    if (
+      !force &&
+      this.lastBotListSyncAt > 0 &&
+      this.now() - this.lastBotListSyncAt < this.botListSyncTtlMs
+    ) {
+      return
+    }
+    this.cliRunner.scheduleLane('bot-list', async () => {
+      if (!this.hasActivePanels() || this.disposed) return
+      if (
+        !force &&
+        this.lastBotListSyncAt > 0 &&
+        this.now() - this.lastBotListSyncAt < this.botListSyncTtlMs
+      ) {
+        return
+      }
+      try {
+        const entries = await fetchBotListLocal(this.cliRunner)
+        this.lastBotListSyncAt = this.now()
+        for (const entry of entries) {
+          const botId =
+            (entry.id && this.botsById.has(entry.id) ? entry.id : undefined) ??
+            (entry.name ? this.botIdByNameLower.get(entry.name.toLowerCase()) : undefined)
+          if (!botId) continue
+          const bot = this.botsById.get(botId)
+          if (!bot) continue
+          const wasPaused = bot.paused
+          let changed = false
+          if (bot.paused !== entry.paused) {
+            bot.paused = entry.paused
+            changed = true
+          }
+          if (entry.chatsCount !== null && bot.openChatsCount !== entry.chatsCount) {
+            bot.openChatsCount = entry.chatsCount
+            changed = true
+          }
+          if (changed) {
+            this.markBotDirty(botId)
+          }
+          if (wasPaused && !bot.paused) {
+            this.markBotItemsDirty(bot)
+            this.scheduleBotNeedsYouRefresh(botId)
+          }
+        }
+      } catch {
+        // Keep last known paused/chatsCount state on transient CLI failure
+      }
+    })
+  }
+
   private async runBackgroundReconcile(): Promise<void> {
     if (!this.hasActivePanels() || this.disposed) return
     await this.syncHostWorkspaces()
     this.scheduleWorktreePsRefresh()
+    this.scheduleBotListSync()
     this.probeBotItemsWalFingerprint()
     // Refresh open items for active/unread/dirty/WAL-stale bots immediately; rotate other stale idle bots gently
+    // Skip periodic polling for paused bots once initial sync has succeeded (preserving existing needs_you cache).
     const staleIdleBotIds: string[] = []
     const walStaleIdleBots: InternalBotRecord[] = []
     for (const bot of this.botsById.values()) {
+      if (bot.paused && bot.syncedItemsSeq >= 0 && !this.isBotItemsDirectlyDirty(bot)) {
+        continue
+      }
       const workers = this.getWorkersForBot(bot.meta.name)
       const derived = deriveBotState(bot, workers, this.collabByBotId.get(bot.meta.id))
       if (derived.state !== 'idle' || bot.unread || this.isBotItemsDirectlyDirty(bot)) {
@@ -791,7 +870,9 @@ export class FleetEngine {
           lastNeedsYouCliStartedAt: 0,
           lastNeedsYouSyncAt: 0,
           itemsDirtySeq: 0,
-          syncedItemsSeq: -1
+          syncedItemsSeq: -1,
+          paused: false,
+          openChatsCount: null
         })
       }
       this.dirtyBotIds.add(meta.id)
@@ -1248,13 +1329,51 @@ export class FleetEngine {
   private async hydrateWorkerAgentsMeta(worker: InternalWorkerRecord): Promise<boolean> {
     if (!worker.workspaceListId || !this.orca.host.has('agents.list')) return false
     try {
-      const res = await this.orca.host.call('agents.list', {
-        workspaceId: worker.workspaceListId
-      })
+      let candidates: Array<{
+        terminalId: string | null
+        title: string | null
+        agent: string | null
+        state: 'working' | 'blocked' | 'waiting' | 'done'
+        stateStartedAt: number
+        sessionId?: string | null
+        task?: { title: string } | null
+        workspaceId?: string | null
+        workspaceListId?: string | null
+      }> = []
+
+      if (supportsAgentsListWorkspaceId(this.orca.api)) {
+        const res = await this.orca.host.call('agents.list', {
+          workspaceId: worker.workspaceListId
+        })
+        candidates = res.agents ?? []
+      } else {
+        // Host API 1.2..1.9 does not accept `{ workspaceId }`; call zero-param `agents.list()`
+        // and filter locally by workspaceId (or sessionId / focused workspace fallback).
+        const res = await this.orca.host.call('agents.list')
+        const rawAgents = (res.agents ?? []) as typeof candidates
+        const hasWorkspaceTag = rawAgents.some(
+          (a) =>
+            (typeof a.workspaceId === 'string' && a.workspaceId.trim().length > 0) ||
+            (typeof a.workspaceListId === 'string' && a.workspaceListId.trim().length > 0)
+        )
+        if (hasWorkspaceTag) {
+          candidates = rawAgents.filter(
+            (a) => a.workspaceId === worker.workspaceListId || a.workspaceListId === worker.workspaceListId
+          )
+        } else if (worker.sessionId) {
+          candidates = rawAgents.filter((a) => a.sessionId === worker.sessionId)
+        } else if (this.orca.host.has('workspace.readContext')) {
+          const ctx = await this.orca.host.call('workspace.readContext').catch(() => null)
+          if (ctx?.workspaceId && ctx.workspaceId === worker.workspaceListId) {
+            candidates = rawAgents
+          }
+        }
+      }
+
       const primary =
-        res.agents.find((a) => a.state === 'working') ??
-        res.agents.find((a) => a.state === 'blocked' || a.state === 'waiting') ??
-        res.agents[0]
+        candidates.find((a) => a.state === 'working') ??
+        candidates.find((a) => a.state === 'blocked' || a.state === 'waiting') ??
+        candidates[0]
       if (!primary) return false
       let metaChanged = false
       if (isPtyTerminalHandle(primary.terminalId) && worker.terminalId !== primary.terminalId) {
@@ -1547,7 +1666,9 @@ export class FleetEngine {
       const cliStartedAt = this.now()
       const fetchSeq = this.itemsDirtySeq
       try {
-        const parsed = await fetchBotOpenItemsLocal(this.cliRunner, currentBot.meta.name)
+        const parsed = await fetchBotOpenItemsLocal(this.cliRunner, currentBot.meta.name, {
+          nowMs: cliStartedAt
+        })
         this.cliUnavailable = false
         this.applyOpenItems(botId, parsed, cliStartedAt, fetchSeq)
       } catch {
@@ -2136,7 +2257,9 @@ export class FleetEngine {
       workers,
       lastActivityAt: bot.lastActivityAt,
       justFinishedAt: bot.justFinishedAt,
-      specialty: bot.meta.specialty
+      specialty: bot.meta.specialty,
+      ...(bot.paused ? { paused: true } : {}),
+      ...(typeof bot.openChatsCount === 'number' ? { openChatsCount: bot.openChatsCount } : {})
     }
   }
 
@@ -2221,7 +2344,7 @@ export class FleetEngine {
         number: item.number,
         title: truncateDetailText(item.title, 120),
         waitText: item.wait?.text ? truncateDetailText(item.wait.text, 200) : null,
-        waitAt: item.wait?.at ?? null,
+        waitAt: item.wait?.at ?? item.snoozedUntil ?? null,
         chatId: item.chatId,
         prLink: item.prLink,
         targetPeerBotId: peerRec ? peerRec.meta.id : null,
@@ -2261,7 +2384,9 @@ export class FleetEngine {
     const waitAt =
       item.wait && typeof item.wait.at === 'number' && Number.isFinite(item.wait.at)
         ? item.wait.at
-        : null
+        : typeof item.snoozedUntil === 'number' && Number.isFinite(item.snoozedUntil)
+          ? item.snoozedUntil
+          : null
     const dispatchRefs = Array.isArray(item.dispatchRefs)
       ? item.dispatchRefs.slice(0, MAX_ITEM_DISPATCH_REFS)
       : []
@@ -3616,6 +3741,11 @@ export class FleetEngine {
         collabChatIds
       })
 
+      if (bot.openChatsCount !== openChats.length) {
+        bot.openChatsCount = openChats.length
+        this.markBotDirty(botId)
+      }
+
       return {
         ok: true,
         botId,
@@ -3683,6 +3813,7 @@ export class FleetEngine {
           ok: false,
           botId,
           closedIds: result.closedIds,
+          ...(result.tabClosedIds.length > 0 ? { tabClosedIds: result.tabClosedIds } : {}),
           refused: categorizedRefused,
           ...(result.error ? { error: result.error } : {})
         }
@@ -3709,6 +3840,7 @@ export class FleetEngine {
         ok: true,
         botId,
         closedIds: result.closedIds,
+        ...(result.tabClosedIds.length > 0 ? { tabClosedIds: result.tabClosedIds } : {}),
         refused: categorizedRefused,
         chats
       }
@@ -3791,6 +3923,7 @@ export class FleetEngine {
           } else {
             this.scheduleWorktreePsRefresh()
           }
+          this.scheduleBotListSync()
           this.probeBotItemsWalFingerprint()
           this.scheduleStaleOpenItemsRefresh({
             includeIdleWalStale: true,
@@ -3815,6 +3948,7 @@ export class FleetEngine {
           if (this.orchDirtyWhileHidden) {
             this.orchDirtyWhileHidden = false
             this.scheduleWorktreePsRefresh()
+            this.scheduleBotListSync()
           }
           this.probeBotItemsWalFingerprint()
           this.scheduleStaleOpenItemsRefresh({
@@ -3841,6 +3975,7 @@ export class FleetEngine {
           this.markAllBotItemsStale()
           if (this.hasActivePanels()) {
             this.scheduleWorktreePsRefresh()
+            this.scheduleBotListSync({ force: true })
             this.scheduleStaleOpenItemsRefresh({
               includeIdleWalStale: true,
               respectIdleCooldown: false

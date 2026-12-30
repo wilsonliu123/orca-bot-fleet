@@ -1,4 +1,10 @@
-import type { FleetBotItem, FleetPeerEdge, WorkerRunState } from './protocol.ts'
+import type {
+  BotChatLastTurn,
+  BotChatLastTurnOutcome,
+  FleetBotItem,
+  FleetPeerEdge,
+  WorkerRunState
+} from './protocol.ts'
 
 export const DEFAULT_STALE_ASK_MS = 45 * 60 * 1000
 export const DEFAULT_INACTIVE_ASK_GRACE_MS = 3 * 60 * 1000
@@ -39,6 +45,7 @@ export interface ParsedBotChatEntry {
   lastAsked?: string | null
   lastSaid?: string | null
   reason?: string | null
+  lastTurn?: BotChatLastTurn
 }
 
 export interface SessionLookupEntry {
@@ -192,6 +199,37 @@ export function parseOrchestrationInboxPayload(payload: unknown): ParsedInboxMes
   return out
 }
 
+function normalizeBotChatLastTurnOutcome(raw: unknown): BotChatLastTurnOutcome | null {
+  if (typeof raw !== 'string') return null
+  const lower = raw.trim().toLowerCase()
+  if (lower === 'success' || lower === 'ok' || lower === 'completed') return 'success'
+  if (lower === 'failure' || lower === 'failed' || lower === 'error') return 'failure'
+  if (
+    lower === 'interruption' ||
+    lower === 'interrupted' ||
+    lower === 'cancelled' ||
+    lower === 'canceled' ||
+    lower === 'aborted'
+  ) {
+    return 'interruption'
+  }
+  return null
+}
+
+function parseBotChatLastTurn(raw: unknown): BotChatLastTurn | undefined {
+  if (!raw || typeof raw !== 'object') return undefined
+  const rec = raw as Record<string, unknown>
+  const state = typeof rec.state === 'string' ? rec.state.trim().toLowerCase() : ''
+  const at = parseInboxTimestamp(rec.at)
+  const outcome = normalizeBotChatLastTurnOutcome(rec.outcome)
+  if (!state && outcome === null) return undefined
+  return {
+    state: state || 'settled',
+    at,
+    outcome
+  }
+}
+
 export function parseBotChatsPayload(payload: unknown): ParsedBotChatEntry[] {
   const root = payload as { ok?: boolean; result?: { chats?: unknown[] } } | null
   if (!root?.ok || !Array.isArray(root.result?.chats)) return []
@@ -221,6 +259,7 @@ export function parseBotChatsPayload(payload: unknown): ParsedBotChatEntry[] {
         : typeof rec.home_of === 'string' && rec.home_of.trim()
           ? rec.home_of.trim()
           : null
+    const lastTurn = parseBotChatLastTurn(rec.lastTurn ?? rec.last_turn)
     out.push({
       id,
       title: typeof rec.title === 'string' && rec.title.trim() ? rec.title.trim() : null,
@@ -230,7 +269,8 @@ export function parseBotChatsPayload(payload: unknown): ParsedBotChatEntry[] {
       lastActivityAt: typeof rec.lastActivityAt === 'number' ? rec.lastActivityAt : 0,
       ...(lastAsked !== null ? { lastAsked } : {}),
       ...(lastSaid !== null ? { lastSaid } : {}),
-      ...(reason !== null ? { reason } : {})
+      ...(reason !== null ? { reason } : {}),
+      ...(lastTurn !== undefined ? { lastTurn } : {})
     })
   }
   return out

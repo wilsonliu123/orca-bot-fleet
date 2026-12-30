@@ -990,7 +990,40 @@ function parseItemQuestion(raw: unknown): string | null {
   return `${chars.slice(0, MAX_ITEM_QUESTION_CHARS - 1).join('').trimEnd()}…`
 }
 
-export function parseBotOpenItemsPayload(payload: unknown): ParsedBotOpenItems {
+export const WORKTREE_PS_MAX_LIMIT = 500
+export const ORCH_WORKERS_MAX_PAGES = 5
+export const BOT_OPEN_ITEMS_PAGE_LIMIT = 100
+export const BOT_OPEN_ITEMS_MAX_PAGES = 5
+export const BOT_ITEM_SHOW_MAX_EXTRA_PAGES = 10
+
+function normalizeSafeCliCursor(raw: unknown): string | null {
+  if (typeof raw !== 'string') return null
+  const trimmed = raw.trim()
+  if (!trimmed || trimmed.startsWith('-') || /[\s\x00-\x1f\x7f]/.test(trimmed)) return null
+  return trimmed
+}
+
+function parseOptionalEpochMs(raw: unknown): number | null {
+  if (typeof raw === 'number' && Number.isFinite(raw) && raw > 0) {
+    return raw
+  }
+  if (typeof raw === 'string') {
+    const trimmed = raw.trim()
+    if (!trimmed) return null
+    if (/^\d+(?:\.\d+)?$/.test(trimmed)) {
+      const n = Number(trimmed)
+      if (Number.isFinite(n) && n > 0) return n
+    }
+    const parsed = Date.parse(trimmed)
+    if (Number.isFinite(parsed) && parsed > 0) return parsed
+  }
+  return null
+}
+
+export function parseBotOpenItemsPayload(
+  payload: unknown,
+  nowMs = Date.now()
+): ParsedBotOpenItems {
   const root = payload as { ok?: boolean; result?: { items?: unknown[] } } | null
   const needsYouItems: FleetNeedsYouItem[] = []
   const waitingItems: FleetBotItem[] = []
@@ -1006,8 +1039,13 @@ export function parseBotOpenItemsPayload(payload: unknown): ParsedBotOpenItems {
     const item = raw as Record<string, unknown>
     const uid = typeof item.uid === 'string' && item.uid.trim() ? item.uid.trim() : ''
     if (!uid) continue
-    const status = normalizeBotItemStatus(item.status)
-    if (!status) continue
+    const rawStatus = normalizeBotItemStatus(item.status)
+    if (!rawStatus) continue
+    const snoozedUntil = parseOptionalEpochMs(item.snoozedUntil)
+    const isActiveSnooze = snoozedUntil !== null && snoozedUntil > nowMs
+    // Future-snoozed needs_you items stay visible in calm waiting state without lighting urgent bells.
+    const status: BotItemStatus =
+      rawStatus === 'needs_you' && isActiveSnooze ? 'waiting' : rawStatus
     const chat =
       item.chat && typeof item.chat === 'object' ? (item.chat as Record<string, unknown>) : null
     const links = Array.isArray(item.links) ? item.links : []
@@ -1038,6 +1076,7 @@ export function parseBotOpenItemsPayload(payload: unknown): ParsedBotOpenItems {
       doneMeans,
       question,
       wait,
+      ...(snoozedUntil !== null ? { snoozedUntil } : {}),
       chatId,
       chatKind,
       prLink,
@@ -1347,24 +1386,135 @@ export function parseBotNeedsYouItemsPayload(payload: unknown): FleetNeedsYouIte
   return parseBotOpenItemsPayload(payload).needsYouItems
 }
 
+export interface ParsedBotListEntry {
+  id: string
+  name: string
+  paused: boolean
+  chatsCount: number | null
+}
+
+export function parseBotListPayload(payload: unknown): ParsedBotListEntry[] {
+  const root = payload as { ok?: boolean; result?: { bots?: unknown[] } } | null
+  if (!root?.ok || !Array.isArray(root.result?.bots)) return []
+  const out: ParsedBotListEntry[] = []
+  for (const raw of root.result.bots) {
+    if (!raw || typeof raw !== 'object') continue
+    const rec = raw as Record<string, unknown>
+    const id = typeof rec.id === 'string' && rec.id.trim() ? rec.id.trim() : ''
+    const name = typeof rec.name === 'string' && rec.name.trim() ? rec.name.trim() : ''
+    if (!id && !name) continue
+    const chatsObj =
+      rec.chats && typeof rec.chats === 'object' ? (rec.chats as Record<string, unknown>) : null
+    const rawCount = chatsObj?.count
+    const chatsCount =
+      typeof rawCount === 'number' && Number.isFinite(rawCount) && rawCount >= 0
+        ? Math.trunc(rawCount)
+        : null
+    out.push({
+      id,
+      name,
+      paused: Boolean(rec.paused),
+      chatsCount
+    })
+  }
+  return out
+}
+
+export async function fetchBotListLocal(runner: BoundedCliRunner): Promise<ParsedBotListEntry[]> {
+  const payload = await runner.runJson(['bot', 'list', '--environment', 'local', '--json'])
+  return parseBotListPayload(payload)
+}
+
 export async function fetchWorktreePsLocal(
   runner: BoundedCliRunner
 ): Promise<ParsedWorktreePsEntry[]> {
-  const payload = await runner.runJson(['worktree', 'ps', '--environment', 'local', '--json'])
+  const payload = (await runner.runJson([
+    'worktree',
+    'ps',
+    '--environment',
+    'local',
+    '--json'
+  ])) as {
+    ok?: boolean
+    result?: { worktrees?: unknown[]; truncated?: unknown; totalCount?: unknown }
+  } | null
+
+  const firstList = Array.isArray(payload?.result?.worktrees) ? payload!.result!.worktrees : null
+  const totalCount =
+    typeof payload?.result?.totalCount === 'number' && Number.isFinite(payload.result.totalCount)
+      ? Math.trunc(payload.result.totalCount)
+      : 0
+
+  if (
+    payload?.ok === true &&
+    payload.result?.truncated === true &&
+    firstList !== null &&
+    totalCount > firstList.length
+  ) {
+    const boundedLimit = Math.min(
+      WORKTREE_PS_MAX_LIMIT,
+      Math.max(firstList.length + 1, totalCount)
+    )
+    try {
+      const fullPayload = (await runner.runJson([
+        'worktree',
+        'ps',
+        '--limit',
+        String(boundedLimit),
+        '--environment',
+        'local',
+        '--json'
+      ])) as { ok?: boolean; result?: { worktrees?: unknown[] } } | null
+      if (fullPayload?.ok === true && Array.isArray(fullPayload.result?.worktrees)) {
+        return parseWorktreePsPayload(fullPayload)
+      }
+    } catch {
+      // Fall back safely to the initial page on transient error
+    }
+  }
+
   return parseWorktreePsPayload(payload)
 }
 
 export async function fetchOrchestrationWorkersLocal(
   runner: BoundedCliRunner
 ): Promise<ParsedOrchestrationWorker[]> {
-  const payload = await runner.runJson([
-    'orchestration',
-    'worker-list',
-    '--environment',
-    'local',
-    '--json'
-  ])
-  return parseOrchestrationWorkersPayload(payload)
+  const merged: ParsedOrchestrationWorker[] = []
+  const seenKeys = new Set<string>()
+  const seenCursors = new Set<string>()
+  let cursor: string | null = null
+
+  for (let page = 0; page < ORCH_WORKERS_MAX_PAGES; page += 1) {
+    const args = ['orchestration', 'worker-list', '--terminal-state', 'active']
+    if (cursor) {
+      args.push('--cursor', cursor)
+    }
+    args.push('--environment', 'local', '--json')
+
+    let payload: unknown
+    try {
+      payload = await runner.runJson(args)
+    } catch (err) {
+      if (page === 0) throw err
+      break
+    }
+
+    const parsed = parseOrchestrationWorkersPayload(payload)
+    for (const w of parsed) {
+      const dedupeKey = w.dispatchId || `${w.workspacePath}::${w.terminal ?? ''}`
+      if (seenKeys.has(dedupeKey)) continue
+      seenKeys.add(dedupeKey)
+      merged.push(w)
+    }
+
+    const root = payload as { ok?: boolean; result?: { nextCursor?: unknown } } | null
+    const nextCursor = root?.ok === true ? normalizeSafeCliCursor(root.result?.nextCursor) : null
+    if (!nextCursor || seenCursors.has(nextCursor)) break
+    seenCursors.add(nextCursor)
+    cursor = nextCursor
+  }
+
+  return merged
 }
 
 export const DEFAULT_INBOX_LIMIT = 150
@@ -1380,6 +1530,8 @@ export async function fetchOrchestrationInboxLocal(
     'inbox',
     '--limit',
     String(Math.max(1, Math.min(MAX_INBOX_LIMIT, limit))),
+    '--environment',
+    'local',
     '--json'
   ])
   return parseOrchestrationInboxPayload(payload)
@@ -1387,21 +1539,73 @@ export async function fetchOrchestrationInboxLocal(
 
 export async function fetchBotOpenItemsLocal(
   runner: BoundedCliRunner,
-  botName: string
+  botName: string,
+  options?: { nowMs?: number }
 ): Promise<ParsedBotOpenItems> {
-  const payload = await runner.runJson([
-    'bot',
-    'item',
-    'list',
-    '--bot',
-    botName,
-    '--status',
-    OPEN_ITEM_STATUSES_ARG,
-    '--environment',
-    'local',
-    '--json'
-  ])
-  return parseBotOpenItemsPayload(payload)
+  const mergedRawItems: unknown[] = []
+  const seenUids = new Set<string>()
+  const seenCursors = new Set<string>()
+  let cursor: string | null = null
+  let ok = false
+
+  for (let page = 0; page < BOT_OPEN_ITEMS_MAX_PAGES; page += 1) {
+    const args = [
+      'bot',
+      'item',
+      'list',
+      '--bot',
+      botName,
+      '--status',
+      OPEN_ITEM_STATUSES_ARG,
+      '--limit',
+      String(BOT_OPEN_ITEMS_PAGE_LIMIT)
+    ]
+    if (cursor) {
+      args.push('--cursor', cursor)
+    }
+    args.push('--environment', 'local', '--json')
+
+    let payload: unknown
+    try {
+      payload = await runner.runJson(args)
+    } catch (err) {
+      if (page === 0) throw err
+      break
+    }
+
+    const root = payload as {
+      ok?: boolean
+      result?: { items?: unknown[]; nextCursor?: unknown }
+    } | null
+    if (!root?.ok || !Array.isArray(root.result?.items)) {
+      if (page === 0) {
+        return parseBotOpenItemsPayload(payload, options?.nowMs)
+      }
+      break
+    }
+
+    ok = true
+    for (const raw of root.result.items) {
+      if (!raw || typeof raw !== 'object') continue
+      const uid =
+        typeof (raw as Record<string, unknown>).uid === 'string'
+          ? ((raw as Record<string, unknown>).uid as string).trim()
+          : ''
+      if (!uid || seenUids.has(uid)) continue
+      seenUids.add(uid)
+      mergedRawItems.push(raw)
+    }
+
+    const nextCursor = normalizeSafeCliCursor(root.result.nextCursor)
+    if (!nextCursor || seenCursors.has(nextCursor)) break
+    seenCursors.add(nextCursor)
+    cursor = nextCursor
+  }
+
+  return parseBotOpenItemsPayload(
+    ok ? { ok: true, result: { items: mergedRawItems } } : null,
+    options?.nowMs
+  )
 }
 
 export async function fetchBotNeedsYouItemsLocal(
@@ -1545,6 +1749,7 @@ export async function activateWorktreeLocal(
 export interface CloseBotChatsLocalResult {
   ok: boolean
   closedIds: string[]
+  tabClosedIds: string[]
   refused: Array<{ id: string; reason: string }>
   error?: string
 }
@@ -1625,7 +1830,7 @@ export async function closeBotChatsLocal(
   }
 
   if (normalizedIds.length === 0) {
-    return { ok: false, closedIds: [], refused: [] }
+    return { ok: false, closedIds: [], tabClosedIds: [], refused: [] }
   }
 
   const args = [
@@ -1651,7 +1856,7 @@ export async function closeBotChatsLocal(
   const errMsg = extractCliErrorMessage(payload?.error)
   if (errMsg && /unknown\s+command/i.test(errMsg)) {
     botChatsCloseSupportCache.set(runner, false)
-    return { ok: false, closedIds: [], refused: [], error: errMsg }
+    return { ok: false, closedIds: [], tabClosedIds: [], refused: [], error: errMsg }
   }
 
   const rawChats = Array.isArray(payload?.result?.chats) ? payload!.result!.chats : null
@@ -1659,12 +1864,14 @@ export async function closeBotChatsLocal(
     return {
       ok: false,
       closedIds: [],
+      tabClosedIds: [],
       refused: [],
       error: errMsg || 'Invalid close response'
     }
   }
 
   const closedIds: string[] = []
+  const tabClosedIds: string[] = []
   const refused: Array<{ id: string; reason: string }> = []
   for (const entry of rawChats) {
     if (!entry || typeof entry !== 'object') continue
@@ -1682,23 +1889,58 @@ export async function closeBotChatsLocal(
     const reason = typeof rec.reason === 'string' ? rec.reason.trim() : ''
     if (status === 'closed') {
       closedIds.push(id)
+    } else if (status === 'tab-closed') {
+      tabClosedIds.push(id)
     } else {
       refused.push({ id, reason: reason || status || 'refused' })
     }
   }
 
-  const ok = Boolean(payload?.ok) || closedIds.length > 0 || refused.length > 0
+  const ok =
+    Boolean(payload?.ok) ||
+    closedIds.length > 0 ||
+    tabClosedIds.length > 0 ||
+    refused.length > 0
   return {
     ok,
     closedIds,
+    tabClosedIds,
     refused,
     ...(errMsg && !ok ? { error: errMsg } : {})
   }
 }
 
+const NUMERIC_EVENT_ID_RE = /^e(\d+)$/
+
+function getRawEventId(ev: unknown): string {
+  if (!ev || typeof ev !== 'object') return ''
+  const id = (ev as Record<string, unknown>).id
+  return typeof id === 'string' ? id.trim() : ''
+}
+
+function appendUniqueRawEvents(
+  target: unknown[],
+  incoming: readonly unknown[],
+  seenIds: Set<string>
+): void {
+  for (const ev of incoming) {
+    const id = getRawEventId(ev)
+    if (id) {
+      if (seenIds.has(id)) continue
+      seenIds.add(id)
+    }
+    target.push(ev)
+  }
+}
+
 /**
- * On-demand single-item inspection via `orca bot item show <n> --environment local --json`.
+ * On-demand single-item inspection via `orca bot item show <n> [--after <eventId>] --environment local --json`.
  * Never called on background polling hot paths.
+ * Handles Orca's 50-event ascending pagination safely:
+ * - Single-jumps via `--after e<n-1>` when `item.question.eventId` is beyond page 1.
+ * - Falls back to bounded `nextCursor` pagination with cycle & flag-injection guards.
+ * - When `question.eventId` is absent and `nextCursor` exists, paginates to the tail so
+ *   reverse scanning never picks stale page-1 events.
  */
 export async function fetchBotItemShowRawLocal(
   runner: BoundedCliRunner,
@@ -1707,11 +1949,247 @@ export async function fetchBotItemShowRawLocal(
   if (!Number.isSafeInteger(itemNumber) || itemNumber <= 0) {
     throw new Error('Invalid itemNumber')
   }
-  return await runner.runJson(
-    ['bot', 'item', 'show', String(itemNumber), '--environment', 'local', '--json'],
-    DEFAULT_CLI_TIMEOUT_MS,
-    { allowNonZeroJson: true }
-  )
+
+  const runShow = (afterEventId?: string) => {
+    const args = ['bot', 'item', 'show', String(itemNumber)]
+    if (afterEventId) {
+      args.push('--after', afterEventId)
+    }
+    args.push('--environment', 'local', '--json')
+    return runner.runJson(args, DEFAULT_CLI_TIMEOUT_MS, { allowNonZeroJson: true })
+  }
+
+  const page1 = (await runShow()) as {
+    ok?: unknown
+    result?: {
+      item?: Record<string, unknown>
+      events?: unknown[]
+      nextCursor?: unknown
+    }
+  } | null
+
+  if (
+    !page1 ||
+    typeof page1 !== 'object' ||
+    page1.ok !== true ||
+    !page1.result ||
+    typeof page1.result !== 'object' ||
+    !page1.result.item ||
+    typeof page1.result.item !== 'object'
+  ) {
+    return page1
+  }
+
+  const item = page1.result.item
+  const rawStatus = typeof item.status === 'string' ? item.status.trim().toLowerCase() : ''
+  if (rawStatus !== 'needs_you' && rawStatus !== 'needs-you') {
+    return page1
+  }
+
+  const firstCursor = normalizeSafeCliCursor(page1.result.nextCursor)
+  if (!firstCursor) {
+    return page1
+  }
+
+  const page1Events = Array.isArray(page1.result.events) ? page1.result.events : []
+  const mergedEvents: unknown[] = []
+  const seenEventIds = new Set<string>()
+  appendUniqueRawEvents(mergedEvents, page1Events, seenEventIds)
+
+  const questionObj =
+    item.question && typeof item.question === 'object'
+      ? (item.question as Record<string, unknown>)
+      : null
+  const questionEventId =
+    typeof questionObj?.eventId === 'string' && questionObj.eventId.trim()
+      ? questionObj.eventId.trim()
+      : null
+
+  let latestItem: Record<string, unknown> = item
+  const seenCursors = new Set<string>()
+
+  // Fast path A: explicit question.eventId
+  if (questionEventId) {
+    if (seenEventIds.has(questionEventId)) {
+      return page1
+    }
+
+    const numMatch = NUMERIC_EVENT_ID_RE.exec(questionEventId)
+    if (numMatch) {
+      const targetNum = Number(numMatch[1])
+      if (Number.isSafeInteger(targetNum) && targetNum >= 2) {
+        const jumpAfter = `e${targetNum - 1}`
+        try {
+          const jumped = (await runShow(jumpAfter)) as {
+            ok?: unknown
+            result?: { item?: Record<string, unknown>; events?: unknown[] }
+          } | null
+          if (jumped?.ok === true && jumped.result && Array.isArray(jumped.result.events)) {
+            if (jumped.result.item && typeof jumped.result.item === 'object') {
+              latestItem = jumped.result.item
+            }
+            const jumpedIds = new Set<string>()
+            for (const ev of jumped.result.events) {
+              const id = getRawEventId(ev)
+              if (id) jumpedIds.add(id)
+            }
+            if (jumpedIds.has(questionEventId)) {
+              appendUniqueRawEvents(mergedEvents, jumped.result.events, seenEventIds)
+              return {
+                ...page1,
+                result: {
+                  ...page1.result,
+                  item: latestItem,
+                  events: mergedEvents
+                }
+              }
+            }
+          }
+        } catch {
+          // Fall through to bounded nextCursor pagination below
+        }
+      }
+    }
+
+    // Fallback bounded pagination along nextCursor until questionEventId is found
+    let cursor: string | null = firstCursor
+    for (let page = 0; page < BOT_ITEM_SHOW_MAX_EXTRA_PAGES && cursor; page += 1) {
+      if (seenCursors.has(cursor)) break
+      seenCursors.add(cursor)
+      let nextPayload: {
+        ok?: unknown
+        result?: { item?: Record<string, unknown>; events?: unknown[]; nextCursor?: unknown }
+      } | null
+      try {
+        nextPayload = (await runShow(cursor)) as typeof nextPayload
+      } catch {
+        break
+      }
+      if (!nextPayload || nextPayload.ok !== true || !nextPayload.result) break
+      if (nextPayload.result.item && typeof nextPayload.result.item === 'object') {
+        latestItem = nextPayload.result.item
+      }
+      const nextEvents = Array.isArray(nextPayload.result.events) ? nextPayload.result.events : []
+      appendUniqueRawEvents(mergedEvents, nextEvents, seenEventIds)
+      if (seenEventIds.has(questionEventId)) {
+        break
+      }
+      cursor = normalizeSafeCliCursor(nextPayload.result.nextCursor)
+    }
+
+    return {
+      ...page1,
+      result: {
+        ...page1.result,
+        item: latestItem,
+        events: mergedEvents
+      }
+    }
+  }
+
+  // Path B: no explicit question.eventId — paginate along nextCursor to the tail
+  let cursor: string | null = firstCursor
+  let truncatedAtCap = false
+
+  for (let page = 0; page < BOT_ITEM_SHOW_MAX_EXTRA_PAGES && cursor; page += 1) {
+    if (seenCursors.has(cursor)) {
+      cursor = null
+      break
+    }
+    seenCursors.add(cursor)
+    let nextPayload: {
+      ok?: unknown
+      error?: unknown
+      result?: { item?: Record<string, unknown>; events?: unknown[]; nextCursor?: unknown }
+    } | null
+    try {
+      nextPayload = (await runShow(cursor)) as typeof nextPayload
+    } catch (err) {
+      // Fail-closed: never return an incomplete prefix that could resurrect an ancient page-1 ask.
+      return {
+        ok: false,
+        error: extractCliErrorMessage(err) || 'Failed to paginate bot item show events'
+      }
+    }
+    if (
+      !nextPayload ||
+      nextPayload.ok !== true ||
+      !nextPayload.result ||
+      !Array.isArray(nextPayload.result.events)
+    ) {
+      return {
+        ok: false,
+        error: extractCliErrorMessage(nextPayload?.error) || 'Incomplete bot item show page'
+      }
+    }
+    if (nextPayload.result.item && typeof nextPayload.result.item === 'object') {
+      latestItem = nextPayload.result.item
+    }
+    const nextEvents = nextPayload.result.events
+    appendUniqueRawEvents(mergedEvents, nextEvents, seenEventIds)
+    cursor = normalizeSafeCliCursor(nextPayload.result.nextCursor)
+    if (page === BOT_ITEM_SHOW_MAX_EXTRA_PAGES - 1 && cursor && !seenCursors.has(cursor)) {
+      truncatedAtCap = true
+    }
+  }
+
+  // If more pages remain beyond the cap, attempt one tail jump via lastEventId and return ONLY
+  // tail events so reverse-scan never crosses an unfetched gap into ancient page-1 events.
+  // If tail-jump is unavailable or fails, return `events: []` (safe fallback to item.question.text).
+  if (truncatedAtCap) {
+    const rawLastEventId =
+      typeof latestItem.lastEventId === 'string' ? latestItem.lastEventId.trim() : ''
+    const lastNumMatch = NUMERIC_EVENT_ID_RE.exec(rawLastEventId)
+    if (lastNumMatch) {
+      const lastNum = Number(lastNumMatch[1])
+      if (Number.isSafeInteger(lastNum) && lastNum > 50) {
+        const tailAfter = `e${Math.max(1, lastNum - 50)}`
+        try {
+          const tailPayload = (await runShow(tailAfter)) as {
+            ok?: unknown
+            result?: { item?: Record<string, unknown>; events?: unknown[] }
+          } | null
+          if (
+            tailPayload?.ok === true &&
+            tailPayload.result &&
+            Array.isArray(tailPayload.result.events) &&
+            tailPayload.result.events.length > 0
+          ) {
+            if (tailPayload.result.item && typeof tailPayload.result.item === 'object') {
+              latestItem = tailPayload.result.item
+            }
+            return {
+              ...page1,
+              result: {
+                ...page1.result,
+                item: latestItem,
+                events: tailPayload.result.events
+              }
+            }
+          }
+        } catch {
+          // Fall through to empty events below (never return middle-page events)
+        }
+      }
+    }
+    return {
+      ...page1,
+      result: {
+        ...page1.result,
+        item: latestItem,
+        events: []
+      }
+    }
+  }
+
+  return {
+    ...page1,
+    result: {
+      ...page1.result,
+      item: latestItem,
+      events: mergedEvents
+    }
+  }
 }
 
 export type FetchAgentShowResult =

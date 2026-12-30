@@ -11106,6 +11106,45 @@ html[data-bf-theme="cvd"] .bf-standby-chip.is-active {
   color: var(--bf-muted);
 }
 
+.bf-tc-status--paused {
+  background: rgba(148, 163, 184, 0.18);
+  color: var(--bf-muted);
+  padding: 0 5px;
+}
+
+.bf-standby-paused-badge {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  border-radius: 999px;
+  background: rgba(148, 163, 184, 0.16);
+  color: var(--bf-muted);
+}
+
+.bf-standby-paused-svg {
+  width: 10px;
+  height: 10px;
+}
+
+html.light[data-bf-theme="follow"] .bf-tc-status--paused,
+html.light:not([data-bf-theme]) .bf-tc-status--paused,
+html[data-bf-theme="glass-light"] .bf-tc-status--paused,
+html.light[data-bf-theme="follow"] .bf-standby-paused-badge,
+html.light:not([data-bf-theme]) .bf-standby-paused-badge,
+html[data-bf-theme="glass-light"] .bf-standby-paused-badge {
+  background: rgba(15, 23, 42, 0.08);
+  color: #475569;
+}
+
+html[data-bf-theme="cvd"] .bf-tc-status--paused,
+html[data-bf-theme="cvd"] .bf-standby-paused-badge {
+  border: 1px solid var(--bf-border);
+  color: var(--bf-fg);
+}
+
 .bf-tc-header-actions {
   flex: 0 0 auto;
   display: inline-flex;
@@ -12375,6 +12414,18 @@ html:lang(ko) .bf-filter-empty-text {
 
 .bf-chat-icon--unread {
   color: var(--bf-emerald, #10b981);
+}
+
+.bf-chat-icon--success {
+  color: var(--bf-emerald, #10b981);
+}
+
+.bf-chat-icon--failure {
+  color: var(--bf-error-fg, #ef4444);
+}
+
+.bf-chat-icon--interruption {
+  color: var(--bf-amber, #f59e0b);
 }
 
 .bf-chat-icon--collab {
