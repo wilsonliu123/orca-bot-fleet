@@ -1040,7 +1040,7 @@ describe('Module A: Protocol, Worker Persistence & Zero New Permissions', () => 
     )
 
     assert.equal(key, 'fleet.viewMode.v1')
-    assert.deepEqual([...modes], ['deck', 'office', 'gantry', 'kanban'])
+    assert.deepEqual([...modes], ['deck', 'office', 'gantry', 'kanban', 'state'])
 
     assert.equal(validate('deck'), 'deck')
     assert.equal(validate('office'), 'office')
@@ -1417,10 +1417,11 @@ describe('Module B: Persistent Stage Layer stageHost, Organize Mode, Origin Focu
       )
       assert.equal(deckHost!.contains(officeActiveEl), false)
 
-      // Switch to deck view -> deck origin lookup & focus return must have zero regression
+      // Switch to deck view via 5-view quick-pick popover -> deck origin lookup & focus return must have zero regression
       const toggleBtn = harness.root.querySelector('[data-view-mode-toggle="1"]')
       assert.ok(toggleBtn, 'Expected topbar view toggle button')
       toggleBtn!.dispatchClick(harness.docListeners)
+      harness.root.querySelector('[data-view-mode-option="deck"]')?.dispatchClick(harness.docListeners)
       await new Promise((r) => setTimeout(r, 25))
 
       assert.equal(deckHost!.hidden, false)
@@ -1493,8 +1494,9 @@ describe('Module B: Persistent Stage Layer stageHost, Organize Mode, Origin Focu
         'Topbar must NOT contain a multi-cell segmented view switcher'
       )
 
-      // Click topbar toggle -> switches deck -> office and calls fleet.setViewMode
+      // Click topbar toggle -> opens 5-view popover; select office -> calls fleet.setViewMode
       toggleBtn!.dispatchClick(harness.docListeners)
+      harness.root.querySelector('[data-view-mode-option="office"]')?.dispatchClick(harness.docListeners)
       await new Promise((r) => setTimeout(r, 20))
       assert.equal(
         harness.requests.some(
@@ -1503,7 +1505,7 @@ describe('Module B: Persistent Stage Layer stageHost, Organize Mode, Origin Focu
             (r.input as { viewMode?: string })?.viewMode === 'office'
         ),
         true,
-        'Clicking topbar toggle must invoke fleet.setViewMode({ viewMode: "office" })'
+        'Selecting office in topbar quick-pick popover must invoke fleet.setViewMode({ viewMode: "office" })'
       )
 
       // Open ⋯ More menu -> must provide role="menuitemradio" options for deck & office
@@ -1560,10 +1562,11 @@ describe('Module B: Persistent Stage Layer stageHost, Organize Mode, Origin Focu
       // Reset request log before mounting office view and sending patches
       harness.requests.length = 0
 
-      // Switch to office view
+      // Switch to office view via 5-view quick-pick popover
       const toggleBtn = harness.root.querySelector('[data-view-mode-toggle="1"]')
       assert.ok(toggleBtn, 'Expected [data-view-mode-toggle="1"]')
       toggleBtn!.dispatchClick(harness.docListeners)
+      harness.root.querySelector('[data-view-mode-option="office"]')?.dispatchClick(harness.docListeners)
       await new Promise((r) => setTimeout(r, 25))
 
       // Push 2 patches across multiple groups

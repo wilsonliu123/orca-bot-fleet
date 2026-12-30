@@ -1684,7 +1684,7 @@ describe('Group 1: 4-View Contract, Topbar Red Line, Organize Mode & Origin Focu
     )
 
     assert.equal(key, 'fleet.viewMode.v1')
-    assert.deepEqual([...modes], ['deck', 'office', 'gantry', 'kanban'])
+    assert.deepEqual([...modes], ['deck', 'office', 'gantry', 'kanban', 'state'])
     assert.equal(validate('deck'), 'deck')
     assert.equal(validate('office'), 'office')
     assert.equal(validate('gantry'), 'gantry')
@@ -1789,10 +1789,20 @@ describe('Group 1: 4-View Contract, Topbar Red Line, Organize Mode & Origin Focu
         'Topbar must contain 0 tablist/radiogroup/tab/radio elements'
       )
 
-      const expectedCycle: KanbanExtendedViewMode[] = ['office', 'gantry', 'kanban', 'deck']
+      const expectedCycle: Array<KanbanExtendedViewMode | 'state'> = [
+        'office',
+        'gantry',
+        'kanban',
+        'state',
+        'deck'
+      ]
       for (const expectedNext of expectedCycle) {
         harness.requests.length = 0
         harness.root.querySelector('[data-view-mode-toggle="1"]')?.dispatchClick(harness.docListeners)
+        await sleep(15)
+        const opt = harness.root.querySelector(`[data-view-mode-option="${expectedNext}"]`)
+        assert.ok(opt, `Expected 5-view quick-pick option for "${expectedNext}"`)
+        opt!.dispatchClick(harness.docListeners)
         await sleep(25)
         assert.equal(
           harness.requests.some(
@@ -1801,7 +1811,7 @@ describe('Group 1: 4-View Contract, Topbar Red Line, Organize Mode & Origin Focu
               (r.input as { viewMode?: string })?.viewMode === expectedNext
           ),
           true,
-          `Expected ViewToggle click to cycle to "${expectedNext}"`
+          `Expected 5-view quick-pick selection to switch to "${expectedNext}"`
         )
       }
     } finally {
@@ -1830,7 +1840,7 @@ describe('Group 1: 4-View Contract, Topbar Red Line, Organize Mode & Origin Focu
       assert.ok(popover, 'Expected .bf-more-menu popover')
 
       const allViewRadios = popover!.querySelectorAll('[data-view-mode-option]')
-      assert.equal(allViewRadios.length, 4, 'More menu must render strictly 4 view mode radios')
+      assert.equal(allViewRadios.length, 5, 'More menu must render strictly 5 view mode radios')
 
       const kanbanRadio = popover!.querySelector('[data-view-mode-option="kanban"]')
       assert.ok(kanbanRadio, 'More menu must include [data-view-mode-option="kanban"]')

@@ -670,7 +670,7 @@ function getActiveTierRank(card: KanbanCard): number {
 
 describe('PR-A 4.0: scope invariants, zero schema drift, non-kanban & hidden isolation', () => {
   it('exports 4 FLEET_VIEW_MODES including kanban and preserves exact FleetBotNode / FleetSnapshot / FleetPatch field sets', async () => {
-    assert.deepEqual([...protocolMod.FLEET_VIEW_MODES], ['deck', 'office', 'gantry', 'kanban'])
+    assert.deepEqual([...protocolMod.FLEET_VIEW_MODES], ['deck', 'office', 'gantry', 'kanban', 'state'])
     assert.equal(protocolMod.validateFleetViewMode('kanban'), 'kanban')
 
     const nowRef = { value: BASE_NOW }

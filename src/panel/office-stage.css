@@ -44,17 +44,47 @@
   position: static;
 }
 
-/* Topbar single-icon view toggle button (28x28 .bf-btn-icon, icon-only) */
+/* Topbar single-icon view toggle button (28x28 .bf-btn-icon, icon-only + micro caret dot) */
 .bf-view-toggle-btn {
+  position: relative;
   display: inline-flex;
   align-items: center;
   justify-content: center;
+}
+
+.bf-view-toggle-caret {
+  position: absolute;
+  right: 3px;
+  bottom: 3px;
+  width: 4px;
+  height: 4px;
+  border-right: 1.5px solid currentColor;
+  border-bottom: 1.5px solid currentColor;
+  opacity: 0.72;
+  pointer-events: none;
 }
 
 .bf-view-toggle-svg {
   width: 14px;
   height: 14px;
   display: block;
+}
+
+.bf-view-mode-popover {
+  width: 204px;
+  padding: 6px;
+  transform-origin: top right;
+}
+
+.bf-view-mode-kbd {
+  font-size: 10px;
+  font-weight: 600;
+  color: var(--bf-muted);
+  padding: 0 4px;
+  border-radius: 4px;
+  border: 1px solid var(--bf-border);
+  line-height: 1.45;
+  flex: 0 0 auto;
 }
 
 /* More menu independent view-mode radio items (never collides with .bf-theme-item / .bf-menu-item) */

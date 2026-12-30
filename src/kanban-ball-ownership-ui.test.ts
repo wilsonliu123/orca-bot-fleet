@@ -752,8 +752,8 @@ describe('B4: Zero new views & hard security/performance guardrails', () => {
   it('B4.1 keeps strictly 4 views and enforces 0 innerHTML, 0 backdrop-filter, 0 transition: all, and 0 requestAnimationFrame', async () => {
     assert.deepEqual(
       [...FLEET_VIEW_MODES],
-      ['deck', 'office', 'gantry', 'kanban'],
-      'Must upgrade kanban in-place with strictly 4 views (no 5th view)'
+      ['deck', 'office', 'gantry', 'kanban', 'state'],
+      'FLEET_VIEW_MODES must list the exact 5 supported views including state'
     )
 
     const tsCode = stripJsComments(fs.readFileSync(KANBAN_STAGE_FILE, 'utf8'))

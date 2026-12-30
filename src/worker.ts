@@ -53,6 +53,10 @@ import {
   validateAndFormatNeedsYouReply
 } from './needs-you-reply.ts'
 import {
+  STATE_HISTORY_MAX_EVENTS,
+  StateTransitionTracker
+} from './state-machine-model.ts'
+import {
   BoundedCliRunner,
   type CliExecJsonFn,
   DEFAULT_INBOX_LIMIT,
@@ -529,6 +533,9 @@ export class FleetEngine {
     }
   >()
 
+  // In-memory 200-event ring buffer for on-demand fleet.stateHistory (0 CLI calls, 0 snapshot bloat)
+  private readonly stateTransitionTracker: StateTransitionTracker
+
   constructor(orca: OrcaWorkerApi, options?: FleetEngineOptions) {
     this.orca = orca
     this.botsRoot = options?.botsRoot ?? getDefaultBotsRoot()
@@ -553,6 +560,7 @@ export class FleetEngine {
       timeoutMs: options?.cliTimeoutMs ?? 4_000
     })
     this.avatarLoader = new AvatarLoader(this.botsRoot)
+    this.stateTransitionTracker = new StateTransitionTracker(STATE_HISTORY_MAX_EVENTS, this.now())
 
     const hasStatusBarApi = Boolean(this.orca.host?.has?.('statusBar.update'))
     const wantStatusBar = options?.enableStatusBar ?? hasStatusBarApi
@@ -584,6 +592,7 @@ export class FleetEngine {
     }
     await this.loadLocalBotsAndGroups()
     await this.syncHostWorkspaces()
+    this.syncStateTransitionTracker()
     if (this.statusBarSyncThresholdTimer) {
       clearTimeout(this.statusBarSyncThresholdTimer)
       this.statusBarSyncThresholdTimer = null
@@ -1641,6 +1650,7 @@ export class FleetEngine {
         }
 
         this.markBotDirty(bot.meta.id)
+        this.syncStateTransitionTracker(undefined, eventTs)
 
         // Layer 1 dirty signal: when Bot transitions to done/waiting/blocked, always mark dirty.
         // If panel is active, use foreground refresh; if hidden with status bar enabled, run
@@ -1715,6 +1725,7 @@ export class FleetEngine {
               }
             }
             this.markBotDirty(ownerId)
+            this.syncStateTransitionTracker(undefined, eventTs)
             if (prevWorkerState === 'working' && nextState !== 'working') {
               this.markBotItemsDirty(owner)
               if (this.hasActivePanels()) {
@@ -2193,6 +2204,9 @@ export class FleetEngine {
     for (const botId of touchedBotIds) {
       this.markBotDirty(botId)
     }
+    if (touchedBotIds.size > 0) {
+      this.syncStateTransitionTracker()
+    }
   }
 
   applyInboxMessages(messages: readonly ParsedInboxMessage[]): void {
@@ -2304,6 +2318,7 @@ export class FleetEngine {
     bot.syncedItemsSeq = Math.max(bot.syncedItemsSeq, fetchSeq ?? this.itemsDirtySeq)
     this.prunePendingRepliesForBot(botId, parsed.needsYouItems, cliStartedAt)
     this.markBotDirty(botId)
+    this.syncStateTransitionTracker()
   }
 
   applyNeedsYouItems(
@@ -2336,6 +2351,7 @@ export class FleetEngine {
     bot.syncedItemsSeq = Math.max(bot.syncedItemsSeq, fetchSeq ?? this.itemsDirtySeq)
     this.prunePendingRepliesForBot(botId, items, cliStartedAt)
     this.markBotDirty(botId)
+    this.syncStateTransitionTracker()
   }
 
   private getWorkersForBot(botName: string): FleetWorkerNode[] {
@@ -3284,8 +3300,24 @@ export class FleetEngine {
     })
   }
 
+  private syncStateTransitionTracker(
+    bots?: ReadonlyArray<Pick<FleetBotNode, 'id' | 'name' | 'state'>>,
+    nowMs = this.now()
+  ): void {
+    const list =
+      bots ??
+      [...this.botsById.values()].map((b) => {
+        const workers = this.getWorkersForBot(b.meta.name)
+        const collab = this.collabByBotId.get(b.meta.id)
+        const derived = deriveBotState(b, workers, collab)
+        return { id: b.meta.id, name: b.meta.name, state: derived.state }
+      })
+    this.stateTransitionTracker.syncBots(list, nowMs)
+  }
+
   buildSnapshot(): FleetSnapshot {
     const bots = [...this.botsById.values()].map((b) => this.toFleetBotNode(b))
+    this.syncStateTransitionTracker(bots)
     const summary = computeSummary(bots)
     return {
       seq: this.seq,
@@ -3357,6 +3389,7 @@ export class FleetEngine {
   private expireJustFinishedBots(): void {
     if (this.disposed) return
     const nowTs = this.now()
+    let expiredAny = false
     for (const bot of this.botsById.values()) {
       if (bot.justFinishedAt === null) continue
       if (nowTs - bot.justFinishedAt < this.justFinishedTtlMs) continue
@@ -3366,6 +3399,10 @@ export class FleetEngine {
       this.pruneDoneWorkersForBot(bot.meta.name)
       this.markBotDirty(bot.meta.id)
       this.completionsDirty = true
+      expiredAny = true
+    }
+    if (expiredAny) {
+      this.syncStateTransitionTracker(undefined, nowTs)
     }
     this.scheduleJustFinishedExpiry()
   }
@@ -3422,10 +3459,14 @@ export class FleetEngine {
     this.groupsDirty = false
     this.completionsDirty = false
 
-    if (!this.hasActivePanels()) return
+    if (!this.hasActivePanels()) {
+      this.syncStateTransitionTracker()
+      return
+    }
 
     this.seq += 1
     const allBots = [...this.botsById.values()].map((b) => this.toFleetBotNode(b))
+    this.syncStateTransitionTracker(allBots)
     const patch: FleetPatch = {
       seq: this.seq,
       generatedAt: this.now(),
@@ -4132,7 +4173,7 @@ export class FleetEngine {
           await this.syncHostWorkspaces()
           this.markAllBotItemsStale()
           if (this.hasActivePanels()) {
-            this.scheduleWorktreePsRefresh()
+            await this.refreshWorktreePsOnce()
             this.scheduleBotListSync({ force: true })
             this.scheduleStaleOpenItemsRefresh({
               includeIdleWalStale: true,
@@ -4513,6 +4554,10 @@ export class FleetEngine {
 
     this.disposables.push(
       this.orca.panels.handle('fleet.replyNeedsYou', (input) => this.replyNeedsYou(input))
+    )
+
+    this.disposables.push(
+      this.orca.panels.handle('fleet.stateHistory', () => this.stateTransitionTracker.getHistory())
     )
   }
 
