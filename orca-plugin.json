@@ -4,7 +4,7 @@
   "execution": "trusted-worker",
   "id": "bot-fleet",
   "name": "Bot Fleet",
-  "version": "0.11.0",
+  "version": "0.12.0",
   "description": "Real-time multi-view Bot command panel (Command Deck, 2.5D Office, 3D Launchpad Gantry, and Swiss Catalog Index Kanban) with inline Needs You decision replies across every view, magnetic collab clusters, AI grouping, and 5 optical themes.",
   "icon": "assets/icon.png",
   "cover": {

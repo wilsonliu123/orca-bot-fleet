@@ -1,12 +1,12 @@
 # orca-bot-fleet
 
-A lightweight, zero-dependency **Orca** plugin that renders your local Bots across **4 live interactive views**—**Command Deck**, **2.5D Office**, **3D Launchpad Gantry**, and **V1 Swiss Catalog Index Kanban**—with **inline `Needs you` decision replies** in every view and the Detail Drawer, frameless magnetic nested collaboration clusters, an Organize Mode zero-permission AI Grouping Assistant, 5 built-in optical themes (including v2 Apple Liquid Glass Light / Dark), and all 11 built-in Orca UI languages.
+A lightweight, zero-dependency **Orca** plugin that renders your local Bots across **4 live interactive views**—**Command Deck**, **2.5D Office**, **3D Launchpad Gantry**, and **Swiss Catalog Index Kanban (v2)** with real-time ball ownership and cross-bot direct jump—paired with a **main-window bottom status bar capsule**, **inline `Needs you` decision replies** in every view and the Detail Drawer, frameless magnetic nested collaboration clusters, an Organize Mode zero-permission AI Grouping Assistant, Orca `1.4.327` (Host API `1.10`) alignment with `>=1.4.259` backward compatibility, 5 built-in optical themes (including v2 Apple Liquid Glass Light / Dark), and all 11 built-in Orca UI languages.
 
 ---
 
 ## Screenshots
 
-> All screenshots below are rendered from the live `v0.11.0` plugin UI on a neutral weekday clock using **100% sanitized fictional open-source demo data** and inline geometric monogram avatars (zero real user or repo data).
+> All screenshots below are rendered from the live plugin UI (Kanban v2 refreshed for `v0.12.0`) on a neutral weekday clock using **100% sanitized fictional demo data** (zero real user, project, or Bot data).
 
 ### 1. Command Deck + Inline `Needs you` Expansion (Liquid Glass Dark)
 
@@ -20,9 +20,11 @@ A lightweight, zero-dependency **Orca** plugin that renders your local Bots acro
 
 ![3D Launchpad Gantry in Daylight Liquid Glass Light showing 4-column 3D truss towers, concrete plinth pedestals, bright concrete apron, flame trench, and unobstructed bottom T-HOLD inline clearance console](docs/screenshots/gantry-view.png)
 
-### 4. V1 Swiss Catalog Index Kanban
+### 4. Swiss Catalog Index Kanban v2 — Real-Time Ball Ownership & Cross-Bot Jump
 
-![V1 Swiss Catalog Index Kanban showing left 20-bot Status Radar, Segmented Control, top Urgent inline Needs You reply, Active and Planned queues, and collapsible Done history](docs/screenshots/kanban-view.png)
+| Liquid Glass Dark (Collapsed Unattributed) | Daylight Light (`+N ▾` Multi-Ball Popover & Unattributed Expanded) |
+| :---: | :---: |
+| ![Swiss Catalog Index Kanban v2 in Liquid Glass Dark showing 3-track Task/Origin/Ball layout, multi-ball jump pills, Cross-bot only filter, bidirectional Bot Radar, and collapsed Unattributed Activity](docs/screenshots/kanban-view.png) | ![Swiss Catalog Index Kanban v2 in Daylight Light showing zero dark blocks, expanded +1 multi-ball popover, and expanded Unattributed Activity drawer](docs/screenshots/kanban-view-light.png) |
 
 ### Built-In Theme Previews (`340px` Compact Sidebar)
 
@@ -38,13 +40,22 @@ A lightweight, zero-dependency **Orca** plugin that renders your local Bots acro
 
 ---
 
-## Highlights (`v0.11.0`)
+## Highlights (`v0.12.0`)
+
+- **Main-Window Bottom Status Bar Capsule (`0` New Permissions)**
+  - **Semantic Priority Capsule (P0–P8)**: Always-visible status bar capsule (`contributes.statusBarItems` + `contributes.commands`) showing the highest-priority fleet state with coexisting micro-counts, low-key standby presence, paused-Bot state sync, and full 11-locale localization.
+  - **Smart One-Click Routing**: Clicking during urgent states jumps directly into the most urgent `Needs you` Bot conversation; clicking when idle idempotently opens or focuses the Bot Fleet panel without accidentally closing the right sidebar.
+  - **3-Layer Hidden-Period Power Guardrails**: Drops periodic 25s polling to `0` while the panel is closed, enforces single-concurrency exponential backoff, and refreshes only changed target Bots.
 
 - **4 Live Interactive Fleet Views (Persisted in `storage:own`)**
   - **Command Deck**: Balanced 2-column masonry at `>= 560px` (1-column in narrow sidebars) with sticky urgency-band ordering, direct single-click Main Chat jumps, auto-hiding Receipt Dock, and domain-neutral default grouping.
   - **2.5D Office View**: Grouped Bot rooms with live desks, cross-room guest-visit badges, hover resonance, blinking `Needs you` bell placards that open inline decision popovers, and cyan Paper-Plane Dispatched Badges once a decision is sent.
   - **3D Launchpad Gantry View**: Interactive 3D launch pads featuring 4-column unified-projection truss towers (drag horizontally to yaw in 3D), concrete plinth pedestals, bright concrete launch apron, flame trench, rocket stage telemetry (`S1`/`S2`), unobstructed bottom `T-HOLD` clearance console (`T-HOLD → RESUMING → IGNITION → ORBIT`), and strict 0-idle-rAF power guardrails.
-  - **V1 Swiss Catalog Index Kanban**: Left 20-bot Status Radar, top Segmented Control (`All | Active | Planned | Done`), live task filter, pinned `Needs Attention` urgent band, scheduled automations, and 3-stage collapsible Done history (`Today / Yesterday / Earlier`).
+  - **Swiss Catalog Index Kanban (v2 — Real-Time Ball Ownership & Cross-Bot Jump)**: Upgraded in place with **0 new views, 0 new permissions, and 0 extra background polling**—featuring a fixed 3-track Swiss layout (`Task | Origin | Ball · Jump`), strong-evidence originator attribution (`sourceChatId` / `sourceDispatchId`) with all concurrent parallel ball holders preserved, live `↗` ball-holder jump pills and `+N ▾` overflow popovers wired to `onFocusPeerCollab` with auto-dismissing Toast feedback, a top `Cross-bot only` toggle, pinned L2 `Needs Attention` rows, `<740px` `↳` two-line responsive layout, a collapsed-by-default bottom `Unattributed Activity` drawer, bidirectional (`Origin + Ball`) left Bot Radar filtering & counts, scheduled automations, and 3-stage collapsible Done history (`Today / Yesterday / Earlier`) across all 5 themes (zero dark blocks in light themes) and 11 locales.
+
+- **Orca `1.4.327` (Host API `1.10`) Alignment & `>=1.4.259` Backward Compatibility**
+  - **Pagination & Payload Hardening**: Single-hop `bot item show --after` using `question.eventId` with bounded pagination and fail-closed Path B fallback (eliminating silent degradation beyond 50 events), `worker-list --terminal-state active` (95%+ payload reduction), `bot item list --limit 100` with future `snoozedUntil` calm waiting, and automatic `worktree ps` `truncated` follow-up fetches.
+  - **Zero-Permission Compatibility & State Sync**: `api.minor >= 10` gate for `agents.list({ workspaceId })` preserving `>=1.4.259` compatibility, external bridged-tab `tab-closed` recognition in `bot chats close` (11 locales), and zero-extra-CLI `lastTurn` parsing paired with 60s single-flight `bot list` sync of `paused` and `chats.count`.
 
 - **All-View + Detail Drawer Inline `Needs you` Decision & Reply**
   - **Zero-Context-Switch Decisions**: Expand and answer pending `Needs you` prompts directly inside Command Deck cards, 2.5D Office Bell Popovers, 3D Gantry `T-HOLD` clearance consoles, Kanban Urgent rows, and the Detail Drawer `Tasks` tab—powered by on-demand `fleet.itemDetail` (versioned cache invalidation) and safe `fleet.replyNeedsYou` RPCs with **0 new permissions**.
@@ -102,7 +113,7 @@ orca plugin dev load . --approve <fingerprint>
 3. **Layer 2 — Static Metadata, Lazy Avatars & Zero Background Load**
    - Watches `~/.orca/bots` for Bot additions, removals, `bot.json`, and `SOUL.md` updates (reads only the first 2 KB for short specialty metadata).
    - Serves Bot avatars lazily via `fleet.avatar` IPC rather than embedding binary payloads in live patches.
-   - Tracks active visible panel heartbeats: **when `0` panels are open, background polling and event-triggered CLI calls drop to `0`**.
+   - Tracks active visible panel heartbeats: **when `0` panels are open, periodic 25s polling drops to `0`** and the bottom status bar capsule runs under strict single-concurrency, exponential-backoff, changed-target-only throttling.
 
 ---
 
@@ -130,8 +141,8 @@ orca plugin validate .
 # Run static checks
 orca plugin check .
 
-# Run all 391 unit & integration tests across 35 suites (386 Node + 5 Bun)
-orca plugin test . && bun test src/grounded-command-deck-952.test.ts
+# Run all 464 unit & integration tests across 41 test files (459 Node across 40 files + 5 Bun)
+node --test --test-force-exit $(ls src/*.test.ts | grep -v grounded-command-deck-952.test.ts) && bun test src/grounded-command-deck-952.test.ts
 
 # Hot-reload the running local development plugin
 orca plugin dev reload .
@@ -140,28 +151,29 @@ orca plugin dev reload .
 ### Project Structure
 
 ```text
-orca-plugin.json          # Manifest v2 (id: bot-fleet, trusted-worker, 4 capabilities, 0 settings)
+orca-plugin.json          # Manifest v2 (id: bot-fleet, trusted-worker, 4 capabilities, statusBarItems, 0 settings)
 LICENSE                   # MIT License
 assets/                   # Orca Community Directory listing assets (icon, cover, 4-view 1600×1000 showcases)
-docs/screenshots/         # Sanitized v0.11.0 showcase screenshots for README
+docs/screenshots/         # Sanitized showcase screenshots for README (including v0.12.0 Kanban v2 dark & light)
 src/
-  worker.ts               # FleetEngine: 3-layer pipeline, IPC handlers, focus routing, sticky ordering, 30s TTL
-  orca-cli.ts             # BoundedCliRunner (<=3 concurrency, single-flight, --environment local, cross-platform CLI resolution)
-  bot-chats.ts            # On-demand Bot chat discovery, 6-tier sorting, close/batch-idle guardrails & paneKey UUID extraction
-  collab.ts               # Pure cross-bot collaboration graph, pending peer ask detection & anti-resurrection settlement
+  worker.ts               # FleetEngine: 3-layer pipeline, IPC handlers, focus routing, status bar controller, sticky ordering
+  status-bar.ts           # Bottom status bar capsule model (P0–P8 priority, 11 locales, click routing, hidden-period throttling)
+  orca-cli.ts             # BoundedCliRunner (<=3 concurrency, single-flight, --environment local, Orca 1.4.327 CLI alignment)
+  bot-chats.ts            # On-demand Bot chat discovery, 6-tier sorting, close/batch-idle guardrails & bridged tab-closed handling
+  collab.ts               # Pure cross-bot collaboration graph, strong-evidence source attribution & anti-resurrection settlement
   completions.ts          # Away-completion receipt store, 24h/2h TTL, +k collapsing & per-item unread sync
   grouping.ts             # Domain-neutral default grouping, manual locks, zero-loss group CRUD & AI grouping parser/validator
-  kanban-model.ts         # Kanban task aggregation, automations cache & dedup model
+  kanban-model.ts         # Kanban v2 task aggregation, parallel ball-ownership attribution, unattributed split & automations cache
   needs-you-reply.ts      # On-demand itemDetail parser, versioned cache & safe replyNeedsYou backend logic
   avatars.ts              # Safe local avatar & native Orca mascot loader (jail/size/magic-bytes/SVG)
   protocol.ts             # Shared types, theme/viewMode validation & RPC contracts
-  *.test.ts               # 391 unit & integration tests across 35 suites
+  *.test.ts               # 464 unit & integration tests across 41 test files (40 Node + 1 Bun)
   panel/
     index.html            # Standalone panel entry
     app.ts                # Command Deck renderer, persistent stageHost, view switcher, AI Grouping modal, theme menu
     office-stage.ts/.css  # 2.5D Office View (rooms, desks, guest badges, Bell Popover, Paper-Plane Dispatched Badges)
     gantry-stage.ts/.css  # 3D Launchpad Gantry View (4-column prism tower yaw, plinth, flame trench, T-HOLD console)
-    kanban-stage.ts/.css  # V1 Swiss Catalog Index Kanban (20-bot Status Radar, Segmented Control, collapsible Done)
+    kanban-stage.ts/.css  # Swiss Catalog Index Kanban v2 (3-track Task/Origin/Ball, multi-ball jump, bidirectional Radar, Unattributed)
     needs-you-reply.ts/.css # Shared inline Needs You decision store & panel across all 4 views + Detail Drawer
     collab-cluster.ts     # Magnetic nested collab cluster engine (Mode 1 subcards, Mode 2 coupling ports, sticky layout)
     card-detail.ts        # Flat Detail Drawer controller (Tasks | Chats tabs, inline reply, single close, Clean idle)
