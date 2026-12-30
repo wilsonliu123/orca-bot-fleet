@@ -1,13 +1,17 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 import { getMessages } from './panel/i18n.ts'
+import { GantryStageController } from './panel/gantry-stage.ts'
+import { KanbanStageController } from './panel/kanban-stage.ts'
 import {
   NeedsYouReplyStore,
   type NeedsYouReplyItemRef
 } from './panel/needs-you-reply.ts'
+import { OfficeStageController } from './panel/office-stage.ts'
 import { StateMachineStageController } from './panel/state-machine-stage.ts'
 import type {
   FleetBotNode,
+  FleetGroup,
   FleetItemDetailResponse,
   FleetNeedsYouItem,
   FleetStateHistoryResponse
@@ -127,6 +131,17 @@ class FakeEl {
     this.children.push(child)
     return child
   }
+  append(...nodes: Array<FakeEl | string>): void {
+    for (const n of nodes) {
+      if (typeof n === 'string') {
+        const txt = new FakeEl('#TEXT')
+        txt.textContent = n
+        this.appendChild(txt)
+      } else {
+        this.appendChild(n)
+      }
+    }
+  }
   replaceChildren(...nodes: FakeEl[]): void {
     this.replaceChildrenCount += 1
     for (const old of this.children) old.parentElement = null
@@ -138,6 +153,25 @@ class FakeEl {
     if (!this.parentElement) return
     this.parentElement.children = this.parentElement.children.filter((c) => c !== this)
     this.parentElement = null
+  }
+  focus(): void {}
+  getBoundingClientRect(): {
+    left: number
+    top: number
+    width: number
+    height: number
+    right: number
+    bottom: number
+  } {
+    return { left: 0, top: 0, width: 820, height: 600, right: 820, bottom: 600 }
+  }
+  closest(selector: string): FakeEl | null {
+    let cur: FakeEl | null = this
+    while (cur) {
+      if (cur.matchesSimple(selector)) return cur
+      cur = cur.parentElement
+    }
+    return null
   }
   addEventListener(type: string, fn: (ev: unknown) => void): void {
     const arr = this.listeners.get(type) ?? []
@@ -203,6 +237,8 @@ async function withFakeDom(run: () => Promise<void>): Promise<void> {
   const g = globalThis as Record<string, unknown>
   const prevDoc = g.document
   g.document = {
+    hidden: false,
+    visibilityState: 'visible',
     createElement: (tag: string) => new FakeEl(tag),
     createElementNS: (_ns: string, tag: string) => new FakeEl(tag),
     createDocumentFragment: () => new FakeEl('#FRAGMENT'),
@@ -210,7 +246,9 @@ async function withFakeDom(run: () => Promise<void>): Promise<void> {
       const n = new FakeEl('#TEXT')
       n.textContent = text
       return n
-    }
+    },
+    addEventListener: () => {},
+    removeEventListener: () => {}
   }
   try {
     await run()
@@ -620,6 +658,329 @@ describe('StateMachineStageController R2 fixes', () => {
       } finally {
         stage.dispose()
         store.dispose()
+      }
+    })
+  })
+})
+
+type StageViewKind = 'deck' | 'office' | 'gantry' | 'kanban' | 'state'
+
+function makeSharedStageHarness() {
+  const stageHost = new FakeEl('div')
+  stageHost.className = 'bf-slot-stage'
+
+  const groups: FleetGroup[] = [
+    {
+      id: 'grp-core',
+      name: 'Core Engineering',
+      kind: 'builtin',
+      order: 0
+    }
+  ]
+
+  const bots: FleetBotNode[] = [
+    makeBot({ id: 'bot-run-1', name: 'BuilderBot', state: 'running', runningWorkerCount: 2 }),
+    makeBot({ id: 'bot-idle-1', name: 'StandbyBot', state: 'idle' })
+  ]
+
+  const msg = getMessages('en')
+  let seq = 0
+
+  const officeStage = new OfficeStageController(stageHost as unknown as HTMLElement, {
+    populateAvatarSlot: () => {},
+    getOpenChatsCount: () => 0,
+    onFocusBot: () => {},
+    onFocusPeerCollab: () => {},
+    onOpenBotDetail: () => {},
+    onOpenBotMenu: () => {},
+    prefersReducedMotion: () => true
+  })
+
+  const gantryStage = new GantryStageController(stageHost as unknown as HTMLElement, {
+    populateAvatarSlot: () => {},
+    getOpenChatsCount: () => 0,
+    onFocusBot: () => {},
+    onFocusPeerCollab: () => {},
+    onOpenBotDetail: () => {},
+    onOpenBotMenu: () => {},
+    prefersReducedMotion: () => true
+  })
+
+  const kanbanStage = new KanbanStageController(stageHost as unknown as HTMLElement, {
+    populateAvatarSlot: () => {},
+    getOpenChatsCount: () => 0,
+    fetchKanbanData: async () => ({
+      generatedAt: BASE_NOW,
+      seq,
+      bots: {},
+      automations: [],
+      automationsStatus: 'empty'
+    }),
+    fetchBotDoneHistory: async ({ botId }) => ({
+      ok: true,
+      botId,
+      items: [],
+      nextCursor: null,
+      hasMore: false
+    }),
+    onFocusBot: () => {},
+    onOpenBotDetail: () => {}
+  })
+
+  const stateStage = new StateMachineStageController(stageHost as unknown as HTMLElement, {
+    populateAvatarSlot: () => {},
+    fetchStateHistory: async () => ({
+      transitions: [],
+      observedStateSinceByBotId: {},
+      trackingSinceAt: BASE_NOW,
+      capped: false
+    }),
+    onFocusBot: () => {},
+    onFocusNeedsYou: () => {},
+    onFocusPeerCollab: () => {},
+    onOpenBotDetail: () => {},
+    onOpenBotMenu: () => {},
+    onOpenExternalPr: () => {},
+    prefersReducedMotion: () => true,
+    isCvdTheme: () => false
+  })
+
+  officeStage.setHidden(true)
+  gantryStage.setHidden(true)
+  kanbanStage.setHidden(true)
+  stateStage.setHidden(true)
+
+  const switchTo = (mode: StageViewKind) => {
+    seq += 1
+    if (mode === 'office') {
+      gantryStage.setHidden(true)
+      kanbanStage.setHidden(true)
+      stateStage.setHidden(true)
+      stageHost.hidden = false
+      officeStage.setHidden(false)
+      officeStage.update({ groups, bots, width: 820, locale: 'en', msg, organizeMode: false })
+    } else if (mode === 'gantry') {
+      officeStage.setHidden(true)
+      kanbanStage.setHidden(true)
+      stateStage.setHidden(true)
+      stageHost.hidden = false
+      gantryStage.setHidden(false)
+      gantryStage.update({ groups, bots, width: 820, locale: 'en', msg, organizeMode: false })
+    } else if (mode === 'kanban') {
+      officeStage.setHidden(true)
+      gantryStage.setHidden(true)
+      stateStage.setHidden(true)
+      stageHost.hidden = false
+      kanbanStage.setHidden(false)
+      kanbanStage.update({
+        groups,
+        bots,
+        recentCompletions: [],
+        seq,
+        width: 820,
+        locale: 'en',
+        msg,
+        organizeMode: false
+      })
+    } else if (mode === 'state') {
+      officeStage.setHidden(true)
+      gantryStage.setHidden(true)
+      kanbanStage.setHidden(true)
+      stageHost.hidden = false
+      stateStage.setHidden(false)
+      stateStage.update({ bots, seq, width: 820, locale: 'en', msg, organizeMode: false })
+    } else {
+      stageHost.hidden = true
+      officeStage.setHidden(true)
+      gantryStage.setHidden(true)
+      kanbanStage.setHidden(true)
+      stateStage.setHidden(true)
+    }
+  }
+
+  const assertExclusiveStateMounted = (label: string) => {
+    assert.equal(
+      stageHost.children.length,
+      1,
+      `${label}: stageHost must have exactly 1 child (got ${stageHost.children.length})`
+    )
+    const soleChild = stageHost.children[0]
+    assert.equal(
+      soleChild.getAttribute('data-sm-stage'),
+      '1',
+      `${label}: sole child of stageHost must be [data-sm-stage="1"]`
+    )
+    assert.equal(soleChild.parentElement, stageHost, `${label}: stageEl must be attached to stageHost`)
+    assert.equal(soleChild.hidden, false, `${label}: [data-sm-stage="1"] must have hidden === false`)
+    assert.equal(
+      stageHost.querySelector('.bf-office-stage'),
+      null,
+      `${label}: must not leave .bf-office-stage remnant in stageHost`
+    )
+    assert.equal(
+      stageHost.querySelector('.bf-gantry-stage'),
+      null,
+      `${label}: must not leave .bf-gantry-stage remnant in stageHost`
+    )
+    assert.equal(
+      stageHost.querySelector('.bf-kanban-stage'),
+      null,
+      `${label}: must not leave .bf-kanban-stage remnant in stageHost`
+    )
+
+    const sockets = stageHost.querySelectorAll('[data-sm-state]')
+    assert.equal(sockets.length, 7, `${label}: must render all 7 [data-sm-state] nodes`)
+
+    // Verify mounted DOM is actually live and interactive
+    const runningSocket = stageHost.querySelector('[data-sm-state="running"]')
+    assert.ok(runningSocket, `${label}: running socket must exist`)
+    runningSocket.click()
+    const sheet = stageHost.querySelector('[data-sm-sheet]')
+    assert.equal(
+      sheet?.getAttribute('data-sm-sheet'),
+      'open',
+      `${label}: clicking [data-sm-state="running"] must open [data-sm-sheet]`
+    )
+    assert.ok(
+      sheet?.textContent.includes('BuilderBot'),
+      `${label}: opened sheet must display BuilderBot`
+    )
+  }
+
+  const dispose = () => {
+    officeStage.dispose()
+    gantryStage.dispose()
+    kanbanStage.dispose()
+    stateStage.dispose()
+  }
+
+  return {
+    stageHost,
+    bots,
+    msg,
+    officeStage,
+    gantryStage,
+    kanbanStage,
+    stateStage,
+    switchTo,
+    assertExclusiveStateMounted,
+    dispose
+  }
+}
+
+describe('StateMachineStageController shared stageHost exclusive mount regressions (Item 1180)', () => {
+  for (const fromView of ['office', 'gantry', 'kanban'] as const) {
+    it(`exclusively mounts [data-sm-stage="1"] on ${fromView} -> state without leaving sibling stage remnants`, async () => {
+      await withFakeDom(async () => {
+        const h = makeSharedStageHarness()
+        try {
+          h.switchTo(fromView)
+          assert.equal(h.stageHost.children.length, 1, `precondition: ${fromView} mounted`)
+          assert.ok(
+            h.stageHost.querySelector(`.bf-${fromView}-stage`),
+            `precondition: .bf-${fromView}-stage present`
+          )
+
+          h.switchTo('state')
+          h.assertExclusiveStateMounted(`${fromView} -> state`)
+        } finally {
+          h.dispose()
+        }
+      })
+    })
+  }
+
+  const roundTrips: ReadonlyArray<readonly StageViewKind[]> = [
+    ['deck', 'state', 'kanban', 'state'],
+    ['deck', 'state', 'office', 'state'],
+    ['deck', 'state', 'gantry', 'state'],
+    ['kanban', 'deck', 'state']
+  ]
+
+  for (const sequence of roundTrips) {
+    const label = sequence.join(' -> ')
+    it(`remounts [data-sm-stage="1"] cleanly with 7 interactive nodes after round-trip ${label}`, async () => {
+      await withFakeDom(async () => {
+        const h = makeSharedStageHarness()
+        try {
+          for (const view of sequence) {
+            h.switchTo(view)
+          }
+          h.assertExclusiveStateMounted(label)
+        } finally {
+          h.dispose()
+        }
+      })
+    })
+  }
+
+  it('does not clobber kanban DOM when stateStage is hidden and receives update(), and remounts cleanly on setHidden(false)', async () => {
+    await withFakeDom(async () => {
+      const h = makeSharedStageHarness()
+      try {
+        // Case 1: stateStage has never been mounted yet, kanban owns stageHost
+        h.switchTo('kanban')
+        const kanbanEl1 = h.stageHost.querySelector('.bf-kanban-stage')
+        assert.ok(kanbanEl1, 'precondition: kanban mounted in stageHost')
+        assert.equal(h.stageHost.children.length, 1)
+
+        h.stateStage.setHidden(true)
+        h.stateStage.update({
+          bots: h.bots,
+          seq: 100,
+          width: 820,
+          locale: 'en',
+          msg: h.msg,
+          organizeMode: false
+        })
+
+        assert.equal(
+          h.stageHost.children.length,
+          1,
+          'hidden stateStage.update() must not append to stageHost'
+        )
+        assert.strictEqual(
+          h.stageHost.children[0],
+          kanbanEl1,
+          'hidden stateStage.update() must preserve kanban DOM in stageHost (cold stateStage)'
+        )
+        assert.equal(h.stageHost.querySelector('[data-sm-stage="1"]'), null)
+
+        // Case 2: stateStage was previously mounted, then hidden and detached by kanban
+        h.switchTo('state')
+        h.assertExclusiveStateMounted('warm mount')
+        h.switchTo('kanban')
+        const kanbanEl2 = h.stageHost.querySelector('.bf-kanban-stage')
+        assert.ok(kanbanEl2, 'precondition: kanban re-mounted in stageHost')
+        assert.equal(h.stageHost.children.length, 1)
+
+        h.stateStage.setHidden(true)
+        h.stateStage.update({
+          bots: h.bots,
+          seq: 101,
+          width: 820,
+          locale: 'en',
+          msg: h.msg,
+          organizeMode: false
+        })
+
+        assert.equal(
+          h.stageHost.children.length,
+          1,
+          'hidden stateStage.update() must not replace kanban DOM (warm stateStage)'
+        )
+        assert.strictEqual(
+          h.stageHost.children[0],
+          kanbanEl2,
+          'hidden stateStage.update() must preserve kanban DOM after stateStage was previously mounted'
+        )
+
+        // Case 3: setHidden(false) alone (without a follow-up update) remounts stateStage exclusively
+        h.kanbanStage.setHidden(true)
+        h.stateStage.setHidden(false)
+        h.assertExclusiveStateMounted('setHidden(false) without follow-up update')
+      } finally {
+        h.dispose()
       }
     })
   })
