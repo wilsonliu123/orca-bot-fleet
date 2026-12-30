@@ -633,13 +633,45 @@ export class StateMachineStageController {
       if (this.disposed || !res) return
       this.history = res
       if (!this.hidden && this.lastInput) {
-        this.renderCurrent()
+        const grouped = this.groupBotsByNode(this.lastInput.bots)
+        this.renderWhisper(grouped, this.lastInput.bots, this.lastInput.msg)
+        this.patchSheetDwellInPlace()
       }
     } catch {
       // keep existing memory history on transient failure
     } finally {
       this.historyFetchInFlight = false
     }
+  }
+
+  private patchSheetDwellInPlace(): void {
+    const input = this.lastInput
+    if (!input || !this.sheetOpen || this.sheetMode !== 'bot') return
+    if (!this.sheetDwellEl || !this.sheetDwellBotId) return
+    const selBot = input.bots.find((b) => b.id === this.sheetDwellBotId)
+    if (!selBot) return
+    const nodeId = mapBotStateToNodeId(selBot.state)
+    const nowMs = Date.now()
+    this.sheetDwellEl.textContent =
+      nodeId === 'just_finished'
+        ? `${computeJustFinishedRemainingSec(selBot.justFinishedAt, nowMs)}s`
+        : formatObservedDwell(
+            this.history?.observedStateSinceByBotId[selBot.id],
+            nowMs,
+            input.msg.stateSheetDwellBaseline
+          )
+  }
+
+  private setNodeEchoClassInPlace(nodeId: StateMachineNodeId | null): void {
+    if (!this.nodesLayerEl) return
+    for (const sock of this.nodesLayerEl.querySelectorAll<HTMLElement>('[data-sm-state]')) {
+      sock.classList.toggle('is-echo', nodeId !== null && sock.getAttribute('data-sm-state') === nodeId)
+    }
+  }
+
+  private populateBotAvatar(slot: HTMLElement, bot: FleetBotNode): void {
+    slot.dataset.avatarBot = bot.id
+    this.cb.populateAvatarSlot(slot, bot)
   }
 
   private detectIncrementalTransitions(
@@ -715,11 +747,11 @@ export class StateMachineStageController {
       this.echoDelayTimer = null
       if (this.disposed || this.hidden) return
       this.activeEchoNodeId = to
-      this.renderCurrent()
+      this.setNodeEchoClassInPlace(to)
       this.echoClearTimer = setTimeout(() => {
         this.echoClearTimer = null
         this.activeEchoNodeId = null
-        if (!this.disposed && !this.hidden) this.renderCurrent()
+        if (!this.disposed && !this.hidden) this.setNodeEchoClassInPlace(null)
       }, ECHO_DURATION_MS)
     }, ECHO_DELAY_MS)
 
@@ -727,7 +759,7 @@ export class StateMachineStageController {
       this.pulseTimer = null
       this.activePulseEdgeId = null
       this.activeRarePulse = null
-      if (!this.disposed && !this.hidden) this.renderCurrent()
+      if (!this.disposed && !this.hidden) this.renderSvgChassis()
     }, PULSE_DURATION_MS)
   }
 
@@ -759,11 +791,7 @@ export class StateMachineStageController {
   }
 
   private isBotDispatched(bot: FleetBotNode): boolean {
-    const store = this.cb.nyReplyStore
-    if (!store) return false
-    return bot.needsYouItems.some(
-      (item) => item.number !== null && store.isDispatched(bot.id, item.number)
-    )
+    return Boolean(this.cb.nyReplyStore?.areAllBotItemsDispatched(bot))
   }
 
   private syncAutoSheetOnEntry(bots: readonly FleetBotNode[]): void {
@@ -939,7 +967,7 @@ export class StateMachineStageController {
         const name = bot?.name ?? tr.botName
         const av = el('span', 'sm-transit-av')
         if (bot) {
-          this.cb.populateAvatarSlot(av, bot)
+          this.populateBotAvatar(av, bot)
         } else {
           av.textContent = name.slice(0, 2).toUpperCase()
         }
@@ -1128,7 +1156,7 @@ export class StateMachineStageController {
     orb.setAttribute('aria-label', `${dispatchedBot.name} · ${msg.stateTransitTooltip}`)
 
     const av = el('span', 'sm-transit-av')
-    this.cb.populateAvatarSlot(av, dispatchedBot)
+    this.populateBotAvatar(av, dispatchedBot)
     orb.appendChild(av)
     orb.appendChild(el('span', 'sm-transit-lbl', `↗ ${msg.stateTransitResuming}`))
     orb.addEventListener('click', (e) => {
@@ -1168,7 +1196,7 @@ export class StateMachineStageController {
     btn.setAttribute('aria-label', label)
 
     const face = el('span', 'sm-tok-face')
-    this.cb.populateAvatarSlot(face, bot)
+    this.populateBotAvatar(face, bot)
     btn.appendChild(face)
 
     if (bot.unread) {
@@ -1543,7 +1571,7 @@ export class StateMachineStageController {
       const head = el('div', 'sm-sheet-head')
 
       const av = el('span', 'sm-sheet-av')
-      this.cb.populateAvatarSlot(av, selectedBot)
+      this.populateBotAvatar(av, selectedBot)
       head.appendChild(av)
       head.appendChild(el('span', 'sm-sheet-name', selectedBot.name))
 
@@ -1714,7 +1742,7 @@ export class StateMachineStageController {
     row.tabIndex = 0
 
     const av = el('span', 'sm-sheet-av')
-    this.cb.populateAvatarSlot(av, bot)
+    this.populateBotAvatar(av, bot)
     row.appendChild(av)
 
     const info = el('div', 'sm-sheet-row-info')
