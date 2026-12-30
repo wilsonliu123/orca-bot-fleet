@@ -5923,7 +5923,7 @@ html[data-bf-theme="glass-dark"] .bf-shell {
 }
 
 /* B. Tier 1 Ultra-Clear Liquid Lens Floating Capsules (.bf-topbar & .bf-hub) */
-html[data-bf-theme="glass-light"] .bf-topbar,
+html[data-bf-theme="glass-light"] .bf-shell:not(.is-unified-flow-view) .bf-topbar,
 html[data-bf-theme="glass-light"] .bf-hub {
   background: linear-gradient(
     168deg,
@@ -5950,7 +5950,7 @@ html[data-bf-theme="glass-light"] .bf-hub.is-filter-ny {
   );
 }
 
-html[data-bf-theme="glass-dark"] .bf-topbar,
+html[data-bf-theme="glass-dark"] .bf-shell:not(.is-unified-flow-view) .bf-topbar,
 html[data-bf-theme="glass-dark"] .bf-hub {
   background: linear-gradient(
     168deg,

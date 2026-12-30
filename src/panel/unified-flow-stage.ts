@@ -418,6 +418,7 @@ export class UnifiedFlowStageController {
     const btn = el('button', 'bf-whisper-btn')
     btn.type = 'button'
     btn.dataset.flowWhisper = '1'
+    btn.setAttribute('aria-haspopup', 'menu')
     btn.setAttribute('aria-expanded', String(this.whisperOpen))
     btn.title =
       transitions.length > 0
@@ -451,6 +452,7 @@ export class UnifiedFlowStageController {
 
     const pop = el('div', `bf-whisper-pop${this.whisperOpen ? ' is-open' : ''}`)
     pop.dataset.flowWhisperPop = '1'
+    pop.setAttribute('role', 'menu')
     pop.addEventListener('click', (e) => e.stopPropagation())
     const head = el(
       'div',
@@ -467,6 +469,7 @@ export class UnifiedFlowStageController {
       const bot = bots.find((b) => b.id === tr.botId)
       const row = el('button', 'bf-wp-row')
       row.type = 'button'
+      row.setAttribute('role', 'menuitem')
       row.dataset.flowWhisperRow = tr.id
 
       const av = el('span', 'bf-wp-av')
@@ -502,6 +505,31 @@ export class UnifiedFlowStageController {
 
     anchor.appendChild(pop)
     return anchor
+  }
+
+  handleEscape(): boolean {
+    if (this.whisperOpen) {
+      this.whisperOpen = false
+      this.cb.onWhisperStateChanged?.()
+      return true
+    }
+    if (this.plusPopStation !== null) {
+      const prevStation = this.plusPopStation
+      this.plusPopStation = null
+      this.renderCurrent()
+      const btn = this.flowWideEl.querySelector<HTMLElement>(
+        `[data-flow-plus-btn="${prevStation}"]`
+      )
+      btn?.focus?.()
+      return true
+    }
+    if (this.scope.kind !== 'all' || this.narrowTrayStation !== null) {
+      this.scope = { kind: 'all', value: null }
+      this.narrowTrayStation = null
+      this.renderCurrent()
+      return true
+    }
+    return false
   }
 
   private async hydrateSplitRatio(): Promise<void> {
@@ -697,7 +725,7 @@ export class UnifiedFlowStageController {
     this.splitterEl.setAttribute('aria-valuenow', String(pct))
     this.dragBadgeEl.textContent = `${pct}% : ${botPct}%`
 
-    const isCompact = (!allDetoursCalm && topH < 172) || (allDetoursCalm && topH < 134)
+    const isCompact = (!allDetoursCalm && topH < 216) || (allDetoursCalm && topH < 146)
     const isGenerous = (!allDetoursCalm && topH >= 282) || (allDetoursCalm && topH >= 190)
     this.flowWideEl.classList.toggle('is-compact', isCompact)
     this.flowWideEl.classList.toggle('is-generous', isGenerous)
@@ -815,10 +843,15 @@ export class UnifiedFlowStageController {
     const isPicked = this.scope.kind === 'bot' && this.scope.value === bot.id
 
     const btn = el(
-      'button',
+      mini ? 'span' : 'button',
       `bf-tok${mini ? ' is-mini' : ''}${isGmt ? ' is-gmt' : ''}${isDispatched ? ' is-dispatched' : ''}${isPaused ? ' is-paused' : ''}${isPicked ? ' is-picked' : ''}`
     )
-    btn.type = 'button'
+    if (!mini) {
+      ;(btn as HTMLButtonElement).type = 'button'
+      btn.setAttribute('aria-label', bot.name)
+    } else {
+      btn.setAttribute('aria-hidden', 'true')
+    }
     btn.dataset.flowBotId = bot.id
     btn.dataset.stageBotId = bot.id
     if (isGmt) {
@@ -828,12 +861,12 @@ export class UnifiedFlowStageController {
       btn.dataset.flowPaused = 'true'
     }
     btn.style.setProperty('--st-c', `var(--uf-${STATION_META[stationKey].tone})`)
+    btn.style.setProperty('--st-fg', `var(--uf-${STATION_META[stationKey].tone}-fg)`)
     btn.title = isGmt
       ? `${bot.name} (${msg.stateSheetRunningNeedsYou})`
       : isPaused
         ? `${bot.name} (${msg.badgePaused})`
         : bot.name
-    btn.setAttribute('aria-label', bot.name)
 
     const face = el('span', 'bf-tok-face')
     face.dataset.avatarBot = bot.id
@@ -846,23 +879,21 @@ export class UnifiedFlowStageController {
       }
       if (isDispatched) {
         const bead = el('span', 'bf-tok-bead', '↗')
-        bead.style.background = 'var(--uf-work)'
         btn.appendChild(bead)
       } else if (stationKey === 'needs_you' && bot.needsYouCount > 1) {
         btn.appendChild(el('span', 'bf-tok-bead', String(bot.needsYouCount)))
       } else if (stationKey === 'running' && bot.runningWorkerCount > 0) {
         btn.appendChild(el('span', 'bf-tok-bead', String(bot.runningWorkerCount)))
       }
+      btn.addEventListener('click', (e) => {
+        e.stopPropagation()
+        this.setScope('bot', bot.id)
+      })
+      btn.addEventListener('dblclick', (e) => {
+        e.stopPropagation()
+        this.cb.onFocusBot(bot)
+      })
     }
-
-    btn.addEventListener('click', (e) => {
-      e.stopPropagation()
-      this.setScope('bot', bot.id)
-    })
-    btn.addEventListener('dblclick', (e) => {
-      e.stopPropagation()
-      this.cb.onFocusBot(bot)
-    })
 
     if (stationKey === 'done' && bot.state === 'just_finished') {
       const wrap = el('span', 'bf-jf-wrap')
@@ -963,7 +994,7 @@ export class UnifiedFlowStageController {
 
     const row = el('div', `bf-tok-row${key === 'idle' ? ' is-stack' : ''}`)
     if (key === 'idle') {
-      const vis = input.width < 740 ? 2 : 3
+      const vis = input.width < 860 ? 2 : 3
       for (const b of botsList.slice(0, vis)) {
         row.appendChild(this.makeToken(b, 'idle', true, input.msg))
       }
@@ -985,17 +1016,29 @@ export class UnifiedFlowStageController {
       }
       if (botsList.length > cap) {
         const pw = el('span', 'bf-plus-wrap')
+        const isPopOpen = this.plusPopStation === key
         const pb = el('button', 'bf-plus-btn', `+${botsList.length - cap}`)
         pb.type = 'button'
+        pb.dataset.flowPlusBtn = key
+        pb.setAttribute('aria-haspopup', 'menu')
+        pb.setAttribute('aria-expanded', String(isPopOpen))
         pb.addEventListener('click', (e) => {
           e.stopPropagation()
           this.plusPopStation = this.plusPopStation === key ? null : key
           this.renderCurrent()
+          const nextBtn = this.flowWideEl.querySelector<HTMLElement>(`[data-flow-plus-btn="${key}"]`)
+          nextBtn?.focus?.()
         })
-        const pop = el('div', `bf-plus-pop${this.plusPopStation === key ? ' is-open' : ''}`)
+        const alignLeft = key === 'planned' || key === 'needs_you'
+        const pop = el(
+          'div',
+          `bf-plus-pop${alignLeft ? ' is-align-left' : ''}${isPopOpen ? ' is-open' : ''}`
+        )
+        pop.setAttribute('role', 'menu')
         for (const extraBot of botsList.slice(cap)) {
           const item = el('button', 'bf-wp-row')
           item.type = 'button'
+          item.setAttribute('role', 'menuitem')
           const av = el('span', 'bf-wp-av')
           av.dataset.avatarBot = extraBot.id
           this.cb.populateAvatarSlot(av, extraBot)
@@ -1033,13 +1076,21 @@ export class UnifiedFlowStageController {
     allDetoursCalm: boolean,
     input: UnifiedFlowStageUpdateInput
   ): void {
-    const isMed = input.width < 740
+    const isMed = input.width < 860
+    const isTightWide = input.width < 720
 
     // Row 1: planned -> running -> done | idle
     const spine = el('div', 'bf-flow-main-spine')
     appendAll(spine, 
       this.makeStationEl('planned', buckets.planned, plannedCount, isMed ? 1 : 2, false, input),
-      this.makeStationEl('running', buckets.running, buckets.running.length, isMed ? 3 : 4, false, input),
+      this.makeStationEl(
+        'running',
+        buckets.running,
+        buckets.running.length,
+        isTightWide ? 2 : isMed ? 3 : 4,
+        false,
+        input
+      ),
       this.makeStationEl('done', buckets.done, doneCount, isMed ? 1 : 2, false, input)
     )
     const divider = el('span', 'bf-flow-divider')
@@ -1151,8 +1202,10 @@ export class UnifiedFlowStageController {
     const w = wr.width >= 20 ? wr.width : Math.max(620, this.lastInput?.width ?? 960)
     const h = wr.height >= 20 ? wr.height : 240
 
-    const measureStation = (key: FlowStationKey) => {
-      const node = this.flowWideEl.querySelector<HTMLElement>(`[data-flow-station="${key}"]`)
+    const measureStation = (key: FlowStationKey, selectorPrefix = '') => {
+      const node = this.flowWideEl.querySelector<HTMLElement>(
+        `${selectorPrefix}[data-flow-station="${key}"]`
+      )
       if (!node) return null
       const r = node.getBoundingClientRect()
       return {
@@ -1165,12 +1218,13 @@ export class UnifiedFlowStageController {
       }
     }
 
-    let pl = measureStation('planned')
-    let wk = measureStation('running')
-    let dn = measureStation('done')
-    let ny = measureStation('needs_you')
-    let wt = measureStation('waiting')
-    let er = measureStation('error')
+    const hasDetourRow = this.flowWideEl.querySelector('.bf-flow-row2') !== null
+    let pl = measureStation('planned', '.bf-flow-row1 ')
+    let wk = measureStation('running', '.bf-flow-row1 ')
+    let dn = measureStation('done', '.bf-flow-row1 ')
+    let ny = hasDetourRow ? measureStation('needs_you', '.bf-flow-row2 ') : null
+    let wt = hasDetourRow ? measureStation('waiting', '.bf-flow-row2 ') : null
+    let er = hasDetourRow ? measureStation('error', '.bf-flow-row2 ') : null
 
     // Fallback proportional coordinates when layout rects are uncomputed (e.g. non-layout test DOM)
     const unlaidOut =
@@ -1181,9 +1235,11 @@ export class UnifiedFlowStageController {
       pl = { l: 24, r: 156, t: y1 - 32, b: y1 + 32, cx: 90, cy: y1 }
       wk = { l: Math.round(w * 0.34), r: Math.round(w * 0.52), t: y1 - 32, b: y1 + 32, cx: Math.round(w * 0.43), cy: y1 }
       dn = { l: Math.round(w * 0.62), r: Math.round(w * 0.76), t: y1 - 32, b: y1 + 32, cx: Math.round(w * 0.69), cy: y1 }
-      ny = { l: Math.round(w * 0.16), r: Math.round(w * 0.34), t: y2 - 30, b: y2 + 30, cx: Math.round(w * 0.25), cy: y2 }
-      wt = { l: Math.round(w * 0.37), r: Math.round(w * 0.50), t: y2 - 30, b: y2 + 30, cx: Math.round(w * 0.435), cy: y2 }
-      er = { l: Math.round(w * 0.53), r: Math.round(w * 0.66), t: y2 - 30, b: y2 + 30, cx: Math.round(w * 0.595), cy: y2 }
+      if (hasDetourRow) {
+        ny = { l: Math.round(w * 0.16), r: Math.round(w * 0.34), t: y2 - 30, b: y2 + 30, cx: Math.round(w * 0.25), cy: y2 }
+        wt = { l: Math.round(w * 0.37), r: Math.round(w * 0.50), t: y2 - 30, b: y2 + 30, cx: Math.round(w * 0.435), cy: y2 }
+        er = { l: Math.round(w * 0.53), r: Math.round(w * 0.66), t: y2 - 30, b: y2 + 30, cx: Math.round(w * 0.595), cy: y2 }
+      }
     }
 
     if (!pl || !wk || !dn) return
@@ -1619,7 +1675,7 @@ export class UnifiedFlowStageController {
       const meta = STATION_META[sk]
       const chip = el('span', 'bf-scope-pill')
       const glyph = el('span', '', meta.glyph)
-      glyph.style.color = `var(--uf-${meta.tone})`
+      glyph.style.color = `var(--uf-${meta.tone}-fg)`
       const lbl = el('span', '', getStationLabel(sk, msg))
       const clearBtn = el('button', 'bf-scope-x', '×')
       clearBtn.type = 'button'
@@ -1638,7 +1694,7 @@ export class UnifiedFlowStageController {
         this.cb.populateAvatarSlot(av, bot)
         const nameEl = el('span', '', bot.name)
         const stEl = el('span', 'bf-scope-state', getStationLabel(sk, msg))
-        stEl.style.color = `var(--uf-${STATION_META[sk].tone})`
+        stEl.style.color = `var(--uf-${STATION_META[sk].tone}-fg)`
         const clearBtn = el('button', 'bf-scope-x', '×')
         clearBtn.type = 'button'
         clearBtn.dataset.flowScopeClear = '1'
@@ -1750,6 +1806,11 @@ export class UnifiedFlowStageController {
     if (this.scope.kind === 'all' && input.recentCompletions.length > 0) {
       const doneBar = el('div', 'bf-done-bar')
       doneBar.dataset.flowDoneBar = '1'
+      const toggleBtn = el('button', 'bf-done-bar-toggle')
+      toggleBtn.type = 'button'
+      toggleBtn.setAttribute('aria-expanded', String(!this.doneCollapsed))
+      const chev = el('span', 'bf-done-bar-chev', this.doneCollapsed ? '▸' : '▾')
+      chev.setAttribute('aria-hidden', 'true')
       const glyph = el('span', 'bf-t-glyph', '✓')
       glyph.style.color = 'var(--uf-done)'
       const title = el(
@@ -1757,13 +1818,17 @@ export class UnifiedFlowStageController {
         'bf-done-bar-title',
         `${msg.kanbanColDone} · ${input.recentCompletions.length}`
       )
-      appendAll(doneBar, glyph, title)
+      appendAll(toggleBtn, chev, glyph, title)
       if (unreadCompletionsCount > 0) {
-        doneBar.appendChild(
+        toggleBtn.appendChild(
           el('span', 'bf-st-unread-dot', msg.kanbanDoneUnreadBadge(unreadCompletionsCount))
         )
       }
-      doneBar.appendChild(el('span', 'bf-done-bar-spacer'))
+      toggleBtn.addEventListener('click', () => {
+        this.doneCollapsed = !this.doneCollapsed
+        this.renderCurrent()
+      })
+      doneBar.appendChild(toggleBtn)
       if (unreadCompletionsCount > 0) {
         const markBtn = el('button', 'bf-btn-sm', `✓✓ ${msg.receiptMarkAllRead}`)
         markBtn.type = 'button'
@@ -1774,10 +1839,6 @@ export class UnifiedFlowStageController {
         })
         doneBar.appendChild(markBtn)
       }
-      doneBar.addEventListener('click', () => {
-        this.doneCollapsed = !this.doneCollapsed
-        this.renderCurrent()
-      })
       body.appendChild(doneBar)
 
       if (!this.doneCollapsed) {
@@ -1987,6 +2048,8 @@ export class UnifiedFlowStageController {
 
       const tr = el('div', 'bf-t-row is-clickable')
       tr.dataset.flowIdleBot = bot.id
+      tr.setAttribute('role', 'button')
+      tr.tabIndex = 0
 
       const taskCol = el('div', 'bf-t-task')
       const av = el('span', 'bf-uc-av')
@@ -2030,6 +2093,13 @@ export class UnifiedFlowStageController {
       appendAll(ballCol, chatBtn, detBtn)
       appendAll(tr, taskCol, originCol, ballCol)
       tr.addEventListener('click', () => this.setScope('bot', bot.id))
+      tr.addEventListener('keydown', (e) => {
+        const ke = e as KeyboardEvent
+        if (ke.target === tr && (ke.key === 'Enter' || ke.key === ' ')) {
+          ke.preventDefault()
+          this.setScope('bot', bot.id)
+        }
+      })
       tbl.appendChild(tr)
     }
 
@@ -2070,6 +2140,8 @@ export class UnifiedFlowStageController {
       const isUnread = comp.readAt === null
       const tr = el('div', 'bf-t-row is-clickable')
       tr.dataset.flowDoneRow = comp.id
+      tr.setAttribute('role', 'button')
+      tr.tabIndex = 0
 
       const taskCol = el('div', 'bf-t-task')
       const glyph = el('span', 'bf-t-glyph', isUnread ? '●' : '✓')
@@ -2087,6 +2159,13 @@ export class UnifiedFlowStageController {
 
       appendAll(tr, taskCol, originCol, timeCol)
       tr.addEventListener('click', () => this.cb.onFocusCompletion(comp.id))
+      tr.addEventListener('keydown', (e) => {
+        const ke = e as KeyboardEvent
+        if (ke.key === 'Enter' || ke.key === ' ') {
+          ke.preventDefault()
+          this.cb.onFocusCompletion(comp.id)
+        }
+      })
       tbl.appendChild(tr)
     }
 
@@ -2096,6 +2175,8 @@ export class UnifiedFlowStageController {
       if (seenBotIds.has(bot.id)) continue
       const tr = el('div', 'bf-t-row is-clickable')
       tr.dataset.flowDoneRow = `jf:${bot.id}`
+      tr.setAttribute('role', 'button')
+      tr.tabIndex = 0
       const taskCol = el('div', 'bf-t-task')
       const glyph = el('span', 'bf-t-glyph', '●')
       glyph.style.color = 'var(--uf-done)'
@@ -2113,6 +2194,13 @@ export class UnifiedFlowStageController {
       )
       appendAll(tr, taskCol, originCol, timeCol)
       tr.addEventListener('click', () => this.cb.onFocusBot(bot))
+      tr.addEventListener('keydown', (e) => {
+        const ke = e as KeyboardEvent
+        if (ke.key === 'Enter' || ke.key === ' ') {
+          ke.preventDefault()
+          this.cb.onFocusBot(bot)
+        }
+      })
       tbl.appendChild(tr)
     }
 

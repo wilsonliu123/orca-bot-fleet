@@ -627,26 +627,6 @@ export interface BotFleetAppOptions {
   now?: () => Date
 }
 
-/**
- * Item 987: Local-timezone Christmas activation window (Dec 24 00:00:00.000 through Dec 25 23:59:59.999).
- * Purely OS-local clock, 0 network requests, 0 permissions.
- */
-export function isChristmasWindowLocal(now: Date = new Date()): boolean {
-  const ts = now.getTime()
-  if (!Number.isFinite(ts)) return false
-  return now.getMonth() === 11 && (now.getDate() === 24 || now.getDate() === 25)
-}
-
-/**
- * Computes milliseconds remaining until local Dec 26 00:00:00.000 during the Christmas window.
- * Returns null when outside the window.
- */
-export function computeMsUntilChristmasEndLocal(now: Date = new Date()): number | null {
-  if (!isChristmasWindowLocal(now)) return null
-  const endOfChristmas = new Date(now.getFullYear(), 11, 26, 0, 0, 0, 0)
-  return Math.max(0, endOfChristmas.getTime() - now.getTime())
-}
-
 export class BotFleetApp {
   private readonly root: HTMLElement
   private readonly nowProvider: () => Date
@@ -1610,6 +1590,9 @@ export class BotFleetApp {
           this.restoreOverlayFocus()
           return
         }
+        if (this.unifiedFlowStage.handleEscape()) {
+          return
+        }
         if (this.organizeMode) {
           this.organizeMode = false
           this.render()
@@ -2361,6 +2344,8 @@ export class BotFleetApp {
     if (!this.snapshot) return
     const { msg } = this.getMsg()
     const existing = this.topbarHost.querySelector<HTMLElement>('.bf-whisper-anchor')
+    const activeEl = document.activeElement
+    const hadFocus = Boolean(existing && activeEl && existing.contains(activeEl))
     const next = this.unifiedFlowStage.buildWhisperElement(this.snapshot.bots, msg)
     if (existing && existing.parentElement) {
       existing.parentElement.replaceChild(next, existing)
@@ -2370,6 +2355,9 @@ export class BotFleetApp {
       if (topbar) {
         topbar.insertBefore(next, right)
       }
+    }
+    if (hadFocus) {
+      next.querySelector<HTMLElement>('[data-flow-whisper="1"]')?.focus?.()
     }
   }
 
@@ -4291,8 +4279,6 @@ export class BotFleetApp {
     if (matches.length === 0) {
       frag.appendChild(el('div', 'bf-popover-title', msg.searchEmpty))
     } else {
-      const grpName = new Map(snap.groups.map((g) => [g.id, getLocalizedGroupName(g, locale)]))
-      const showGroupSub = shouldShowGroupFilterBar(snap.groups, snap.bots, false)
       for (const bot of matches.slice(0, 12)) {
         const row = el('button', 'bf-search-item')
         row.type = 'button'
@@ -4308,11 +4294,10 @@ export class BotFleetApp {
 
         const textWrap = el('span', 'bf-search-item-text')
         textWrap.appendChild(el('span', 'bf-search-item-name', bot.name))
-        // Never fall back to grey bot.specialty prose in search results!
+        // Never fall back to grey bot.specialty or retired group name in search results!
         const preview =
           bot.needsYouItems[0]?.title ||
           bot.workers[0]?.taskTitle ||
-          (showGroupSub ? grpName.get(bot.groupId) : '') ||
           ''
         if (preview) {
           textWrap.appendChild(el('span', 'bf-search-item-sub', preview))
@@ -4328,6 +4313,7 @@ export class BotFleetApp {
           this.searchOpen = false
           this.searchQuery = ''
           this.render()
+          this.unifiedFlowStage.focusBotFromSearch(bot.id)
           void this.focusBot(bot)
         })
         frag.appendChild(row)

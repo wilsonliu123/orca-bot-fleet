@@ -404,7 +404,7 @@ export const zhTW: UiMessages = {
   flowStageAriaLabel: '艦隊生命週期狀態流',
   flowSplitterAriaLabel: '調整上方狀態流與下方清單比例（雙擊重置）',
   flowSplitterTitle: '上下拖曳微調比例 · 雙擊回預設 38:62',
-  flowWhisperIdle: '實時觀測',
+  flowWhisperIdle: '即時觀測',
   flowScopeAllActive: (count) => `全部活躍任務 · ${count}`,
   flowScopeClearAriaLabel: '清除篩選',
   flowDetailBtn: '詳情',

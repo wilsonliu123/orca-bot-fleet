@@ -2,7 +2,7 @@
  * Item 1187 PR 1: Unified "Flow on Top, List Below" Single View
  * - 38:62 relaxed default split + draggable 2px CNC chamfer seam + optical detent
  * - 5-theme continuous tonal aluminum chassis (3 light selectors zero dark blocks)
- * - Strictly 0 backdrop-filter, 0 transition: all, 0 feGaussianBlur, 0 dashed borders
+ * - Strictly 0 backdrop-filter, 0 transition-all, 0 feGaussianBlur, 0 dashed borders
  * ============================================================================ */
 
 :root {
@@ -26,7 +26,7 @@
   --uf-fg: #f1f5f9;
   --uf-muted: #94a3b8;
   --uf-border: #334155;
-  --uf-ctrl-border: #64748b;
+  --uf-ctrl-border: #6c7f98;
   --uf-hairline: rgba(148, 163, 184, 0.17);
   --uf-btn-bg: rgba(148, 163, 184, 0.12);
   --uf-btn-hover: rgba(148, 163, 184, 0.22);
@@ -180,12 +180,13 @@ html[data-bf-theme="glass-dark"] {
   --uf-fg: #f8fafc;
   --uf-muted: #9cb2cf;
   --uf-border: rgba(148, 186, 255, 0.28);
-  --uf-ctrl-border: #6c84a8;
+  --uf-ctrl-border: #7890b5;
   --uf-hairline: rgba(148, 186, 255, 0.16);
   --uf-btn-bg: rgba(148, 186, 255, 0.12);
   --uf-btn-hover: rgba(148, 186, 255, 0.22);
   --uf-cutout: #081020;
   --uf-bubble-fg: #070b14;
+  --uf-idle-fg: #a8bbd6;
 }
 
 /* Theme 5: Terminal (Unified Emerald-Black) */
@@ -289,13 +290,20 @@ html[data-bf-theme="cvd"] {
 }
 
 /* ===== 38PX ULTRA-CLEAN TOPBAR + BRAND + WHISPER PILL ===== */
-.bf-topbar {
+.bf-shell.is-unified-flow-view {
+  container-type: inline-size;
+}
+
+.bf-topbar,
+.bf-shell.is-unified-flow-view .bf-topbar {
   height: 38px;
   flex: 0 0 38px;
   padding: 0 10px 0 14px;
   gap: 8px;
   background: var(--uf-l0);
   border-bottom: 1px solid var(--uf-hairline);
+  box-shadow: none;
+  text-shadow: none;
 }
 
 .bf-brand {
@@ -330,7 +338,7 @@ html[data-bf-theme="cvd"] {
   max-width: 248px;
   padding: 0 9px;
   border-radius: 999px;
-  border: 1px solid var(--uf-hairline);
+  border: 1px solid var(--uf-ctrl-border);
   background: var(--uf-l2);
   color: var(--uf-fg);
   font: inherit;
@@ -532,9 +540,14 @@ html[data-bf-theme="terminal"] .bf-uf-stage {
   stroke-linecap: round;
 }
 
+html[data-bf-theme="cvd"] .cnc-lip,
+html[data-bf-theme="cvd"] .cnc-top {
+  display: none;
+}
+
 html[data-bf-theme="cvd"] .cnc-core {
-  stroke: #94a3b8;
-  stroke-width: 2.2;
+  stroke: #cbd5e1;
+  stroke-width: 2.5;
 }
 
 html[data-bf-theme="cvd"] .cnc-core.d-ny {
@@ -674,10 +687,11 @@ html[data-bf-theme="cvd"] .cnc-core.d-done {
   display: inline-flex;
   align-items: center;
   gap: 6px;
+  min-height: 24px;
   padding: 3px 9px;
   border-radius: 999px;
   background: var(--uf-dimple);
-  border: 1px solid var(--uf-hairline);
+  border: 1px solid var(--uf-ctrl-border);
   box-shadow: var(--uf-dimple-shadow);
   color: var(--uf-muted);
   font: inherit;
@@ -711,7 +725,7 @@ html[data-bf-theme="cvd"] .cnc-core.d-done {
   padding: 9px 13px 10px;
   border-radius: 14px;
   background: var(--uf-well);
-  border: 1px solid var(--uf-hairline);
+  border: 1px solid var(--uf-ctrl-border);
   box-shadow: var(--uf-well-shadow);
   cursor: pointer;
   white-space: nowrap;
@@ -784,8 +798,12 @@ html[data-bf-theme="cvd"] .cnc-core.d-done {
   padding: 0 11px;
   border-radius: 999px;
   background: var(--uf-dimple);
-  border-color: var(--uf-hairline);
+  border-color: var(--uf-ctrl-border);
   box-shadow: var(--uf-dimple-shadow);
+}
+
+html[data-bf-theme="cvd"] .bf-station {
+  border-color: var(--uf-border);
 }
 
 .bf-station.is-echo {
@@ -890,7 +908,6 @@ html[data-bf-theme="cvd"] .cnc-core.d-done {
 .bf-tok-empty {
   font-size: 11px;
   color: var(--uf-muted);
-  opacity: 0.65;
 }
 
 .bf-tok {
@@ -916,8 +933,8 @@ html[data-bf-theme="cvd"] .cnc-core.d-done {
 }
 
 .bf-flow-wide.is-compact .bf-tok {
-  width: 23px;
-  height: 23px;
+  width: 24px;
+  height: 24px;
   padding: 1.5px;
 }
 
@@ -927,6 +944,8 @@ html[data-bf-theme="cvd"] .cnc-core.d-done {
   border: 1.5px solid var(--uf-cutout);
   padding: 0;
   background: transparent;
+  cursor: inherit;
+  pointer-events: none;
 }
 
 .bf-flow-wide.is-compact .bf-tok.is-mini {
@@ -979,6 +998,22 @@ html[data-bf-theme="cvd"] .cnc-core.d-done {
   border-radius: 999px;
 }
 
+/* WCAG 1.4.3 / CVD AAA dark scrim for unimaged initial avatars */
+.bf-tok-face:not(:has(img)),
+.bf-wp-av:not(:has(img)),
+.bf-scope-av:not(:has(img)),
+.bf-uc-av:not(:has(img)) {
+  background-image: linear-gradient(rgba(0, 0, 0, 0.42), rgba(0, 0, 0, 0.42)) !important;
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.72);
+}
+
+html[data-bf-theme="cvd"] .bf-tok-face:not(:has(img)),
+html[data-bf-theme="cvd"] .bf-wp-av:not(:has(img)),
+html[data-bf-theme="cvd"] .bf-scope-av:not(:has(img)),
+html[data-bf-theme="cvd"] .bf-uc-av:not(:has(img)) {
+  background-image: linear-gradient(rgba(0, 0, 0, 0.68), rgba(0, 0, 0, 0.68)) !important;
+}
+
 .bf-flow-wide.is-compact .bf-tok-face,
 .bf-tok.is-mini .bf-tok-face {
   font-size: 8px;
@@ -1023,6 +1058,22 @@ html[data-bf-theme="cvd"] .bf-tok-unread {
   display: flex;
   align-items: center;
   justify-content: center;
+}
+
+.bf-tok.is-dispatched .bf-tok-bead {
+  background: var(--uf-work);
+}
+
+html.light[data-bf-theme="follow"] .bf-tok-bead,
+html.light:not([data-bf-theme]) .bf-tok-bead,
+html[data-bf-theme="glass-light"] .bf-tok-bead {
+  background: var(--st-fg);
+}
+
+html.light[data-bf-theme="follow"] .bf-tok.is-dispatched .bf-tok-bead,
+html.light:not([data-bf-theme]) .bf-tok.is-dispatched .bf-tok-bead,
+html[data-bf-theme="glass-light"] .bf-tok.is-dispatched .bf-tok-bead {
+  background: var(--uf-work-fg);
 }
 
 /* 30s Radial Countdown Ring inside Done Station */
@@ -1072,7 +1123,7 @@ html[data-bf-theme="cvd"] .bf-tok-unread {
   height: 24px;
   padding: 0 7px;
   border-radius: 999px;
-  border: 1px solid var(--uf-hairline);
+  border: 1px solid var(--uf-ctrl-border);
   background: var(--uf-btn-bg);
   color: var(--uf-fg);
   font: inherit;
@@ -1082,7 +1133,7 @@ html[data-bf-theme="cvd"] .bf-tok-unread {
 }
 
 .bf-plus-btn:hover {
-  border-color: var(--uf-ctrl-border);
+  border-color: var(--uf-fg);
 }
 
 .bf-plus-pop {
@@ -1099,6 +1150,11 @@ html[data-bf-theme="cvd"] .bf-tok-unread {
   box-shadow: 0 12px 28px rgba(0, 0, 0, 0.32);
   display: none;
   z-index: 40;
+}
+
+.bf-plus-pop.is-align-left {
+  left: 0;
+  right: auto;
 }
 
 .bf-plus-pop.is-open {
@@ -1127,8 +1183,8 @@ html[data-bf-theme="cvd"] .bf-seam-splitter {
   position: absolute;
   left: 0;
   right: 0;
-  top: -6px;
-  bottom: -6px;
+  top: -11px;
+  bottom: -11px;
 }
 
 .bf-seam-grip {
@@ -1261,7 +1317,7 @@ html[data-bf-theme="cvd"] .bf-seam-splitter {
   min-width: 48px;
   padding: 0 9px;
   border-radius: 999px;
-  border: 1px solid var(--uf-hairline);
+  border: 1px solid var(--uf-ctrl-border);
   background: var(--uf-well);
   color: var(--uf-fg);
   font: inherit;
@@ -1408,7 +1464,7 @@ html[data-bf-theme="cvd"] .bf-seam-splitter {
   height: 24px;
   padding: 0 8px;
   border-radius: 6px;
-  border: 1px solid var(--uf-hairline);
+  border: 1px solid var(--uf-ctrl-border);
   background: var(--uf-btn-bg);
   color: var(--uf-fg);
   font: inherit;
@@ -1456,6 +1512,14 @@ html[data-bf-theme="cvd"] .bf-seam-splitter {
   background: var(--uf-work-bg);
 }
 
+.bf-urgent-card.is-dispatched .bf-ny-receipt {
+  border: none;
+  border-top: 1px solid var(--uf-work);
+  border-radius: 0;
+  background: transparent;
+  padding: 5px 0 1px;
+}
+
 .bf-uc-top {
   display: flex;
   align-items: center;
@@ -1483,6 +1547,7 @@ html[data-bf-theme="cvd"] .bf-seam-splitter {
   color: var(--uf-fg);
   flex: 1 1 200px;
   min-width: 0;
+  overflow-wrap: anywhere;
 }
 
 .bf-uc-meta {
@@ -1498,7 +1563,7 @@ html[data-bf-theme="cvd"] .bf-seam-splitter {
   font-weight: 700;
   padding: 1px 6px;
   border-radius: 999px;
-  border: 1px solid var(--uf-hairline);
+  border: 1px solid var(--uf-ctrl-border);
   background: var(--uf-l2);
   color: var(--uf-fg);
 }
@@ -1561,13 +1626,15 @@ html[data-bf-theme="cvd"] .bf-seam-splitter {
   font-weight: 600;
   color: var(--uf-fg);
   line-height: 1.38;
-  word-break: break-word;
+  overflow-wrap: anywhere;
+  line-break: strict;
 }
 
 .bf-t-sub {
   font-size: 11px;
   color: var(--uf-muted);
   margin-top: 2px;
+  overflow-wrap: anywhere;
 }
 
 .bf-t-origin {
@@ -1621,12 +1688,33 @@ html[data-bf-theme="cvd"] .bf-seam-splitter {
   min-height: 36px;
   padding: 4px 10px;
   border-radius: 9px;
-  border: 1px solid var(--uf-hairline);
+  border: 1px solid var(--uf-ctrl-border);
   background: var(--uf-l2);
   display: flex;
   align-items: center;
   gap: 8px;
+}
+
+.bf-done-bar-toggle {
+  appearance: none;
+  border: 0;
+  background: transparent;
+  color: var(--uf-fg);
+  font: inherit;
+  padding: 4px 2px;
+  flex: 1 1 auto;
+  min-width: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  text-align: left;
   cursor: pointer;
+}
+
+.bf-done-bar-chev {
+  font-size: 11px;
+  color: var(--uf-muted);
+  flex-shrink: 0;
 }
 
 .bf-done-bar-title {
@@ -1647,7 +1735,7 @@ html[data-bf-theme="cvd"] .bf-seam-splitter {
 }
 
 /* ===== RESPONSIVE CONTAINER BREAKPOINTS ===== */
-@container (max-width: 739px) {
+@container (max-width: 859px) {
   .bf-flow-wide {
     padding: 14px 16px;
   }
@@ -1655,7 +1743,7 @@ html[data-bf-theme="cvd"] .bf-seam-splitter {
     gap: 14px;
   }
   .bf-flow-main-spine {
-    gap: 18px;
+    gap: 16px;
   }
   .bf-flow-row2,
   .bf-flow-calm-row {
@@ -1668,10 +1756,41 @@ html[data-bf-theme="cvd"] .bf-seam-splitter {
     min-height: 66px;
   }
   .bf-station.st-wide {
-    min-width: 138px;
+    min-width: 134px;
   }
   .bf-station.st-standby {
-    min-width: 112px;
+    min-width: 108px;
+  }
+}
+
+@container (max-width: 719px) {
+  .bf-flow-wide {
+    padding: 12px 12px;
+  }
+  .bf-flow-row1 {
+    gap: 10px;
+  }
+  .bf-flow-main-spine {
+    gap: 10px;
+  }
+  .bf-flow-row2,
+  .bf-flow-calm-row {
+    padding-right: 100px;
+    gap: 10px;
+  }
+  .bf-station {
+    min-width: 96px;
+    padding: 7px 8px 8px;
+    min-height: 62px;
+  }
+  .bf-station.st-wide {
+    min-width: 118px;
+  }
+  .bf-station.st-standby {
+    min-width: 96px;
+  }
+  .bf-st-lbl {
+    font-size: 11px;
   }
 }
 
@@ -1697,6 +1816,14 @@ html[data-bf-theme="cvd"] .bf-seam-splitter {
   }
   .bf-whisper-btn {
     padding: 0 8px;
+  }
+  .bf-whisper-pop {
+    position: fixed;
+    top: 40px;
+    left: 8px;
+    right: 8px;
+    width: auto;
+    max-width: calc(100vw - 16px);
   }
 }
 
