@@ -236,6 +236,8 @@ export class UnifiedFlowStageController {
   private lastKanbanSeq = -1
   private kanbanInFlight = false
   private historyInFlight = false
+  private kanbanDirty = false
+  private historyDirty = false
 
   private activePulseEdgeIds = new Set<string>()
   private pulseTimers = new Map<string, ReturnType<typeof setTimeout>>()
@@ -389,14 +391,22 @@ export class UnifiedFlowStageController {
       void this.hydrateSplitRatio()
     }
 
-    if (input.seq !== this.lastHistorySeq && !this.historyInFlight) {
-      this.lastHistorySeq = input.seq
-      void this.hydrateStateHistory()
+    if (input.seq !== this.lastHistorySeq) {
+      if (this.historyInFlight) {
+        this.historyDirty = true
+      } else {
+        this.historyDirty = false
+        void this.hydrateStateHistory(input.seq)
+      }
     }
 
-    if (input.seq !== this.lastKanbanSeq && !this.kanbanInFlight) {
-      this.lastKanbanSeq = input.seq
-      void this.hydrateKanbanData()
+    if (input.seq !== this.lastKanbanSeq) {
+      if (this.kanbanInFlight) {
+        this.kanbanDirty = true
+      } else {
+        this.kanbanDirty = false
+        void this.hydrateKanbanData(input.seq)
+      }
     }
 
     if (
@@ -550,11 +560,12 @@ export class UnifiedFlowStageController {
     }
   }
 
-  private async hydrateStateHistory(): Promise<void> {
+  private async hydrateStateHistory(reqSeq: number): Promise<void> {
     this.historyInFlight = true
     try {
       const res = await this.cb.fetchStateHistory()
       if (this.disposed || !res || !Array.isArray(res.transitions)) return
+      this.lastHistorySeq = reqSeq
       const newEvents: FleetStateTransitionEvent[] = []
       if (this.historyHydrated) {
         for (const tr of res.transitions) {
@@ -575,25 +586,44 @@ export class UnifiedFlowStageController {
         )
       }
     } catch {
-      // ignore transient errors
+      // ignore transient errors; leave lastHistorySeq unchanged so next update retries
     } finally {
       this.historyInFlight = false
+      if (
+        !this.disposed &&
+        this.historyDirty &&
+        this.lastInput &&
+        this.lastInput.seq !== this.lastHistorySeq
+      ) {
+        this.historyDirty = false
+        void this.hydrateStateHistory(this.lastInput.seq)
+      }
     }
   }
 
-  private async hydrateKanbanData(): Promise<void> {
+  private async hydrateKanbanData(reqSeq: number): Promise<void> {
     this.kanbanInFlight = true
     try {
       const res = await this.cb.fetchKanbanData({ includeAutomations: true })
       if (this.disposed || !res || !res.bots || typeof res.bots !== 'object') return
+      this.lastKanbanSeq = reqSeq
       this.kanbanData = res
       if (this.lastInput) {
         this.renderCurrent()
       }
     } catch {
-      // ignore transient errors
+      // ignore transient errors; leave lastKanbanSeq unchanged so next update retries
     } finally {
       this.kanbanInFlight = false
+      if (
+        !this.disposed &&
+        this.kanbanDirty &&
+        this.lastInput &&
+        this.lastInput.seq !== this.lastKanbanSeq
+      ) {
+        this.kanbanDirty = false
+        void this.hydrateKanbanData(this.lastInput.seq)
+      }
     }
   }
 
@@ -756,7 +786,7 @@ export class UnifiedFlowStageController {
     this.renderCurrent()
   }
 
-  private isBotDispatched(bot: FleetBotNode): boolean {
+  private isBotAnyItemDispatched(bot: FleetBotNode): boolean {
     if (!this.cb.nyReplyStore) return false
     if (bot.state !== 'needs_you' && bot.state !== 'running_needs_you') return false
     for (const item of bot.needsYouItems) {
@@ -767,37 +797,65 @@ export class UnifiedFlowStageController {
     return false
   }
 
+  private isBotAllDispatched(bot: FleetBotNode): boolean {
+    if (!this.cb.nyReplyStore) return false
+    if (bot.state !== 'needs_you' && bot.state !== 'running_needs_you') return false
+    return this.cb.nyReplyStore.areAllBotItemsDispatched(bot)
+  }
+
   private hasAnyDispatchedNeedsYou(bots: readonly FleetBotNode[]): boolean {
-    return bots.some((b) => this.isBotDispatched(b))
+    return bots.some((b) => this.isBotAnyItemDispatched(b))
   }
 
   private syncDispatchedStateInPlace(bots: readonly FleetBotNode[]): void {
     const anyDispatched = this.hasAnyDispatchedNeedsYou(bots)
 
-    // 1. Update urgent cards' data-dispatched attribute & class in-place
+    // 1. Update each urgent card strictly by its own (botId, itemNumber)
     const cards = Array.from(
       this.listPaneEl.querySelectorAll<HTMLElement>('[data-flow-urgent-card]')
     )
     for (const card of cards) {
       const botId = card.dataset.flowUrgentCard
       if (!botId) continue
-      const bot = bots.find((b) => b.id === botId)
-      const dispatched = bot ? this.isBotDispatched(bot) : false
+      const itemRaw = card.dataset.flowUrgentItem
+      const itemNum = itemRaw !== undefined && itemRaw !== '' ? Number(itemRaw) : Number.NaN
+      const dispatched =
+        Number.isInteger(itemNum) && this.cb.nyReplyStore
+          ? this.cb.nyReplyStore.isDispatched(botId, itemNum)
+          : false
       card.dataset.dispatched = dispatched ? 'true' : 'false'
       card.classList.toggle('is-dispatched', dispatched)
     }
 
-    // 2. Update top flow bot tokens in-place
+    // 2. Update top flow bot tokens only when ALL numbered needs_you items of that bot are dispatched
     const tokens = Array.from(this.flowDeckEl.querySelectorAll<HTMLElement>('[data-flow-bot-id]'))
     for (const tok of tokens) {
       const botId = tok.dataset.flowBotId
       if (!botId) continue
       const bot = bots.find((b) => b.id === botId)
-      const dispatched = bot ? this.isBotDispatched(bot) : false
-      tok.classList.toggle('is-dispatched', dispatched)
+      const allDispatched = bot ? this.isBotAllDispatched(bot) : false
+      tok.classList.toggle('is-dispatched', allDispatched)
+      if (!tok.classList.contains('is-mini') && bot && mapBotStateToStation(bot.state) === 'needs_you') {
+        const existingBead = tok.querySelector<HTMLElement>('.bf-tok-bead')
+        if (allDispatched) {
+          if (existingBead) {
+            existingBead.textContent = '↗'
+          } else {
+            tok.appendChild(el('span', 'bf-tok-bead', '↗'))
+          }
+        } else if (bot.needsYouCount > 1) {
+          if (existingBead) {
+            existingBead.textContent = String(bot.needsYouCount)
+          } else {
+            tok.appendChild(el('span', 'bf-tok-bead', String(bot.needsYouCount)))
+          }
+        } else if (existingBead) {
+          existingBead.remove()
+        }
+      }
     }
 
-    // 3. Light up needs_you->running return groove in-place
+    // 3. Light up needs_you->running return groove in-place whenever any item is dispatched
     const returnGlow = this.flowSvgEl.querySelector<SVGElement>('[data-flow-return-active]')
     if (returnGlow) {
       returnGlow.setAttribute('data-flow-return-active', anyDispatched ? 'true' : 'false')
@@ -839,7 +897,7 @@ export class UnifiedFlowStageController {
   ): HTMLElement {
     const isGmt = bot.state === 'running_needs_you'
     const isPaused = bot.paused === true
-    const isDispatched = this.isBotDispatched(bot)
+    const isDispatched = this.isBotAllDispatched(bot)
     const isPicked = this.scope.kind === 'bot' && this.scope.value === bot.id
 
     const btn = el(
@@ -1860,6 +1918,9 @@ export class UnifiedFlowStageController {
 
     const card = el('div', `bf-urgent-card${isDispatched ? ' is-dispatched' : ''}`)
     card.dataset.flowUrgentCard = bot.id
+    if (item && item.number !== null) {
+      card.dataset.flowUrgentItem = String(item.number)
+    }
     card.dataset.dispatched = isDispatched ? 'true' : 'false'
 
     const top = el('div', 'bf-uc-top')
