@@ -150,7 +150,8 @@ describe('collab: pure cross-bot collaboration graph & pending peer ask detectio
       direction: 'outbound',
       kind: 'pending',
       targetChatId: 'sess-uiux-active',
-      topicShort: '[orca-bot-fleet v0.2] 視覺走查請求'
+      topicShort: '[orca-bot-fleet v0.2] 視覺走查請求',
+      sourceChatId: 'sess-pluginer-home'
     })
 
     assert.ok(uiux, 'Expected inbound edge on target bot')

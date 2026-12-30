@@ -2313,25 +2313,30 @@ describe('Group 2: Module A — 21-Bot Radar, Breakpoints (>=740/520), Default "
           'Overview "all" mode must NOT render single-bot [❐ N] button'
         )
 
-        // Every visible task row in 'all' mode has a clickable bot micro-badge; clicking switches to that bot
-        const rowBotBadge = stage.querySelector('[data-kanban-row-bot="bot-act-run-1"]')
+        // V2 3-track Swiss catalog: active rows render passive [data-kanban-initiator] (bubbles to detail),
+        // while clicking left sidebar [data-kanban-bot-nav="bot-act-run-1"] 1-click switches to that single bot
+        const rowInitiator = stage.querySelector('[data-kanban-initiator="bot-act-run-1"]')
         assert.ok(
-          rowBotBadge,
-          'Rows in "all" overview must expose clickable bot micro-badge [data-kanban-row-bot="bot-act-run-1"]'
+          rowInitiator,
+          'Rows in "all" overview must expose passive initiator column [data-kanban-initiator="bot-act-run-1"]'
         )
-        rowBotBadge!.dispatchClick()
+        rowInitiator!.dispatchClick()
+        assert.equal(
+          openedDetails.length,
+          1,
+          'Clicking passive initiator column must bubble to open parent task detail'
+        )
+        assert.equal(openedDetails[0], 'bot-act-run-1')
+        assert.equal(focusedBots.length, 0, 'Clicking initiator column must NOT call onFocusBot')
 
+        const navBtn = stage.querySelector('[data-kanban-bot-nav="bot-act-run-1"]')
+        assert.ok(navBtn, 'Left radar must expose [data-kanban-bot-nav="bot-act-run-1"]')
+        navBtn!.dispatchClick()
         assert.equal(
           stage.getAttribute('data-kanban-selected-bot'),
           'bot-act-run-1',
-          'Clicking row bot micro-badge must 1-click switch to that single bot'
+          'Clicking left radar bot button must 1-click switch to that single bot'
         )
-        assert.equal(
-          openedDetails.length,
-          0,
-          'Clicking row bot micro-badge must stopPropagation and NOT open CardDetailController'
-        )
-        assert.equal(focusedBots.length, 0, 'Clicking row bot micro-badge must NOT call onFocusBot')
       } finally {
         ctrl.dispose()
       }
@@ -2542,16 +2547,16 @@ describe('Group 3: Module B — Sticky Split, Segmented 4-Tab, Urgent L2, Cap-5 
         const filterInput = stickyHeader!.querySelector('input[data-kanban-filter-input="1"]')
         assert.ok(filterInput, 'Sticky header must include inline filter <input data-kanban-filter-input="1">')
 
-        // Urgent L2 focus cards pinned at top of index with [data-kanban-card-reason="1"]
+        // Urgent L2 focus cards pinned at top of index with [data-kanban-card-reason="1"];
+        // orphan failed worker (wk-b1-err) is isolated in Q1=A [data-kanban-unattributed="1"]
         const indexEl = host.querySelector('[data-kanban-index="1"]')!
         const allCards = indexEl.querySelectorAll('[data-kanban-card]')
-        assert.ok(allCards.length >= 5, `Expected >=5 task rows, got ${allCards.length}`)
+        assert.equal(allCards.length, 4, `Expected 4 attributed task rows, got ${allCards.length}`)
 
-        const topTwoTiers = allCards.slice(0, 2).map((c) => c.getAttribute('data-kanban-card-tier'))
-        assert.deepEqual(
-          new Set(topTwoTiers),
-          new Set(['needs_you', 'error']),
-          `Top 2 rows in index must be urgent needs_you and error, got ${JSON.stringify(topTwoTiers)}`
+        assert.equal(
+          allCards[0].getAttribute('data-kanban-card-tier'),
+          'needs_you',
+          'Top row in index must be urgent needs_you'
         )
 
         const nyCard = indexEl.querySelector('[data-kanban-card="item:b1-ny-1"]')!
@@ -2561,13 +2566,8 @@ describe('Group 3: Module B — Sticky Split, Segmented 4-Tab, Urgent L2, Cap-5 
         assert.ok(nyReason, 'needs_you card must expand [data-kanban-card-reason="1"]')
         assert.ok(nyReason!.textContent.includes('Run zero-downtime migration now?'))
 
-        const errCard = indexEl.querySelector('[data-kanban-card-tier="error"]')!
-        assert.equal(errCard.getAttribute('data-kanban-card-section'), 'urgent')
-        assert.equal(errCard.getAttribute('data-kanban-card-surface'), 'urgent')
-        assert.ok(
-          errCard.querySelector('[data-kanban-card-reason="1"]'),
-          'error card must expand [data-kanban-card-reason="1"]'
-        )
+        const unattrSec = indexEl.querySelector('[data-kanban-unattributed="1"]')
+        assert.ok(unattrSec, 'Orphan failed worker must be isolated in [data-kanban-unattributed="1"]')
 
         // Negative red line: normal running & waiting rows MUST NOT render [data-kanban-card-reason="1"]
         const normalActiveRows = indexEl.querySelectorAll(

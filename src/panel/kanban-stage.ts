@@ -5,12 +5,14 @@ import {
   buildBotKanbanColumns
 } from '../kanban-model.ts'
 import {
+  type BotState,
   type FleetBotDoneHistoryResponse,
   type FleetBotNode,
   type FleetGroup,
   type FleetKanbanBotData,
   type FleetKanbanDataResponse,
   type FleetKanbanDoneItem,
+  type FleetPeerEdge,
   type FleetRecentCompletion,
   getBotStatePriority,
   isSafeExternalUrl
@@ -48,6 +50,9 @@ export const KANBAN_DONE_HISTORY_LIMIT = 5
 const KANBAN_ACTIVE_CAP = 5
 const KANBAN_DONE_PREVIEW_LIMIT = 5
 const KANBAN_FETCH_DEBOUNCE_MS = 160
+const KANBAN_DIRECT_HOLDER_CAP = 2
+const KANBAN_JUMP_TOAST_MS = 2500
+const KANBAN_JUMP_TOAST_FADE_MS = 200
 
 export type KanbanLayoutMode = 'wide' | 'medium' | 'narrow'
 export type KanbanTabKey = 'all' | 'active' | 'planned' | 'done'
@@ -162,6 +167,11 @@ export interface KanbanStageCallbacks {
   onOpenBotMenu?: (bot: FleetBotNode, anchorEl: HTMLElement) => void
   onFocusNeedsYou?: (botId: string, itemUid?: string, chatId?: string | null) => void
   onFocusWorker?: (botId: string, workerId: string) => void
+  onFocusPeerCollab?: (
+    helperBotId: string,
+    targetChatId: string | null,
+    topicShort: string
+  ) => void
   onFocusCompletion?: (completionId: string) => void
   onOpenExternalPr?: (url: string, completionId?: string) => void
   nyReplyStore?: NeedsYouReplyStore
@@ -193,9 +203,12 @@ interface ResolvedBotState {
   botData: FleetKanbanBotData | null
   columns: BotKanbanColumns
   recentCompletions: FleetRecentCompletion[]
+  heldActiveRows: Array<{ bot: FleetBotNode; card: KanbanCard }>
+  heldUnattributedRows: Array<{ bot: FleetBotNode; card: KanbanCard }>
   urgentCount: number
   plannedCount: number
   activeCount: number
+  heldActiveCount: number
   doneCount: number
   isActive: boolean
   urgencyRank: number
@@ -275,6 +288,10 @@ function buildCardSearchBlob(bot: FleetBotNode, card: KanbanCard, msg: UiMessage
   if (card.worker?.branch) parts.push(card.worker.branch)
   if (card.peerEdge?.peerBotName) parts.push(card.peerEdge.peerBotName)
   if (card.peerEdge?.topicShort) parts.push(card.peerEdge.topicShort)
+  for (const edge of card.attachedPeerEdges) {
+    parts.push(edge.peerBotName)
+    if (edge.topicShort) parts.push(edge.topicShort)
+  }
   if (card.doneItem?.number != null) parts.push(`#${card.doneItem.number}`)
   if (card.automation) {
     parts.push(
@@ -293,7 +310,7 @@ function computeInputFingerprint(input: KanbanStageUpdateInput): string {
   const botPart = input.bots
     .map(
       (b) =>
-        `${b.id}:${b.state}:${b.needsYouCount}:${b.inProgressCount}:${b.waitingCount}:${b.plannedCount}:${b.lastActivityAt}:${b.workers.length}`
+        `${b.id}:${b.state}:${b.needsYouCount}:${b.inProgressCount}:${b.waitingCount}:${b.plannedCount}:${b.lastActivityAt}:${b.workers.length}:${b.peerEdges.length}`
     )
     .join('|')
   const compPart = (input.recentCompletions ?? [])
@@ -315,25 +332,30 @@ export class KanbanStageController {
   private headerTopEl: HTMLElement | null = null
   private headerControlsEl: HTMLElement | null = null
   private segmentedEl: HTMLElement | null = null
+  private crossBotToggleBtn: HTMLButtonElement | null = null
   private filterWrapEl: HTMLElement | null = null
   private filterInputEl: HTMLInputElement | null = null
   private filterClearBtn: HTMLButtonElement | null = null
   private scrollBodyEl: HTMLElement | null = null
   private indexEl: HTMLElement | null = null
+  private jumpToastEl: HTMLElement | null = null
 
   private hidden = false
   private disposed = false
   private visibilityGen = 0
 
-  // V1 Swiss Index UI state
+  // V1/V2 Swiss Index UI state
   private selectedBotId: string = 'all'
   private activeTab: KanbanTabKey = 'all'
+  private crossBotOnly = false
   private sidebarCollapsed = false
   private idleMenuOpen = false
   private narrowFilterOpen = false
   private filterQuery = ''
   private activeExpanded = false
   private donePreviewExpanded = false
+  private unattributedExpanded = false
+  private openOverflowCardId: string | null = null
 
   private lastInput: KanbanStageUpdateInput | null = null
   private lastRequestedFingerprint: string | null = null
@@ -341,6 +363,8 @@ export class KanbanStageController {
   private kanbanData: FleetKanbanDataResponse | null = null
 
   private debounceTimer: ReturnType<typeof setTimeout> | null = null
+  private jumpToastTimer: ReturnType<typeof setTimeout> | null = null
+  private jumpToastFadeTimer: ReturnType<typeof setTimeout> | null = null
   private activeFetchGen: number | null = null
   private fetchDirty = false
 
@@ -356,6 +380,7 @@ export class KanbanStageController {
   private stripIdleBtn: HTMLButtonElement | null = null
   private idleMenuEl: HTMLElement | null = null
   private readonly onDocumentClickBound: (ev: Event) => void
+  private readonly onDocumentKeydownBound: (ev: Event) => void
   private unsubscribeNyStore: (() => void) | null = null
   private lastNySurfaceSig = ''
 
@@ -363,16 +388,62 @@ export class KanbanStageController {
     this.host = host
     this.callbacks = callbacks
     this.onDocumentClickBound = (ev: Event) => {
-      if (!this.idleMenuOpen || this.disposed) return
+      if (this.disposed) return
       const target = ev.target as Node | null
-      if (target && this.botStripEl && this.botStripEl.contains(target)) {
+      let changed = false
+      if (this.idleMenuOpen) {
+        if (!target || !this.botStripEl || !this.botStripEl.contains(target)) {
+          this.idleMenuOpen = false
+          changed = true
+        }
+      }
+      if (this.openOverflowCardId !== null) {
+        const targetEl = target as HTMLElement | null
+        const insidePopover =
+          typeof targetEl?.closest === 'function' &&
+          Boolean(
+            targetEl.closest('[data-kanban-holder-popover="1"]') ||
+              targetEl.closest('[data-kanban-holder-overflow="1"]')
+          )
+        if (!insidePopover) {
+          this.openOverflowCardId = null
+          changed = true
+        }
+      }
+      if (changed) {
+        this.renderCurrent()
+      }
+    }
+    this.onDocumentKeydownBound = (ev: Event) => {
+      if (this.disposed || this.hidden) return
+      const keyEv = ev as KeyboardEvent
+      if (keyEv.key !== 'Escape') return
+      if (this.openOverflowCardId !== null) {
+        const prevCardId = this.openOverflowCardId
+        this.openOverflowCardId = null
+        keyEv.preventDefault()
+        keyEv.stopPropagation()
+        this.renderCurrent()
+        const rows = this.indexEl?.querySelectorAll<HTMLElement>('[data-kanban-card]') ?? []
+        for (let i = 0; i < rows.length; i += 1) {
+          if (rows[i].dataset.kanbanCard === prevCardId) {
+            rows[i].querySelector<HTMLButtonElement>('button[data-kanban-holder-overflow="1"]')?.focus()
+            break
+          }
+        }
         return
       }
-      this.idleMenuOpen = false
-      this.renderCurrent()
+      if (this.idleMenuOpen) {
+        this.idleMenuOpen = false
+        keyEv.preventDefault()
+        keyEv.stopPropagation()
+        this.renderCurrent()
+        this.stripIdleBtn?.focus()
+      }
     }
     if (typeof document !== 'undefined') {
       document.addEventListener('click', this.onDocumentClickBound)
+      document.addEventListener('keydown', this.onDocumentKeydownBound)
     }
     if (callbacks.nyReplyStore) {
       this.unsubscribeNyStore = callbacks.nyReplyStore.subscribe(() => {
@@ -408,6 +479,62 @@ export class KanbanStageController {
     }
   }
 
+  private clearJumpToast(): void {
+    if (this.jumpToastFadeTimer !== null) {
+      clearTimeout(this.jumpToastFadeTimer)
+      this.jumpToastFadeTimer = null
+    }
+    if (this.jumpToastTimer !== null) {
+      clearTimeout(this.jumpToastTimer)
+      this.jumpToastTimer = null
+    }
+    if (this.jumpToastEl) {
+      this.jumpToastEl.remove()
+      this.jumpToastEl = null
+    }
+  }
+
+  private showJumpToast(text: string): void {
+    if (this.disposed || this.hidden || !this.stageEl) return
+    this.clearJumpToast()
+    const toast = el('div', 'bf-kanban-jump-toast', text)
+    toast.dataset.kanbanJumpToast = '1'
+    toast.setAttribute('role', 'status')
+    toast.setAttribute('aria-live', 'polite')
+    this.stageEl.appendChild(toast)
+    this.jumpToastEl = toast
+    const reduceMotion = this.callbacks.prefersReducedMotion()
+    if (!reduceMotion && KANBAN_JUMP_TOAST_MS > KANBAN_JUMP_TOAST_FADE_MS) {
+      this.jumpToastFadeTimer = setTimeout(() => {
+        this.jumpToastFadeTimer = null
+        if (this.jumpToastEl === toast) {
+          toast.classList.add('is-fading')
+        }
+      }, KANBAN_JUMP_TOAST_MS - KANBAN_JUMP_TOAST_FADE_MS)
+    }
+    this.jumpToastTimer = setTimeout(() => {
+      this.clearJumpToast()
+    }, KANBAN_JUMP_TOAST_MS)
+  }
+
+  private triggerPeerJump(
+    peerBotId: string,
+    peerBotName: string,
+    targetChatId: string | null,
+    topicShort: string,
+    msg?: UiMessages
+  ): void {
+    if (this.openOverflowCardId !== null) {
+      this.openOverflowCardId = null
+      this.renderCurrent()
+    }
+    this.callbacks.onFocusPeerCollab?.(peerBotId, targetChatId, topicShort)
+    const activeMsg = msg ?? this.lastInput?.msg
+    if (activeMsg) {
+      this.showJumpToast(activeMsg.kanbanJumpToast(peerBotName))
+    }
+  }
+
   private selectBot(nextBotId: string): void {
     const changed = this.selectedBotId !== nextBotId
     if (changed) {
@@ -422,6 +549,7 @@ export class KanbanStageController {
       this.selectedBotId = nextBotId
       this.activeExpanded = false
       this.donePreviewExpanded = false
+      this.openOverflowCardId = null
       if (this.scrollBodyEl) {
         this.scrollBodyEl.scrollTop = 0
       }
@@ -452,6 +580,12 @@ export class KanbanStageController {
       if (this.filterClearBtn) {
         this.filterClearBtn.setAttribute('aria-label', msg.detailChatsFilterClearAriaLabel)
         this.filterClearBtn.title = msg.detailChatsFilterClearAriaLabel
+      }
+      if (this.crossBotToggleBtn) {
+        this.crossBotToggleBtn.textContent = msg.kanbanFilterCrossBot
+        this.crossBotToggleBtn.title = msg.kanbanFilterCrossBot
+        this.crossBotToggleBtn.setAttribute('aria-pressed', this.crossBotOnly ? 'true' : 'false')
+        this.crossBotToggleBtn.classList.toggle('is-active', this.crossBotOnly)
       }
       return this.stageEl
     }
@@ -521,8 +655,22 @@ export class KanbanStageController {
         filterInput.focus()
       })
 
+      const crossBotBtn = el('button', 'bf-kanban-cross-bot-btn', msg.kanbanFilterCrossBot)
+      crossBotBtn.type = 'button'
+      crossBotBtn.dataset.kanbanCrossBotToggle = '1'
+      crossBotBtn.setAttribute('aria-pressed', this.crossBotOnly ? 'true' : 'false')
+      crossBotBtn.title = msg.kanbanFilterCrossBot
+      crossBotBtn.addEventListener('click', (e) => {
+        e.stopPropagation()
+        this.crossBotOnly = !this.crossBotOnly
+        if (this.crossBotOnly && (this.activeTab === 'planned' || this.activeTab === 'done')) {
+          this.activeTab = 'active'
+        }
+        this.renderCurrent()
+      })
+
       filterWrap.append(filterInput, filterClear)
-      headerControls.append(segmented, filterWrap)
+      headerControls.append(segmented, crossBotBtn, filterWrap)
       stickyHeader.append(headerTop, headerControls)
 
       const scrollBody = el('div', 'bf-kanban-scroll-body')
@@ -543,6 +691,7 @@ export class KanbanStageController {
       this.headerTopEl = headerTop
       this.headerControlsEl = headerControls
       this.segmentedEl = segmented
+      this.crossBotToggleBtn = crossBotBtn
       this.filterWrapEl = filterWrap
       this.filterInputEl = filterInput
       this.filterClearBtn = filterClear
@@ -593,7 +742,9 @@ export class KanbanStageController {
       this.hidden = true
       this.visibilityGen += 1
       this.idleMenuOpen = false
+      this.openOverflowCardId = null
       this.clearDebounceTimer()
+      this.clearJumpToast()
       this.activeFetchGen = null
       this.fetchDirty = false
       this.lastRequestedFingerprint = null
@@ -617,13 +768,16 @@ export class KanbanStageController {
     this.hidden = true
     this.visibilityGen += 1
     this.idleMenuOpen = false
+    this.openOverflowCardId = null
     this.clearDebounceTimer()
+    this.clearJumpToast()
     this.unsubscribeNyStore?.()
     this.unsubscribeNyStore = null
     this.activeFetchGen = null
     this.fetchDirty = false
     if (typeof document !== 'undefined') {
       document.removeEventListener('click', this.onDocumentClickBound)
+      document.removeEventListener('keydown', this.onDocumentKeydownBound)
     }
     for (const state of this.botHistoryMap.values()) {
       state.reqGen += 1
@@ -649,6 +803,7 @@ export class KanbanStageController {
     this.headerTopEl = null
     this.headerControlsEl = null
     this.segmentedEl = null
+    this.crossBotToggleBtn = null
     this.filterWrapEl = null
     this.filterInputEl = null
     this.filterClearBtn = null
@@ -791,9 +946,12 @@ export class KanbanStageController {
     }
 
     const automations = this.kanbanData?.automations ?? []
+    const botById = new Map<string, FleetBotNode>(bots.map((b) => [b.id, b]))
+    const peerStateByBotId = new Map<string, BotState>(bots.map((b) => [b.id, b.state]))
     const activeBots: ResolvedBotState[] = []
     const idleBots: ResolvedBotState[] = []
     const resolvedById = new Map<string, ResolvedBotState>()
+    const allResolved: ResolvedBotState[] = []
 
     bots.forEach((bot, inputIdx) => {
       const botData =
@@ -828,7 +986,8 @@ export class KanbanStageController {
         bot,
         botData,
         automations,
-        doneItems: histState?.items ?? []
+        doneItems: histState?.items ?? [],
+        peerStateByBotId
       })
       const botCompletions = completionsByBot.get(bot.id) ?? []
 
@@ -838,8 +997,6 @@ export class KanbanStageController {
       const urgentCount = columns.active.filter(
         (c) => c.tier === 'needs_you' || c.tier === 'error'
       ).length
-      const isActive =
-        plannedCount > 0 || activeCount > 0 || doneCount > 0 || bot.state !== 'idle'
       const urgencyRank = resolveBotUrgencyRank(bot, columns)
 
       const entry: ResolvedBotState = {
@@ -847,21 +1004,75 @@ export class KanbanStageController {
         botData,
         columns,
         recentCompletions: botCompletions,
+        heldActiveRows: [],
+        heldUnattributedRows: [],
         urgentCount,
         plannedCount,
         activeCount,
+        heldActiveCount: 0,
         doneCount,
-        isActive,
+        isActive: false,
         urgencyRank,
         inputIdx
       }
       resolvedById.set(bot.id, entry)
-      if (isActive) {
+      allResolved.push(entry)
+    })
+
+    // Q2=A: Aggregate held cross-Bot tasks onto each peer Bot without double-counting
+    const heldSeenByPeer = new Map<string, Set<string>>()
+    const heldUnattrSeenByPeer = new Map<string, Set<string>>()
+    for (const originEntry of allResolved) {
+      for (const card of originEntry.columns.active) {
+        if (card.attachedPeerEdges.length === 0) continue
+        const cardKey = `${originEntry.bot.id}::${card.id}`
+        for (const edge of card.attachedPeerEdges) {
+          if (edge.peerBotId === originEntry.bot.id) continue
+          const peerEntry = resolvedById.get(edge.peerBotId)
+          if (!peerEntry) continue
+          let seen = heldSeenByPeer.get(edge.peerBotId)
+          if (!seen) {
+            seen = new Set<string>()
+            heldSeenByPeer.set(edge.peerBotId, seen)
+          }
+          if (seen.has(cardKey)) continue
+          seen.add(cardKey)
+          peerEntry.heldActiveRows.push({ bot: originEntry.bot, card })
+        }
+      }
+      for (const card of originEntry.columns.unattributed) {
+        if (card.origin !== 'synthetic_peer_wait' || !card.peerEdge) continue
+        const peerBotId = card.peerEdge.peerBotId
+        if (peerBotId === originEntry.bot.id) continue
+        const peerEntry = resolvedById.get(peerBotId)
+        if (!peerEntry) continue
+        const cardKey = `${originEntry.bot.id}::${card.id}`
+        let seen = heldUnattrSeenByPeer.get(peerBotId)
+        if (!seen) {
+          seen = new Set<string>()
+          heldUnattrSeenByPeer.set(peerBotId, seen)
+        }
+        if (seen.has(cardKey)) continue
+        seen.add(cardKey)
+        peerEntry.heldUnattributedRows.push({ bot: originEntry.bot, card })
+      }
+    }
+
+    for (const entry of allResolved) {
+      entry.heldActiveCount = entry.heldActiveRows.length
+      entry.isActive =
+        entry.plannedCount > 0 ||
+        entry.activeCount > 0 ||
+        entry.heldActiveCount > 0 ||
+        entry.heldUnattributedRows.length > 0 ||
+        entry.doneCount > 0 ||
+        entry.bot.state !== 'idle'
+      if (entry.isActive) {
         activeBots.push(entry)
       } else {
         idleBots.push(entry)
       }
-    })
+    }
 
     // Radar sort: urgent (needs_you -> error) -> active by state priority -> input order
     activeBots.sort((a, b) => a.urgencyRank - b.urgencyRank || a.inputIdx - b.inputIdx)
@@ -917,7 +1128,7 @@ export class KanbanStageController {
       }
     }
 
-    // 2. Collect rows for current scope ('all' or single bot)
+    // 2. Collect rows for current scope ('all' or single bot, including Q2=A held tasks in single-bot mode)
     const scopedEntries: ResolvedBotState[] =
       selectedEntry !== null ? [selectedEntry] : [...activeBots, ...idleBots]
 
@@ -926,8 +1137,39 @@ export class KanbanStageController {
     const plannedRows: ScopedCardRow[] = []
     const recentDoneRows: ScopedCompletionRow[] = []
     const historyDoneRows: ScopedCardRow[] = []
+    const unattributedRows: ScopedCardRow[] = []
+    const seenScopedActiveKeys = new Set<string>()
+    const seenScopedUnattrKeys = new Set<string>()
     let truncatedActiveTotal = 0
     let truncatedPlannedTotal = 0
+
+    const pushScopedActiveCard = (originBot: FleetBotNode, card: KanbanCard): void => {
+      const key = `${originBot.id}::${card.id}`
+      if (seenScopedActiveKeys.has(key)) return
+      seenScopedActiveKeys.add(key)
+      const tier: KanbanActiveTier = card.tier ?? 'running'
+      const row: ScopedCardRow = {
+        bot: originBot,
+        card,
+        searchBlob: buildCardSearchBlob(originBot, card, msg)
+      }
+      if (tier === 'needs_you' || tier === 'error') {
+        urgentRows.push(row)
+      } else {
+        normalActiveRows.push(row)
+      }
+    }
+
+    const pushScopedUnattributedCard = (originBot: FleetBotNode, card: KanbanCard): void => {
+      const key = `${originBot.id}::${card.id}`
+      if (seenScopedUnattrKeys.has(key)) return
+      seenScopedUnattrKeys.add(key)
+      unattributedRows.push({
+        bot: originBot,
+        card,
+        searchBlob: buildCardSearchBlob(originBot, card, msg)
+      })
+    }
 
     for (const entry of scopedEntries) {
       const trunc = entry.botData?.truncatedCounts
@@ -938,17 +1180,11 @@ export class KanbanStageController {
       }
 
       for (const card of entry.columns.active) {
-        const tier: KanbanActiveTier = card.tier ?? 'running'
-        const row: ScopedCardRow = {
-          bot: entry.bot,
-          card,
-          searchBlob: buildCardSearchBlob(entry.bot, card, msg)
-        }
-        if (tier === 'needs_you' || tier === 'error') {
-          urgentRows.push(row)
-        } else {
-          normalActiveRows.push(row)
-        }
+        pushScopedActiveCard(entry.bot, card)
+      }
+
+      for (const card of entry.columns.unattributed) {
+        pushScopedUnattributedCard(entry.bot, card)
       }
 
       for (const card of entry.columns.planned) {
@@ -977,6 +1213,16 @@ export class KanbanStageController {
       }
     }
 
+    // Q2=A: In single-Bot mode, also show cross-Bot tasks currently held by the selected Bot
+    if (selectedEntry !== null) {
+      for (const held of selectedEntry.heldActiveRows) {
+        pushScopedActiveCard(held.bot, held.card)
+      }
+      for (const heldUnattr of selectedEntry.heldUnattributedRows) {
+        pushScopedUnattributedCard(heldUnattr.bot, heldUnattr.card)
+      }
+    }
+
     // Keep needs_you strictly before error among urgent rows, and unread before read among completions
     urgentRows.sort((a, b) => {
       const aRank = a.card.tier === 'needs_you' ? 0 : 1
@@ -989,9 +1235,10 @@ export class KanbanStageController {
       return aUnread - bUnread || b.completion.completedAt - a.completion.completedAt
     })
 
-    // 3. Apply inline case-insensitive filter
+    // 3. Apply inline case-insensitive filter & Cross-Bot toggle
     const normQuery = this.filterQuery.trim().toLowerCase()
-    const isFiltering = normQuery.length > 0
+    const isTextFiltering = normQuery.length > 0
+    const isFiltering = isTextFiltering || this.crossBotOnly
 
     if (this.filterClearBtn) {
       this.filterClearBtn.hidden = this.filterQuery.length === 0
@@ -999,22 +1246,34 @@ export class KanbanStageController {
     if (this.filterInputEl && this.filterInputEl.value !== this.filterQuery) {
       this.filterInputEl.value = this.filterQuery
     }
+    if (this.crossBotToggleBtn) {
+      this.crossBotToggleBtn.textContent = msg.kanbanFilterCrossBot
+      this.crossBotToggleBtn.title = msg.kanbanFilterCrossBot
+      this.crossBotToggleBtn.setAttribute('aria-pressed', this.crossBotOnly ? 'true' : 'false')
+      this.crossBotToggleBtn.classList.toggle('is-active', this.crossBotOnly)
+    }
 
-    const filteredUrgent = isFiltering
-      ? urgentRows.filter((r) => r.searchBlob.includes(normQuery))
-      : urgentRows
-    const filteredNormalActive = isFiltering
-      ? normalActiveRows.filter((r) => r.searchBlob.includes(normQuery))
-      : normalActiveRows
-    const filteredPlanned = isFiltering
-      ? plannedRows.filter((r) => r.searchBlob.includes(normQuery))
-      : plannedRows
-    const filteredRecentDone = isFiltering
-      ? recentDoneRows.filter((r) => r.searchBlob.includes(normQuery))
-      : recentDoneRows
-    const filteredHistoryDone = isFiltering
-      ? historyDoneRows.filter((r) => r.searchBlob.includes(normQuery))
-      : historyDoneRows
+    const matchesText = (row: { searchBlob: string }): boolean =>
+      !isTextFiltering || row.searchBlob.includes(normQuery)
+
+    const filteredUrgent = urgentRows.filter(
+      (r) => matchesText(r) && (!this.crossBotOnly || r.card.attachedPeerEdges.length > 0)
+    )
+    const filteredNormalActive = normalActiveRows.filter(
+      (r) => matchesText(r) && (!this.crossBotOnly || r.card.attachedPeerEdges.length > 0)
+    )
+    const filteredPlanned = this.crossBotOnly
+      ? []
+      : plannedRows.filter((r) => matchesText(r))
+    const filteredRecentDone = this.crossBotOnly
+      ? []
+      : recentDoneRows.filter((r) => matchesText(r))
+    const filteredHistoryDone = this.crossBotOnly
+      ? []
+      : historyDoneRows.filter((r) => matchesText(r))
+    const filteredUnattributed = unattributedRows.filter(
+      (r) => matchesText(r) && (!this.crossBotOnly || r.card.origin === 'synthetic_peer_wait')
+    )
 
     const activeTotal = urgentRows.length + normalActiveRows.length
     const plannedTotal = plannedRows.length
@@ -1056,6 +1315,8 @@ export class KanbanStageController {
     if (this.indexEl) {
       this.renderIndex(this.indexEl, {
         selectedEntry,
+        layoutMode,
+        botById,
         allBotsEmpty: activeBots.length === 0 && selectedEntry === null,
         isFiltering,
         filteredUrgent,
@@ -1063,6 +1324,7 @@ export class KanbanStageController {
         filteredPlanned,
         filteredRecentDone,
         filteredHistoryDone,
+        filteredUnattributed,
         truncatedActiveTotal,
         truncatedPlannedTotal,
         msg
@@ -1191,10 +1453,14 @@ export class KanbanStageController {
       this.sidebarNavBtnMap.set(bot.id, btn)
     }
 
+    const totalActiveCount = entry.activeCount + entry.heldActiveCount
     btn.className = `bf-kanban-nav-item${isSelected ? ' is-selected' : ''}${isIdle ? ' is-idle' : ''}${entry.urgencyRank === 0 ? ' is-urgent-ny' : entry.urgencyRank === 1 ? ' is-urgent-err' : ''}`
     btn.dataset.active = isSelected ? '1' : '0'
     btn.setAttribute('aria-pressed', isSelected ? 'true' : 'false')
-    btn.title = bot.name
+    btn.title =
+      isUrgent && totalActiveCount > entry.urgentCount
+        ? `${bot.name} (${totalActiveCount})`
+        : bot.name
 
     const avWrap = el('span', 'bf-kanban-nav-av-wrap')
     const av = el('span', 'bf-kanban-nav-av')
@@ -1212,11 +1478,13 @@ export class KanbanStageController {
 
     const badgeCount = isUrgent
       ? Math.max(1, entry.urgentCount)
-      : entry.activeCount > 0
-        ? entry.activeCount
-        : entry.plannedCount > 0
-          ? entry.plannedCount
-          : entry.doneCount
+      : totalActiveCount > 0
+        ? totalActiveCount
+        : entry.heldUnattributedRows.length > 0
+          ? entry.heldUnattributedRows.length
+          : entry.plannedCount > 0
+            ? entry.plannedCount
+            : entry.doneCount
     if (badgeCount > 0) {
       const badge = el(
         'span',
@@ -1384,10 +1652,14 @@ export class KanbanStageController {
       this.stripChipBtnMap.set(bot.id, chip)
     }
 
+    const totalActiveCount = entry.activeCount + entry.heldActiveCount
     chip.className = `bf-kanban-strip-chip${isSelected ? ' is-selected' : ''}${entry.urgencyRank === 0 ? ' is-urgent-ny' : entry.urgencyRank === 1 ? ' is-urgent-err' : ''}${!entry.isActive ? ' is-idle' : ''}`
     chip.dataset.active = isSelected ? '1' : '0'
     chip.setAttribute('aria-pressed', isSelected ? 'true' : 'false')
-    chip.title = bot.name
+    chip.title =
+      entry.urgencyRank <= 1 && totalActiveCount > entry.urgentCount
+        ? `${bot.name} (${totalActiveCount})`
+        : bot.name
 
     const av = el('span', 'bf-kanban-strip-av')
     av.dataset.avatarBot = bot.id
@@ -1397,9 +1669,11 @@ export class KanbanStageController {
     const badgeCount =
       entry.urgencyRank <= 1
         ? Math.max(1, entry.urgentCount)
-        : entry.activeCount > 0
-          ? entry.activeCount
-          : entry.plannedCount
+        : totalActiveCount > 0
+          ? totalActiveCount
+          : entry.heldUnattributedRows.length > 0
+            ? entry.heldUnattributedRows.length
+            : entry.plannedCount
     if (badgeCount > 0) {
       children.push(
         el(
@@ -1591,6 +1865,8 @@ export class KanbanStageController {
     indexEl: HTMLElement,
     ctx: {
       selectedEntry: ResolvedBotState | null
+      layoutMode: KanbanLayoutMode
+      botById: ReadonlyMap<string, FleetBotNode>
       allBotsEmpty: boolean
       isFiltering: boolean
       filteredUrgent: readonly ScopedCardRow[]
@@ -1598,6 +1874,7 @@ export class KanbanStageController {
       filteredPlanned: readonly ScopedCardRow[]
       filteredRecentDone: readonly ScopedCompletionRow[]
       filteredHistoryDone: readonly ScopedCardRow[]
+      filteredUnattributed: readonly ScopedCardRow[]
       truncatedActiveTotal: number
       truncatedPlannedTotal: number
       msg: UiMessages
@@ -1605,6 +1882,8 @@ export class KanbanStageController {
   ): void {
     const {
       selectedEntry,
+      layoutMode,
+      botById,
       allBotsEmpty,
       isFiltering,
       filteredUrgent,
@@ -1612,18 +1891,25 @@ export class KanbanStageController {
       filteredPlanned,
       filteredRecentDone,
       filteredHistoryDone,
+      filteredUnattributed,
       truncatedActiveTotal,
       truncatedPlannedTotal,
       msg
     } = ctx
 
-    const showRowBotBadge = selectedEntry === null
     const frag = document.createDocumentFragment()
     let renderedAnySection = false
 
     const includeActive = this.activeTab === 'all' || this.activeTab === 'active'
     const includePlanned = this.activeTab === 'all' || this.activeTab === 'planned'
     const includeDone = this.activeTab === 'all' || this.activeTab === 'done'
+
+    const hasTrackRows =
+      (includeActive && (filteredUrgent.length > 0 || filteredNormalActive.length > 0)) ||
+      (includePlanned && filteredPlanned.length > 0)
+    if (hasTrackRows) {
+      frag.appendChild(this.buildTrackHeader(msg))
+    }
 
     // 1. Urgent L2 Focus Section (needs_you / error pinned at top, NEVER truncated by Cap-5)
     if (includeActive && filteredUrgent.length > 0) {
@@ -1634,7 +1920,9 @@ export class KanbanStageController {
       )
       const list = el('div', 'bf-kanban-urgent-list')
       for (const row of filteredUrgent) {
-        list.appendChild(this.buildActiveRow(row.bot, row.card, true, showRowBotBadge, msg))
+        list.appendChild(
+          this.buildActiveRow(row.bot, row.card, true, botById, layoutMode, msg)
+        )
       }
       sec.appendChild(list)
       frag.appendChild(sec)
@@ -1659,7 +1947,9 @@ export class KanbanStageController {
 
       const sheet = el('div', 'bf-kanban-sheet')
       for (const row of visibleRows) {
-        sheet.appendChild(this.buildActiveRow(row.bot, row.card, false, showRowBotBadge, msg))
+        sheet.appendChild(
+          this.buildActiveRow(row.bot, row.card, false, botById, layoutMode, msg)
+        )
       }
       sec.appendChild(sheet)
 
@@ -1695,7 +1985,7 @@ export class KanbanStageController {
 
       const sheet = el('div', 'bf-kanban-sheet')
       for (const row of filteredPlanned) {
-        sheet.appendChild(this.buildPlannedRow(row.bot, row.card, showRowBotBadge, msg))
+        sheet.appendChild(this.buildPlannedRow(row.bot, row.card, msg))
       }
       sec.appendChild(sheet)
 
@@ -1816,13 +2106,13 @@ export class KanbanStageController {
 
             for (const row of previewRecent) {
               sheet.appendChild(
-                this.buildRecentCompletionRow(row.bot, row.completion, showRowBotBadge, msg)
+                this.buildRecentCompletionRow(row.bot, row.completion, msg)
               )
             }
             if (previewHistory.length > 0) {
               sheet.appendChild(this.buildEarlierDivider(msg))
               for (const row of previewHistory) {
-                sheet.appendChild(this.buildHistoricalDoneRow(row.bot, row.card, showRowBotBadge))
+                sheet.appendChild(this.buildHistoricalDoneRow(row.bot, row.card))
               }
             }
             sec.appendChild(sheet)
@@ -1851,13 +2141,13 @@ export class KanbanStageController {
             const sheet = el('div', 'bf-kanban-sheet')
             for (const row of filteredRecentDone) {
               sheet.appendChild(
-                this.buildRecentCompletionRow(row.bot, row.completion, showRowBotBadge, msg)
+                this.buildRecentCompletionRow(row.bot, row.completion, msg)
               )
             }
             if (filteredHistoryDone.length > 0) {
               sheet.appendChild(this.buildEarlierDivider(msg))
               for (const row of filteredHistoryDone) {
-                sheet.appendChild(this.buildHistoricalDoneRow(row.bot, row.card, showRowBotBadge))
+                sheet.appendChild(this.buildHistoricalDoneRow(row.bot, row.card))
               }
             }
             sec.appendChild(sheet)
@@ -1870,6 +2160,12 @@ export class KanbanStageController {
           frag.appendChild(sec)
         }
       }
+    }
+
+    // 4b. Q1=A: Bottom Unattributed Activity Section (hidden when 0, collapsed by default)
+    if (includeActive && filteredUnattributed.length > 0) {
+      renderedAnySection = true
+      frag.appendChild(this.buildUnattributedSection(filteredUnattributed, botById, msg))
     }
 
     // 5. Empty states (All standby / Single-bot standby / Zero filter matches)
@@ -1950,24 +2246,6 @@ export class KanbanStageController {
     return btn
   }
 
-  private buildRowBotMicroBadge(bot: FleetBotNode): HTMLElement {
-    const btn = el('button', 'bf-kanban-row-bot')
-    btn.type = 'button'
-    btn.dataset.kanbanRowBot = bot.id
-    btn.title = bot.name
-
-    const av = el('span', 'bf-kanban-row-bot-av')
-    av.dataset.avatarBot = bot.id
-    this.callbacks.populateAvatarSlot(av, bot)
-    btn.append(av, el('span', 'bf-kanban-row-bot-name', bot.name))
-
-    btn.addEventListener('click', (e) => {
-      e.stopPropagation()
-      this.selectBot(bot.id)
-    })
-    return btn
-  }
-
   private wireRowActivation(row: HTMLElement, onActivate: () => void): void {
     row.setAttribute('role', 'button')
     row.tabIndex = 0
@@ -1990,11 +2268,272 @@ export class KanbanStageController {
     })
   }
 
+  private buildTrackHeader(msg: UiMessages): HTMLElement {
+    const head = el('div', 'bf-kanban-track-head')
+    head.dataset.kanbanColHeader = '1'
+    head.setAttribute('aria-hidden', 'true')
+    head.append(
+      el('span', 'bf-kanban-track-head-cell is-task', msg.kanbanColTask),
+      el('span', 'bf-kanban-track-head-cell is-initiator', msg.kanbanColInitiator),
+      el('span', 'bf-kanban-track-head-cell is-holder', msg.kanbanColHolder)
+    )
+    return head
+  }
+
+  private buildInitiatorCell(
+    bot: FleetBotNode,
+    options: { isWorking: boolean; isDimmed: boolean }
+  ): HTMLElement {
+    const cell = el('div', 'bf-kanban-initiator-cell')
+    const init = el(
+      'span',
+      `bf-kanban-initiator${options.isDimmed ? ' is-dimmed' : ''}`
+    )
+    init.dataset.kanbanInitiator = bot.id
+    if (options.isDimmed) {
+      init.dataset.kanbanInitiatorDimmed = '1'
+    }
+    init.title = bot.name
+
+    const av = el('span', 'bf-kanban-initiator-av')
+    av.dataset.avatarBot = bot.id
+    this.callbacks.populateAvatarSlot(av, bot)
+
+    const name = el('span', 'bf-kanban-initiator-name', bot.name)
+    init.append(av, name)
+
+    if (options.isWorking) {
+      const workDot = el('span', 'bf-kanban-initiator-working-dot')
+      workDot.dataset.kanbanInitiatorWorking = '1'
+      workDot.setAttribute('aria-hidden', 'true')
+      init.appendChild(workDot)
+    }
+
+    cell.appendChild(init)
+    return cell
+  }
+
+  private buildHolderButton(
+    edge: FleetPeerEdge,
+    botById: ReadonlyMap<string, FleetBotNode>,
+    msg?: UiMessages
+  ): HTMLButtonElement {
+    const peerBot = botById.get(edge.peerBotId) ?? null
+    const peerState: BotState = peerBot?.state ?? 'running'
+    const btn = el(
+      'button',
+      `bf-kanban-holder-btn is-state-${peerState}`
+    )
+    btn.type = 'button'
+    btn.dataset.kanbanHolderBtn = edge.peerBotId
+    btn.dataset.holderState = peerState
+    btn.title = edge.topicShort
+      ? `${edge.peerBotName} — ${edge.topicShort}`
+      : edge.peerBotName
+
+    const av = el('span', 'bf-kanban-holder-av')
+    if (peerBot) {
+      av.dataset.avatarBot = peerBot.id
+      this.callbacks.populateAvatarSlot(av, peerBot)
+    } else {
+      av.textContent = Array.from(edge.peerBotName.trim())[0]?.toUpperCase() ?? 'B'
+    }
+
+    const name = el('span', 'bf-kanban-holder-name', edge.peerBotName)
+
+    const stateDot = el('span', `bf-kanban-holder-state is-state-${peerState}`)
+    stateDot.dataset.holderState = peerState
+    stateDot.setAttribute('aria-hidden', 'true')
+
+    const arrow = el('span', 'bf-kanban-holder-arrow', '↗')
+    arrow.setAttribute('aria-hidden', 'true')
+
+    btn.append(av, name, stateDot, arrow)
+    btn.addEventListener('click', (e) => {
+      e.stopPropagation()
+      this.triggerPeerJump(
+        edge.peerBotId,
+        edge.peerBotName,
+        edge.targetChatId,
+        edge.topicShort,
+        msg
+      )
+    })
+    return btn
+  }
+
+  private buildHolderCell(
+    card: KanbanCard,
+    botById: ReadonlyMap<string, FleetBotNode>,
+    layoutMode: KanbanLayoutMode,
+    msg?: UiMessages
+  ): HTMLElement {
+    const cell = el('div', 'bf-kanban-holder-cell')
+    cell.dataset.kanbanHolderCell = '1'
+
+    const edges = card.attachedPeerEdges
+    if (edges.length === 0) {
+      const dash = el('span', 'bf-kanban-holder-dash', '—')
+      dash.setAttribute('aria-hidden', 'true')
+      cell.appendChild(dash)
+      return cell
+    }
+
+    cell.classList.add('has-holders')
+    if (edges.length >= 2) {
+      cell.classList.add('has-multi')
+    }
+    if (layoutMode !== 'wide') {
+      const handoffArrow = el('span', 'bf-kanban-handoff-arrow', '↳')
+      handoffArrow.dataset.kanbanHandoffArrow = '1'
+      handoffArrow.setAttribute('aria-hidden', 'true')
+      cell.appendChild(handoffArrow)
+    }
+
+    const directEdges = edges.slice(0, KANBAN_DIRECT_HOLDER_CAP)
+    const overflowEdges = edges.slice(KANBAN_DIRECT_HOLDER_CAP)
+
+    for (const edge of directEdges) {
+      cell.appendChild(this.buildHolderButton(edge, botById, msg))
+    }
+
+    if (overflowEdges.length > 0) {
+      const isOpen = this.openOverflowCardId === card.id
+      const overflowWrap = el('div', 'bf-kanban-holder-overflow-wrap')
+
+      const overflowBtn = el(
+        'button',
+        `bf-kanban-holder-overflow${isOpen ? ' is-open' : ''}`,
+        `+${overflowEdges.length} ▾`
+      )
+      overflowBtn.type = 'button'
+      overflowBtn.dataset.kanbanHolderOverflow = '1'
+      overflowBtn.setAttribute('aria-haspopup', 'menu')
+      overflowBtn.setAttribute('aria-expanded', isOpen ? 'true' : 'false')
+      overflowBtn.addEventListener('click', (e) => {
+        e.stopPropagation()
+        this.openOverflowCardId = this.openOverflowCardId === card.id ? null : card.id
+        this.renderCurrent()
+      })
+      overflowWrap.appendChild(overflowBtn)
+
+      if (isOpen) {
+        const popover = el('div', 'bf-kanban-holder-popover')
+        popover.dataset.kanbanHolderPopover = '1'
+        popover.setAttribute('role', 'menu')
+        popover.addEventListener('click', (e) => e.stopPropagation())
+        for (const extraEdge of overflowEdges) {
+          const itemBtn = this.buildHolderButton(extraEdge, botById, msg)
+          itemBtn.setAttribute('role', 'menuitem')
+          popover.appendChild(itemBtn)
+        }
+        overflowWrap.appendChild(popover)
+      }
+
+      cell.appendChild(overflowWrap)
+    }
+
+    return cell
+  }
+
+  private buildUnattributedSection(
+    rows: readonly ScopedCardRow[],
+    botById: ReadonlyMap<string, FleetBotNode>,
+    msg: UiMessages
+  ): HTMLElement {
+    const sec = el(
+      'section',
+      `bf-kanban-section bf-kanban-unattributed${this.unattributedExpanded ? ' is-expanded' : ''}`
+    )
+    sec.dataset.kanbanUnattributed = '1'
+
+    const toggleBtn = el('button', 'bf-kanban-unattributed-toggle')
+    toggleBtn.type = 'button'
+    toggleBtn.dataset.kanbanUnattributedToggle = '1'
+    toggleBtn.setAttribute('aria-expanded', this.unattributedExpanded ? 'true' : 'false')
+
+    const chev = el(
+      'span',
+      'bf-kanban-unattributed-chev',
+      this.unattributedExpanded ? '▾' : '▸'
+    )
+    chev.setAttribute('aria-hidden', 'true')
+
+    toggleBtn.append(
+      chev,
+      el('span', 'bf-kanban-unattributed-title', msg.kanbanUnattributedTitle),
+      el('span', 'bf-kanban-unattributed-count bf-tabular-nums', String(rows.length))
+    )
+    toggleBtn.addEventListener('click', (e) => {
+      e.stopPropagation()
+      this.unattributedExpanded = !this.unattributedExpanded
+      this.renderCurrent()
+    })
+    sec.appendChild(toggleBtn)
+
+    if (this.unattributedExpanded) {
+      const list = el('div', 'bf-kanban-unattributed-list')
+      list.dataset.kanbanUnattributedList = '1'
+
+      for (const { bot, card } of rows) {
+        const tier: KanbanActiveTier = card.tier ?? 'waiting'
+        const itemRow = el(
+          'div',
+          `bf-kanban-unattributed-row bf-kanban-card--tier-${tier}`
+        )
+        itemRow.dataset.kanbanUnattributedRow = card.id
+
+        const left = el('div', 'bf-kanban-unattributed-row-main')
+        left.appendChild(createTierGlyph(tier))
+        const titleText =
+          card.origin === 'synthetic_peer_wait' && card.peerEdge?.topicShort
+            ? card.peerEdge.topicShort
+            : card.title
+        const titleEl = el('span', 'bf-kanban-card-title', titleText)
+        titleEl.title = card.title
+        left.appendChild(titleEl)
+
+        const initCell = this.buildInitiatorCell(bot, {
+          isWorking: card.origin === 'synthetic_worker' && card.worker?.state === 'working',
+          isDimmed: card.origin === 'synthetic_peer_wait'
+        })
+
+        const actionCell = el('div', 'bf-kanban-unattributed-row-action')
+        if (card.origin === 'synthetic_peer_wait' && card.peerEdge) {
+          actionCell.appendChild(this.buildHolderButton(card.peerEdge, botById, msg))
+        } else if (card.origin === 'synthetic_worker' && card.worker) {
+          const worker = card.worker
+          const wkBtn = el('button', 'bf-kanban-worker-jump-btn')
+          wkBtn.type = 'button'
+          wkBtn.dataset.kanbanWorkerJump = worker.id
+          wkBtn.title = worker.taskTitle || worker.name || worker.id
+          const wkLabel = worker.branch || worker.name || worker.id
+          const arrow = el('span', 'bf-kanban-holder-arrow', '↗')
+          arrow.setAttribute('aria-hidden', 'true')
+          wkBtn.append(el('span', 'bf-kanban-worker-jump-label', wkLabel), arrow)
+          wkBtn.addEventListener('click', (e) => {
+            e.stopPropagation()
+            this.callbacks.onFocusWorker?.(bot.id, worker.id)
+          })
+          actionCell.appendChild(wkBtn)
+        }
+
+        itemRow.append(left, initCell, actionCell)
+        list.appendChild(itemRow)
+      }
+
+      sec.appendChild(list)
+    }
+
+    return sec
+  }
+
   private buildActiveRow(
     bot: FleetBotNode,
     card: KanbanCard,
     isUrgent: boolean,
-    showRowBotBadge: boolean,
+    botById: ReadonlyMap<string, FleetBotNode>,
+    layoutMode: KanbanLayoutMode,
     msg?: UiMessages
   ): HTMLElement {
     const tier: KanbanActiveTier = card.tier ?? 'running'
@@ -2018,9 +2557,10 @@ export class KanbanStageController {
           }
         : null
 
+    const hasPeerHolders = card.attachedPeerEdges.length > 0
     const row = el(
       'div',
-      `bf-kanban-card ${isUrgent ? 'bf-kanban-card--urgent' : 'bf-kanban-card--row'} bf-kanban-card--tier-${tier}${isDispatched ? ' bf-kanban-card--dispatched' : ''}`
+      `bf-kanban-card ${isUrgent ? 'bf-kanban-card--urgent' : 'bf-kanban-card--row'} bf-kanban-card--tier-${tier}${hasPeerHolders ? ' is-cross-bot' : ''}${isDispatched ? ' bf-kanban-card--dispatched' : ''}`
     )
     row.dataset.kanbanCard = card.id
     row.dataset.kanbanCardOrigin = card.origin
@@ -2035,10 +2575,13 @@ export class KanbanStageController {
       if (nyRef.chatId) row.dataset.nyChatId = nyRef.chatId
     }
 
-    const line1 = el('div', 'bf-kanban-card-row1')
-    line1.appendChild(createTierGlyph(tier))
+    const line1 = el('div', 'bf-kanban-card-row1 bf-kanban-card-row1--tracks')
+
+    // Track 1: Task title, quiet demoted PR code, optional local worker tag & urgent NY controls
+    const taskCell = el('div', 'bf-kanban-task-cell')
+    taskCell.appendChild(createTierGlyph(tier))
     if (card.item?.number != null) {
-      line1.appendChild(el('span', 'bf-kanban-card-num bf-tabular-nums', `#${card.item.number}`))
+      taskCell.appendChild(el('span', 'bf-kanban-card-num bf-tabular-nums', `#${card.item.number}`))
     }
 
     const displayTitle =
@@ -2047,47 +2590,28 @@ export class KanbanStageController {
         : card.title
     const titleEl = el('span', 'bf-kanban-card-title', displayTitle)
     titleEl.title = card.title
-    line1.appendChild(titleEl)
+    taskCell.appendChild(titleEl)
 
-    if (hasNyDraft && !isNyOpen && msg) {
-      const draftDot = el('span', 'bf-ny-draft-dot')
-      draftDot.title = msg.nyReplyDraftIndicatorTooltip
-      line1.appendChild(draftDot)
+    const prLink = card.item?.prLink ?? card.worker?.prLink ?? null
+    if (prLink && isSafeExternalUrl(prLink.url)) {
+      const prCode = el('span', 'bf-kanban-pr-inline bf-tabular-nums', prLink.label)
+      prCode.title = prLink.url
+      taskCell.appendChild(prCode)
     }
 
-    // Inline right-aligned metadata cluster
-    const metaCluster = el('div', 'bf-kanban-row-meta')
     if (card.attachedWorkers.length > 0) {
       const firstWorker = card.attachedWorkers[0]
       const workerLabel =
         card.attachedWorkers.length > 1
           ? `${firstWorker.branch || firstWorker.name} +${card.attachedWorkers.length - 1}`
           : firstWorker.branch || firstWorker.name
-      metaCluster.appendChild(el('span', 'bf-kanban-meta-pill is-worker', workerLabel))
-    } else if (card.origin === 'synthetic_worker' && card.worker?.branch) {
-      metaCluster.appendChild(el('span', 'bf-kanban-meta-pill is-worker', card.worker.branch))
+      taskCell.appendChild(el('span', 'bf-kanban-meta-pill is-worker', workerLabel))
     }
 
-    if (card.attachedPeerEdges.length > 0) {
-      const peer = card.attachedPeerEdges[0]
-      metaCluster.appendChild(
-        el('span', 'bf-kanban-meta-pill is-peer', `\u2192 ${peer.peerBotName}`)
-      )
-    } else if (card.origin === 'synthetic_peer_wait' && card.peerEdge) {
-      metaCluster.appendChild(
-        el('span', 'bf-kanban-meta-pill is-peer', `\u2192 ${card.peerEdge.peerBotName}`)
-      )
-    }
-
-    const prLink = card.item?.prLink ?? card.worker?.prLink ?? null
-    if (prLink && isSafeExternalUrl(prLink.url)) {
-      const prBadge = el('span', 'bf-kanban-meta-pill is-pr', prLink.label)
-      prBadge.title = prLink.url
-      metaCluster.appendChild(prBadge)
-    }
-
-    if (showRowBotBadge) {
-      metaCluster.appendChild(this.buildRowBotMicroBadge(bot))
+    if (hasNyDraft && !isNyOpen && msg) {
+      const draftDot = el('span', 'bf-ny-draft-dot')
+      draftDot.title = msg.nyReplyDraftIndicatorTooltip
+      taskCell.appendChild(draftDot)
     }
 
     if (isUrgentNy && card.item) {
@@ -2120,12 +2644,25 @@ export class KanbanStageController {
         this.callbacks.onFocusNeedsYou?.(bot.id, card.item!.uid, card.item!.chatId)
       })
       nyActions.appendChild(jumpBtn)
-      metaCluster.appendChild(nyActions)
+      taskCell.appendChild(nyActions)
     }
 
-    if (metaCluster.children.length > 0) {
-      line1.appendChild(metaCluster)
-    }
+    // Track 2: Passive quiet Initiator info (frameless non-button, bubbles to parent row)
+    const hasLocalWorkingWorker =
+      card.origin === 'synthetic_bot' || card.attachedWorkers.some((w) => w.state === 'working')
+    const isPurePeerWait =
+      hasPeerHolders &&
+      !hasLocalWorkingWorker &&
+      (tier === 'waiting' || card.item?.status === 'waiting')
+    const initiatorCell = this.buildInitiatorCell(bot, {
+      isWorking: hasLocalWorkingWorker,
+      isDimmed: isPurePeerWait
+    })
+
+    // Track 3: Current Holder cell (muted "—" for single-Bot; max 2 clickable pills + "+N ▾" for cross-Bot)
+    const holderCell = this.buildHolderCell(card, botById, layoutMode, msg)
+
+    line1.append(taskCell, initiatorCell, holderCell)
     row.appendChild(line1)
 
     // Strictly ONLY urgent (needs_you / error) cards expand [data-kanban-card-reason="1"]
@@ -2238,15 +2775,19 @@ export class KanbanStageController {
         toggleBtn.setAttribute('aria-label', tip)
       }
 
-      const line1 = row.querySelector<HTMLElement>('.bf-kanban-card-row1')
-      const existingDot = line1?.querySelector<HTMLElement>('.bf-ny-draft-dot')
+      const taskSlot =
+        row.querySelector<HTMLElement>('.bf-kanban-task-cell') ??
+        row.querySelector<HTMLElement>('.bf-kanban-card-row1')
+      const existingDot = taskSlot?.querySelector<HTMLElement>('.bf-ny-draft-dot')
       if (hasDraft && !isOpen) {
-        if (line1 && !existingDot) {
+        if (taskSlot && !existingDot) {
           const dot = el('span', 'bf-ny-draft-dot')
           dot.title = msg.nyReplyDraftIndicatorTooltip
-          const meta = line1.querySelector('.bf-kanban-row-meta')
-          if (meta) line1.insertBefore(dot, meta)
-          else line1.appendChild(dot)
+          const anchor =
+            taskSlot.querySelector('.bf-kanban-ny-actions') ??
+            taskSlot.querySelector('.bf-kanban-row-meta')
+          if (anchor) taskSlot.insertBefore(dot, anchor)
+          else taskSlot.appendChild(dot)
         }
       } else if (existingDot) {
         existingDot.remove()
@@ -2291,10 +2832,18 @@ export class KanbanStageController {
     }
   }
 
+  private buildEmptyHolderCell(): HTMLElement {
+    const cell = el('div', 'bf-kanban-holder-cell')
+    cell.dataset.kanbanHolderCell = '1'
+    const dash = el('span', 'bf-kanban-holder-dash', '—')
+    dash.setAttribute('aria-hidden', 'true')
+    cell.appendChild(dash)
+    return cell
+  }
+
   private buildPlannedRow(
     bot: FleetBotNode,
     card: KanbanCard,
-    showRowBotBadge: boolean,
     msg: UiMessages
   ): HTMLElement {
     const isAutomation = card.origin === 'automation'
@@ -2307,21 +2856,21 @@ export class KanbanStageController {
     row.dataset.kanbanCardSection = 'planned'
     row.dataset.kanbanCardSurface = 'normal'
 
-    const line1 = el('div', 'bf-kanban-card-row1')
-    line1.appendChild(
+    const line1 = el('div', 'bf-kanban-card-row1 bf-kanban-card-row1--tracks')
+    const taskCell = el('div', 'bf-kanban-task-cell')
+    taskCell.appendChild(
       isAutomation
         ? createScheduleSvg('bf-kanban-card-svg is-automation')
         : createPlannedSvg('bf-kanban-card-svg is-planned')
     )
     if (!isAutomation && card.item?.number != null) {
-      line1.appendChild(el('span', 'bf-kanban-card-num bf-tabular-nums', `#${card.item.number}`))
+      taskCell.appendChild(el('span', 'bf-kanban-card-num bf-tabular-nums', `#${card.item.number}`))
     }
 
     const titleEl = el('span', 'bf-kanban-card-title', card.title)
     titleEl.title = card.title
-    line1.appendChild(titleEl)
+    taskCell.appendChild(titleEl)
 
-    const metaCluster = el('div', 'bf-kanban-row-meta')
     if (isAutomation && card.automation) {
       const rawExpr = card.automation.scheduleLabel ?? ''
       const humanLabel = formatKanbanScheduleLabel(card.automation.kind, rawExpr, msg)
@@ -2339,16 +2888,12 @@ export class KanbanStageController {
       schedBadge.dataset.kanbanScheduleLabel = '1'
       schedBadge.title = rawExpr
       schedWrap.appendChild(schedBadge)
-      metaCluster.appendChild(schedWrap)
+      taskCell.appendChild(schedWrap)
     }
 
-    if (showRowBotBadge) {
-      metaCluster.appendChild(this.buildRowBotMicroBadge(bot))
-    }
-
-    if (metaCluster.children.length > 0) {
-      line1.appendChild(metaCluster)
-    }
+    const initiatorCell = this.buildInitiatorCell(bot, { isWorking: false, isDimmed: false })
+    const holderCell = this.buildEmptyHolderCell()
+    line1.append(taskCell, initiatorCell, holderCell)
     row.appendChild(line1)
 
     this.wireRowActivation(row, () => {
@@ -2365,7 +2910,6 @@ export class KanbanStageController {
   private buildRecentCompletionRow(
     bot: FleetBotNode,
     comp: FleetRecentCompletion,
-    showRowBotBadge: boolean,
     msg: UiMessages
   ): HTMLElement {
     const isUnread = comp.readAt === null
@@ -2381,8 +2925,9 @@ export class KanbanStageController {
       row.dataset.kanbanCardUnread = '1'
     }
 
-    const line1 = el('div', 'bf-kanban-card-row1')
-    line1.appendChild(
+    const line1 = el('div', 'bf-kanban-card-row1 bf-kanban-card-row1--tracks')
+    const taskCell = el('div', 'bf-kanban-task-cell')
+    taskCell.appendChild(
       comp.outcome === 'failed'
         ? createAlertTriangleSvg('bf-kanban-card-svg is-error')
         : createCheckSvg('bf-kanban-card-svg is-done', false)
@@ -2391,22 +2936,21 @@ export class KanbanStageController {
       const dot = el('span', 'bf-kanban-unread-dot')
       dot.dataset.kanbanUnreadDot = '1'
       dot.setAttribute('aria-hidden', 'true')
-      line1.appendChild(dot)
+      taskCell.appendChild(dot)
     }
 
     const summary = comp.summary || msg.receiptFallbackSummary
     const titleEl = el('span', 'bf-kanban-card-title', summary)
     titleEl.title = summary
-    line1.appendChild(titleEl)
+    taskCell.appendChild(titleEl)
 
-    const metaCluster = el('div', 'bf-kanban-row-meta')
     if (comp.prLink && isSafeExternalUrl(comp.prLink.url)) {
-      const prBadge = el('span', 'bf-kanban-meta-pill is-pr', comp.prLink.label)
-      prBadge.title = comp.prLink.url
-      metaCluster.appendChild(prBadge)
+      const prCode = el('span', 'bf-kanban-pr-inline bf-tabular-nums', comp.prLink.label)
+      prCode.title = comp.prLink.url
+      taskCell.appendChild(prCode)
     }
     if (comp.completedAt > 0) {
-      metaCluster.appendChild(
+      taskCell.appendChild(
         el(
           'span',
           'bf-kanban-meta-time bf-tabular-nums',
@@ -2414,12 +2958,10 @@ export class KanbanStageController {
         )
       )
     }
-    if (showRowBotBadge) {
-      metaCluster.appendChild(this.buildRowBotMicroBadge(bot))
-    }
-    if (metaCluster.children.length > 0) {
-      line1.appendChild(metaCluster)
-    }
+
+    const initiatorCell = this.buildInitiatorCell(bot, { isWorking: false, isDimmed: false })
+    const holderCell = this.buildEmptyHolderCell()
+    line1.append(taskCell, initiatorCell, holderCell)
     row.appendChild(line1)
 
     this.wireRowActivation(row, () => {
@@ -2439,8 +2981,7 @@ export class KanbanStageController {
 
   private buildHistoricalDoneRow(
     bot: FleetBotNode,
-    card: KanbanCard,
-    showRowBotBadge: boolean
+    card: KanbanCard
   ): HTMLElement {
     const row = el('div', 'bf-kanban-card bf-kanban-card--row bf-kanban-card--done is-history')
     row.dataset.kanbanCard = card.id
@@ -2448,31 +2989,29 @@ export class KanbanStageController {
     row.dataset.kanbanCardSection = 'done'
     row.dataset.kanbanCardSurface = 'normal'
 
-    const line1 = el('div', 'bf-kanban-card-row1')
-    line1.appendChild(createCheckSvg('bf-kanban-card-svg is-done-muted', false))
+    const line1 = el('div', 'bf-kanban-card-row1 bf-kanban-card-row1--tracks')
+    const taskCell = el('div', 'bf-kanban-task-cell')
+    taskCell.appendChild(createCheckSvg('bf-kanban-card-svg is-done-muted', false))
     if (card.doneItem?.number != null) {
-      line1.appendChild(
+      taskCell.appendChild(
         el('span', 'bf-kanban-card-num bf-tabular-nums', `#${card.doneItem.number}`)
       )
     }
 
     const titleEl = el('span', 'bf-kanban-card-title', card.title)
     titleEl.title = card.title
-    line1.appendChild(titleEl)
+    taskCell.appendChild(titleEl)
 
-    const metaCluster = el('div', 'bf-kanban-row-meta')
     const prLink = card.doneItem?.prLink ?? null
     if (prLink && isSafeExternalUrl(prLink.url)) {
-      const prBadge = el('span', 'bf-kanban-meta-pill is-pr', prLink.label)
-      prBadge.title = prLink.url
-      metaCluster.appendChild(prBadge)
+      const prCode = el('span', 'bf-kanban-pr-inline bf-tabular-nums', prLink.label)
+      prCode.title = prLink.url
+      taskCell.appendChild(prCode)
     }
-    if (showRowBotBadge) {
-      metaCluster.appendChild(this.buildRowBotMicroBadge(bot))
-    }
-    if (metaCluster.children.length > 0) {
-      line1.appendChild(metaCluster)
-    }
+
+    const initiatorCell = this.buildInitiatorCell(bot, { isWorking: false, isDimmed: false })
+    const holderCell = this.buildEmptyHolderCell()
+    line1.append(taskCell, initiatorCell, holderCell)
     row.appendChild(line1)
 
     this.wireRowActivation(row, () => {

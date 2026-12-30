@@ -259,6 +259,7 @@ interface BotKanbanColumns {
   planned: KanbanCard[]
   active: KanbanCard[]
   done: KanbanCard[]
+  unattributed: KanbanCard[]
 }
 
 interface BuildBotKanbanColumnsInput {
@@ -2273,7 +2274,12 @@ describe('PR-A 4.4: src/kanban-model.ts pure 3-column assembly, active sorting, 
     assert.equal(cols.botId, 'bot-sort')
     assert.equal(cols.planned.length, 1)
     assert.equal(cols.done.length, 1)
-    assert.ok(cols.active.length >= 6, `Expected >= 6 active cards, got ${cols.active.length}`)
+    assert.equal(cols.active.length, 3, `Expected 3 item active cards, got ${cols.active.length}`)
+    assert.equal(
+      cols.unattributed.length,
+      4,
+      `Expected 4 unattributed cards (3 orphan workers + 1 peer wait), got ${cols.unattributed.length}`
+    )
 
     const ranks = cols.active.map(getActiveTierRank)
     assert.ok(ranks.includes(0), 'Active column must include needs_you/error tier (0)')
@@ -2283,6 +2289,14 @@ describe('PR-A 4.4: src/kanban-model.ts pure 3-column assembly, active sorting, 
       assert.ok(
         ranks[i - 1] <= ranks[i],
         `Active column sorting violated at index ${i}: ranks=${JSON.stringify(ranks)}`
+      )
+    }
+
+    const unattrRanks = cols.unattributed.map(getActiveTierRank)
+    for (let i = 1; i < unattrRanks.length; i += 1) {
+      assert.ok(
+        unattrRanks[i - 1] <= unattrRanks[i],
+        `Unattributed sorting violated at index ${i}: ranks=${JSON.stringify(unattrRanks)}`
       )
     }
   })
@@ -2383,7 +2397,8 @@ describe('PR-A 4.4: src/kanban-model.ts pure 3-column assembly, active sorting, 
           peerBotName: 'Design Lead',
           direction: 'outbound',
           kind: 'pending',
-          targetChatId: 'sess-peer-design-55',
+          targetChatId: 'sess-dst-design-55',
+          sourceChatId: 'sess-peer-design-55',
           topicShort: 'Check spacing'
         },
         {
@@ -2425,8 +2440,8 @@ describe('PR-A 4.4: src/kanban-model.ts pure 3-column assembly, active sorting, 
     const cardByItemUid = new Map(
       cols.active.filter((c) => c.origin === 'item' && c.item).map((c) => [c.item!.uid, c])
     )
-    const synthWorkers = cols.active.filter((c) => c.origin === 'synthetic_worker')
-    const synthPeerWaits = cols.active.filter((c) => c.origin === 'synthetic_peer_wait')
+    const synthWorkers = cols.unattributed.filter((c) => c.origin === 'synthetic_worker')
+    const synthPeerWaits = cols.unattributed.filter((c) => c.origin === 'synthetic_peer_wait')
 
     // 1. Both non-index-0 dispatch workers merged into item-disp-multi, zero duplicate synth cards
     const dispCard = cardByItemUid.get('item-disp-multi')!
@@ -2444,7 +2459,7 @@ describe('PR-A 4.4: src/kanban-model.ts pure 3-column assembly, active sorting, 
       ['wk-unique-side']
     )
 
-    // 2b. Ambiguous shared non-Home chatId (2 items) must stay conservative -> NOT merged, worker kept as synth card
+    // 2b. Ambiguous shared non-Home chatId (2 items) must stay conservative -> NOT merged, worker kept in unattributed
     assert.equal(cardByItemUid.get('item-ambig-a')!.attachedWorkers.length, 0)
     assert.equal(cardByItemUid.get('item-ambig-b')!.attachedWorkers.length, 0)
     assert.deepEqual(
@@ -2452,19 +2467,20 @@ describe('PR-A 4.4: src/kanban-model.ts pure 3-column assembly, active sorting, 
       ['wk-ambig-shared']
     )
 
-    // 3. Matched outbound pending peerEdges attach to waitingItems; only unmatched outbound pending edge creates 1 synth wait card
+    // 3. Strong-evidence sourceChatId attaches to waitingItem; waitText guessing is disabled (v2) so unmatched edges land in unattributed
     assert.deepEqual(
       cardByItemUid.get('wait-match-chat')!.attachedPeerEdges.map((e) => e.peerBotId),
       ['bot-design']
     )
     assert.deepEqual(
       cardByItemUid.get('wait-match-peer')!.attachedPeerEdges.map((e) => e.peerBotId),
-      ['bot-qa']
+      []
     )
-    assert.equal(synthPeerWaits.length, 1)
-    assert.equal(synthPeerWaits[0].peerEdge?.peerBotId, 'bot-ops')
+    assert.deepEqual(
+      synthPeerWaits.map((c) => c.peerEdge?.peerBotId).sort(),
+      ['bot-ops', 'bot-qa']
+    )
     assert.equal(synthPeerWaits[0].tier, 'waiting')
-    // Verify synthetic peer wait card sits in the waiting zone at the end
     assert.equal(getActiveTierRank(synthPeerWaits[0]), 2)
   })
 
@@ -2520,14 +2536,19 @@ describe('PR-A 4.4: src/kanban-model.ts pure 3-column assembly, active sorting, 
       'Home-chat item without dispatchId match must NEVER absorb unbound workers'
     )
 
-    const synthWorkerIds = colsHome.active
+    assert.equal(
+      colsHome.active.filter((c) => c.origin === 'synthetic_worker').length,
+      0,
+      'Unmatched synthetic_worker cards must not mix into colsHome.active'
+    )
+    const synthWorkerIds = colsHome.unattributed
       .filter((c) => c.origin === 'synthetic_worker')
       .map((c) => c.worker?.id)
       .sort()
     assert.deepEqual(
       synthWorkerIds,
       ['wk-home-a', 'wk-home-b', 'wk-null-origin'],
-      'Both Home-chat workers and null-origin worker must keep independent synthetic cards'
+      'Both Home-chat workers and null-origin worker must stay in unattributed'
     )
 
     // Red Line 3a: Bot self active with 0 workers & no in_progress items -> adds 1 synthetic_bot card
