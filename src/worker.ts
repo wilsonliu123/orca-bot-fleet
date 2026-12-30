@@ -4808,6 +4808,13 @@ export class FleetEngine {
     }
     if (!this.cachedPluginKey) {
       this.cachedPluginKey = await resolvePluginKeyLocal(this.cliRunner, 'bot-fleet')
+      if (!this.cachedPluginKey) {
+        return {
+          ok: false,
+          errorCode: 'plugin_not_found',
+          error: 'Unable to resolve Bot Fleet pluginKey'
+        }
+      }
     }
     return await openPluginPanelLocal(this.cliRunner, {
       pluginKey: this.cachedPluginKey,

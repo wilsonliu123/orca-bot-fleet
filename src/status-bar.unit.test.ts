@@ -275,4 +275,84 @@ describe('status-bar unit helpers: pluginKey resolution, openPluginPanelLocal, a
       t.mock.timers.reset()
     }
   })
+
+  it('PR review fix: tryOpenPluginPanel calls plugin list strictly once when pluginKey cannot be resolved', async () => {
+    const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'orca-sb-key-')))
+    const botDir = path.join(root, 'b1')
+    fs.mkdirSync(botDir, { recursive: true })
+    fs.writeFileSync(path.join(botDir, 'bot.json'), JSON.stringify({ id: 'bot-1', name: 'Bot One', agent: 'antigravity' }))
+    fs.writeFileSync(path.join(botDir, 'SOUL.md'), '# Bot One')
+
+    const commands = new Map<string, (args: unknown, ctx: { signal: AbortSignal }) => unknown>()
+    const cliCalls: string[][] = []
+    const noop = { dispose() {} }
+    const orca = {
+      api: { major: 1, minor: 10 },
+      grantedCapabilities: ['workspace:read', 'workspace:write', 'agent:read', 'storage:own'],
+      log() {},
+      commands: {
+        register(id: string, fn: (args: unknown, ctx: { signal: AbortSignal }) => unknown) {
+          commands.set(id, fn)
+          return { dispose() { commands.delete(id) } }
+        }
+      },
+      hooks: { on: () => noop },
+      events: { on: () => noop },
+      panels: { handle: () => noop, post() {} },
+      storage: { get: async () => null, set: async () => {}, delete: async () => {}, keys: async () => [], onDidChange: () => noop },
+      settings: { get: async () => ({}), set: async () => {}, onDidChange: () => noop },
+      secrets: { get: async () => null, set: async () => {}, delete: async () => {} },
+      host: {
+        has: (m: string) => ['workspace.list', 'statusBar.update'].includes(m),
+        async call(method: string) {
+          if (method === 'workspace.list') {
+            return {
+              workspaces: [
+                {
+                  id: 'folder:bot-1',
+                  kind: 'folder',
+                  name: 'Bot One',
+                  path: fs.realpathSync(botDir),
+                  branch: null,
+                  hostId: 'local',
+                  status: { state: 'inactive', unread: false, terminalCount: 0, lastActivityAt: 1_767_000_000_000 }
+                }
+              ],
+              truncated: false,
+              statusTruncated: false
+            }
+          }
+          return { ok: true }
+        }
+      }
+    } as unknown as OrcaWorkerApi
+
+    const engine = new FleetEngine(orca, {
+      botsRoot: root,
+      appSupportDir: path.join(root, 'no-wal'),
+      enableWatchers: false,
+      statusBarLocale: 'en',
+      cliExecFn: async (args) => {
+        cliCalls.push([...args])
+        return { ok: true, result: { plugins: [] } }
+      }
+    })
+
+    try {
+      await engine.start()
+      const clickHandler = commands.get('bot-fleet.statusBarClick')
+      assert.ok(clickHandler)
+      const res = await clickHandler(undefined, { signal: new AbortController().signal })
+
+      const listCalls = cliCalls.filter((args) => args[0] === 'plugin' && args[1] === 'list')
+      const openCalls = cliCalls.filter((args) => args[0] === 'plugin' && args[1] === 'open')
+      assert.equal(listCalls.length, 1, `Expected plugin list called exactly once, saw ${listCalls.length}`)
+      assert.equal(openCalls.length, 0, 'Must not call plugin open when pluginKey is null')
+      assert.equal(typeof res, 'string')
+      assert.ok((res as string).startsWith('Bot Fleet · '))
+    } finally {
+      engine.dispose()
+      fs.rmSync(root, { recursive: true, force: true })
+    }
+  })
 })
