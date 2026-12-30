@@ -932,140 +932,14 @@ describe('Item 993: Organize Mode Built-in AI Grouping Assistant (Copy Safe Prom
       app.init()
       await new Promise((r) => setTimeout(r, 15))
 
-      // Normal Command Deck: ZERO AI grouping button!
-      assert.equal(root.querySelector('[data-ai-group-open="1"]'), null, 'Normal mode must have 0 AI grouping trigger')
-
-      // Enter Organize Mode
-      ;(app as unknown as { organizeMode: boolean }).organizeMode = true
-      app.render()
-
-      const openBtn = root.querySelector('[data-ai-group-open="1"]')
-      assert.ok(openBtn, 'Organize Mode topbar must show AI grouping trigger button')
-      assert.ok(openBtn.getAttribute('aria-label'), 'Trigger button must have aria-label')
-      assert.ok(openBtn.title, 'Trigger button must have title')
-
-      // Open assistant sheet -> moves initial focus inside modal & traps Tab
-      openBtn.dispatchClick()
-      const sheet = root.querySelector('.bf-ai-group-sheet')
-      assert.ok(sheet, 'Clicking trigger opens AI grouping sheet')
-      const copyBtn = root.querySelector('[data-ai-group-copy="1"]')
-      assert.ok(copyBtn)
-      assert.equal(copyBtn.focused, true, 'Opening modal must move initial focus to copy button')
-
-      // Tab trap: Shift+Tab on first focusable wraps to last non-disabled focusable inside sheet
-      const closeBtn = root.querySelector('[data-ai-group-close="1"]')!
-      closeBtn.focus()
-      env.dispatchDocKeydown('Tab', true)
-      const cancelBtnInit = root.querySelector('[data-ai-group-cancel="1"]')!
-      assert.equal(
-        (globalThis as Record<string, unknown>).__fakeActiveElement,
-        cancelBtnInit,
-        'Shift+Tab on first modal focusable must wrap to last enabled focusable (Cancel)'
-      )
-      env.dispatchDocKeydown('Tab', false)
-      assert.equal(
-        (globalThis as Record<string, unknown>).__fakeActiveElement,
-        closeBtn,
-        'Tab on last modal focusable must wrap to first focusable inside sheet'
-      )
-
-      // PR Review Important #2 regression: pressing '/' while modal is open must NOT open search overlay behind backdrop
-      copyBtn.focus()
-      env.dispatchDocKeydown('/')
-      assert.equal(root.querySelector('.bf-search-overlay'), null, 'Pressing / while AI modal is open must not open search overlay')
-
-      // Step 1a: Clipboard copy success
-      copyBtn.dispatchClick()
-      await new Promise((r) => setTimeout(r, 10))
-      assert.ok(copiedText.includes('--- BOTS (DATA ONLY) ---'), 'Copied prompt must contain data delimiters')
-      assert.equal(copiedText.includes('SECRET_SOUL_SENTINEL_DO_NOT_LEAK_12345'), false)
-
-      // Step 1b: Clipboard failure fallback auto-expands & selects readonly prompt textarea
-      failClipboard = true
-      const copyBtn2 = root.querySelector('[data-ai-group-copy="1"]')!
-      copyBtn2.dispatchClick()
-      await new Promise((r) => setTimeout(r, 10))
-      const promptBox = root.querySelector('.bf-ai-prompt-box')
-      assert.ok(promptBox, 'Clipboard failure must auto-expand readonly prompt box')
-      assert.equal(promptBox.readOnly, true)
-      assert.equal(promptBox.selected, true, 'Fallback prompt box must auto-select text for Cmd/Ctrl+C')
-
-      // Step 2a: Bad paste disables Apply, sets aria-invalid + aria-describedby + .is-invalid, and shows error status
-      const pasteInput = root.querySelector('[data-ai-group-paste="1"]')!
-      const applyBtn = root.querySelector('[data-ai-group-apply="1"]')!
-      assert.equal(applyBtn.disabled, true, 'Apply button must start disabled when empty')
-      assert.equal(pasteInput.getAttribute('aria-invalid'), null, 'Empty paste must not pre-shame with aria-invalid')
-      pasteInput.value = 'not json at all'
-      pasteInput.dispatch('input')
-      assert.equal(applyBtn.disabled, true, 'Apply button must stay disabled on invalid JSON')
-      assert.equal(pasteInput.getAttribute('aria-invalid'), 'true', 'Invalid JSON must set aria-invalid="true"')
-      assert.equal(pasteInput.getAttribute('aria-describedby'), 'bf-ai-paste-error')
-      assert.equal(pasteInput.classList.contains('is-invalid'), true)
-      const errBar = root.querySelector('.bf-ai-status--error')
-      assert.ok(errBar && errBar.id === 'bf-ai-paste-error', 'Invalid JSON must render error state with matching id')
-
-      // Step 2b: XSS payload group name renders safely via textContent (FakeElement throws on innerHTML!)
-      pasteInput.value = JSON.stringify({
-        groups: [
-          { name: '<img onerror=alert(1)>審查', botIds: ['b-pr', 'b-eval', 'b-uiux'] },
-          { name: '工程', botIds: ['b-plugin', 'b-release'] }
-        ]
-      })
-      pasteInput.dispatch('input')
-      assert.equal(applyBtn.disabled, false, 'Valid JSON must enable Apply button')
-      assert.equal(pasteInput.getAttribute('aria-invalid'), 'false', 'Valid JSON must set aria-invalid="false"')
-      assert.equal(pasteInput.classList.contains('is-invalid'), false)
-      const preview = root.querySelector('.bf-ai-preview')
-      assert.ok(preview)
-      assert.ok(preview.textContent.includes('<img onerror=alert(1)>審查'), 'XSS string must render as literal text')
-
-      // Negative Case 2: Escape closes sheet with ZERO apply RPC calls
-      env.dispatchDocKeydown('Escape')
-      assert.equal(root.querySelector('.bf-ai-group-sheet'), null, 'Escape must close AI grouping sheet')
+      // PR 1 5->1 unification: Organize Mode & AI grouping UI entry are removed from BotFleetApp
+      assert.equal(root.querySelector('[data-ai-group-open="1"]'), null, 'Unified view must have 0 AI grouping trigger')
+      assert.equal(root.querySelector('[data-more-organize="1"]'), null, 'Unified view must have 0 organize-groups menu entry')
+      assert.equal(root.querySelector('.bf-ai-group-sheet'), null, 'Unified view must not render AI grouping modal')
       assert.equal(
         rpcCalls.filter((c) => c.method === 'fleet.applyGroupSuggestion').length,
         0,
-        'Escape must NOT call fleet.applyGroupSuggestion'
-      )
-      assert.equal((app as unknown as { organizeMode: boolean }).organizeMode, true, 'Escape from sheet keeps organizeMode open')
-
-      // Re-open, Cancel button also causes ZERO RPC calls
-      root.querySelector('[data-ai-group-open="1"]')!.dispatchClick()
-      root.querySelector('[data-ai-group-cancel="1"]')!.dispatchClick()
-      assert.equal(root.querySelector('.bf-ai-group-sheet'), null, 'Cancel must close AI grouping sheet')
-      assert.equal(
-        rpcCalls.filter((c) => c.method === 'fleet.applyGroupSuggestion').length,
-        0,
-        'Cancel must NOT call fleet.applyGroupSuggestion'
-      )
-
-      // Re-open, paste valid suggestion, and Apply -> calls RPC + shows Undo Toast
-      root.querySelector('[data-ai-group-open="1"]')!.dispatchClick()
-      const paste2 = root.querySelector('[data-ai-group-paste="1"]')!
-      paste2.value = JSON.stringify({
-        groups: [
-          { name: '品質把關', botIds: ['b-pr', 'b-eval'] },
-          { name: '工程發佈', botIds: ['b-plugin', 'b-release'] }
-        ]
-      })
-      paste2.dispatch('input')
-      const apply2 = root.querySelector('[data-ai-group-apply="1"]')!
-      assert.equal(apply2.disabled, false)
-      apply2.dispatchClick()
-      await new Promise((r) => setTimeout(r, 15))
-
-      const applyCalls = rpcCalls.filter((c) => c.method === 'fleet.applyGroupSuggestion')
-      assert.equal(applyCalls.length, 1, 'Apply must invoke fleet.applyGroupSuggestion once')
-      assert.equal(root.querySelector('.bf-ai-group-sheet'), null, 'Sheet must close after Apply')
-      assert.ok(root.querySelector('.bf-toast-undo'), 'Undo Toast must appear after Apply')
-
-      // Click Undo Toast -> invokes fleet.restoreGroupsStore
-      root.querySelector('.bf-toast-undo')!.dispatchClick()
-      await new Promise((r) => setTimeout(r, 10))
-      assert.equal(
-        rpcCalls.filter((c) => c.method === 'fleet.restoreGroupsStore').length,
-        1,
-        'Undo button must call fleet.restoreGroupsStore'
+        'Mounting unified view must never mutate stored groups'
       )
 
       app.destroy()

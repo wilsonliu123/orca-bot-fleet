@@ -20,7 +20,7 @@ export type NeedsYouReplyPhase =
   | 'send_error'
   | 'load_error'
 
-export type NeedsYouReplySurface = 'deck' | 'kanban' | 'office' | 'gantry' | 'drawer' | 'state'
+export type NeedsYouReplySurface = 'deck' | 'kanban' | 'office' | 'gantry' | 'drawer' | 'state' | 'flow'
 
 export type NeedsYouReplyBannerKind = 'stale' | 'unmounted' | 'uncertain' | 'error'
 
@@ -256,6 +256,7 @@ export class NeedsYouReplyStore {
   private readonly cb: NeedsYouReplyStoreCallbacks
   private readonly entries = new Map<string, NeedsYouReplyEntry>()
   private readonly openKeyBySurface = new Map<NeedsYouReplySurface, string | null>()
+  private readonly flowOpenKeys = new Set<string>()
   private readonly listeners = new Set<() => void>()
   private readonly loadSeqByKey = new Map<string, number>()
   private readonly inFlightLoadKeys = new Set<string>()
@@ -284,7 +285,7 @@ export class NeedsYouReplyStore {
       const sepIdx = cacheKey.indexOf(':')
       const surface = cacheKey.slice(0, sepIdx) as NeedsYouReplySurface
       const entryKey = cacheKey.slice(sepIdx + 1)
-      if (this.openKeyBySurface.get(surface) === entryKey) {
+      if (surface === 'flow' || this.openKeyBySurface.get(surface) === entryKey) {
         panel.sync()
       }
     }
@@ -294,7 +295,11 @@ export class NeedsYouReplyStore {
   }
 
   getSurfaceRenderSig(surface: NeedsYouReplySurface): string {
-    const parts: string[] = [this.openKeyBySurface.get(surface) ?? '']
+    const openSig =
+      surface === 'flow'
+        ? [...this.flowOpenKeys].sort().join(',')
+        : this.openKeyBySurface.get(surface) ?? ''
+    const parts: string[] = [openSig]
     for (const entry of this.entries.values()) {
       const hasDraft = this.hasDraft(entry.botId, entry.itemNumber) ? '1' : '0'
       parts.push(
@@ -317,10 +322,17 @@ export class NeedsYouReplyStore {
   }
 
   isOpen(surface: NeedsYouReplySurface, botId: string, itemNumber: number): boolean {
-    return this.openKeyBySurface.get(surface) === makeNeedsYouKey(botId, itemNumber)
+    const key = makeNeedsYouKey(botId, itemNumber)
+    if (surface === 'flow') {
+      return this.flowOpenKeys.has(key)
+    }
+    return this.openKeyBySurface.get(surface) === key
   }
 
   isOpenAnywhere(key: string): boolean {
+    if (this.flowOpenKeys.has(key) || this.panelCache.has(`flow:${key}`)) {
+      return true
+    }
     for (const val of this.openKeyBySurface.values()) {
       if (val === key) return true
     }
@@ -442,6 +454,7 @@ export class NeedsYouReplyStore {
   }
 
   private clearPanelsForKey(key: string): void {
+    this.flowOpenKeys.delete(key)
     for (const cacheKey of [...this.panelCache.keys()]) {
       if (cacheKey.endsWith(`:${key}`)) {
         this.panelCache.delete(cacheKey)
@@ -545,6 +558,9 @@ export class NeedsYouReplyStore {
     }
 
     this.openKeyBySurface.set(surface, key)
+    if (surface === 'flow') {
+      this.flowOpenKeys.add(key)
+    }
 
     if (
       !entry.detail ||
@@ -564,6 +580,15 @@ export class NeedsYouReplyStore {
   }
 
   collapseSurface(surface: NeedsYouReplySurface): void {
+    if (surface === 'flow') {
+      if (this.flowOpenKeys.size === 0 && (this.openKeyBySurface.get('flow') ?? null) === null) {
+        return
+      }
+      this.flowOpenKeys.clear()
+      this.openKeyBySurface.set('flow', null)
+      this.notify()
+      return
+    }
     if ((this.openKeyBySurface.get(surface) ?? null) === null) return
     this.openKeyBySurface.set(surface, null)
     this.notify()
@@ -600,7 +625,7 @@ export class NeedsYouReplyStore {
       if (!live) return
       this.inFlightLoadKeys.delete(key)
 
-      if (!res || !res.ok) {
+      if (!res || !res.ok || !Array.isArray(res.questions) || !res.attachments) {
         live.phase = 'load_error'
         live.banner = 'error'
         live.errorMessage = res && !res.ok ? (res.error ?? '') : ''
@@ -902,6 +927,7 @@ export class NeedsYouReplyStore {
     }
     this.timeoutTimers.clear()
     this.listeners.clear()
+    this.flowOpenKeys.clear()
     this.panelCache.clear()
   }
 }

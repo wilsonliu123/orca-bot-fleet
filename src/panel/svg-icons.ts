@@ -1,5 +1,5 @@
 import type { FleetTheme } from '../protocol.ts'
-import type { EdgeLayout, EdgeTone } from './layout.ts'
+import type { EdgeLayout, EdgeTone } from './squad-graph.ts'
 
 export function svgEl<K extends keyof SVGElementTagNameMap>(tag: K): SVGElementTagNameMap[K] {
   return document.createElementNS('http://www.w3.org/2000/svg', tag)

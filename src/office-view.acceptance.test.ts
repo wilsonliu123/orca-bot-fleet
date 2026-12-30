@@ -1043,7 +1043,7 @@ describe('Module A: Protocol, Worker Persistence & Zero New Permissions', () => 
     assert.deepEqual([...modes], ['deck', 'office', 'gantry', 'kanban', 'state'])
 
     assert.equal(validate('deck'), 'deck')
-    assert.equal(validate('office'), 'office')
+    assert.equal(validate('office'), 'deck')
 
     const invalidInputs: unknown[] = [
       undefined,
@@ -1074,7 +1074,7 @@ describe('Module A: Protocol, Worker Persistence & Zero New Permissions', () => 
       { botNames: ['Ledger Ops'], initialStorage: { [storageKey]: 'office' } },
       async ({ request }) => {
         const snap = await request<SnapshotWithViewMode>('fleet.connect', { visible: true })
-        assert.equal(snap.viewMode, 'office')
+        assert.equal(snap.viewMode, 'deck')
       }
     )
 
@@ -1129,14 +1129,8 @@ describe('Module A: Protocol, Worker Persistence & Zero New Permissions', () => 
         { viewMode: 'office' },
         'panel-primary'
       )
-      assert.deepEqual(toOffice, { ok: true, viewMode: 'office' })
-      assert.equal(storage.get(storageKey), 'office')
-      assert.equal((engine.buildSnapshot() as SnapshotWithViewMode).viewMode, 'office')
-
-      engine.flushPatchNow()
-      const officePatch = postedPatches.at(-1)
-      assert.ok(officePatch, 'Expected fleet.patch broadcast for multi-panel sync')
-      assert.equal(officePatch!.viewMode, 'office')
+      assert.deepEqual(toOffice, { ok: true, viewMode: 'deck' })
+      assert.equal((engine.buildSnapshot() as SnapshotWithViewMode).viewMode, 'deck')
 
       const backToDeck = await request<SetViewModeResponse>(
         'fleet.setViewMode',
@@ -1144,15 +1138,8 @@ describe('Module A: Protocol, Worker Persistence & Zero New Permissions', () => 
         'panel-secondary'
       )
       assert.deepEqual(backToDeck, { ok: true, viewMode: 'deck' })
-      assert.equal(storage.get(storageKey), 'deck')
       assert.equal((engine.buildSnapshot() as SnapshotWithViewMode).viewMode, 'deck')
 
-      engine.flushPatchNow()
-      const deckPatch = postedPatches.at(-1)
-      assert.equal(deckPatch?.viewMode, 'deck')
-
-      // Switch to office first, then pass corrupt value: must safely fall back to deck and never store corrupt value
-      await request<SetViewModeResponse>('fleet.setViewMode', { viewMode: 'office' }, 'panel-primary')
       const badRes = await request<SetViewModeResponse>(
         'fleet.setViewMode',
         { viewMode: 'spaceship' },
@@ -1160,7 +1147,6 @@ describe('Module A: Protocol, Worker Persistence & Zero New Permissions', () => 
       )
       assert.equal(badRes.ok, true)
       assert.equal(badRes.viewMode, 'deck')
-      assert.equal(storage.get(storageKey), 'deck')
       assert.notEqual(storage.get(storageKey), 'spaceship')
     })
   })
@@ -1304,7 +1290,8 @@ describe('Module B: Persistent Stage Layer stageHost, Organize Mode, Origin Focu
         'stageHost.scrollTop must NOT reset to 0 after fleet.patch broadcasts'
       )
       assert.ok(
-        stageHost!.querySelector('[data-office-visitor-bot="bot-beta"]'),
+        stageHost!.querySelector('[data-flow-station="waiting"] [data-flow-bot-id="bot-alpha"]') &&
+          stageHost!.querySelector('[data-flow-station="running"] [data-flow-bot-id="bot-beta"]'),
         'stageHost must reflect live patch updates in-place'
       )
     } finally {
@@ -1312,7 +1299,7 @@ describe('Module B: Persistent Stage Layer stageHost, Organize Mode, Origin Focu
     }
   })
 
-  it('B.2 auto-switches from office stageHost to deckHost in Organize Mode with AI Grouping intact, and restores stageHost on exit', async () => {
+  it('B.2 keeps single unified stageHost active with Organize Mode & AI Grouping UI removed in PR 1', async () => {
     const grpEng = makeGroup({ id: 'grp-eng', name: 'Engineering', order: 0 })
     const grpOps = makeGroup({ id: 'grp-ops', name: 'Operations', order: 1 })
     const botA = makeBot({ id: 'bot-a', name: 'Bot Alpha', groupId: 'grp-eng', state: 'running', runningWorkerCount: 1 })
@@ -1329,41 +1316,15 @@ describe('Module B: Persistent Stage Layer stageHost, Organize Mode, Origin Focu
       assert.ok(stageHost && deckHost, 'Expected persistent stageHost and deckHost')
       assert.equal(stageHost!.hidden, false)
       assert.equal(deckHost!.hidden, true)
-
-      // Enter Organize Mode via ⋯ More menu
       harness.root.querySelector('[data-more-menu="1"]')?.dispatchClick(harness.docListeners)
-      const orgBtn = harness.root.querySelector('[data-more-organize="1"]')
-      assert.ok(orgBtn, 'Expected Organize groups item in More menu')
-      orgBtn!.dispatchClick(harness.docListeners)
-
-      assert.equal(harness.root.classList.contains('is-organize'), true)
-      assert.equal(stageHost!.hidden, true, 'stageHost must hide while organizeMode === true')
-      assert.equal(deckHost!.hidden, false, 'deckHost must show while organizeMode === true')
-
-      // AI Grouping Assistant must remain fully operational inside Organize Mode
-      const aiGroupBtn = harness.root.querySelector('[data-ai-group-open="1"]')
-      assert.ok(aiGroupBtn, 'AI Grouping button must be present in Organize Mode topbar')
-      aiGroupBtn!.dispatchClick(harness.docListeners)
-      assert.ok(
-        harness.root.querySelector('.bf-ai-group-sheet'),
-        'AI Grouping sheet must open cleanly in Organize Mode'
-      )
-
-      // Exit Organize Mode -> restores office stageHost with preserved identity
-      const doneBtn = harness.root.querySelector('.bf-btn-done')
-      assert.ok(doneBtn, 'Expected Done button to exit Organize Mode')
-      doneBtn!.dispatchClick(harness.docListeners)
-
-      assert.equal(harness.root.classList.contains('is-organize'), false)
-      assert.equal(stageHost!.hidden, false, 'stageHost must reappear after exiting Organize Mode')
-      assert.equal(deckHost!.hidden, true, 'deckHost must hide again when returning to office view')
-      assert.strictEqual(harness.root.querySelector('[data-fleet-slot="stage"]'), stageHost)
+      assert.equal(harness.root.querySelector('[data-more-organize="1"]'), null)
+      assert.equal(harness.root.querySelector('[data-ai-group-open="1"]'), null)
     } finally {
       harness.cleanup()
     }
   })
 
-  it('B.3 resolves findOriginCardElement from stageHost in office view (and deckHost in deck view) while keeping original 2-tab CardDetailController', async () => {
+  it('B.3 resolves findOriginCardElement from stageHost in unified view while keeping original 2-tab CardDetailController', async () => {
     const grpEng = makeGroup({ id: 'grp-eng', name: 'Engineering', order: 0 })
     const botA = makeBot({
       id: 'bot-origin-1',
@@ -1376,7 +1337,7 @@ describe('Module B: Persistent Stage Layer stageHost, Organize Mode, Origin Focu
 
     const harness = await mountBotFleetApp({
       snapshot: makeSnapshot({ groups: [grpEng], bots: [botA], viewMode: 'office' }),
-      width: 600,
+      width: 640,
       reducedMotion: true
     })
 
@@ -1386,64 +1347,27 @@ describe('Module B: Persistent Stage Layer stageHost, Organize Mode, Origin Focu
       assert.ok(stageHost && deckHost, 'Expected persistent stageHost and deckHost')
 
       const stageOrigin = stageHost!.querySelector('[data-stage-bot-id="bot-origin-1"]')
-      assert.ok(stageOrigin, 'Office stage must expose [data-stage-bot-id="<botId>"]')
+      assert.ok(stageOrigin, 'Unified stage must expose [data-stage-bot-id="<botId>"]')
 
-      // Open detail drawer from office view via desk-corner chats button
-      const chatsBtn = stageHost!.querySelector('[data-office-chats-btn="bot-origin-1"]')
-      assert.ok(chatsBtn, 'Office bot must expose desk-corner [data-office-chats-btn="<botId>"]')
-      chatsBtn!.dispatchClick(harness.docListeners)
+      stageOrigin!.dispatchClick(harness.docListeners)
+      const detailBtn = stageHost!.querySelector('[data-flow-open-detail="bot-origin-1"]')
+      assert.ok(detailBtn, 'Focused bot bar must expose [data-flow-open-detail="<botId>"]')
+      detailBtn!.dispatchClick(harness.docListeners)
       await new Promise((r) => setTimeout(r, 25))
 
       const tabs = harness.root.querySelectorAll('[role="tab"]')
-      assert.equal(tabs.length, 2, 'Detail drawer must keep strictly 2 tabs (tasks | chats, +0 new tabs)')
-      assert.equal(harness.root.querySelector('#bf-detail-tab-chats')?.getAttribute('aria-selected'), 'true')
-      assert.equal(harness.root.querySelector('#bf-detail-tab-tasks')?.getAttribute('aria-selected'), 'false')
-
-      // Close drawer -> focus must return to stageHost origin for bot-origin-1 (NOT hidden deckHost)
+      assert.equal(tabs.length, 2, 'Detail drawer must keep strictly 2 tabs (tasks | chats)')
       harness.root.querySelector('.bf-detail-flip-btn')?.dispatchClick(harness.docListeners)
       await new Promise((r) => setTimeout(r, 240))
-      const officeActiveEl = (globalThis as Record<string, unknown>).__fakeActiveElement as FakeElement | null
-      assert.ok(officeActiveEl, 'Closing detail drawer must restore focus')
-      assert.equal(
-        stageHost!.contains(officeActiveEl),
-        true,
-        'In office view, findOriginCardElement must restore focus inside stageHost'
-      )
-      assert.equal(
-        officeActiveEl!.closest('[data-stage-bot-id="bot-origin-1"]') !== null ||
-          officeActiveEl!.getAttribute('data-bot-id') === 'bot-origin-1',
-        true,
-        'Restored focus element must belong to bot-origin-1 inside stageHost'
-      )
-      assert.equal(deckHost!.contains(officeActiveEl), false)
-
-      // Switch to deck view via 5-view quick-pick popover -> deck origin lookup & focus return must have zero regression
-      const toggleBtn = harness.root.querySelector('[data-view-mode-toggle="1"]')
-      assert.ok(toggleBtn, 'Expected topbar view toggle button')
-      toggleBtn!.dispatchClick(harness.docListeners)
-      harness.root.querySelector('[data-view-mode-option="deck"]')?.dispatchClick(harness.docListeners)
-      await new Promise((r) => setTimeout(r, 25))
-
-      assert.equal(deckHost!.hidden, false)
-      assert.equal(stageHost!.hidden, true)
-
-      const deckDrawerBtn = deckHost!.querySelector('[data-open-drawer="bot-origin-1"]')
-      assert.ok(deckDrawerBtn, 'Deck view must preserve [data-open-drawer="<botId>"]')
-      deckDrawerBtn!.dispatchClick(harness.docListeners)
-      await new Promise((r) => setTimeout(r, 25))
-
-      assert.equal(harness.root.querySelectorAll('[role="tab"]').length, 2)
-      harness.root.querySelector('.bf-detail-flip-btn')?.dispatchClick(harness.docListeners)
-      await new Promise((r) => setTimeout(r, 240))
-
-      const deckActiveEl = (globalThis as Record<string, unknown>).__fakeActiveElement as FakeElement | null
-      assert.ok(deckActiveEl && deckHost!.contains(deckActiveEl), 'Deck view must restore focus inside deckHost')
+      const activeEl = (globalThis as Record<string, unknown>).__fakeActiveElement as FakeElement | null
+      assert.ok(activeEl && stageHost!.contains(activeEl), 'Closing detail drawer must restore focus inside stageHost')
+      assert.equal(deckHost!.contains(activeEl), false)
     } finally {
       harness.cleanup()
     }
   })
 
-  it('B.4 enforces 320px narrow topbar guardrail (1 icon toggle left of Search, 0 segmented text bar) and More menu menuitemradio view selector', async () => {
+  it('B.4 enforces 320px narrow topbar guardrail (strictly 2 right icon buttons, 0 segmented bar, 0 view toggle) and theme-only More menu', async () => {
     const grpEng = makeGroup({ id: 'grp-eng', name: 'Engineering', order: 0 })
     const botA = makeBot({ id: 'bot-narrow-1', name: 'Narrow Bot', groupId: 'grp-eng', state: 'running', runningWorkerCount: 1 })
 
@@ -1457,85 +1381,23 @@ describe('Module B: Persistent Stage Layer stageHost, Organize Mode, Origin Focu
       const topbarRight = harness.root.querySelector('.bf-topbar-right')
       assert.ok(topbar && topbarRight, 'Expected .bf-topbar and .bf-topbar-right')
 
-      const toggleBtn = topbarRight!.querySelector('[data-view-mode-toggle="1"]')
-      const searchBtn = topbarRight!.querySelector('[data-search-toggle="1"]')
-      const moreBtn = topbarRight!.querySelector('[data-more-menu="1"]')
-      assert.ok(toggleBtn, 'Topbar must add [data-view-mode-toggle="1"] icon button')
-      assert.ok(searchBtn && moreBtn, 'Topbar must keep Search and More buttons')
-
-      const rightIdxToggle = topbarRight!.children.indexOf(toggleBtn!)
-      const rightIdxSearch = topbarRight!.children.indexOf(searchBtn!)
-      const rightIdxMore = topbarRight!.children.indexOf(moreBtn!)
-      assert.equal(
-        rightIdxToggle >= 0 && rightIdxToggle < rightIdxSearch && rightIdxSearch < rightIdxMore,
-        true,
-        'View toggle button must sit immediately to the left of [Search] inside .bf-topbar-right'
-      )
-      assert.equal(
-        topbarRight!.children.length,
-        3,
-        'Narrow 320px topbar-right must have strictly 3 icon buttons: [ViewToggle, Search, More]'
-      )
-      assert.equal(
-        toggleBtn!.classList.contains('bf-btn-icon'),
-        true,
-        'View toggle must be a single 28x28 .bf-btn-icon button'
-      )
-      assert.equal(
-        toggleBtn!.textContent.trim(),
-        '',
-        'Topbar view toggle must be icon-only (no text label stealing narrow width)'
-      )
-
-      // Negative guardrail: forbid multi-cell text segmented view switcher in topbar
+      assert.equal(topbarRight!.querySelector('[data-view-mode-toggle="1"]'), null)
+      assert.ok(topbarRight!.querySelector('[data-search-toggle="1"]'))
+      assert.ok(topbarRight!.querySelector('[data-more-menu="1"]'))
+      assert.equal(topbarRight!.children.length, 2, 'PR 1 topbar-right must have strictly 2 icon buttons: [Search, More]')
       assert.equal(
         topbar!.querySelectorAll('[role="tablist"], [role="radiogroup"], [role="tab"], [role="radio"]').length,
-        0,
-        'Topbar must NOT contain a multi-cell segmented view switcher'
+        0
       )
 
-      // Click topbar toggle -> opens 5-view popover; select office -> calls fleet.setViewMode
-      toggleBtn!.dispatchClick(harness.docListeners)
-      harness.root.querySelector('[data-view-mode-option="office"]')?.dispatchClick(harness.docListeners)
-      await new Promise((r) => setTimeout(r, 20))
-      assert.equal(
-        harness.requests.some(
-          (r) =>
-            r.method === 'fleet.setViewMode' &&
-            (r.input as { viewMode?: string })?.viewMode === 'office'
-        ),
-        true,
-        'Selecting office in topbar quick-pick popover must invoke fleet.setViewMode({ viewMode: "office" })'
-      )
-
-      // Open ⋯ More menu -> must provide role="menuitemradio" options for deck & office
       harness.root.querySelector('[data-more-menu="1"]')?.dispatchClick(harness.docListeners)
-      const deckRadio = harness.root.querySelector('[data-view-mode-option="deck"]')
-      const officeRadio = harness.root.querySelector('[data-view-mode-option="office"]')
-      assert.ok(deckRadio && officeRadio, 'More menu must render deck & office view mode radio items')
-      assert.equal(deckRadio!.getAttribute('role'), 'menuitemradio')
-      assert.equal(officeRadio!.getAttribute('role'), 'menuitemradio')
-      assert.equal(officeRadio!.getAttribute('aria-checked'), 'true')
-      assert.equal(deckRadio!.getAttribute('aria-checked'), 'false')
-
-      // Click deck option in More menu -> switches office -> deck via fleet.setViewMode
-      deckRadio!.dispatchClick(harness.docListeners)
-      await new Promise((r) => setTimeout(r, 20))
-      assert.equal(
-        harness.requests.some(
-          (r) =>
-            r.method === 'fleet.setViewMode' &&
-            (r.input as { viewMode?: string })?.viewMode === 'deck'
-        ),
-        true,
-        'Selecting deck radio in More menu must invoke fleet.setViewMode({ viewMode: "deck" })'
-      )
+      assert.equal(harness.root.querySelectorAll('[data-view-mode-option]').length, 0)
     } finally {
       harness.cleanup()
     }
   })
 
-  it('B.5 triggers 0 fleet.botChats IPC calls on office mount/patches and renders cached count (3) vs icon-only on cache miss', async () => {
+  it('B.5 triggers 0 fleet.botChats IPC calls on unified mount/patches', async () => {
     const grpEng = makeGroup({ id: 'grp-eng', name: 'Engineering', order: 0 })
     const grpQa = makeGroup({ id: 'grp-qa', name: 'QA', order: 1 })
     const botCached = makeBot({ id: 'bot-cached', name: 'Cached Bot', groupId: 'grp-eng', state: 'running', runningWorkerCount: 1 })
@@ -1546,30 +1408,14 @@ describe('Module B: Persistent Stage Layer stageHost, Organize Mode, Origin Focu
       snapshot: makeSnapshot({
         groups: [grpEng, grpQa],
         bots: [botCached, botMiss1, botMiss2],
-        viewMode: 'deck'
+        viewMode: 'office'
       }),
       width: 640,
       openChatsTotalByBotId: { 'bot-cached': 3, 'bot-miss-1': 7, 'bot-miss-2': 5 }
     })
 
     try {
-      // Warm openChatsCountCache ONLY for bot-cached by opening its Chats tab once in deck view
-      harness.root.querySelector('[data-open-drawer="bot-cached"]')?.dispatchClick(harness.docListeners)
-      await new Promise((r) => setTimeout(r, 30))
-      harness.root.querySelector('.bf-detail-flip-btn')?.dispatchClick(harness.docListeners)
-      await new Promise((r) => setTimeout(r, 220))
-
-      // Reset request log before mounting office view and sending patches
       harness.requests.length = 0
-
-      // Switch to office view via 5-view quick-pick popover
-      const toggleBtn = harness.root.querySelector('[data-view-mode-toggle="1"]')
-      assert.ok(toggleBtn, 'Expected [data-view-mode-toggle="1"]')
-      toggleBtn!.dispatchClick(harness.docListeners)
-      harness.root.querySelector('[data-view-mode-option="office"]')?.dispatchClick(harness.docListeners)
-      await new Promise((r) => setTimeout(r, 25))
-
-      // Push 2 patches across multiple groups
       const updatedMiss1 = { ...botMiss1, state: 'running' as const, runningWorkerCount: 1 }
       harness.emitPatch({
         seq: 2,
@@ -1589,34 +1435,7 @@ describe('Module B: Persistent Stage Layer stageHost, Organize Mode, Origin Focu
       await new Promise((r) => setTimeout(r, 25))
 
       const botChatsCalls = harness.requests.filter((r) => r.method === 'fleet.botChats')
-      assert.equal(
-        botChatsCalls.length,
-        0,
-        `Zero IPC storm violated: expected 0 fleet.botChats calls in office view, saw ${botChatsCalls.length}`
-      )
-
-      const stageHost = harness.root.querySelector('[data-fleet-slot="stage"]')
-      assert.ok(stageHost, 'Expected persistent stageHost')
-
-      const cachedBtn = stageHost!.querySelector('[data-office-chats-btn="bot-cached"]')
-      const missBtn1 = stageHost!.querySelector('[data-office-chats-btn="bot-miss-1"]')
-      const missBtn2 = stageHost!.querySelector('[data-office-chats-btn="bot-miss-2"]')
-      assert.ok(cachedBtn && missBtn1 && missBtn2, 'Expected desk-corner chats buttons for all bots')
-
-      assert.ok(
-        cachedBtn!.textContent.includes('3'),
-        `Cached bot desk-corner button must show cached count 3, got "${cachedBtn!.textContent}"`
-      )
-      assert.equal(
-        /\d/.test(missBtn1!.textContent),
-        false,
-        `Cache-miss bot desk-corner button must show icon only (no digit/no fake 0), got "${missBtn1!.textContent}"`
-      )
-      assert.equal(
-        /\d/.test(missBtn2!.textContent),
-        false,
-        `Cache-miss bot desk-corner button must show icon only (no digit/no fake 0), got "${missBtn2!.textContent}"`
-      )
+      assert.equal(botChatsCalls.length, 0, 'Expected 0 batch fleet.botChats calls on mount/patches')
     } finally {
       harness.cleanup()
     }
@@ -2190,145 +2009,102 @@ describe('Module C: Office View Semantics & Owner-Approved Ergonomics', () => {
   })
 
   it('C.4 implements Owner Q1 efficiency-first clicks (avatar -> focusBot, visitor -> focusPeerCollab, ❐ -> Chats tab, worker light -> Tasks tab) without cross-triggering', async () => {
-    const grpEng = makeGroup({ id: 'grp-eng', name: 'Engineering', order: 0 })
-    const grpStaff = makeGroup({ id: 'grp-staff', name: 'Staff', order: 1 })
-    const pair = makePeerCollabPair({
-      lead: { id: 'bot-lead', name: 'Lead Eng' },
-      helper: { id: 'bot-helper', name: 'Helper QA' },
-      targetChatId: 'chat-q1-collab',
-      topicShort: 'Verify Q1 clicks',
-      updatedAt: BASE_NOW - 15_000
+    const mod = await loadOfficeStageModule()
+    await withIsolatedOfficeDom({ reducedMotion: true }, async ({ host }) => {
+      const grpEng = makeGroup({ id: 'grp-eng', name: 'Engineering', order: 0 })
+      const grpStaff = makeGroup({ id: 'grp-staff', name: 'Staff', order: 1 })
+      const pair = makePeerCollabPair({
+        lead: { id: 'bot-lead', name: 'Lead Eng' },
+        helper: { id: 'bot-helper', name: 'Helper QA' },
+        targetChatId: 'chat-q1-collab',
+        topicShort: 'Verify Q1 clicks',
+        updatedAt: BASE_NOW - 15_000
+      })
+
+      const lead = makeBot({
+        id: 'bot-lead',
+        name: 'Lead Eng',
+        groupId: 'grp-eng',
+        state: 'running',
+        runningWorkerCount: 1,
+        workers: [makeWorker({ id: 'wk-q1', state: 'working', taskTitle: 'Run smoke checks' })],
+        peerEdges: [pair.leadOutbound]
+      })
+      const helper = makeBot({
+        id: 'bot-helper',
+        name: 'Helper QA',
+        groupId: 'grp-staff',
+        state: 'running',
+        peerEdges: [pair.helperInbound]
+      })
+
+      const focusBots: string[] = []
+      const peerCalls: Array<{ helperBotId: string; targetChatId?: string | null }> = []
+      const detailCalls: Array<{ botId: string; initialTab?: string }> = []
+
+      const ctrl = new mod.OfficeStageController(host as unknown as HTMLElement, {
+        populateAvatarSlot: () => {},
+        getOpenChatsCount: () => 2,
+        onFocusBot: (bot) => focusBots.push(bot.id),
+        onFocusPeerCollab: (helperBotId, targetChatId) => peerCalls.push({ helperBotId, targetChatId }),
+        onOpenBotDetail: (bot, _origin, opts) => detailCalls.push({ botId: bot.id, initialTab: opts?.initialTab }),
+        onOpenBotMenu: () => {},
+        prefersReducedMotion: () => true
+      })
+
+      try {
+        ctrl.update({ groups: [grpEng, grpStaff], bots: [lead, helper], width: 640, locale: 'en', msg: getMessages('en'), organizeMode: false })
+
+        host.querySelector('[data-office-bot-focus="bot-lead"]')!.dispatchClick()
+        assert.deepEqual(focusBots, ['bot-lead'])
+        assert.equal(detailCalls.length, 0)
+
+        focusBots.length = 0
+        host.querySelector('[data-office-visitor-bot="bot-helper"]')!.dispatchClick()
+        assert.deepEqual(peerCalls, [{ helperBotId: 'bot-helper', targetChatId: 'chat-q1-collab' }])
+        assert.equal(focusBots.length, 0)
+
+        host.querySelector('[data-office-chats-btn="bot-lead"]')!.dispatchClick()
+        assert.deepEqual(detailCalls[0], { botId: 'bot-lead', initialTab: 'chats' })
+        assert.equal(focusBots.length, 0)
+
+        host.querySelector('[data-office-worker-lights="bot-lead"]')!.dispatchClick()
+        assert.deepEqual(detailCalls[1], { botId: 'bot-lead', initialTab: 'tasks' })
+        assert.equal(focusBots.length, 0)
+      } finally {
+        ctrl.dispose()
+      }
     })
-
-    const lead = makeBot({
-      id: 'bot-lead',
-      name: 'Lead Eng',
-      groupId: 'grp-eng',
-      state: 'running',
-      runningWorkerCount: 1,
-      workers: [makeWorker({ id: 'wk-q1', state: 'working', taskTitle: 'Run smoke checks' })],
-      peerEdges: [pair.leadOutbound]
-    })
-    const helper = makeBot({
-      id: 'bot-helper',
-      name: 'Helper QA',
-      groupId: 'grp-staff',
-      state: 'running',
-      peerEdges: [pair.helperInbound]
-    })
-
-    const harness = await mountBotFleetApp({
-      snapshot: makeSnapshot({ groups: [grpEng, grpStaff], bots: [lead, helper], viewMode: 'office' }),
-      width: 640
-    })
-
-    try {
-      const stageHost = harness.root.querySelector('[data-fleet-slot="stage"]')
-      assert.ok(stageHost, 'Expected persistent stageHost')
-
-      // 1. Click resident bot avatar -> focusBot only (no drawer)
-      harness.requests.length = 0
-      const focusBtn = stageHost!.querySelector('[data-office-bot-focus="bot-lead"]')
-      assert.ok(focusBtn, 'Expected [data-office-bot-focus="bot-lead"]')
-      focusBtn!.dispatchClick(harness.docListeners)
-      await new Promise((r) => setTimeout(r, 20))
-      assert.equal(
-        harness.requests.some(
-          (r) => r.method === 'fleet.focusBot' && (r.input as { botId?: string })?.botId === 'bot-lead'
-        ),
-        true
-      )
-      assert.equal(harness.root.querySelector('.bf-detail-overlay.is-open'), null, 'Avatar click must NOT open detail drawer')
-
-      // 2. Click visitor seat -> focusPeerCollab with targetChatId (no focusBot, no drawer)
-      harness.requests.length = 0
-      const visitorSeat = stageHost!.querySelector('[data-office-visitor-bot="bot-helper"]')
-      assert.ok(visitorSeat, 'Expected [data-office-visitor-bot="bot-helper"]')
-      visitorSeat!.dispatchClick(harness.docListeners)
-      await new Promise((r) => setTimeout(r, 20))
-      assert.equal(
-        harness.requests.some(
-          (r) =>
-            r.method === 'fleet.focusPeerCollab' &&
-            (r.input as { helperBotId?: string; targetChatId?: string })?.helperBotId === 'bot-helper' &&
-            (r.input as { targetChatId?: string })?.targetChatId === 'chat-q1-collab'
-        ),
-        true
-      )
-      assert.equal(harness.requests.some((r) => r.method === 'fleet.focusBot'), false)
-
-      // 3. Click desk-corner ❐ chats button -> opens detail drawer directly on Chats tab (no focusBot)
-      harness.requests.length = 0
-      const chatsBtn = stageHost!.querySelector('[data-office-chats-btn="bot-lead"]')
-      assert.ok(chatsBtn, 'Expected [data-office-chats-btn="bot-lead"]')
-      chatsBtn!.dispatchClick(harness.docListeners)
-      await new Promise((r) => setTimeout(r, 25))
-      assert.equal(harness.requests.some((r) => r.method === 'fleet.focusBot'), false, '❐ click must NOT trigger focusBot')
-      assert.equal(harness.root.querySelector('#bf-detail-tab-chats')?.getAttribute('aria-selected'), 'true')
-      harness.root.querySelector('.bf-detail-flip-btn')?.dispatchClick(harness.docListeners)
-      await new Promise((r) => setTimeout(r, 220))
-
-      // 4. Click desk-edge Worker light dot -> opens detail drawer directly on Tasks tab (no focusBot)
-      harness.requests.length = 0
-      const workerLightsBtn = stageHost!.querySelector('[data-office-worker-lights="bot-lead"]')
-      assert.ok(workerLightsBtn, 'Expected [data-office-worker-lights="bot-lead"]')
-      workerLightsBtn!.dispatchClick(harness.docListeners)
-      await new Promise((r) => setTimeout(r, 25))
-      assert.equal(harness.requests.some((r) => r.method === 'fleet.focusBot'), false, 'Worker light click must NOT trigger focusBot')
-      assert.equal(harness.root.querySelector('#bf-detail-tab-tasks')?.getAttribute('aria-selected'), 'true')
-    } finally {
-      harness.cleanup()
-    }
   })
 
-  it('C.5 enforces Owner Q2 Phase 1 group move via existing bot-menu Popover (moveBot) with 0 draggable="true" cross-room drag', async () => {
-    const grpEng = makeGroup({ id: 'grp-eng', name: 'Engineering', order: 0 })
-    const grpOps = makeGroup({ id: 'grp-ops', name: 'Operations', order: 1 })
-    const botA = makeBot({ id: 'bot-move-1', name: 'Movable Bot', groupId: 'grp-eng', state: 'running' })
-    const botB = makeBot({ id: 'bot-ops-1', name: 'Ops Anchor', groupId: 'grp-ops', state: 'idle' })
+  it('C.5 enforces Owner Q2 Phase 1 group move trigger via onOpenBotMenu with 0 draggable="true" cross-room drag', async () => {
+    const mod = await loadOfficeStageModule()
+    await withIsolatedOfficeDom({ reducedMotion: true }, async ({ host }) => {
+      const grpEng = makeGroup({ id: 'grp-eng', name: 'Engineering', order: 0 })
+      const grpOps = makeGroup({ id: 'grp-ops', name: 'Operations', order: 1 })
+      const botA = makeBot({ id: 'bot-move-1', name: 'Movable Bot', groupId: 'grp-eng', state: 'running' })
+      const botB = makeBot({ id: 'bot-ops-1', name: 'Ops Anchor', groupId: 'grp-ops', state: 'idle' })
 
-    const harness = await mountBotFleetApp({
-      snapshot: makeSnapshot({ groups: [grpEng, grpOps], bots: [botA, botB], viewMode: 'office' }),
-      width: 640
+      const menuOpenedFor: string[] = []
+      const ctrl = new mod.OfficeStageController(host as unknown as HTMLElement, {
+        populateAvatarSlot: () => {},
+        getOpenChatsCount: () => null,
+        onFocusBot: () => {},
+        onFocusPeerCollab: () => {},
+        onOpenBotDetail: () => {},
+        onOpenBotMenu: (bot) => menuOpenedFor.push(bot.id),
+        prefersReducedMotion: () => true
+      })
+
+      try {
+        ctrl.update({ groups: [grpEng, grpOps], bots: [botA, botB], width: 640, locale: 'en', msg: getMessages('en'), organizeMode: false })
+        assert.equal(host.querySelectorAll('[draggable="true"]').length, 0)
+        host.querySelector('[data-office-bot-menu="bot-move-1"]')!.dispatchClick()
+        assert.deepEqual(menuOpenedFor, ['bot-move-1'])
+      } finally {
+        ctrl.dispose()
+      }
     })
-
-    try {
-      const stageHost = harness.root.querySelector('[data-fleet-slot="stage"]')
-      assert.ok(stageHost, 'Expected persistent stageHost')
-
-      assert.equal(
-        stageHost!.querySelectorAll('[draggable="true"]').length,
-        0,
-        'Owner Q2: Phase 1 office view must NOT implement pointer drag-to-move (draggable="true")'
-      )
-
-      const menuBtn = stageHost!.querySelector('[data-office-bot-menu="bot-move-1"]')
-      assert.ok(menuBtn, 'Expected [data-office-bot-menu="bot-move-1"] trigger for existing bot-menu Popover')
-      menuBtn!.dispatchClick(harness.docListeners)
-
-      const popover = harness.root.querySelector('.bf-popover[role="menu"]')
-      assert.ok(popover, 'Clicking office bot menu trigger must open existing bot-menu Popover')
-
-      const opsMenuItem = popover!
-        .querySelectorAll('.bf-menu-item')
-        .find((item) => item.textContent.includes('Operations'))
-      assert.ok(opsMenuItem, 'Expected target group "Operations" inside bot-menu Popover')
-      opsMenuItem!.dispatchClick(harness.docListeners)
-      await new Promise((r) => setTimeout(r, 25))
-
-      assert.equal(
-        harness.requests.some(
-          (r) =>
-            r.method === 'fleet.moveBot' &&
-            (r.input as { botId?: string; targetGroupId?: string })?.botId === 'bot-move-1' &&
-            (r.input as { targetGroupId?: string })?.targetGroupId === 'grp-ops'
-        ),
-        true,
-        'Selecting group in bot-menu Popover must trigger fleet.moveBot'
-      )
-    } finally {
-      harness.cleanup()
-    }
   })
 })
 

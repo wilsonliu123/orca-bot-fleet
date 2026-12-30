@@ -400,5 +400,22 @@ export const zhCN: UiMessages = {
   stateSheetDwellBaseline: '—',
   stateSheetEmpty: '此状态当前无 Bot',
   stateSheetWorkerCount: (count) => `${count}W`,
-  stateSheetNeedsYouPager: (index, total) => `${index} / ${total}`
+  stateSheetNeedsYouPager: (index, total) => `${index} / ${total}`,
+  flowStageAriaLabel: '舰队生命周期状态流',
+  flowSplitterAriaLabel: '调整上方状态流与下方清单比例（双击重置）',
+  flowSplitterTitle: '上下拖动微调比例 · 双击回默认 38:62',
+  flowWhisperIdle: '实时观测',
+  flowScopeAllActive: (count) => `全部活跃任务 · ${count}`,
+  flowScopeClearAriaLabel: '清除筛选',
+  flowDetailBtn: '详情',
+  flowIdleColBot: '待机 Bot 与近期交付',
+  flowIdleCol24h: '24h 状态',
+  flowIdleColActions: '快捷操作',
+  flowIdleReady: '就绪',
+  flowIdleNoDelivery: '24h 内无交付',
+  flowDoneColTime: '完成时间',
+  flowDoneArchiveHint: '24h 交付已归档',
+  flowPlannedStandbyHint: '排程待命',
+  flowJustFinishedTag: '刚完成 30s',
+  flowAllNeedsYouReplied: '所有待拍板已回复'
 }

@@ -401,5 +401,22 @@ export const ko: UiMessages = {
   stateSheetDwellBaseline: '—',
   stateSheetEmpty: '이 상태의 봇이 없습니다',
   stateSheetWorkerCount: (count) => `${count}W`,
-  stateSheetNeedsYouPager: (index, total) => `${index} / ${total}`
+  stateSheetNeedsYouPager: (index, total) => `${index} / ${total}`,
+  flowStageAriaLabel: '플릿 생명주기 흐름',
+  flowSplitterAriaLabel: '상단 흐름과 하단 목록 비율 조절 (더블클릭 초기화)',
+  flowSplitterTitle: '드래그하여 조절 · 더블클릭 38:62 초기화',
+  flowWhisperIdle: '실시간',
+  flowScopeAllActive: (count) => `전체 활성 작업 · ${count}`,
+  flowScopeClearAriaLabel: '필터 지우기',
+  flowDetailBtn: '상세',
+  flowIdleColBot: '대기 봇 및 최근 완료',
+  flowIdleCol24h: '24h',
+  flowIdleColActions: '작업',
+  flowIdleReady: '준비됨',
+  flowIdleNoDelivery: '24시간 내 완료 없음',
+  flowDoneColTime: '완료 시각',
+  flowDoneArchiveHint: '24h 보관됨',
+  flowPlannedStandbyHint: '예약 대기',
+  flowJustFinishedTag: '방금 완료 · 30s',
+  flowAllNeedsYouReplied: '모든 결정 전송 완료'
 }

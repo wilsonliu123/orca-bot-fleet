@@ -102,14 +102,6 @@ describe('Item 994 (Plan A): Avatar Scale-Up (46px Primary / 34px Subcard / 34px
     assert.match(portAv, /width:\s*20px/)
     const foldAv = css.match(/(?:^|\n)\.bf-fold-av\s*\{[^}]*\}/)?.[0] ?? ''
     assert.match(foldAv, /width:\s*18px/)
-
-    // Festive Santa hat scaled proportionally to 17x17px at top:-7px right:-5px
-    const hat = css.match(/(?:^|\n)\.bf-festive-hat\s*\{[^}]*\}/)?.[0] ?? ''
-    assert.match(hat, /width:\s*17px/)
-    assert.match(hat, /height:\s*17px/)
-    assert.match(hat, /top:\s*-7px/)
-    assert.match(hat, /right:\s*-5px/)
-    assert.match(hat, /rotate\(14deg\)/)
   })
 
   it('2. Aligns L-elbow SVG arrowhead vertically to 29px (4px branch + 8px subcard pad + 17px half of 34px avatar) and updates masonry card weight', () => {

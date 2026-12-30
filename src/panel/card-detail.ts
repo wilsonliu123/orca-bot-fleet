@@ -28,18 +28,18 @@ import {
   type UiMessages,
   getLocalizedGroupName
 } from './i18n.ts'
-import type { Rect } from './layout.ts'
+import {
+  type Rect,
+  type SquadColorSlot,
+  type SquadGraph,
+  SQUAD_CVD_SHAPES,
+  SQUAD_CVD_TAGS
+} from './squad-graph.ts'
 import {
   type NeedsYouReplyItemRef,
   type NeedsYouReplyStore,
   createNeedsYouReceiptElement
 } from './needs-you-reply.ts'
-import {
-  type SquadColorSlot,
-  type SquadGraph,
-  SQUAD_CVD_SHAPES,
-  SQUAD_CVD_TAGS
-} from './squad-stage.ts'
 import {
   createAlertTriangleSvg,
   createBellSvg,

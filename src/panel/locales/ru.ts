@@ -401,5 +401,22 @@ export const ru: UiMessages = {
   stateSheetDwellBaseline: '—',
   stateSheetEmpty: 'В этом состоянии нет ботов',
   stateSheetWorkerCount: (count) => `${count}W`,
-  stateSheetNeedsYouPager: (index, total) => `${index} / ${total}`
+  stateSheetNeedsYouPager: (index, total) => `${index} / ${total}`,
+  flowStageAriaLabel: 'Поток жизненного цикла флота',
+  flowSplitterAriaLabel: 'Изменить пропорцию потока и списка (двойной клик для сброса)',
+  flowSplitterTitle: 'Потяните для изменения · Двойной клик 38:62',
+  flowWhisperIdle: 'В реальном времени',
+  flowScopeAllActive: (count) => `Все активные · ${count}`,
+  flowScopeClearAriaLabel: 'Сбросить фильтр',
+  flowDetailBtn: 'Детали',
+  flowIdleColBot: 'Бот в простое и последняя задача',
+  flowIdleCol24h: '24ч',
+  flowIdleColActions: 'Действия',
+  flowIdleReady: 'Готов',
+  flowIdleNoDelivery: 'Нет задач за 24ч',
+  flowDoneColTime: 'Завершено',
+  flowDoneArchiveHint: 'Архив 24ч',
+  flowPlannedStandbyHint: 'По расписанию',
+  flowJustFinishedTag: 'Завершено · 30с',
+  flowAllNeedsYouReplied: 'Все решения отправлены'
 }

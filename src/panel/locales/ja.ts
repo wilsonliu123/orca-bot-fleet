@@ -401,5 +401,22 @@ export const ja: UiMessages = {
   stateSheetDwellBaseline: '—',
   stateSheetEmpty: 'この状態の Bot はいません',
   stateSheetWorkerCount: (count) => `${count}W`,
-  stateSheetNeedsYouPager: (index, total) => `${index} / ${total}`
+  stateSheetNeedsYouPager: (index, total) => `${index} / ${total}`,
+  flowStageAriaLabel: 'フリートライフサイクルフロー',
+  flowSplitterAriaLabel: 'フローとリストの分割比率を調整（ダブルクリックでリセット）',
+  flowSplitterTitle: 'ドラッグで調整 · ダブルクリックで 38:62 に戻す',
+  flowWhisperIdle: 'ライブ監視',
+  flowScopeAllActive: (count) => `アクティブ一覧 · ${count}`,
+  flowScopeClearAriaLabel: 'フィルターを解除',
+  flowDetailBtn: '詳細',
+  flowIdleColBot: 'スタンバイ Bot と最近の完了',
+  flowIdleCol24h: '24h',
+  flowIdleColActions: '操作',
+  flowIdleReady: '待機中',
+  flowIdleNoDelivery: '24h 以内の完了なし',
+  flowDoneColTime: '完了時刻',
+  flowDoneArchiveHint: '24h 完了済み',
+  flowPlannedStandbyHint: '予定待機',
+  flowJustFinishedTag: '完了直後 · 30s',
+  flowAllNeedsYouReplied: 'すべての確認を送信済み'
 }
