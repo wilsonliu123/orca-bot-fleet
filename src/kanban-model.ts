@@ -279,8 +279,11 @@ export function buildBotKanbanColumns(input: BuildBotKanbanColumnsInput): BotKan
       matchedCard.attachedPeerEdges.push(edge)
     } else {
       const normTargetChat = normalizeChatSessionId(edge.targetChatId)
+      const srcKey = srcDispatch || normalizeChatSessionId(edge.sourceChatId)
       unattributedCards.push({
-        id: `peer_wait:${edge.peerBotId}:${normTargetChat ?? edge.topicShort}`,
+        id: srcKey
+          ? `peer_wait:${edge.peerBotId}:${normTargetChat ?? edge.topicShort}:${srcKey}`
+          : `peer_wait:${edge.peerBotId}:${normTargetChat ?? edge.topicShort}`,
         column: 'active',
         origin: 'synthetic_peer_wait',
         title: edge.topicShort ? `${edge.peerBotName}: ${edge.topicShort}` : edge.peerBotName,

@@ -988,7 +988,7 @@ export function resolveCollabGraphWithMeta(
     }
     const key =
       edge.direction === 'outbound'
-        ? `${edge.direction}:${edge.peerBotId}:${edge.targetChatId ?? ''}:${edge.sourceDispatchId ?? ''}`
+        ? `${edge.direction}:${edge.peerBotId}:${edge.targetChatId ?? ''}:${edge.sourceDispatchId ?? ''}:${edge.sourceChatId ?? ''}`
         : `${edge.direction}:${edge.peerBotId}:${edge.targetChatId ?? ''}`
     const existing = map.get(key)
     if (!existing) {
