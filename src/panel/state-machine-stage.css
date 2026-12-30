@@ -2,7 +2,7 @@
  * Item 1174: Fleet Lifecycle State Machine — Route A (Machined Precision Dashboard)
  * Guardrails:
  *   - 0 backdrop-filter / -webkit-backdrop-filter
- *   - 0 transition: all
+ *   - 0 transition-all
  *   - 0 feGaussianBlur
  *   - 0 dashed borders (empty states use Satin Machined Dimples)
  *   - Full 5-theme coverage including 100% light silver-white aluminum (0 dark blocks)
@@ -42,6 +42,9 @@
   --sm-token-ring: rgba(255, 255, 255, 0.24);
   --sm-token-shadow: 0 3px 8px rgba(0, 0, 0, 0.46);
   --sm-cutout: #111724;
+  --sm-bead-fg: #070b14;
+  --sm-bead-pause-bg: #475569;
+  --sm-bead-pause-fg: #ffffff;
 
   --sm-ny: #fb923c;
   --sm-ny-fg: #ffedd5;
@@ -99,6 +102,16 @@ html.light:not([data-bf-theme]) {
   --sm-token-ring: #ffffff;
   --sm-token-shadow: 0 2px 6px rgba(15, 23, 42, 0.18);
   --sm-cutout: #ffffff;
+  --sm-bead-fg: #ffffff;
+  --sm-bead-ny-bg: #c2410c;
+  --sm-bead-err-bg: #be123c;
+  --sm-bead-work-bg: #0369a1;
+  --sm-bead-wait-bg: #6d28d9;
+  --sm-bead-done-bg: #047857;
+  --sm-bead-plan-bg: #334155;
+  --sm-bead-idle-bg: #475569;
+  --sm-bead-pause-bg: #475569;
+  --sm-bead-pause-fg: #ffffff;
 
   --sm-ny: #ea580c;
   --sm-ny-fg: #9a3412;
@@ -155,6 +168,16 @@ html[data-bf-theme="glass-light"] {
   --sm-token-ring: #ffffff;
   --sm-token-shadow: 0 2px 7px rgba(30, 64, 115, 0.2);
   --sm-cutout: #ffffff;
+  --sm-bead-fg: #ffffff;
+  --sm-bead-ny-bg: #c2410c;
+  --sm-bead-err-bg: #be123c;
+  --sm-bead-work-bg: #0369a1;
+  --sm-bead-wait-bg: #6d28d9;
+  --sm-bead-done-bg: #047857;
+  --sm-bead-plan-bg: #334155;
+  --sm-bead-idle-bg: #475569;
+  --sm-bead-pause-bg: #475569;
+  --sm-bead-pause-fg: #ffffff;
 
   --sm-ny: #d9580b;
   --sm-ny-fg: #944006;
@@ -313,6 +336,9 @@ html[data-bf-theme="cvd"] {
   --sm-token-ring: #ffffff;
   --sm-token-shadow: none;
   --sm-cutout: #000000;
+  --sm-bead-fg: #000000;
+  --sm-bead-pause-bg: #cbd5e1;
+  --sm-bead-pause-fg: #000000;
 
   --sm-ny: #ffd60a;
   --sm-ny-fg: #fff4a8;
@@ -384,7 +410,7 @@ html[data-bf-theme="terminal"] .bf-sm-stage {
   overflow-x: hidden;
   display: flex;
   flex-direction: column;
-  justify-content: center;
+  justify-content: flex-start;
 }
 
 /* ============================================================================
@@ -522,7 +548,7 @@ html[data-bf-theme="terminal"] .bf-sm-stage {
   position: relative;
   width: 100%;
   max-width: 960px;
-  margin: 0 auto;
+  margin: auto;
   aspect-ratio: 840 / 434;
   user-select: none;
 }
@@ -754,6 +780,7 @@ html[data-bf-theme="cvd"] .sm-groove-core.t-quiet {
   --na: var(--sm-ny);
   --nf: var(--sm-ny-fg);
   --ns: var(--sm-ny-soft);
+  --nb: var(--sm-bead-ny-bg, var(--sm-ny));
 }
 
 .sm-node.t-err,
@@ -761,6 +788,7 @@ html[data-bf-theme="cvd"] .sm-groove-core.t-quiet {
   --na: var(--sm-err);
   --nf: var(--sm-err-fg);
   --ns: var(--sm-err-soft);
+  --nb: var(--sm-bead-err-bg, var(--sm-err));
 }
 
 .sm-node.t-work,
@@ -768,6 +796,7 @@ html[data-bf-theme="cvd"] .sm-groove-core.t-quiet {
   --na: var(--sm-work);
   --nf: var(--sm-work-fg);
   --ns: var(--sm-work-soft);
+  --nb: var(--sm-bead-work-bg, var(--sm-work));
 }
 
 .sm-node.t-wait,
@@ -775,6 +804,7 @@ html[data-bf-theme="cvd"] .sm-groove-core.t-quiet {
   --na: var(--sm-wait);
   --nf: var(--sm-wait-fg);
   --ns: var(--sm-wait-soft);
+  --nb: var(--sm-bead-wait-bg, var(--sm-wait));
 }
 
 .sm-node.t-done,
@@ -782,6 +812,7 @@ html[data-bf-theme="cvd"] .sm-groove-core.t-quiet {
   --na: var(--sm-done);
   --nf: var(--sm-done-fg);
   --ns: var(--sm-done-soft);
+  --nb: var(--sm-bead-done-bg, var(--sm-done));
 }
 
 .sm-node.t-plan,
@@ -789,6 +820,7 @@ html[data-bf-theme="cvd"] .sm-groove-core.t-quiet {
   --na: var(--sm-plan);
   --nf: var(--sm-plan-fg);
   --ns: var(--sm-plan-soft);
+  --nb: var(--sm-bead-plan-bg, var(--sm-plan));
 }
 
 .sm-node.t-idle,
@@ -796,6 +828,7 @@ html[data-bf-theme="cvd"] .sm-groove-core.t-quiet {
   --na: var(--sm-idle);
   --nf: var(--sm-idle-fg);
   --ns: var(--sm-idle-soft);
+  --nb: var(--sm-bead-idle-bg, var(--sm-idle));
 }
 
 .sm-nr-pivot {
@@ -803,12 +836,15 @@ html[data-bf-theme="cvd"] .sm-groove-core.t-quiet {
 }
 
 .sm-node-well {
+  appearance: none;
   width: 100%;
   height: 100%;
   border-radius: 999px;
   background: var(--sm-well-bg);
   border: 1.5px solid var(--na);
   box-shadow: var(--sm-well-shadow), inset 0 0 18px var(--ns);
+  color: inherit;
+  font-family: inherit;
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -817,6 +853,22 @@ html[data-bf-theme="cvd"] .sm-groove-core.t-quiet {
   padding: 6px 14px;
   position: relative;
   transition: border-color 150ms ease, box-shadow 180ms ease;
+}
+
+.sm-node-well--empty-btn {
+  cursor: pointer;
+}
+
+.sm-node-well--empty-btn:focus-visible,
+.sm-well-cap:focus-visible,
+.sm-tok:focus-visible,
+.sm-plus-bead:focus-visible,
+.sm-paused-tail:focus-visible,
+.sm-whisper-pill:focus-visible,
+.sm-act-btn:focus-visible,
+.sm-transit-orb:focus-visible {
+  outline: 2px solid var(--sm-work);
+  outline-offset: 2px;
 }
 
 html[data-bf-theme="terminal"] .sm-node-well {
@@ -832,7 +884,8 @@ html[data-bf-theme="cvd"] .sm-node-well {
   box-shadow: var(--sm-well-shadow), 0 0 0 3px var(--ns);
 }
 
-.sm-node.is-echo .sm-node-well {
+.sm-node.is-echo .sm-node-well,
+.sm-node.is-echo .sm-nr-pivot {
   animation: sm-arrival-echo 380ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
@@ -888,6 +941,13 @@ html[data-bf-theme="cvd"] .sm-node-well {
 }
 
 .sm-well-cap {
+  appearance: none;
+  border: 0;
+  background: transparent;
+  padding: 0 2px;
+  border-radius: 6px;
+  font-family: inherit;
+  cursor: pointer;
   display: inline-flex;
   align-items: center;
   gap: 5px;
@@ -900,7 +960,6 @@ html[data-bf-theme="cvd"] .sm-node-well {
 
 .sm-node.is-empty .sm-well-cap {
   color: var(--sm-muted);
-  opacity: 0.72;
 }
 
 .sm-well-cnt {
@@ -1062,8 +1121,8 @@ html[data-bf-theme="cvd"] .sm-pearl-unread {
   height: 14px;
   padding: 0 3px;
   border-radius: 999px;
-  background: var(--na);
-  color: #ffffff;
+  background: var(--nb, var(--na));
+  color: var(--sm-bead-fg, #070b14);
   border: 1.5px solid var(--sm-cutout);
   font-size: 8.5px;
   font-weight: 800;
@@ -1074,12 +1133,9 @@ html[data-bf-theme="cvd"] .sm-pearl-unread {
 }
 
 .sm-bead-br.is-pause {
-  background: #475569;
+  background: var(--sm-bead-pause-bg, #475569);
+  color: var(--sm-bead-pause-fg, #ffffff);
   font-size: 7px;
-}
-
-html[data-bf-theme="cvd"] .sm-bead-br {
-  color: #000000;
 }
 
 .sm-plus-bead {
@@ -1358,6 +1414,49 @@ html[data-bf-theme="cvd"] .sm-bead-br {
 }
 
 /* ============================================================================
+ * Medium Width (520px - 799px): Proportional Capsule Fit
+ * ============================================================================ */
+
+@container (min-width: 520px) and (max-width: 799px) {
+  .sm-node-well {
+    padding: 4px 10px;
+    gap: 3px;
+  }
+
+  .sm-node-standby .sm-node-well {
+    padding: 0 10px;
+    gap: 7px;
+  }
+
+  .sm-tok {
+    width: 27px;
+    height: 27px;
+    padding: 1.5px;
+  }
+
+  .sm-tok.is-mini {
+    width: 23px;
+    height: 23px;
+  }
+
+  .sm-tok-face {
+    font-size: 9.5px;
+  }
+
+  .sm-jf-svg {
+    width: 35px;
+    height: 35px;
+  }
+
+  .sm-plus-bead {
+    height: 21px;
+    min-width: 24px;
+    padding: 0 5px;
+    font-size: 10px;
+  }
+}
+
+/* ============================================================================
  * Narrow Sidebar (<520px down to 340px): Vertical Machined Signal Rack
  * ============================================================================ */
 
@@ -1472,13 +1571,25 @@ html[data-bf-theme="cvd"] .sm-bead-br {
   }
 
   .sm-node.is-empty:not(.sm-node-standby) .sm-node-well {
+    min-height: 28px;
+    padding: 2px 8px;
+    border: 0;
+    background: transparent;
+    box-shadow: none;
+    flex-direction: row;
+    justify-content: flex-start;
+    align-items: center;
+    gap: 6px;
+  }
+
+  .sm-node.is-empty:not(.sm-node-standby) .sm-dimple-icon {
     display: none;
   }
 
   .sm-node.is-empty .sm-well-sub-label {
     position: static;
     transform: none;
-    grid-column: 2;
+    flex: 1 1 auto;
     display: flex;
     align-items: center;
     justify-content: space-between;
@@ -1486,8 +1597,8 @@ html[data-bf-theme="cvd"] .sm-bead-br {
     min-height: 24px;
     min-width: 0;
     font-size: 11px;
-    opacity: 0.72;
-    padding: 2px 8px;
+    color: var(--sm-muted);
+    padding: 0;
   }
 
   .sm-well-sub-text {
@@ -1501,6 +1612,7 @@ html[data-bf-theme="cvd"] .sm-bead-br {
     min-width: 0;
     flex: 1 1 auto;
     overflow: hidden;
+    justify-content: flex-start;
   }
 
   .sm-well-lbl {
@@ -1517,10 +1629,6 @@ html[data-bf-theme="cvd"] .sm-bead-br {
 
   .sm-token-row .sm-tok + .sm-tok {
     margin-left: -6px;
-  }
-
-  .sm-token-row .sm-tok:nth-child(n + 4) {
-    display: none;
   }
 
   .sm-paused-tail {
@@ -1555,12 +1663,22 @@ html[data-bf-theme="cvd"] .sm-bead-br {
   }
 }
 
+@media (pointer: coarse) {
+  .sm-act-btn,
+  .sm-plus-bead {
+    min-height: 36px;
+    min-width: 36px;
+    padding: 0 10px;
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   .sm-rail-tail,
   .sm-rail-head,
   .sm-rare-arc,
   .sm-jf-prog,
-  .sm-node.is-echo .sm-node-well {
+  .sm-node.is-echo .sm-node-well,
+  .sm-node.is-echo .sm-nr-pivot {
     animation: none !important;
   }
 }

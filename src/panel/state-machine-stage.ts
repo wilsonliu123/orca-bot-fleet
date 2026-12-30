@@ -64,6 +64,7 @@ interface NodeSpec {
   activeDims: readonly [number, number]
   emptyDims: readonly [number, number]
   tokenCap: number
+  mediumCap: number
 }
 
 interface TrackEdgeSpec {
@@ -91,7 +92,8 @@ const NODE_SPECS: Readonly<Record<StateMachineNodeId, NodeSpec>> = {
     cy: 90,
     activeDims: [254, 82],
     emptyDims: [132, 50],
-    tokenCap: 5
+    tokenCap: 5,
+    mediumCap: 4
   },
   error: {
     id: 'error',
@@ -100,7 +102,8 @@ const NODE_SPECS: Readonly<Record<StateMachineNodeId, NodeSpec>> = {
     cy: 90,
     activeDims: [154, 70],
     emptyDims: [58, 58],
-    tokenCap: 3
+    tokenCap: 3,
+    mediumCap: 2
   },
   planned: {
     id: 'planned',
@@ -109,7 +112,8 @@ const NODE_SPECS: Readonly<Record<StateMachineNodeId, NodeSpec>> = {
     cy: 216,
     activeDims: [144, 70],
     emptyDims: [58, 58],
-    tokenCap: 3
+    tokenCap: 3,
+    mediumCap: 2
   },
   running: {
     id: 'running',
@@ -118,7 +122,8 @@ const NODE_SPECS: Readonly<Record<StateMachineNodeId, NodeSpec>> = {
     cy: 216,
     activeDims: [274, 90],
     emptyDims: [146, 54],
-    tokenCap: 6
+    tokenCap: 6,
+    mediumCap: 4
   },
   waiting: {
     id: 'waiting',
@@ -127,7 +132,8 @@ const NODE_SPECS: Readonly<Record<StateMachineNodeId, NodeSpec>> = {
     cy: 216,
     activeDims: [154, 70],
     emptyDims: [58, 58],
-    tokenCap: 3
+    tokenCap: 3,
+    mediumCap: 2
   },
   just_finished: {
     id: 'just_finished',
@@ -136,7 +142,8 @@ const NODE_SPECS: Readonly<Record<StateMachineNodeId, NodeSpec>> = {
     cy: 326,
     activeDims: [164, 50],
     emptyDims: [44, 44],
-    tokenCap: 2
+    tokenCap: 1,
+    mediumCap: 1
   },
   idle: {
     id: 'idle',
@@ -145,8 +152,15 @@ const NODE_SPECS: Readonly<Record<StateMachineNodeId, NodeSpec>> = {
     cy: 398,
     activeDims: [680, 42],
     emptyDims: [680, 42],
-    tokenCap: 8
+    tokenCap: 8,
+    mediumCap: 6
   }
+}
+
+function getEffectiveTokenCap(spec: NodeSpec, width: number): number {
+  if (width < 520) return Math.min(spec.tokenCap, 3)
+  if (width < 800) return spec.mediumCap
+  return spec.tokenCap
 }
 
 // 11 smooth planar CNC milled grooves (0 crossings, 0 orthogonal flowchart elbows)
@@ -349,6 +363,10 @@ export class StateMachineStageController {
   private transitLayerEl: HTMLElement | null = null
   private nodesLayerEl: HTMLElement | null = null
   private sheetEl: HTMLElement | null = null
+  private jfSecEl: HTMLElement | null = null
+  private jfPrimaryBotId: string | null = null
+  private sheetDwellEl: HTMLElement | null = null
+  private sheetDwellBotId: string | null = null
 
   private hidden = true
   private disposed = false
@@ -527,6 +545,10 @@ export class StateMachineStageController {
     this.transitLayerEl = null
     this.nodesLayerEl = null
     this.sheetEl = null
+    this.jfSecEl = null
+    this.jfPrimaryBotId = null
+    this.sheetDwellEl = null
+    this.sheetDwellBotId = null
   }
 
   private stopTimers(): void {
@@ -565,8 +587,41 @@ export class StateMachineStageController {
           this.syncJustFinishedTickTimer(false)
           return
         }
-        this.renderCurrent()
+        this.patchJustFinishedCountdownInPlace()
       }, 1000)
+    }
+  }
+
+  /**
+   * In-place 1s countdown patch: updates only textContent of .sm-jf-sec and (if selected)
+   * .sm-sheet-dwell without ever detaching NeedsYouReplyPanel, stealing focus, or resetting pulses.
+   */
+  private patchJustFinishedCountdownInPlace(): void {
+    const input = this.lastInput
+    if (!input) return
+    const nowMs = Date.now()
+    let anyRemaining = false
+
+    if (this.jfSecEl && this.jfPrimaryBotId) {
+      const jfBot = input.bots.find((b) => b.id === this.jfPrimaryBotId)
+      if (jfBot && mapBotStateToNodeId(jfBot.state) === 'just_finished') {
+        const rem = computeJustFinishedRemainingSec(jfBot.justFinishedAt, nowMs)
+        this.jfSecEl.textContent = `${rem}s`
+        if (rem > 0) anyRemaining = true
+      }
+    }
+
+    if (this.sheetOpen && this.sheetMode === 'bot' && this.sheetDwellEl && this.sheetDwellBotId) {
+      const selBot = input.bots.find((b) => b.id === this.sheetDwellBotId)
+      if (selBot && mapBotStateToNodeId(selBot.state) === 'just_finished') {
+        const rem = computeJustFinishedRemainingSec(selBot.justFinishedAt, nowMs)
+        this.sheetDwellEl.textContent = `${rem}s`
+        if (rem > 0) anyRemaining = true
+      }
+    }
+
+    if (!anyRemaining) {
+      this.syncJustFinishedTickTimer(false)
     }
   }
 
@@ -814,14 +869,18 @@ export class StateMachineStageController {
     const grouped = this.groupBotsByNode(input.bots)
     this.syncJustFinishedTickTimer(grouped.just_finished.length > 0)
 
-    this.renderWhisper(input.bots, input.msg)
+    this.renderWhisper(grouped, input.bots, input.msg)
     this.renderSvgChassis()
     this.renderTransitOrb(grouped.needs_you, input.msg)
-    this.renderSockets(grouped, input.bots, input.msg, nowMs)
+    this.renderSockets(grouped, input.bots, input.width, input.msg, nowMs)
     this.renderSheet(grouped, input.bots, input.msg, nowMs)
   }
 
-  private renderWhisper(bots: readonly FleetBotNode[], msg: UiMessages): void {
+  private renderWhisper(
+    grouped: Record<StateMachineNodeId, FleetBotNode[]>,
+    bots: readonly FleetBotNode[],
+    msg: UiMessages
+  ): void {
     const wrap = this.whisperWrapEl
     if (!wrap) return
     const transitions = this.history?.transitions ?? []
@@ -858,7 +917,7 @@ export class StateMachineStageController {
     pill.addEventListener('click', (e) => {
       e.stopPropagation()
       this.whisperOpen = !this.whisperOpen
-      this.renderWhisper(bots, msg)
+      this.renderWhisper(grouped, bots, msg)
     })
     frag.appendChild(pill)
 
@@ -898,7 +957,11 @@ export class StateMachineStageController {
           e.stopPropagation()
           this.whisperOpen = false
           this.triggerTransitionPulse(tr.from, tr.to)
-          this.renderCurrent()
+          if (bot) {
+            this.openBotSheet(bot)
+          } else {
+            this.openStateSheet(tr.to, grouped)
+          }
         })
         pop.appendChild(row)
       }
@@ -1151,16 +1214,20 @@ export class StateMachineStageController {
   private renderSockets(
     grouped: Record<StateMachineNodeId, FleetBotNode[]>,
     allBots: readonly FleetBotNode[],
+    width: number,
     msg: UiMessages,
     nowMs: number
   ): void {
     const layer = this.nodesLayerEl
     if (!layer) return
+    this.jfSecEl = null
+    this.jfPrimaryBotId = null
     const frag = document.createDocumentFragment()
 
     for (const nodeId of STATE_MACHINE_NODE_IDS) {
       const spec = NODE_SPECS[nodeId]
       const bots = grouped[nodeId]
+      const effectiveCap = getEffectiveTokenCap(spec, width)
       const isEmpty = bots.length === 0
       const isSelected =
         this.sheetOpen &&
@@ -1196,157 +1263,183 @@ export class StateMachineStageController {
       }
       node.appendChild(pivot)
 
-      const well = el('div', 'sm-node-well')
-
       if (isEmpty && nodeId !== 'idle') {
-        // Empty Satin Machined Dimple (zero dashed wireframe)
+        // Empty Satin Machined Dimple: native keyboard-accessible button (0 nested buttons, 0 dashed border)
+        const wellBtn = el('button', 'sm-node-well sm-node-well--empty-btn')
+        wellBtn.type = 'button'
+        wellBtn.setAttribute('aria-label', `${label} (0)`)
         const iconWrap = el('span', 'sm-dimple-icon')
         iconWrap.setAttribute('aria-hidden', 'true')
         iconWrap.appendChild(createNodeIconSvg(nodeId, 'sm-well-svg'))
-        well.appendChild(iconWrap)
+        wellBtn.appendChild(iconWrap)
 
         const sub = el('span', 'sm-well-sub-label')
         sub.appendChild(el('span', 'sm-well-sub-text', label))
         const zeroCnt = el('span', 'sm-well-sub-cnt bf-tabular-nums', '0')
         zeroCnt.setAttribute('data-sm-count', '0')
         sub.appendChild(zeroCnt)
-        node.appendChild(well)
-        node.appendChild(sub)
-      } else if (nodeId === 'idle') {
-        const cap = el('span', 'sm-well-cap')
-        cap.appendChild(createNodeIconSvg('idle', 'sm-well-svg'))
-        cap.appendChild(el('span', 'sm-well-lbl', label))
-        const cntEl = el('span', 'sm-well-cnt bf-tabular-nums', String(bots.length))
-        cntEl.setAttribute('data-sm-count', String(bots.length))
-        cap.appendChild(cntEl)
-        well.appendChild(cap)
+        wellBtn.appendChild(sub)
 
-        const row = el('div', 'sm-token-row is-stacked')
-        for (const bot of bots.slice(0, spec.tokenCap)) {
-          row.appendChild(this.buildTokenButton(bot, true, msg))
-        }
-        if (bots.length > spec.tokenCap) {
-          const overflowCount = bots.length - spec.tokenCap
-          const ovBtn = el('button', 'sm-plus-bead bf-tabular-nums', `+${overflowCount}`)
-          ovBtn.type = 'button'
-          ovBtn.setAttribute('data-sm-overflow', String(overflowCount))
-          ovBtn.setAttribute(
-            'aria-expanded',
-            String(this.sheetOpen && this.sheetMode === 'state' && this.selectedState === 'idle')
-          )
-          ovBtn.title = `${label} (+${overflowCount})`
-          ovBtn.addEventListener('click', (e) => {
-            e.stopPropagation()
-            this.openStateSheet('idle', grouped)
-          })
-          row.appendChild(ovBtn)
-        }
-        well.appendChild(row)
-
-        const pausedCount = allBots.filter((b) => b.paused === true).length
-        if (pausedCount > 0) {
-          const pausedBtn = el('button', 'sm-paused-tail bf-tabular-nums', `❚❚ ${pausedCount}`)
-          pausedBtn.type = 'button'
-          pausedBtn.setAttribute('data-sm-paused-tail', String(pausedCount))
-          pausedBtn.title = msg.stateSheetPausedTitle
-          pausedBtn.addEventListener('click', (e) => {
-            e.stopPropagation()
-            this.sheetMode = 'paused'
-            this.selectedBotId = null
-            this.sheetOpen = true
-            this.userDismissedAutoSheet = false
-            this.cb.nyReplyStore?.collapseSurface('state')
-            this.renderCurrent()
-          })
-          well.appendChild(pausedBtn)
-        }
-        node.appendChild(well)
-      } else if (nodeId === 'just_finished') {
-        const primary = bots[0]
-        const remainSec = computeJustFinishedRemainingSec(primary.justFinishedAt, nowMs)
-        const totalSec = Math.max(1, Math.round(JUST_FINISHED_TTL_MS / 1000))
-        const startOffset = Math.min(100, Math.max(0, Math.round(((totalSec - remainSec) / totalSec) * 100)))
-
-        const gaugeWrap = el('div', 'sm-jf-gauge')
-        const gaugeSvg = svgEl('svg')
-        gaugeSvg.setAttribute('class', 'sm-jf-svg')
-        gaugeSvg.setAttribute('viewBox', '0 0 42 42')
-        gaugeSvg.setAttribute('aria-hidden', 'true')
-
-        const trackCircle = svgEl('circle')
-        trackCircle.setAttribute('class', 'sm-jf-track')
-        trackCircle.setAttribute('cx', '21')
-        trackCircle.setAttribute('cy', '21')
-        trackCircle.setAttribute('r', '19')
-
-        const progCircle = svgEl('circle')
-        progCircle.setAttribute('class', 'sm-jf-prog')
-        progCircle.setAttribute('cx', '21')
-        progCircle.setAttribute('cy', '21')
-        progCircle.setAttribute('r', '19')
-        progCircle.setAttribute('pathLength', '100')
-        progCircle.style.setProperty('--jf-start', String(startOffset))
-        progCircle.style.setProperty('--jf-dur', `${Math.max(1, remainSec)}s`)
-
-        gaugeSvg.appendChild(trackCircle)
-        gaugeSvg.appendChild(progCircle)
-        gaugeWrap.appendChild(gaugeSvg)
-        gaugeWrap.appendChild(this.buildTokenButton(primary, false, msg))
-
-        const metaCol = el('div', 'sm-jf-meta')
-        const cap = el('span', 'sm-well-cap')
-        cap.appendChild(el('span', 'sm-well-lbl', label))
-        const cntEl = el('span', 'sm-well-cnt bf-tabular-nums', String(bots.length))
-        cntEl.setAttribute('data-sm-count', String(bots.length))
-        cap.appendChild(cntEl)
-        metaCol.appendChild(cap)
-        metaCol.appendChild(el('span', 'sm-jf-sec bf-tabular-nums', `${remainSec}s`))
-
-        well.appendChild(gaugeWrap)
-        well.appendChild(metaCol)
-
-        if (bots.length > 1) {
-          const overflowCount = bots.length - 1
-          const ovBtn = el('button', 'sm-plus-bead bf-tabular-nums', `+${overflowCount}`)
-          ovBtn.type = 'button'
-          ovBtn.setAttribute('data-sm-overflow', String(overflowCount))
-          ovBtn.addEventListener('click', (e) => {
-            e.stopPropagation()
-            this.openStateSheet('just_finished', grouped)
-          })
-          well.appendChild(ovBtn)
-        }
-        node.appendChild(well)
+        wellBtn.addEventListener('click', (e) => {
+          e.stopPropagation()
+          this.openStateSheet(nodeId, grouped)
+        })
+        node.appendChild(wellBtn)
       } else {
-        const cap = el('div', 'sm-well-cap')
-        cap.appendChild(createNodeIconSvg(nodeId, 'sm-well-svg'))
-        cap.appendChild(el('span', 'sm-well-lbl', label))
-        const cntEl = el('span', 'sm-well-cnt bf-tabular-nums', String(bots.length))
-        cntEl.setAttribute('data-sm-count', String(bots.length))
-        cap.appendChild(cntEl)
-        well.appendChild(cap)
-
-        const row = el('div', 'sm-token-row')
-        for (const bot of bots.slice(0, spec.tokenCap)) {
-          row.appendChild(this.buildTokenButton(bot, false, msg))
-        }
-        if (bots.length > spec.tokenCap) {
-          const overflowCount = bots.length - spec.tokenCap
-          const ovBtn = el('button', 'sm-plus-bead bf-tabular-nums', `+${overflowCount}`)
-          ovBtn.type = 'button'
-          ovBtn.setAttribute('data-sm-overflow', String(overflowCount))
-          ovBtn.setAttribute(
-            'aria-expanded',
-            String(this.sheetOpen && this.sheetMode === 'state' && this.selectedState === nodeId)
-          )
-          ovBtn.addEventListener('click', (e) => {
+        const well = el('div', 'sm-node-well')
+        const makeCapBtn = (): HTMLButtonElement => {
+          const capBtn = el('button', 'sm-well-cap')
+          capBtn.type = 'button'
+          capBtn.setAttribute('aria-label', `${label} (${bots.length})`)
+          capBtn.addEventListener('click', (e) => {
             e.stopPropagation()
             this.openStateSheet(nodeId, grouped)
           })
-          row.appendChild(ovBtn)
+          return capBtn
         }
-        well.appendChild(row)
-        node.appendChild(well)
+
+        if (nodeId === 'idle') {
+          const cap = makeCapBtn()
+          cap.appendChild(createNodeIconSvg('idle', 'sm-well-svg'))
+          cap.appendChild(el('span', 'sm-well-lbl', label))
+          const cntEl = el('span', 'sm-well-cnt bf-tabular-nums', String(bots.length))
+          cntEl.setAttribute('data-sm-count', String(bots.length))
+          cap.appendChild(cntEl)
+          well.appendChild(cap)
+
+          const row = el('div', 'sm-token-row is-stacked')
+          for (const bot of bots.slice(0, effectiveCap)) {
+            row.appendChild(this.buildTokenButton(bot, true, msg))
+          }
+          if (bots.length > effectiveCap) {
+            const overflowCount = bots.length - effectiveCap
+            const ovBtn = el('button', 'sm-plus-bead bf-tabular-nums', `+${overflowCount}`)
+            ovBtn.type = 'button'
+            ovBtn.setAttribute('data-sm-overflow', String(overflowCount))
+            ovBtn.setAttribute(
+              'aria-expanded',
+              String(this.sheetOpen && this.sheetMode === 'state' && this.selectedState === 'idle')
+            )
+            ovBtn.title = `${label} (+${overflowCount})`
+            ovBtn.addEventListener('click', (e) => {
+              e.stopPropagation()
+              this.openStateSheet('idle', grouped)
+            })
+            row.appendChild(ovBtn)
+          }
+          well.appendChild(row)
+
+          const pausedCount = allBots.filter((b) => b.paused === true).length
+          if (pausedCount > 0) {
+            const pausedBtn = el('button', 'sm-paused-tail bf-tabular-nums', `❚❚ ${pausedCount}`)
+            pausedBtn.type = 'button'
+            pausedBtn.setAttribute('data-sm-paused-tail', String(pausedCount))
+            pausedBtn.title = msg.stateSheetPausedTitle
+            pausedBtn.addEventListener('click', (e) => {
+              e.stopPropagation()
+              this.sheetMode = 'paused'
+              this.selectedBotId = null
+              this.sheetOpen = true
+              this.userDismissedAutoSheet = false
+              this.cb.nyReplyStore?.collapseSurface('state')
+              this.renderCurrent()
+            })
+            well.appendChild(pausedBtn)
+          }
+          node.appendChild(well)
+        } else if (nodeId === 'just_finished') {
+          const primary = bots[0]
+          const remainSec = computeJustFinishedRemainingSec(primary.justFinishedAt, nowMs)
+          const totalSec = Math.max(1, Math.round(JUST_FINISHED_TTL_MS / 1000))
+          const startOffset = Math.min(100, Math.max(0, Math.round(((totalSec - remainSec) / totalSec) * 100)))
+
+          const gaugeWrap = el('div', 'sm-jf-gauge')
+          const gaugeSvg = svgEl('svg')
+          gaugeSvg.setAttribute('class', 'sm-jf-svg')
+          gaugeSvg.setAttribute('viewBox', '0 0 42 42')
+          gaugeSvg.setAttribute('aria-hidden', 'true')
+
+          const trackCircle = svgEl('circle')
+          trackCircle.setAttribute('class', 'sm-jf-track')
+          trackCircle.setAttribute('cx', '21')
+          trackCircle.setAttribute('cy', '21')
+          trackCircle.setAttribute('r', '19')
+
+          const progCircle = svgEl('circle')
+          progCircle.setAttribute('class', 'sm-jf-prog')
+          progCircle.setAttribute('cx', '21')
+          progCircle.setAttribute('cy', '21')
+          progCircle.setAttribute('r', '19')
+          progCircle.setAttribute('pathLength', '100')
+          progCircle.style.setProperty('--jf-start', String(startOffset))
+          progCircle.style.setProperty('--jf-dur', `${Math.max(1, remainSec)}s`)
+
+          gaugeSvg.appendChild(trackCircle)
+          gaugeSvg.appendChild(progCircle)
+          gaugeWrap.appendChild(gaugeSvg)
+          gaugeWrap.appendChild(this.buildTokenButton(primary, false, msg))
+
+          const metaCol = el('div', 'sm-jf-meta')
+          const cap = makeCapBtn()
+          cap.appendChild(el('span', 'sm-well-lbl', label))
+          const cntEl = el('span', 'sm-well-cnt bf-tabular-nums', String(bots.length))
+          cntEl.setAttribute('data-sm-count', String(bots.length))
+          cap.appendChild(cntEl)
+          metaCol.appendChild(cap)
+          const secEl = el('span', 'sm-jf-sec bf-tabular-nums', `${remainSec}s`)
+          this.jfSecEl = secEl
+          this.jfPrimaryBotId = primary.id
+          metaCol.appendChild(secEl)
+
+          well.appendChild(gaugeWrap)
+          well.appendChild(metaCol)
+
+          if (bots.length > 1) {
+            const overflowCount = bots.length - 1
+            const ovBtn = el('button', 'sm-plus-bead bf-tabular-nums', `+${overflowCount}`)
+            ovBtn.type = 'button'
+            ovBtn.setAttribute('data-sm-overflow', String(overflowCount))
+            ovBtn.addEventListener('click', (e) => {
+              e.stopPropagation()
+              this.openStateSheet('just_finished', grouped)
+            })
+            well.appendChild(ovBtn)
+          }
+          node.appendChild(well)
+        } else {
+          const cap = makeCapBtn()
+          cap.appendChild(createNodeIconSvg(nodeId, 'sm-well-svg'))
+          cap.appendChild(el('span', 'sm-well-lbl', label))
+          const cntEl = el('span', 'sm-well-cnt bf-tabular-nums', String(bots.length))
+          cntEl.setAttribute('data-sm-count', String(bots.length))
+          cap.appendChild(cntEl)
+          well.appendChild(cap)
+
+          const visibleBots = bots.slice(0, effectiveCap)
+          const hasOverflow = bots.length > effectiveCap
+          const useStacked = hasOverflow || visibleBots.length > 3
+          const row = el('div', `sm-token-row${useStacked ? ' is-stacked' : ''}`)
+          for (const bot of visibleBots) {
+            row.appendChild(this.buildTokenButton(bot, false, msg))
+          }
+          if (hasOverflow) {
+            const overflowCount = bots.length - effectiveCap
+            const ovBtn = el('button', 'sm-plus-bead bf-tabular-nums', `+${overflowCount}`)
+            ovBtn.type = 'button'
+            ovBtn.setAttribute('data-sm-overflow', String(overflowCount))
+            ovBtn.setAttribute(
+              'aria-expanded',
+              String(this.sheetOpen && this.sheetMode === 'state' && this.selectedState === nodeId)
+            )
+            ovBtn.addEventListener('click', (e) => {
+              e.stopPropagation()
+              this.openStateSheet(nodeId, grouped)
+            })
+            row.appendChild(ovBtn)
+          }
+          well.appendChild(row)
+          node.appendChild(well)
+        }
       }
 
       node.addEventListener('click', (e) => {
@@ -1368,6 +1461,8 @@ export class StateMachineStageController {
   ): void {
     const sheet = this.sheetEl
     if (!sheet) return
+    this.sheetDwellEl = null
+    this.sheetDwellBotId = null
 
     if (!this.sheetOpen) {
       sheet.hidden = true
@@ -1468,7 +1563,10 @@ export class StateMachineStageController {
               nowMs,
               msg.stateSheetDwellBaseline
             )
-      head.appendChild(el('span', 'sm-sheet-dwell bf-tabular-nums', dwellText))
+      const dwellEl = el('span', 'sm-sheet-dwell bf-tabular-nums', dwellText)
+      this.sheetDwellEl = dwellEl
+      this.sheetDwellBotId = selectedBot.id
+      head.appendChild(dwellEl)
 
       const acts = el('div', 'sm-sheet-acts')
       if (nodeId === 'needs_you' && selectedBot.needsYouItems.length > 1) {

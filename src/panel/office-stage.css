@@ -73,6 +73,7 @@
 .bf-view-mode-popover {
   width: 204px;
   padding: 6px;
+  transform-origin: top right;
 }
 
 .bf-view-mode-kbd {

@@ -4758,6 +4758,7 @@ export class BotFleetApp {
         this.popover = null
         this.popoverNeedsFocus = false
         void this.selectViewMode(opt.mode)
+        this.restoreOverlayFocus()
       })
       viewList.appendChild(optBtn)
     })
@@ -4802,6 +4803,7 @@ export class BotFleetApp {
           this.popover = null
           this.popoverNeedsFocus = false
           void this.selectViewMode(targetMode)
+          this.restoreOverlayFocus()
           return
         }
       }
