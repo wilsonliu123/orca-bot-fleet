@@ -162,6 +162,8 @@ const HIDDEN_WAL_COOLDOWN_MS = 15_000
 const HIDDEN_WAL_MAX_TARGETS = 5
 const HIDDEN_CLI_BACKOFF_STEPS_MS = [15_000, 30_000, 60_000, 120_000] as const
 const STATUS_BAR_COLD_SYNC_THRESHOLD_MS = 301
+const STATUS_BAR_SYNCING_MIN_DWELL_MS = 350
+const STATUS_BAR_URGENT_PRIORITIES = new Set(['P0', 'P1', 'P2'])
 const STATUS_BAR_FATAL_ERROR_CODES = new Set([
   'unavailable',
   'not_permitted',
@@ -398,6 +400,8 @@ export class FleetEngine {
   private statusBarCanOpenPanel: boolean | null = null
   private lastStatusBarPayload: StatusBarRenderPayload | null = null
   private statusBarSyncThresholdTimer: ReturnType<typeof setTimeout> | null = null
+  private statusBarDwellTimer: ReturnType<typeof setTimeout> | null = null
+  private statusBarSyncingShownAt: number | null = null
   private statusBarMicrotaskQueued = false
   private statusBarUpdateInFlight = false
   private statusBarUpdateDirty = false
@@ -569,6 +573,8 @@ export class FleetEngine {
     this.statusBarSyncStartedAt = this.now()
     this.statusBarSyncState = 'syncing'
     if (this.statusBarEnabled && !this.disposed) {
+      // Immediately hide static manifest placeholder on cold start (P8a) to avoid first-frame "Standby" flash.
+      void this.flushStatusBarUpdateNow()
       this.statusBarSyncThresholdTimer = setTimeout(() => {
         this.statusBarSyncThresholdTimer = null
         if (this.statusBarSyncState === 'syncing') {
@@ -604,6 +610,7 @@ export class FleetEngine {
     if (this.idleWalSweepTimer) clearTimeout(this.idleWalSweepTimer)
     if (this.botsDirDebounceTimer) clearTimeout(this.botsDirDebounceTimer)
     if (this.statusBarSyncThresholdTimer) clearTimeout(this.statusBarSyncThresholdTimer)
+    if (this.statusBarDwellTimer) clearTimeout(this.statusBarDwellTimer)
     this.clearHiddenTimers()
     this.patchTimer = null
     this.justFinishedTimer = null
@@ -615,6 +622,8 @@ export class FleetEngine {
     this.idleWalSweepTimer = null
     this.botsDirDebounceTimer = null
     this.statusBarSyncThresholdTimer = null
+    this.statusBarDwellTimer = null
+    this.statusBarSyncingShownAt = null
     this.statusBarMicrotaskQueued = false
     this.statusBarUpdateDirty = false
     this.hiddenPendingBotIds.clear()
@@ -4594,15 +4603,53 @@ export class FleetEngine {
       return
     }
 
+    // Once P8b (Syncing) has actually appeared, enforce a minimum dwell window (>=350ms)
+    // before transitioning to non-urgent states so slow cold starts never flicker for a single frame.
+    // Urgent states (P0/P1/P2) always preempt immediately with zero delay.
+    if (this.statusBarSyncingShownAt !== null && view.priority !== 'P8b') {
+      if (STATUS_BAR_URGENT_PRIORITIES.has(view.priority)) {
+        this.statusBarSyncingShownAt = null
+        if (this.statusBarDwellTimer) {
+          clearTimeout(this.statusBarDwellTimer)
+          this.statusBarDwellTimer = null
+        }
+      } else {
+        const elapsed = this.now() - this.statusBarSyncingShownAt
+        if (elapsed >= 0 && elapsed < STATUS_BAR_SYNCING_MIN_DWELL_MS) {
+          const remaining = STATUS_BAR_SYNCING_MIN_DWELL_MS - elapsed
+          if (!this.statusBarDwellTimer) {
+            this.statusBarDwellTimer = setTimeout(() => {
+              this.statusBarDwellTimer = null
+              this.statusBarSyncingShownAt = null
+              this.scheduleStatusBarUpdate()
+            }, remaining)
+          }
+          return
+        }
+        this.statusBarSyncingShownAt = null
+        if (this.statusBarDwellTimer) {
+          clearTimeout(this.statusBarDwellTimer)
+          this.statusBarDwellTimer = null
+        }
+      }
+    }
+
     this.statusBarUpdateInFlight = true
     this.statusBarUpdateDirty = false
     try {
       await this.orca.host.call('statusBar.update', payload)
       this.lastStatusBarPayload = payload
+      if (view.priority === 'P8b') {
+        this.statusBarSyncingShownAt = this.now()
+      }
     } catch (err) {
       const code = (err as { code?: string } | null)?.code
       if (typeof code === 'string' && STATUS_BAR_FATAL_ERROR_CODES.has(code)) {
         this.statusBarEnabled = false
+        if (this.statusBarDwellTimer) {
+          clearTimeout(this.statusBarDwellTimer)
+          this.statusBarDwellTimer = null
+        }
         this.clearHiddenTimers()
         this.hiddenPendingBotIds.clear()
         this.hiddenWalPending = false

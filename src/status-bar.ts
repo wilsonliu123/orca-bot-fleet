@@ -220,6 +220,9 @@ export function normalizeStatusBarLocale(tag: string | null | undefined): Status
   return PRIMARY_LOCALE_MAP.get(primary) ?? 'en'
 }
 
+const CJK_FULLWIDTH_LOCALES = new Set<StatusBarLocale>(['zh-TW', 'zh-CN', 'ja'])
+const TOOLTIP_BRAND_PREFIX = 'Bot Fleet · '
+
 const COPY_BY_LOCALE: Record<StatusBarLocale, StatusBarCopy> = {
   en: {
     syncError: 'Sync error',
@@ -234,8 +237,8 @@ const COPY_BY_LOCALE: Record<StatusBarLocale, StatusBarCopy> = {
     overviewSyncError: 'Bot sync unavailable',
     overviewSyncing: 'Syncing bot status',
     overviewNoBots: 'No local bots configured',
-    overviewStandby: (n) => `All ${n} bots on standby`,
-    overviewPaused: (n) => `All ${n} bots paused`,
+    overviewStandby: (n) => (n === 1 ? '1 bot on standby' : `All ${n} bots on standby`),
+    overviewPaused: (n) => (n === 1 ? '1 bot paused' : `All ${n} bots paused`),
     overviewSingle: (l, c) => `${l}: ${c}`,
     overviewDual: (pl, pc, sl, sc) => `${pl}: ${pc} · ${sl}: ${sc}`,
     hintResync: 'Click to retry sync',
@@ -258,8 +261,8 @@ const COPY_BY_LOCALE: Record<StatusBarLocale, StatusBarCopy> = {
     overviewSyncError: '狀態同步異常',
     overviewSyncing: '正在同步 Bot 狀態',
     overviewNoBots: '尚未設定本機 Bot',
-    overviewStandby: (n) => `共 ${n} 位 Bot 全員待機`,
-    overviewPaused: (n) => `共 ${n} 位 Bot 全員暫停`,
+    overviewStandby: (n) => (n === 1 ? '1 位 Bot 待機中' : `共 ${n} 位 Bot 全員待機`),
+    overviewPaused: (n) => (n === 1 ? '1 位 Bot 已暫停' : `共 ${n} 位 Bot 全員暫停`),
     overviewSingle: (l, c) => `${l} ${c}`,
     overviewDual: (pl, pc, sl, sc) => `${pl} ${pc} · ${sl} ${sc}`,
     hintResync: '點擊重新同步狀態',
@@ -282,8 +285,8 @@ const COPY_BY_LOCALE: Record<StatusBarLocale, StatusBarCopy> = {
     overviewSyncError: '状态同步异常',
     overviewSyncing: '正在同步 Bot 状态',
     overviewNoBots: '尚未配置本地 Bot',
-    overviewStandby: (n) => `共 ${n} 个 Bot 全员待机`,
-    overviewPaused: (n) => `共 ${n} 个 Bot 全员暂停`,
+    overviewStandby: (n) => (n === 1 ? '1 个 Bot 待机中' : `共 ${n} 个 Bot 全员待机`),
+    overviewPaused: (n) => (n === 1 ? '1 个 Bot 已暂停' : `共 ${n} 个 Bot 全员暂停`),
     overviewSingle: (l, c) => `${l} ${c}`,
     overviewDual: (pl, pc, sl, sc) => `${pl} ${pc} · ${sl} ${sc}`,
     hintResync: '点击重新同步状态',
@@ -306,8 +309,8 @@ const COPY_BY_LOCALE: Record<StatusBarLocale, StatusBarCopy> = {
     overviewSyncError: 'ステータス同期エラー',
     overviewSyncing: 'ステータスを同期中',
     overviewNoBots: 'ローカル Bot 未設定',
-    overviewStandby: (n) => `${n} 台の Bot が待機中`,
-    overviewPaused: (n) => `${n} 台の Bot が一時停止中`,
+    overviewStandby: (n) => (n === 1 ? '1 台の Bot が待機中' : `${n} 台の Bot が待機中`),
+    overviewPaused: (n) => (n === 1 ? '1 台の Bot が一時停止中' : `${n} 台の Bot が一時停止中`),
     overviewSingle: (l, c) => `${l}: ${c}`,
     overviewDual: (pl, pc, sl, sc) => `${pl}: ${pc} · ${sl}: ${sc}`,
     hintResync: 'クリックして再同期',
@@ -330,8 +333,8 @@ const COPY_BY_LOCALE: Record<StatusBarLocale, StatusBarCopy> = {
     overviewSyncError: '상태 동기화 오류',
     overviewSyncing: '상태 동기화 중',
     overviewNoBots: '로컬 Bot 없음',
-    overviewStandby: (n) => `Bot ${n}개 모두 대기 중`,
-    overviewPaused: (n) => `Bot ${n}개 모두 일시정지`,
+    overviewStandby: (n) => (n === 1 ? 'Bot 1개 대기 중' : `Bot ${n}개 모두 대기 중`),
+    overviewPaused: (n) => (n === 1 ? 'Bot 1개 일시정지' : `Bot ${n}개 모두 일시정지`),
     overviewSingle: (l, c) => `${l}: ${c}`,
     overviewDual: (pl, pc, sl, sc) => `${pl}: ${pc} · ${sl}: ${sc}`,
     hintResync: '클릭하여 다시 동기화',
@@ -354,8 +357,8 @@ const COPY_BY_LOCALE: Record<StatusBarLocale, StatusBarCopy> = {
     overviewSyncError: 'Error de sincronización',
     overviewSyncing: 'Sincronizando estado',
     overviewNoBots: 'Sin bots locales',
-    overviewStandby: (n) => `${n} bots en espera`,
-    overviewPaused: (n) => `${n} bots en pausa`,
+    overviewStandby: (n) => (n === 1 ? '1 bot en espera' : `${n} bots en espera`),
+    overviewPaused: (n) => (n === 1 ? '1 bot en pausa' : `${n} bots en pausa`),
     overviewSingle: (l, c) => `${l}: ${c}`,
     overviewDual: (pl, pc, sl, sc) => `${pl}: ${pc} · ${sl}: ${sc}`,
     hintResync: 'Clic para reintentar',
@@ -378,8 +381,8 @@ const COPY_BY_LOCALE: Record<StatusBarLocale, StatusBarCopy> = {
     overviewSyncError: 'Erreur de synchronisation',
     overviewSyncing: 'Synchronisation en cours',
     overviewNoBots: 'Aucun bot local',
-    overviewStandby: (n) => `${n} bots en veille`,
-    overviewPaused: (n) => `${n} bots en pause`,
+    overviewStandby: (n) => (n === 1 ? '1 bot en veille' : `${n} bots en veille`),
+    overviewPaused: (n) => (n === 1 ? '1 bot en pause' : `${n} bots en pause`),
     overviewSingle: (l, c) => `${l}: ${c}`,
     overviewDual: (pl, pc, sl, sc) => `${pl}: ${pc} · ${sl}: ${sc}`,
     hintResync: 'Cliquer pour resynchroniser',
@@ -402,8 +405,8 @@ const COPY_BY_LOCALE: Record<StatusBarLocale, StatusBarCopy> = {
     overviewSyncError: 'Erro de sincronização',
     overviewSyncing: 'Sincronizando estado',
     overviewNoBots: 'Nenhum bot local',
-    overviewStandby: (n) => `${n} bots em espera`,
-    overviewPaused: (n) => `${n} bots pausados`,
+    overviewStandby: (n) => (n === 1 ? '1 bot em espera' : `${n} bots em espera`),
+    overviewPaused: (n) => (n === 1 ? '1 bot pausado' : `${n} bots pausados`),
     overviewSingle: (l, c) => `${l}: ${c}`,
     overviewDual: (pl, pc, sl, sc) => `${pl}: ${pc} · ${sl}: ${sc}`,
     hintResync: 'Clique para tentar novamente',
@@ -426,8 +429,8 @@ const COPY_BY_LOCALE: Record<StatusBarLocale, StatusBarCopy> = {
     overviewSyncError: 'Ошибка синхронизации',
     overviewSyncing: 'Синхронизация статуса',
     overviewNoBots: 'Локальные боты не настроены',
-    overviewStandby: (n) => `Все боты (${n}) в ожидании`,
-    overviewPaused: (n) => `Все боты (${n}) на паузе`,
+    overviewStandby: (n) => (n === 1 ? '1 бот в ожидании' : `Все боты (${n}) в ожидании`),
+    overviewPaused: (n) => (n === 1 ? '1 бот на паузе' : `Все боты (${n}) на паузе`),
     overviewSingle: (l, c) => `${l}: ${c}`,
     overviewDual: (pl, pc, sl, sc) => `${pl}: ${pc} · ${sl}: ${sc}`,
     hintResync: 'Нажмите для повторной синхр.',
@@ -450,8 +453,8 @@ const COPY_BY_LOCALE: Record<StatusBarLocale, StatusBarCopy> = {
     overviewSyncError: 'Durum eşitleme hatası',
     overviewSyncing: 'Durum eşitleniyor',
     overviewNoBots: 'Yerel bot yok',
-    overviewStandby: (n) => `Tüm ${n} bot beklemede`,
-    overviewPaused: (n) => `Tüm ${n} bot duraklatıldı`,
+    overviewStandby: (n) => (n === 1 ? '1 bot beklemede' : `Tüm ${n} bot beklemede`),
+    overviewPaused: (n) => (n === 1 ? '1 bot duraklatıldı' : `Tüm ${n} bot duraklatıldı`),
     overviewSingle: (l, c) => `${l}: ${c}`,
     overviewDual: (pl, pc, sl, sc) => `${pl}: ${pc} · ${sl}: ${sc}`,
     hintResync: 'Yeniden eşitlemek için tıklayın',
@@ -474,8 +477,8 @@ const COPY_BY_LOCALE: Record<StatusBarLocale, StatusBarCopy> = {
     overviewSyncError: 'Synchronisierungsfehler',
     overviewSyncing: 'Status wird synchronisiert',
     overviewNoBots: 'Keine lokalen Bots',
-    overviewStandby: (n) => `Alle ${n} Bots bereit`,
-    overviewPaused: (n) => `Alle ${n} Bots pausiert`,
+    overviewStandby: (n) => (n === 1 ? '1 Bot bereit' : `Alle ${n} Bots bereit`),
+    overviewPaused: (n) => (n === 1 ? '1 Bot pausiert' : `Alle ${n} Bots pausiert`),
     overviewSingle: (l, c) => `${l}: ${c}`,
     overviewDual: (pl, pc, sl, sc) => `${pl}: ${pc} · ${sl}: ${sc}`,
     hintResync: 'Klicken zum erneuten Sync',
@@ -620,7 +623,8 @@ interface TooltipGroupSpec {
 function formatTooltipGroupLine(
   spec: TooltipGroupSpec,
   maxShown: number,
-  nameMaxGraphemes: number
+  nameMaxGraphemes: number,
+  locale: StatusBarLocale
 ): string | null {
   if (spec.bots.length === 0 || maxShown <= 0) return null
   const shown = spec.bots.slice(0, maxShown)
@@ -633,26 +637,33 @@ function formatTooltipGroupLine(
     return safeName
   })
   const overflow = spec.bots.length - shown.length
-  if (overflow > 0) {
-    parts.push(`+${overflow}`)
-  }
-  return `${spec.label}: ${parts.join(', ')}`
+  const fullwidth = CJK_FULLWIDTH_LOCALES.has(locale)
+  const colonSep = fullwidth ? '：' : ': '
+  const itemSep = fullwidth ? '、' : ', '
+  const joined = parts.join(itemSep)
+  return overflow > 0
+    ? `${spec.label}${colonSep}${joined} +${overflow}`
+    : `${spec.label}${colonSep}${joined}`
 }
 
 function buildBoundedTooltip(
   overviewLine: string,
   primaryGroup: TooltipGroupSpec | null,
   secondaryGroup: TooltipGroupSpec | null,
-  clickHintLine: string
+  clickHintLine: string,
+  locale: StatusBarLocale
 ): string {
+  const brandedOverview = overviewLine.startsWith(TOOLTIP_BRAND_PREFIX)
+    ? overviewLine
+    : `${TOOLTIP_BRAND_PREFIX}${overviewLine}`
   const assemble = (middle: string[]): string =>
-    [overviewLine, ...middle, clickHintLine].join('\n')
+    [brandedOverview, ...middle, clickHintLine].join('\n')
 
   if (!primaryGroup && !secondaryGroup) {
     return assemble([])
   }
 
-  // Try progressive middle-line compression; NEVER alter overviewLine or clickHintLine.
+  // Try progressive middle-line compression; NEVER alter brandedOverview or clickHintLine.
   const attempts: Array<{ pMax: number; sMax: number; nameCap: number }> = [
     { pMax: primaryGroup?.defaultMaxShown ?? 0, sMax: secondaryGroup?.defaultMaxShown ?? 0, nameCap: MAX_BOT_NAME_GRAPHEMES },
     { pMax: primaryGroup?.defaultMaxShown ?? 0, sMax: Math.min(1, secondaryGroup?.defaultMaxShown ?? 0), nameCap: MAX_BOT_NAME_GRAPHEMES },
@@ -666,11 +677,11 @@ function buildBoundedTooltip(
   for (const step of attempts) {
     const middle: string[] = []
     if (primaryGroup && step.pMax > 0) {
-      const line = formatTooltipGroupLine(primaryGroup, step.pMax, step.nameCap)
+      const line = formatTooltipGroupLine(primaryGroup, step.pMax, step.nameCap, locale)
       if (line) middle.push(line)
     }
     if (secondaryGroup && step.sMax > 0) {
-      const line = formatTooltipGroupLine(secondaryGroup, step.sMax, step.nameCap)
+      const line = formatTooltipGroupLine(secondaryGroup, step.sMax, step.nameCap, locale)
       if (line) middle.push(line)
     }
     const candidate = assemble(middle)
@@ -738,8 +749,8 @@ export function computeStatusBarView(input: StatusBarComputeInput): StatusBarVie
   // P0: Sync error beats everything
   if (input.syncState === 'error') {
     const text = formatCapsuleText(copy.syncError, null, null, maxTextChars)
-    const summaryLine = copy.overviewSyncError
-    const tooltip = buildBoundedTooltip(summaryLine, null, null, copy.hintResync)
+    const summaryLine = `${TOOLTIP_BRAND_PREFIX}${copy.overviewSyncError}`
+    const tooltip = buildBoundedTooltip(summaryLine, null, null, copy.hintResync, locale)
     return {
       priority: 'P0',
       payload: {
@@ -757,7 +768,7 @@ export function computeStatusBarView(input: StatusBarComputeInput): StatusBarVie
 
   // P8a / P8b: Cold sync with no bots yet
   if (input.syncState === 'syncing' && totalBots === 0) {
-    const summaryLine = copy.overviewSyncing
+    const summaryLine = `${TOOLTIP_BRAND_PREFIX}${copy.overviewSyncing}`
     if (input.syncElapsedMs <= COLD_SYNC_SHOW_THRESHOLD_MS) {
       return {
         priority: 'P8a',
@@ -768,7 +779,7 @@ export function computeStatusBarView(input: StatusBarComputeInput): StatusBarVie
     }
     const { target, hint } = resolveDefaultClick()
     const text = formatCapsuleText(copy.syncing, null, null, maxTextChars)
-    const tooltip = buildBoundedTooltip(summaryLine, null, null, hint)
+    const tooltip = buildBoundedTooltip(summaryLine, null, null, hint, locale)
     return {
       priority: 'P8b',
       payload: {
@@ -790,7 +801,7 @@ export function computeStatusBarView(input: StatusBarComputeInput): StatusBarVie
       priority: 'P8c',
       payload: { id: STATUS_BAR_ITEM_ID, visible: false },
       clickTarget: resolveDefaultClick().target,
-      summaryLine: copy.overviewNoBots
+      summaryLine: `${TOOLTIP_BRAND_PREFIX}${copy.overviewNoBots}`
     }
   }
 
@@ -816,14 +827,16 @@ export function computeStatusBarView(input: StatusBarComputeInput): StatusBarVie
       maxTextChars
     )
 
-    const summaryLine = secondarySpec
-      ? copy.overviewDual(
-          copy.needsYou,
-          formatCapCount(needsYouTotal),
-          secondarySpec.label,
-          formatCapCount(secondarySpec.count)
-        )
-      : copy.overviewSingle(copy.needsYou, formatCapCount(needsYouTotal))
+    const summaryLine = `${TOOLTIP_BRAND_PREFIX}${
+      secondarySpec
+        ? copy.overviewDual(
+            copy.needsYou,
+            formatCapCount(needsYouTotal),
+            secondarySpec.label,
+            formatCapCount(secondarySpec.count)
+          )
+        : copy.overviewSingle(copy.needsYou, formatCapCount(needsYouTotal))
+    }`
 
     const primaryIds = new Set(needsYouBots.map((b) => b.id))
     const primaryGroup: TooltipGroupSpec = {
@@ -845,7 +858,7 @@ export function computeStatusBarView(input: StatusBarComputeInput): StatusBarVie
           }
         : null
 
-    const tooltip = buildBoundedTooltip(summaryLine, primaryGroup, secondaryGroup, copy.hintFocusNeedsYou)
+    const tooltip = buildBoundedTooltip(summaryLine, primaryGroup, secondaryGroup, copy.hintFocusNeedsYou, locale)
     return {
       priority: 'P1',
       payload: {
@@ -875,14 +888,16 @@ export function computeStatusBarView(input: StatusBarComputeInput): StatusBarVie
       secondarySpec ? { label: secondarySpec.label, count: secondarySpec.count } : null,
       maxTextChars
     )
-    const summaryLine = secondarySpec
-      ? copy.overviewDual(
-          copy.error,
-          formatCapCount(errorCount),
-          secondarySpec.label,
-          formatCapCount(secondarySpec.count)
-        )
-      : copy.overviewSingle(copy.error, formatCapCount(errorCount))
+    const summaryLine = `${TOOLTIP_BRAND_PREFIX}${
+      secondarySpec
+        ? copy.overviewDual(
+            copy.error,
+            formatCapCount(errorCount),
+            secondarySpec.label,
+            formatCapCount(secondarySpec.count)
+          )
+        : copy.overviewSingle(copy.error, formatCapCount(errorCount))
+    }`
 
     const primaryIds = new Set(errorBots.map((b) => b.id))
     const primaryGroup: TooltipGroupSpec = {
@@ -904,7 +919,7 @@ export function computeStatusBarView(input: StatusBarComputeInput): StatusBarVie
           }
         : null
 
-    const tooltip = buildBoundedTooltip(summaryLine, primaryGroup, secondaryGroup, hint)
+    const tooltip = buildBoundedTooltip(summaryLine, primaryGroup, secondaryGroup, hint, locale)
     return {
       priority: 'P2',
       payload: {
@@ -924,14 +939,14 @@ export function computeStatusBarView(input: StatusBarComputeInput): StatusBarVie
   if (runningCount > 0) {
     const { target, hint } = resolveDefaultClick()
     const text = formatCapsuleText(copy.running, runningCount, null, maxTextChars)
-    const summaryLine = copy.overviewSingle(copy.running, formatCapCount(runningCount))
+    const summaryLine = `${TOOLTIP_BRAND_PREFIX}${copy.overviewSingle(copy.running, formatCapCount(runningCount))}`
     const primaryGroup: TooltipGroupSpec = {
       label: copy.running,
       bots: runningBots,
       includeCount: false,
       defaultMaxShown: 3
     }
-    const tooltip = buildBoundedTooltip(summaryLine, primaryGroup, null, hint)
+    const tooltip = buildBoundedTooltip(summaryLine, primaryGroup, null, hint, locale)
     return {
       priority: 'P3',
       payload: {
@@ -951,7 +966,7 @@ export function computeStatusBarView(input: StatusBarComputeInput): StatusBarVie
   if (justFinishedCount > 0) {
     const { target, hint } = resolveDefaultClick()
     const text = formatCapsuleText(copy.done, justFinishedCount, null, maxTextChars)
-    const summaryLine = copy.overviewSingle(copy.done, formatCapCount(justFinishedCount))
+    const summaryLine = `${TOOLTIP_BRAND_PREFIX}${copy.overviewSingle(copy.done, formatCapCount(justFinishedCount))}`
     const primaryGroup: TooltipGroupSpec | null =
       justFinishedBots.length > 0
         ? {
@@ -961,7 +976,7 @@ export function computeStatusBarView(input: StatusBarComputeInput): StatusBarVie
             defaultMaxShown: 3
           }
         : null
-    const tooltip = buildBoundedTooltip(summaryLine, primaryGroup, null, hint)
+    const tooltip = buildBoundedTooltip(summaryLine, primaryGroup, null, hint, locale)
     return {
       priority: 'P4',
       payload: {
@@ -981,14 +996,14 @@ export function computeStatusBarView(input: StatusBarComputeInput): StatusBarVie
   if (waitingCount > 0) {
     const { target, hint } = resolveDefaultClick()
     const text = formatCapsuleText(copy.waiting, waitingCount, null, maxTextChars)
-    const summaryLine = copy.overviewSingle(copy.waiting, formatCapCount(waitingCount))
+    const summaryLine = `${TOOLTIP_BRAND_PREFIX}${copy.overviewSingle(copy.waiting, formatCapCount(waitingCount))}`
     const primaryGroup: TooltipGroupSpec = {
       label: copy.waiting,
       bots: waitingBots,
       includeCount: false,
       defaultMaxShown: 3
     }
-    const tooltip = buildBoundedTooltip(summaryLine, primaryGroup, null, hint)
+    const tooltip = buildBoundedTooltip(summaryLine, primaryGroup, null, hint, locale)
     return {
       priority: 'P5',
       payload: {
@@ -1008,8 +1023,8 @@ export function computeStatusBarView(input: StatusBarComputeInput): StatusBarVie
   if (allPaused) {
     const { target, hint } = resolveDefaultClick()
     const text = formatCapsuleText(copy.paused, null, null, maxTextChars)
-    const summaryLine = copy.overviewPaused(totalBots)
-    const tooltip = buildBoundedTooltip(summaryLine, null, null, hint)
+    const summaryLine = `${TOOLTIP_BRAND_PREFIX}${copy.overviewPaused(totalBots)}`
+    const tooltip = buildBoundedTooltip(summaryLine, null, null, hint, locale)
     return {
       priority: 'P6',
       payload: {
@@ -1028,8 +1043,8 @@ export function computeStatusBarView(input: StatusBarComputeInput): StatusBarVie
   // P7: All standby (totalBots > 0, visible resident, no digits/0)
   const { target, hint } = resolveDefaultClick()
   const text = formatCapsuleText(copy.standby, null, null, maxTextChars)
-  const summaryLine = copy.overviewStandby(totalBots)
-  const tooltip = buildBoundedTooltip(summaryLine, null, null, hint)
+  const summaryLine = `${TOOLTIP_BRAND_PREFIX}${copy.overviewStandby(totalBots)}`
+  const tooltip = buildBoundedTooltip(summaryLine, null, null, hint, locale)
   return {
     priority: 'P7',
     payload: {
