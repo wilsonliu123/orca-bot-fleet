@@ -2089,7 +2089,6 @@ export async function fetchBotItemShowRawLocal(
 
   // Path B: no explicit question.eventId — paginate along nextCursor to the tail
   let cursor: string | null = firstCursor
-  let lastPageEvents: unknown[] = page1Events
   let truncatedAtCap = false
 
   for (let page = 0; page < BOT_ITEM_SHOW_MAX_EXTRA_PAGES && cursor; page += 1) {
@@ -2100,19 +2099,33 @@ export async function fetchBotItemShowRawLocal(
     seenCursors.add(cursor)
     let nextPayload: {
       ok?: unknown
+      error?: unknown
       result?: { item?: Record<string, unknown>; events?: unknown[]; nextCursor?: unknown }
     } | null
     try {
       nextPayload = (await runShow(cursor)) as typeof nextPayload
-    } catch {
-      break
+    } catch (err) {
+      // Fail-closed: never return an incomplete prefix that could resurrect an ancient page-1 ask.
+      return {
+        ok: false,
+        error: extractCliErrorMessage(err) || 'Failed to paginate bot item show events'
+      }
     }
-    if (!nextPayload || nextPayload.ok !== true || !nextPayload.result) break
+    if (
+      !nextPayload ||
+      nextPayload.ok !== true ||
+      !nextPayload.result ||
+      !Array.isArray(nextPayload.result.events)
+    ) {
+      return {
+        ok: false,
+        error: extractCliErrorMessage(nextPayload?.error) || 'Incomplete bot item show page'
+      }
+    }
     if (nextPayload.result.item && typeof nextPayload.result.item === 'object') {
       latestItem = nextPayload.result.item
     }
-    const nextEvents = Array.isArray(nextPayload.result.events) ? nextPayload.result.events : []
-    lastPageEvents = nextEvents
+    const nextEvents = nextPayload.result.events
     appendUniqueRawEvents(mergedEvents, nextEvents, seenEventIds)
     cursor = normalizeSafeCliCursor(nextPayload.result.nextCursor)
     if (page === BOT_ITEM_SHOW_MAX_EXTRA_PAGES - 1 && cursor && !seenCursors.has(cursor)) {
@@ -2122,6 +2135,7 @@ export async function fetchBotItemShowRawLocal(
 
   // If more pages remain beyond the cap, attempt one tail jump via lastEventId and return ONLY
   // tail events so reverse-scan never crosses an unfetched gap into ancient page-1 events.
+  // If tail-jump is unavailable or fails, return `events: []` (safe fallback to item.question.text).
   if (truncatedAtCap) {
     const rawLastEventId =
       typeof latestItem.lastEventId === 'string' ? latestItem.lastEventId.trim() : ''
@@ -2154,7 +2168,7 @@ export async function fetchBotItemShowRawLocal(
             }
           }
         } catch {
-          // Fall through to lastPageEvents below
+          // Fall through to empty events below (never return middle-page events)
         }
       }
     }
@@ -2163,7 +2177,7 @@ export async function fetchBotItemShowRawLocal(
       result: {
         ...page1.result,
         item: latestItem,
-        events: lastPageEvents
+        events: []
       }
     }
   }

@@ -1268,8 +1268,26 @@ export class BotFleetApp {
     }
   }
 
+  private syncOpenChatsCountCacheFromSnapshot(
+    prevBots: readonly FleetBotNode[] | undefined,
+    nextBots: readonly FleetBotNode[]
+  ): void {
+    const prevById = new Map<string, number | undefined>()
+    if (prevBots) {
+      for (const b of prevBots) prevById.set(b.id, b.openChatsCount)
+    }
+    for (const bot of nextBots) {
+      if (typeof bot.openChatsCount !== 'number') continue
+      if (!prevById.has(bot.id) || bot.openChatsCount !== prevById.get(bot.id)) {
+        this.openChatsCountCache.set(bot.id, bot.openChatsCount)
+      }
+    }
+  }
+
   private finishLoading(snap: FleetSnapshot): void {
+    const prevBots = this.snapshot?.bots
     this.snapshot = snap
+    this.syncOpenChatsCountCacheFromSnapshot(prevBots, snap.bots)
     this.nyReplyStore.syncWithBots(snap.bots)
     this.applyThemeToDocument(snap.theme)
     this.viewMode = validateFleetViewMode(snap.viewMode)
@@ -1375,7 +1393,9 @@ export class BotFleetApp {
         void orca.plugin
           .request('fleet.connect', { visible: true })
           .then((snap) => {
+            const prevBots = this.snapshot?.bots
             this.snapshot = snap
+            this.syncOpenChatsCountCacheFromSnapshot(prevBots, snap.bots)
             this.nyReplyStore.syncWithBots(snap.bots)
             this.applyThemeToDocument(snap.theme)
             this.viewMode = validateFleetViewMode(snap.viewMode)
@@ -1444,9 +1464,16 @@ export class BotFleetApp {
 
     let announcedBot: { name: string; count: number } | null = null
     for (const updated of patch.updatedBots) {
+      const prevBot = botMap.get(updated.id)
       const prevCount = prevNeedsYouById.get(updated.id) ?? 0
       if (updated.needsYouCount > prevCount) {
         announcedBot = { name: updated.name, count: updated.needsYouCount }
+      }
+      if (
+        typeof updated.openChatsCount === 'number' &&
+        updated.openChatsCount !== prevBot?.openChatsCount
+      ) {
+        this.openChatsCountCache.set(updated.id, updated.openChatsCount)
       }
       botMap.set(updated.id, updated)
       const cached = this.avatarCache.get(updated.id)

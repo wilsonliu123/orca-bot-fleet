@@ -1609,5 +1609,233 @@ describe('PR-A Orca 1.4.327 API/CLI zero-permission robustness & speed optimizat
         g.HTMLElement = prev.el
       }
     })
+
+    it('Path B fails closed on page-2 error and falls back to empty events on tail-jump failure (never resurrecting old ask)', async () => {
+      // Case 1: Page 2 throws -> fail-closed (ok: false, cli_error), never resurrects page-1 ask
+      const rErr = new BoundedCliRunner({
+        execFn: async (args) => {
+          if (!args.includes('--after')) {
+            return {
+              ok: true,
+              result: {
+                item: {
+                  number: 401,
+                  status: 'needs_you',
+                  version: 3,
+                  owner: { botId: 'b1' },
+                  question: { text: 'Latest fallback' }
+                },
+                events: [
+                  {
+                    id: 'e1',
+                    kind: 'asked',
+                    actor: { kind: 'bot' },
+                    data: {
+                      ask: {
+                        questions: [{ prompt: 'STALE PAGE 1', multi: false, options: [{ label: 'Bad', detail: '' }] }]
+                      }
+                    }
+                  }
+                ],
+                nextCursor: 'e50'
+              }
+            }
+          }
+          throw new Error('page 2 timeout')
+        }
+      })
+      try {
+        const raw = await orcaCliMod.fetchBotItemShowRawLocal(rErr, 401)
+        const parsed = needsYouMod.parseBotItemDetail(raw, 'b1', 401)
+        assert.equal(parsed.ok, false, 'Mid-pagination failure must fail closed')
+        if (!parsed.ok) assert.equal(parsed.code, 'cli_error')
+      } finally {
+        rErr.dispose()
+      }
+
+      // Case 2: Hits cap (>10 pages) and tail-jump throws -> returns events:[] -> safe free_text fallback (never middle-page ask)
+      let page = 0
+      const rCapFail = new BoundedCliRunner({
+        execFn: async (args) => {
+          page += 1
+          const after = args.includes('--after') ? args[args.indexOf('--after') + 1] : null
+          if (after === 'e950') {
+            throw new Error('tail jump failed')
+          }
+          return {
+            ok: true,
+            result: {
+              item: {
+                number: 402,
+                status: 'needs_you',
+                version: 7,
+                owner: { botId: 'b1' },
+                question: { text: 'Fallback question text' },
+                lastEventId: 'e1000'
+              },
+              events: [
+                {
+                  id: `e${page * 10}`,
+                  kind: 'asked',
+                  actor: { kind: 'bot' },
+                  data: {
+                    ask: {
+                      questions: [{ prompt: `MIDDLE PAGE ${page}`, multi: false, options: [{ label: 'Stale', detail: '' }] }]
+                    }
+                  }
+                }
+              ],
+              nextCursor: `e${page * 50}`
+            }
+          }
+        }
+      })
+      try {
+        const raw = await orcaCliMod.fetchBotItemShowRawLocal(rCapFail, 402)
+        const parsed = needsYouMod.parseBotItemDetail(raw, 'b1', 402) as FleetItemDetailSuccess
+        assert.equal(parsed.ok, true)
+        assert.equal(parsed.mode, 'free_text', 'Failed tail-jump must NOT expose middle-page structured ask')
+        assert.equal(parsed.context, 'Fallback question text')
+      } finally {
+        rCapFail.dispose()
+      }
+    })
+
+    it('syncs openChatsCount in getBotChats and refreshes openChatsCountCache on subsequent fleet.patch', async () => {
+      // 1. Worker side: getBotChats writes openChats.length back to bot.openChatsCount
+      const nowRef = { value: BASE_NOW }
+      await withTempFleetEngine(
+        [{ id: 'bot-cnt', dir: 'cnt', name: 'Count Bot' }],
+        nowRef,
+        async (args) => {
+          if (args[0] === 'bot' && args[1] === 'chats' && args[2] !== 'close') {
+            return {
+              ok: true,
+              result: {
+                chats: [
+                  { id: 'c-home', title: 'Home', home: true, closed: false, lastActivityAt: BASE_NOW },
+                  { id: 'c-side-1', title: 'Side 1', home: false, closed: false, lastActivityAt: BASE_NOW },
+                  { id: 'c-side-2', title: 'Side 2', home: false, closed: false, lastActivityAt: BASE_NOW }
+                ]
+              }
+            }
+          }
+          return { ok: true, result: { worktrees: [], workers: [], items: [], messages: [], bots: [] } }
+        },
+        async ({ engine, request }) => {
+          await request('fleet.connect', { visible: true })
+          await request('fleet.botChats', { botId: 'bot-cnt' })
+          const snap = engine.buildSnapshot()
+          const bot = snap.bots.find((b) => b.id === 'bot-cnt')
+          assert.equal(bot?.openChatsCount, 3, 'getBotChats must sync bot.openChatsCount')
+        }
+      )
+
+      // 2. Panel side: drawer sets openChatsCountCache=1, then fleet.patch updates openChatsCount=4 -> cache refreshes to 4
+      const appMod = await import('./panel/app.ts')
+      const BotFleetAppCtor = (appMod as unknown as { BotFleetApp?: new (root: HTMLElement) => unknown })
+        .BotFleetApp
+      assert.ok(BotFleetAppCtor, 'Expected BotFleetApp export from src/panel/app.ts')
+      {
+        const fakeCache = new Map<string, number>([['bot-cnt', 1]])
+        const fakeApp = Object.create(BotFleetAppCtor!.prototype) as {
+          snapshot: FleetSnapshot | null
+          openChatsCountCache: Map<string, number>
+          avatarCache: Map<string, unknown>
+          selectedGroupFilter: string | null
+          theme: string
+          viewMode: string
+          cardDetail: {
+            isOpen: () => boolean
+            getOpenBotId: () => string | null
+            updateBotData: () => void
+          }
+          nyReplyStore: { syncWithBots: () => void }
+          shouldDeferLiveRender: () => boolean
+          scheduleRender: () => void
+          scheduleJustFinishedFades: () => void
+          applyPatch: (patch: unknown) => void
+        }
+        const baseBot: FleetBotNode = {
+          id: 'bot-cnt',
+          dirName: 'cnt',
+          name: 'Count Bot',
+          agent: 'antigravity',
+          workspaceListId: 'ws-cnt',
+          path: '/bots/cnt',
+          avatarKey: null,
+          avatarColor: '#3b82f6',
+          groupId: 'grp-project',
+          groupLocked: false,
+          state: 'idle',
+          unread: false,
+          needsYouCount: 0,
+          needsYouItems: [],
+          waitingCount: 0,
+          plannedCount: 0,
+          inProgressCount: 0,
+          waitingLabel: null,
+          peerEdges: [],
+          runningWorkerCount: 0,
+          workers: [],
+          lastActivityAt: BASE_NOW,
+          justFinishedAt: null,
+          specialty: '',
+          openChatsCount: 1
+        }
+        fakeApp.snapshot = {
+          seq: 1,
+          generatedAt: BASE_NOW,
+          groups: [{ id: 'grp-project', name: 'Project', order: 0, isCustom: false }],
+          bots: [baseBot],
+          recentCompletions: [],
+          summary: {
+            totalBots: 1,
+            needsYouBots: 0,
+            needsYouItems: 0,
+            runningBots: 0,
+            runningWorkers: 0,
+            waitingBots: 0,
+            justFinishedBots: 0,
+            plannedBots: 0,
+            errorBots: 0
+          },
+          autoBannerVisible: false,
+          expandedGroupId: null,
+          ownerAvatarDataUrl: null,
+          theme: 'follow',
+          viewMode: 'deck',
+          degraded: { cliUnavailable: false, walWatcherActive: true }
+        }
+        fakeApp.openChatsCountCache = fakeCache
+        fakeApp.avatarCache = new Map()
+        fakeApp.selectedGroupFilter = null
+        fakeApp.theme = 'follow'
+        fakeApp.viewMode = 'deck'
+        fakeApp.cardDetail = {
+          isOpen: () => false,
+          getOpenBotId: () => null,
+          updateBotData: () => {}
+        }
+        fakeApp.nyReplyStore = { syncWithBots: () => {} }
+        fakeApp.shouldDeferLiveRender = () => false
+        fakeApp.scheduleRender = () => {}
+        fakeApp.scheduleJustFinishedFades = () => {}
+
+        fakeApp.applyPatch({
+          seq: 2,
+          generatedAt: BASE_NOW + 60_000,
+          updatedBots: [{ ...baseBot, openChatsCount: 4 }],
+          removedBotIds: [],
+          summary: fakeApp.snapshot.summary
+        })
+
+        assert.equal(
+          fakeApp.openChatsCountCache.get('bot-cnt'),
+          4,
+          'fleet.patch with changed openChatsCount must refresh cached count instead of staying locked at 1'
+        )
+      }
+    })
   })
 })

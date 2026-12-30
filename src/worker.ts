@@ -3741,6 +3741,11 @@ export class FleetEngine {
         collabChatIds
       })
 
+      if (bot.openChatsCount !== openChats.length) {
+        bot.openChatsCount = openChats.length
+        this.markBotDirty(botId)
+      }
+
       return {
         ok: true,
         botId,
