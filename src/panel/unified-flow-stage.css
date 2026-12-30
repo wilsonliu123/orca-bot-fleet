@@ -2,7 +2,7 @@
  * Item 1187 PR 1: Unified "Flow on Top, List Below" Single View
  * - 38:62 relaxed default split + draggable 2px CNC chamfer seam + optical detent
  * - 5-theme continuous tonal aluminum chassis (3 light selectors zero dark blocks)
- * - Strictly 0 backdrop-filter, 0 transition-all, 0 feGaussianBlur, 0 dashed borders
+ * - Strictly 0 backdrop-filter, 0 unscoped transitions, 0 feGaussianBlur, 0 dashed borders
  * ============================================================================ */
 
 :root {
@@ -548,14 +548,15 @@ html[data-bf-theme="cvd"] .cnc-top {
 html[data-bf-theme="cvd"] .cnc-core {
   stroke: #cbd5e1;
   stroke-width: 2.5;
+  stroke-linecap: butt;
 }
 
 html[data-bf-theme="cvd"] .cnc-core.d-ny {
-  stroke-dasharray: 3 2;
+  stroke-dasharray: 4 3;
 }
 
 html[data-bf-theme="cvd"] .cnc-core.d-err {
-  stroke-dasharray: 6 2 2 2;
+  stroke-dasharray: 7 3 2 3;
 }
 
 html[data-bf-theme="cvd"] .cnc-core.d-wait {
@@ -563,7 +564,7 @@ html[data-bf-theme="cvd"] .cnc-core.d-wait {
 }
 
 html[data-bf-theme="cvd"] .cnc-core.d-done {
-  stroke-dasharray: 2 3;
+  stroke-dasharray: 2 4;
 }
 
 .cnc-return-glow {
