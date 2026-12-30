@@ -56,6 +56,8 @@ export interface SessionLookupEntry {
   updatedAt: number
   paneKey?: string | null
   hasActiveChildWorker?: boolean
+  originChatId?: string | null
+  dispatchId?: string | null
 }
 
 export interface WorktreeAgentSessionInput {
@@ -77,6 +79,8 @@ export interface WorktreePsSessionInput {
 export interface OrchestrationWorkerLookupInput {
   terminal: string | null
   workspacePath: string
+  dispatchId?: string | null
+  originChatId?: string | null
   state?: string
   outcome?: string | null
   liveness?: string | null
@@ -774,6 +778,14 @@ function normalizeOrchWorkerRunState(
   return fallbackState
 }
 
+function normalizeSourceChatId(raw: string | null | undefined): string | null {
+  if (typeof raw !== 'string') return null
+  const trimmed = raw.trim()
+  if (!trimmed) return null
+  const stripped = trimmed.replace(/^chat:/i, '').trim()
+  return stripped.length > 0 ? stripped : null
+}
+
 /**
  * Reverse-maps `structworker_<uuid>` terminal addresses to their owning Bot using
  * already-fetched `orchWorkers` and `worktree ps` tables (zero extra CLI calls).
@@ -790,9 +802,20 @@ export function buildWorkerOwnerLookup(
     sessionLookup ??
     buildSessionLookupFromWorktreePs(worktrees, botIdByPath, botIdByNameLower, botNameById)
 
+  const sessionLookupLower = new Map<string, SessionLookupEntry>()
+  for (const [sid, entry] of resolvedSessionLookup.entries()) {
+    sessionLookupLower.set(sid.toLowerCase(), entry)
+  }
+
   const worktreeMetaByPath = new Map<
     string,
-    { botId: string; botName: string; state: WorkerRunState; updatedAt: number }
+    {
+      botId: string
+      botName: string
+      state: WorkerRunState
+      updatedAt: number
+      originChatId: string | null
+    }
   >()
   for (const wt of worktrees) {
     const owner = resolveWorktreeWorkerOwnerBot({
@@ -812,7 +835,8 @@ export function buildWorkerOwnerLookup(
       botId: owner.botId,
       botName: owner.botName,
       state: deriveWorktreeState(wt),
-      updatedAt: maxAgentTs
+      updatedAt: maxAgentTs,
+      originChatId: normalizeSourceChatId(owner.originChatId)
     })
   }
 
@@ -821,18 +845,32 @@ export function buildWorkerOwnerLookup(
     const workerId = extractStructWorkerId(ow.terminal)
     if (!workerId) continue
     const wtMeta = worktreeMetaByPath.get(ow.workspacePath)
-    const botId = wtMeta?.botId ?? botIdByPath.get(ow.workspacePath)
+    const normOriginChatId = normalizeSourceChatId(ow.originChatId)
+    const originSession = normOriginChatId
+      ? (resolvedSessionLookup.get(normOriginChatId) ??
+          sessionLookupLower.get(normOriginChatId.toLowerCase()) ??
+          null)
+      : null
+    const botId = wtMeta?.botId ?? botIdByPath.get(ow.workspacePath) ?? originSession?.botId
     if (!botId) continue
-    const botName = wtMeta?.botName ?? botNameById.get(botId) ?? botId
+    const botName =
+      wtMeta?.botName ?? originSession?.botName ?? botNameById.get(botId) ?? botId
     const state = normalizeOrchWorkerRunState(ow, wtMeta?.state ?? 'done')
-    const updatedAt = wtMeta?.updatedAt ?? 0
+    const updatedAt = wtMeta?.updatedAt ?? originSession?.updatedAt ?? 0
+    const originChatId = normOriginChatId ?? wtMeta?.originChatId ?? null
+    const dispatchId =
+      typeof ow.dispatchId === 'string' && ow.dispatchId.trim().length > 0
+        ? ow.dispatchId.trim()
+        : null
 
     const next: SessionLookupEntry = {
       botId,
       botName,
       sessionId: workerId,
       state,
-      updatedAt
+      updatedAt,
+      ...(originChatId ? { originChatId } : {}),
+      ...(dispatchId ? { dispatchId } : {})
     }
     const existing = lookup.get(workerId)
     if (
@@ -840,7 +878,20 @@ export function buildWorkerOwnerLookup(
       rankSessionState(next.state) > rankSessionState(existing.state) ||
       next.updatedAt > existing.updatedAt
     ) {
+      if (existing?.originChatId && !next.originChatId) {
+        next.originChatId = existing.originChatId
+      }
+      if (existing?.dispatchId && !next.dispatchId) {
+        next.dispatchId = existing.dispatchId
+      }
       lookup.set(workerId, next)
+    } else {
+      if (!existing.originChatId && next.originChatId) {
+        existing.originChatId = next.originChatId
+      }
+      if (!existing.dispatchId && next.dispatchId) {
+        existing.dispatchId = next.dispatchId
+      }
     }
   }
   return lookup
@@ -935,7 +986,10 @@ export function resolveCollabGraphWithMeta(
       map = new Map()
       edgesByBot.set(botId, map)
     }
-    const key = `${edge.direction}:${edge.peerBotId}:${edge.targetChatId ?? ''}`
+    const key =
+      edge.direction === 'outbound'
+        ? `${edge.direction}:${edge.peerBotId}:${edge.targetChatId ?? ''}:${edge.sourceDispatchId ?? ''}:${edge.sourceChatId ?? ''}`
+        : `${edge.direction}:${edge.peerBotId}:${edge.targetChatId ?? ''}`
     const existing = map.get(key)
     if (!existing) {
       map.set(key, { edge, order })
@@ -954,16 +1008,37 @@ export function resolveCollabGraphWithMeta(
 
   const resolveEndpoint = (
     address: string
-  ): { entry: SessionLookupEntry; chatId: string | null } | null => {
+  ): {
+    entry: SessionLookupEntry
+    chatId: string | null
+    sourceChatId: string | null
+    sourceDispatchId: string | null
+  } | null => {
     const sessionUuid = extractOrcaSessionUuid(address)
     if (sessionUuid) {
       const entry = sessionLookup.get(sessionUuid)
-      return entry ? { entry, chatId: sessionUuid } : null
+      if (!entry) return null
+      return {
+        entry,
+        chatId: sessionUuid,
+        sourceChatId: normalizeSourceChatId(sessionUuid),
+        sourceDispatchId: null
+      }
     }
     const workerId = extractStructWorkerId(address)
     if (workerId && workerOwnerLookup) {
       const entry = workerOwnerLookup.get(workerId)
-      return entry ? { entry, chatId: null } : null
+      if (!entry) return null
+      const sourceDispatchId =
+        typeof entry.dispatchId === 'string' && entry.dispatchId.trim().length > 0
+          ? entry.dispatchId.trim()
+          : null
+      return {
+        entry,
+        chatId: null,
+        sourceChatId: normalizeSourceChatId(entry.originChatId),
+        sourceDispatchId
+      }
     }
     return null
   }
@@ -1096,6 +1171,13 @@ export function resolveCollabGraphWithMeta(
     const updatedAtField =
       kind === 'recent' && recentUpdatedAt !== undefined ? { updatedAt: recentUpdatedAt } : {}
 
+    const sourceEvidenceFields = {
+      ...(fromResolved.sourceChatId ? { sourceChatId: fromResolved.sourceChatId } : {}),
+      ...(fromResolved.sourceDispatchId
+        ? { sourceDispatchId: fromResolved.sourceDispatchId }
+        : {})
+    }
+
     upsertEdge(
       fromEntry.botId,
       {
@@ -1105,7 +1187,8 @@ export function resolveCollabGraphWithMeta(
         kind,
         targetChatId,
         topicShort,
-        ...updatedAtField
+        ...updatedAtField,
+        ...sourceEvidenceFields
       },
       i
     )

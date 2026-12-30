@@ -1,4 +1,5 @@
 import type {
+  BotState,
   FleetAutomationItem,
   FleetBotNode,
   FleetKanbanBotData,
@@ -38,6 +39,7 @@ export interface BotKanbanColumns {
   planned: KanbanCard[]
   active: KanbanCard[]
   done: KanbanCard[]
+  unattributed: KanbanCard[]
 }
 
 export interface BuildBotKanbanColumnsInput {
@@ -46,6 +48,7 @@ export interface BuildBotKanbanColumnsInput {
   automations?: readonly FleetAutomationItem[]
   doneItems?: readonly FleetKanbanDoneItem[]
   activeChatSessionId?: string | null
+  peerStateByBotId?: ReadonlyMap<string, BotState>
 }
 
 function normalizeChatSessionId(raw: string | null | undefined): string | null {
@@ -86,8 +89,23 @@ function isHomeChatItem(item: FleetKanbanItem): boolean {
   return typeof item.chatKind === 'string' && item.chatKind.trim().toLowerCase() === 'home'
 }
 
+function getPeerHolderPriority(state: BotState | undefined): number {
+  if (state === 'needs_you' || state === 'running_needs_you') return 0
+  if (state === 'error') return 1
+  if (state === 'running') return 2
+  if (state === 'waiting') return 3
+  return 4
+}
+
 export function buildBotKanbanColumns(input: BuildBotKanbanColumnsInput): BotKanbanColumns {
-  const { bot, botData, automations = [], doneItems = [], activeChatSessionId = null } = input
+  const {
+    bot,
+    botData,
+    automations = [],
+    doneItems = [],
+    activeChatSessionId = null,
+    peerStateByBotId
+  } = input
 
   // 1. Planned column: planned items + enabled automations for this bot
   const planned: KanbanCard[] = []
@@ -131,7 +149,6 @@ export function buildBotKanbanColumns(input: BuildBotKanbanColumnsInput): BotKan
 
   // 3. Active column: needs_you, in_progress, waiting items + conservative worker & peerEdge assembly
   const activeItemCards: KanbanCard[] = []
-  const waitingItemCards: KanbanCard[] = []
   const seenItemUids = new Set<string>()
   let inProgressItemCount = 0
 
@@ -149,9 +166,7 @@ export function buildBotKanbanColumns(input: BuildBotKanbanColumnsInput): BotKan
       attachedPeerEdges: []
     }
     activeItemCards.push(card)
-    if (tier === 'waiting') {
-      waitingItemCards.push(card)
-    } else if (item.status === 'in_progress') {
+    if (item.status === 'in_progress') {
       inProgressItemCount += 1
     }
   }
@@ -196,8 +211,9 @@ export function buildBotKanbanColumns(input: BuildBotKanbanColumnsInput): BotKan
     }
   }
 
-  // Attach workers by exact dispatchId or unique non-Home originChatId; keep all unmatched workers as synthetic cards
-  const syntheticCards: KanbanCard[] = []
+  // Attach workers by exact dispatchId or unique non-Home originChatId; route unmatched workers exclusively to unattributed
+  const syntheticBotCards: KanbanCard[] = []
+  const unattributedCards: KanbanCard[] = []
   const activeWorkers = bot.workers.filter((w) => w.state !== 'done')
 
   for (const worker of activeWorkers) {
@@ -221,7 +237,7 @@ export function buildBotKanbanColumns(input: BuildBotKanbanColumnsInput): BotKan
     if (matchedCard) {
       matchedCard.attachedWorkers.push(worker)
     } else {
-      syntheticCards.push({
+      unattributedCards.push({
         id: `worker:${worker.id}`,
         column: 'active',
         origin: 'synthetic_worker',
@@ -234,36 +250,40 @@ export function buildBotKanbanColumns(input: BuildBotKanbanColumnsInput): BotKan
     }
   }
 
-  // Attach outbound pending peerEdges to matching waiting items or emit synthetic_peer_wait cards
+  // 100% strong-evidence outbound pending peerEdge attribution (zero guessing across in_progress / needs_you / waiting):
+  // 1. Exact sourceDispatchId hitting any item.dispatchRefs[]
+  // 2. Normalized sourceChatId hitting uniqueNonHomeByChatId (Home & ambiguous non-Home excluded)
+  // Unmatched edges go exclusively to unattributed (never mixed into active)
   for (const edge of bot.peerEdges) {
     if (edge.direction !== 'outbound' || edge.kind !== 'pending') continue
 
-    const normTargetChat = normalizeChatSessionId(edge.targetChatId)
-    let matchedWaitCard: KanbanCard | null = null
+    const srcDispatch =
+      typeof edge.sourceDispatchId === 'string' ? edge.sourceDispatchId.trim() : ''
+    let matchedCard: KanbanCard | null = null
 
-    if (normTargetChat) {
-      matchedWaitCard =
-        waitingItemCards.find((c) => normalizeChatSessionId(c.item?.chatId) === normTargetChat) ??
-        null
+    if (srcDispatch) {
+      matchedCard = itemByDispatchRef.get(srcDispatch) ?? null
     }
 
-    if (!matchedWaitCard) {
-      const peerNameLower = edge.peerBotName.trim().toLowerCase()
-      if (peerNameLower) {
-        matchedWaitCard =
-          waitingItemCards.find((c) =>
-            (c.item?.waitText ?? '').toLowerCase().includes(peerNameLower)
-          ) ??
-          waitingItemCards.find((c) => c.title.toLowerCase().includes(peerNameLower)) ??
-          null
+    if (!matchedCard) {
+      const normSrcChat = normalizeChatSessionId(edge.sourceChatId)
+      if (normSrcChat) {
+        const uniqueCandidate = uniqueNonHomeByChatId.get(normSrcChat)
+        if (uniqueCandidate) {
+          matchedCard = uniqueCandidate
+        }
       }
     }
 
-    if (matchedWaitCard) {
-      matchedWaitCard.attachedPeerEdges.push(edge)
+    if (matchedCard) {
+      matchedCard.attachedPeerEdges.push(edge)
     } else {
-      syntheticCards.push({
-        id: `peer_wait:${edge.peerBotId}:${normTargetChat ?? edge.topicShort}`,
+      const normTargetChat = normalizeChatSessionId(edge.targetChatId)
+      const srcKey = srcDispatch || normalizeChatSessionId(edge.sourceChatId)
+      unattributedCards.push({
+        id: srcKey
+          ? `peer_wait:${edge.peerBotId}:${normTargetChat ?? edge.topicShort}:${srcKey}`
+          : `peer_wait:${edge.peerBotId}:${normTargetChat ?? edge.topicShort}`,
         column: 'active',
         origin: 'synthetic_peer_wait',
         title: edge.topicShort ? `${edge.peerBotName}: ${edge.topicShort}` : edge.peerBotName,
@@ -272,6 +292,17 @@ export function buildBotKanbanColumns(input: BuildBotKanbanColumnsInput): BotKan
         attachedPeerEdges: [],
         peerEdge: edge
       })
+    }
+  }
+
+  // Prioritize all retained concurrent outbound peer holders by peer state (needs_you > error > running > waiting)
+  for (const card of activeItemCards) {
+    if (card.attachedPeerEdges.length > 1) {
+      card.attachedPeerEdges.sort(
+        (a, b) =>
+          getPeerHolderPriority(peerStateByBotId?.get(a.peerBotId)) -
+          getPeerHolderPriority(peerStateByBotId?.get(b.peerBotId))
+      )
     }
   }
 
@@ -301,7 +332,7 @@ export function buildBotKanbanColumns(input: BuildBotKanbanColumnsInput): BotKan
     }
 
     if (shouldEmitSyntheticBot) {
-      syntheticCards.push({
+      syntheticBotCards.push({
         id: `bot:${bot.id}`,
         column: 'active',
         origin: 'synthetic_bot',
@@ -314,14 +345,18 @@ export function buildBotKanbanColumns(input: BuildBotKanbanColumnsInput): BotKan
   }
 
   // Strict 3-tier active sorting: needs_you/error (0) -> running/synth (1) -> waiting (2)
-  const active = [...activeItemCards, ...syntheticCards].sort(
-    (a, b) => getActiveTierRank(a.tier) - getActiveTierRank(b.tier) || getActiveSubRank(a) - getActiveSubRank(b)
-  )
+  const sortActiveCards = (a: KanbanCard, b: KanbanCard): number =>
+    getActiveTierRank(a.tier) - getActiveTierRank(b.tier) ||
+    getActiveSubRank(a) - getActiveSubRank(b)
+
+  const active = [...activeItemCards, ...syntheticBotCards].sort(sortActiveCards)
+  const unattributed = [...unattributedCards].sort(sortActiveCards)
 
   return {
     botId: bot.id,
     planned,
     active,
-    done
+    done,
+    unattributed
   }
 }

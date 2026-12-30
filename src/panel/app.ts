@@ -857,6 +857,9 @@ export class BotFleetApp {
       onFocusWorker: (botId, workerId) => {
         void this.focusWorker(botId, workerId)
       },
+      onFocusPeerCollab: (helperBotId, targetChatId, topicShort) => {
+        void this.focusPeerCollab(helperBotId, targetChatId, topicShort)
+      },
       onFocusCompletion: (completionId) => {
         void this.focusCompletion(completionId)
       },
@@ -969,6 +972,10 @@ export class BotFleetApp {
   }
 
   init(): void {
+    void this.mount()
+  }
+
+  async mount(): Promise<void> {
     this.syncLocale()
     this.syncFestiveSeason(true)
     this.applyThemeToDocument(this.theme)
@@ -978,7 +985,11 @@ export class BotFleetApp {
     this.subscribeWorkerEvents()
     this.startLoadingSkeletonTimer()
     this.startHeartbeat()
-    void this.connectAndLoad()
+    await this.connectAndLoad()
+  }
+
+  dispose(): void {
+    this.destroy()
   }
 
   destroy(): void {

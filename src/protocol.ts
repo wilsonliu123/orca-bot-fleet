@@ -258,6 +258,8 @@ export interface FleetPeerEdge {
   targetChatId: string | null
   topicShort: string
   updatedAt?: number | null
+  sourceChatId?: string | null
+  sourceDispatchId?: string | null
 }
 
 export interface FleetWaitingDetailItem {

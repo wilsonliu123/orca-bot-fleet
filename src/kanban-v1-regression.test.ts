@@ -583,10 +583,24 @@ describe('Item 1051 V1 Kanban PR-Review R1 Regression Guards', () => {
     })
   })
 
-  it('R1.3 does not hijack Enter/Space keydown on nested [data-kanban-row-bot] button inside task row', async () => {
+  it('R1.3 does not hijack Enter/Space keydown on nested holder button inside task row', async () => {
     await withMiniDom({ width: 820 }, async ({ host }) => {
       const group = makeGroup()
-      const botA = makeBot('bot-kb', 'Keyboard Bot', 'running')
+      const botA: FleetBotNode = {
+        ...makeBot('bot-kb', 'Keyboard Bot', 'running'),
+        peerEdges: [
+          {
+            peerBotId: 'bot-peer-kb',
+            peerBotName: 'Peer KB',
+            direction: 'outbound',
+            kind: 'pending',
+            targetChatId: 'chat-peer-kb',
+            sourceChatId: 'chat-bot-kb',
+            topicShort: 'Keyboard check'
+          }
+        ]
+      }
+      const botPeer = makeBot('bot-peer-kb', 'Peer KB', 'running')
       const msg = getMessages('zh-TW')
       let detailOpens = 0
 
@@ -596,7 +610,10 @@ describe('Item 1051 V1 Kanban PR-Review R1 Regression Guards', () => {
         fetchKanbanData: async (): Promise<FleetKanbanDataResponse> => ({
           generatedAt: BASE_NOW,
           seq: 20,
-          bots: { 'bot-kb': makeBotData('bot-kb', 'Keyboard Navigation Task') },
+          bots: {
+            'bot-kb': makeBotData('bot-kb', 'Keyboard Navigation Task'),
+            'bot-peer-kb': makeBotData('bot-peer-kb')
+          },
           automations: [],
           automationsStatus: 'empty'
         }),
@@ -605,21 +622,22 @@ describe('Item 1051 V1 Kanban PR-Review R1 Regression Guards', () => {
         onOpenBotDetail: () => {
           detailOpens += 1
         },
+        onFocusPeerCollab: () => {},
         prefersReducedMotion: () => true
       })
 
       try {
-        ctrl.update({ groups: [group], bots: [botA], seq: 20, width: 820, locale: 'zh-TW', msg })
+        ctrl.update({ groups: [group], bots: [botA, botPeer], seq: 20, width: 820, locale: 'zh-TW', msg })
         await new Promise((r) => setTimeout(r, 220))
 
-        const rowBotBtn = host.querySelector('[data-kanban-row-bot="bot-kb"]')
-        assert.ok(rowBotBtn, 'Expected nested [data-kanban-row-bot="bot-kb"] in overview row')
+        const nestedBtn = host.querySelector('button[data-kanban-holder-btn="bot-peer-kb"]')
+        assert.ok(nestedBtn, 'Expected nested holder button[data-kanban-holder-btn="bot-peer-kb"] in active row')
 
-        const enterRes = rowBotBtn!.dispatch('keydown', { key: 'Enter' })
-        const spaceRes = rowBotBtn!.dispatch('keydown', { key: ' ' })
+        const enterRes = nestedBtn!.dispatch('keydown', { key: 'Enter' })
+        const spaceRes = nestedBtn!.dispatch('keydown', { key: ' ' })
         assert.equal(enterRes.defaultPrevented, false, 'Parent row must NOT preventDefault Enter on nested button')
         assert.equal(spaceRes.defaultPrevented, false, 'Parent row must NOT preventDefault Space on nested button')
-        assert.equal(detailOpens, 0, 'Keydown on nested bot micro-badge must NOT activate parent row')
+        assert.equal(detailOpens, 0, 'Keydown on nested holder button must NOT activate parent row')
 
         // Direct Enter on the row itself still activates the row
         const row = host.querySelector('[data-kanban-card]')!

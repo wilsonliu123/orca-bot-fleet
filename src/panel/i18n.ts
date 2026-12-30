@@ -395,6 +395,13 @@ export interface UiMessages {
   kanbanScheduleDaily: (times: string) => string
   kanbanScheduleEveryMinutes: (minutes: number) => string
   kanbanScheduleWeekdays: (time: string) => string
+  // Kanban v2: Real-Time Ball Ownership & Cross-Bot Jump
+  kanbanColTask: string
+  kanbanColInitiator: string
+  kanbanColHolder: string
+  kanbanFilterCrossBot: string
+  kanbanUnattributedTitle: string
+  kanbanJumpToast: (peerName: string) => string
   // Item 1092 PR-B: Inline Needs-You Reply across 4 views + Detail Drawer
   nyReplyExpandTooltip: string
   nyReplyCollapseTooltip: string

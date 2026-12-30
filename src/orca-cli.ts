@@ -946,6 +946,28 @@ function extractDispatchRefsFromItemLinks(links: unknown[]): string[] {
   return refs
 }
 
+const SHORT_PR_REF_RE = /^([A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9])?)\/([A-Za-z0-9._-]+)#([1-9]\d*)$/
+
+function parseShortPrRef(ref: string): WorkerPrLink | null {
+  const trimmed = ref.trim()
+  if (!trimmed || trimmed.length > 200) return null
+  const match = SHORT_PR_REF_RE.exec(trimmed)
+  if (!match) return null
+  const [, owner, repo, num] = match
+  if (
+    owner.includes('..') ||
+    repo.includes('..') ||
+    owner === '.' ||
+    repo === '.' ||
+    repo === '..'
+  ) {
+    return null
+  }
+  const url = `https://github.com/${owner}/${repo}/pull/${num}`
+  if (!isSafeExternalUrl(url)) return null
+  return { label: `PR #${num}`, url }
+}
+
 function extractPrLinkFromItemLinks(links: unknown[]): WorkerPrLink | null {
   for (const l of links) {
     if (!l || typeof l !== 'object') continue
@@ -956,6 +978,10 @@ function extractPrLinkFromItemLinks(links: unknown[]): WorkerPrLink | null {
       const mrMatch = ref.match(/\/merge_requests\/(\d+)/)
       if (prMatch) return { label: `PR #${prMatch[1]}`, url: ref }
       if (mrMatch) return { label: `MR !${mrMatch[1]}`, url: ref }
+    }
+    if (linkObj.kind === 'pr') {
+      const shortLink = parseShortPrRef(ref)
+      if (shortLink) return shortLink
     }
   }
   return null
