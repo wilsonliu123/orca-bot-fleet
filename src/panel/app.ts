@@ -2,6 +2,7 @@ import type {} from 'orca/frame'
 import {
   type AvatarPayload,
   FLEET_THEMES,
+  FLEET_VIEW_MODES,
   type FleetBotNode,
   type FleetGroup,
   type FleetGroupsStoreV1,
@@ -69,6 +70,7 @@ import {
   createReplyAssistSvg,
   createSparkleSvg,
   createStandbyIconSvg,
+  createStateMachineViewSvg,
   createThemeIconSvg,
   createTrashSvg,
   createUnlockSvg,
@@ -96,6 +98,7 @@ import { type SquadGraph, buildSquadGraph } from './squad-stage.ts'
 import { OfficeStageController } from './office-stage.ts'
 import { GantryStageController } from './gantry-stage.ts'
 import { KanbanStageController } from './kanban-stage.ts'
+import { StateMachineStageController } from './state-machine-stage.ts'
 import {
   type NeedsYouReplyItemRef,
   NeedsYouReplyStore,
@@ -117,7 +120,7 @@ interface UndoState {
 }
 
 interface PopoverState {
-  kind: 'bot-menu' | 'group-menu' | 'new-group' | 'more-menu' | 'receipt-tray'
+  kind: 'bot-menu' | 'group-menu' | 'new-group' | 'more-menu' | 'receipt-tray' | 'view-mode'
   anchorX: number
   anchorY: number
   botId?: string
@@ -660,6 +663,7 @@ export class BotFleetApp {
   private readonly officeStage: OfficeStageController
   private readonly gantryStage: GantryStageController
   private readonly kanbanStage: KanbanStageController
+  private readonly stateStage: StateMachineStageController
   private readonly nyReplyStore: NeedsYouReplyStore
   private unsubscribeNyStore: (() => void) | null = null
   private lastNyDeckSig = ''
@@ -872,6 +876,40 @@ export class BotFleetApp {
     })
     this.kanbanStage.setHidden(true)
 
+    this.stateStage = new StateMachineStageController(this.stageHost, {
+      populateAvatarSlot: (slot, bot) => this.populateAvatarSlot(slot, bot),
+      fetchStateHistory: () => orca.plugin.request('fleet.stateHistory', undefined),
+      onFocusBot: (bot) => {
+        void this.focusBot(bot)
+      },
+      onFocusNeedsYou: (botId, itemUid, chatId) => {
+        void this.focusNeedsYou(botId, itemUid, chatId)
+      },
+      onFocusPeerCollab: (helperBotId, targetChatId, topicShort) => {
+        void this.focusPeerCollab(helperBotId, targetChatId, topicShort)
+      },
+      onOpenBotDetail: (bot, originEl, options) => this.openBotDetail(bot, originEl, options),
+      onOpenBotMenu: (bot, anchorEl) => {
+        const r = anchorEl.getBoundingClientRect()
+        const shell = this.root.getBoundingClientRect()
+        this.captureOverlayFocus(anchorEl)
+        this.setExclusivePopover({
+          kind: 'bot-menu',
+          anchorX: Math.max(8, r.left - shell.left),
+          anchorY: Math.max(40, r.bottom - shell.top + 4),
+          botId: bot.id
+        })
+        this.render()
+      },
+      onOpenExternalPr: (url) => {
+        this.openExternalPr(url)
+      },
+      nyReplyStore: this.nyReplyStore,
+      prefersReducedMotion: () => prefersReducedMotion(),
+      isCvdTheme: () => this.theme === 'cvd'
+    })
+    this.stateStage.setHidden(true)
+
     this.cardDetail = new CardDetailController(this.detailHost, {
       getViewportSize: () => ({ width: this.width, height: this.height }),
       getShellRect: () => this.root.getBoundingClientRect(),
@@ -922,6 +960,13 @@ export class BotFleetApp {
           return (
             this.stageHost.querySelector<HTMLElement>(`[data-stage-bot-id="${escaped}"]`) ??
             this.stageHost.querySelector<HTMLElement>(`[data-kanban-bot-nav="${escaped}"]`) ??
+            this.stageHost.querySelector<HTMLElement>(`[data-bot-id="${escaped}"]`)
+          )
+        }
+        if (this.viewMode === 'state' && !this.organizeMode) {
+          return (
+            this.stageHost.querySelector<HTMLElement>(`[data-stage-bot-id="${escaped}"]`) ??
+            this.stageHost.querySelector<HTMLElement>(`[data-sm-bot-id="${escaped}"]`) ??
             this.stageHost.querySelector<HTMLElement>(`[data-bot-id="${escaped}"]`)
           )
         }
@@ -1000,6 +1045,7 @@ export class BotFleetApp {
     this.officeStage.dispose()
     this.gantryStage.dispose()
     this.kanbanStage.dispose()
+    this.stateStage.dispose()
     this.clearFestiveExpiryTimer()
     this.clearFadeTimers()
     if (this.undoState) {
@@ -1395,11 +1441,13 @@ export class BotFleetApp {
         this.officeStage.setHidden(true)
         this.gantryStage.setHidden(true)
         this.kanbanStage.setHidden(true)
+        this.stateStage.setHidden(true)
         void orca.plugin.request('fleet.ping', { visible: false }).catch(() => {})
       } else {
         this.officeStage.setHidden(!(this.viewMode === 'office' && !this.organizeMode))
         this.gantryStage.setHidden(!(this.viewMode === 'gantry' && !this.organizeMode))
         this.kanbanStage.setHidden(!(this.viewMode === 'kanban' && !this.organizeMode))
+        this.stateStage.setHidden(!(this.viewMode === 'state' && !this.organizeMode))
         syncLocaleIfChanged()
         void orca.plugin
           .request('fleet.connect', { visible: true })
@@ -1430,6 +1478,7 @@ export class BotFleetApp {
       this.officeStage.dispose()
       this.gantryStage.dispose()
       this.kanbanStage.dispose()
+      this.stateStage.dispose()
       this.clearFestiveExpiryTimer()
       this.clearFadeTimers()
       if (this.undoState) {
@@ -1640,7 +1689,12 @@ export class BotFleetApp {
     document.addEventListener('click', (e) => {
       const target = e.target as HTMLElement | null
       if (!target) return
-      if (this.popover && !target.closest('.bf-popover') && !target.closest('[data-more-menu="1"]')) {
+      if (
+        this.popover &&
+        !target.closest('.bf-popover') &&
+        !target.closest('[data-more-menu="1"]') &&
+        !target.closest('[data-view-mode-toggle="1"]')
+      ) {
         this.popover = null
         this.popoverNeedsFocus = false
         this.render()
@@ -2400,6 +2454,7 @@ export class BotFleetApp {
       this.officeStage.setHidden(true)
       this.gantryStage.setHidden(true)
       this.kanbanStage.setHidden(true)
+      this.stateStage.setHidden(true)
       this.deckHost.hidden = false
       this.deckHost.replaceChildren(errBox)
       return
@@ -2417,12 +2472,17 @@ export class BotFleetApp {
     const showOfficeStage = this.viewMode === 'office' && !this.organizeMode
     const showGantryStage = this.viewMode === 'gantry' && !this.organizeMode
     const showKanbanStage = this.viewMode === 'kanban' && !this.organizeMode
+    const showStateStage = this.viewMode === 'state' && !this.organizeMode
     this.root.classList.toggle('is-office-view', showOfficeStage)
     this.root.classList.toggle('is-gantry-view', showGantryStage)
     this.root.classList.toggle('is-kanban-view', showKanbanStage)
+    this.root.classList.toggle('is-state-view', showStateStage)
 
     const hasBottomDock =
-      !this.organizeMode && !showKanbanStage && shouldShowBottomCompletionsDock(settledCompletions)
+      !this.organizeMode &&
+      !showKanbanStage &&
+      !showStateStage &&
+      shouldShowBottomCompletionsDock(settledCompletions)
     this.root.classList.toggle('has-receipt-dock', hasBottomDock)
     const shouldAnimateDockEntry = hasBottomDock && !this.receiptDockWasVisible
     this.receiptDockWasVisible = hasBottomDock
@@ -2432,6 +2492,7 @@ export class BotFleetApp {
     if (showOfficeStage) {
       this.gantryStage.setHidden(true)
       this.kanbanStage.setHidden(true)
+      this.stateStage.setHidden(true)
       this.deckHost.hidden = true
       this.stageHost.hidden = false
       this.officeStage.setHidden(
@@ -2453,6 +2514,7 @@ export class BotFleetApp {
     } else if (showGantryStage) {
       this.officeStage.setHidden(true)
       this.kanbanStage.setHidden(true)
+      this.stateStage.setHidden(true)
       this.deckHost.hidden = true
       this.stageHost.hidden = false
       this.gantryStage.setHidden(
@@ -2474,6 +2536,7 @@ export class BotFleetApp {
     } else if (showKanbanStage) {
       this.officeStage.setHidden(true)
       this.gantryStage.setHidden(true)
+      this.stateStage.setHidden(true)
       this.deckHost.hidden = true
       this.stageHost.hidden = false
       this.kanbanStage.setHidden(
@@ -2494,11 +2557,34 @@ export class BotFleetApp {
         msg,
         organizeMode: this.organizeMode
       })
+    } else if (showStateStage) {
+      this.officeStage.setHidden(true)
+      this.gantryStage.setHidden(true)
+      this.kanbanStage.setHidden(true)
+      this.deckHost.hidden = true
+      this.stageHost.hidden = false
+      this.stateStage.setHidden(
+        typeof document !== 'undefined' && document.visibilityState === 'hidden'
+      )
+      const stateBots = this.filterNeedsYouOnly
+        ? snap.bots.filter((b) => b.state === 'needs_you' || b.state === 'running_needs_you')
+        : this.filterErrorOnly
+          ? snap.bots.filter((b) => b.state === 'error')
+          : snap.bots
+      this.stateStage.update({
+        bots: stateBots,
+        seq: snap.seq,
+        width: this.width,
+        locale,
+        msg,
+        organizeMode: this.organizeMode
+      })
     } else {
       this.stageHost.hidden = true
       this.officeStage.setHidden(true)
       this.gantryStage.setHidden(true)
       this.kanbanStage.setHidden(true)
+      this.stateStage.setHidden(true)
       this.deckHost.hidden = false
 
       const deckFrag = document.createDocumentFragment()
@@ -2580,6 +2666,7 @@ export class BotFleetApp {
     this.officeStage.setHidden(true)
     this.gantryStage.setHidden(true)
     this.kanbanStage.setHidden(true)
+    this.stateStage.setHidden(true)
     this.deckHost.hidden = false
     this.deckHost.replaceChildren(skel)
   }
@@ -2747,38 +2834,37 @@ export class BotFleetApp {
     }
 
     // Right side: ONLY [ViewToggle], [Search], and [⋯] More menu (3 icon-only 28x28 buttons)
-    const nextViewMode: FleetViewMode =
-      this.viewMode === 'deck'
-        ? 'office'
-        : this.viewMode === 'office'
-          ? 'gantry'
-          : this.viewMode === 'gantry'
-            ? 'kanban'
-            : 'deck'
-    const viewToggleLabel =
-      nextViewMode === 'office'
-        ? msg.viewModeToggleToOffice
-        : nextViewMode === 'gantry'
-          ? msg.viewModeToggleToGantry
-          : nextViewMode === 'kanban'
-            ? msg.viewModeToggleToKanban
-            : msg.viewModeToggleToDeck
-    const viewToggleBtn = el('button', 'bf-btn bf-btn-icon bf-view-toggle-btn')
+    const isViewPopoverOpen = this.popover?.kind === 'view-mode'
+    const viewToggleBtn = el(
+      'button',
+      `bf-btn bf-btn-icon bf-view-toggle-btn${isViewPopoverOpen ? ' is-active' : ''}`
+    )
     viewToggleBtn.type = 'button'
     viewToggleBtn.dataset.viewModeToggle = '1'
-    viewToggleBtn.title = viewToggleLabel
-    viewToggleBtn.setAttribute('aria-label', viewToggleLabel)
-    viewToggleBtn.appendChild(
-      nextViewMode === 'office'
-        ? createOfficeViewSvg('bf-view-toggle-svg')
-        : nextViewMode === 'gantry'
-          ? createGantryViewSvg('bf-view-toggle-svg')
-          : nextViewMode === 'kanban'
-            ? createKanbanViewSvg('bf-view-toggle-svg')
-            : createDeckViewSvg('bf-view-toggle-svg')
-    )
-    viewToggleBtn.addEventListener('click', () => {
-      void this.selectViewMode(nextViewMode)
+    viewToggleBtn.title = msg.viewModePickerTooltip
+    viewToggleBtn.setAttribute('aria-label', msg.viewModePickerAriaLabel)
+    viewToggleBtn.setAttribute('aria-haspopup', 'menu')
+    viewToggleBtn.setAttribute('aria-expanded', String(isViewPopoverOpen))
+    viewToggleBtn.appendChild(this.createViewModeIconSvg(this.viewMode, 'bf-view-toggle-svg'))
+    const caretDot = el('span', 'bf-view-toggle-caret')
+    caretDot.setAttribute('aria-hidden', 'true')
+    viewToggleBtn.appendChild(caretDot)
+    viewToggleBtn.addEventListener('click', (e) => {
+      e.stopPropagation()
+      if (this.popover?.kind === 'view-mode') {
+        this.popover = null
+        this.popoverNeedsFocus = false
+        this.render()
+        this.restoreOverlayFocus()
+        return
+      }
+      this.captureOverlayFocus(viewToggleBtn, '[data-view-mode-toggle="1"]')
+      this.setExclusivePopover({
+        kind: 'view-mode',
+        anchorX: Math.max(8, this.width - 216),
+        anchorY: 42
+      })
+      this.render()
     })
     right.appendChild(viewToggleBtn)
 
@@ -4621,6 +4707,63 @@ export class BotFleetApp {
     container.replaceChildren(frag)
   }
 
+  private createViewModeIconSvg(mode: FleetViewMode, className: string): SVGSVGElement {
+    switch (mode) {
+      case 'office':
+        return createOfficeViewSvg(className)
+      case 'gantry':
+        return createGantryViewSvg(className)
+      case 'kanban':
+        return createKanbanViewSvg(className)
+      case 'state':
+        return createStateMachineViewSvg(className)
+      default:
+        return createDeckViewSvg(className)
+    }
+  }
+
+  private buildViewModeList(msg: UiMessages, includeShortcuts: boolean): HTMLElement {
+    const viewList = el('div', 'bf-view-mode-list')
+    viewList.setAttribute('role', 'group')
+    viewList.setAttribute('aria-label', msg.moreMenuViewSection)
+    const viewOptions: Array<{ mode: FleetViewMode; label: string }> = [
+      { mode: 'deck', label: msg.viewModeDeck },
+      { mode: 'office', label: msg.viewModeOffice },
+      { mode: 'gantry', label: msg.viewModeGantry },
+      { mode: 'kanban', label: msg.viewModeKanban },
+      { mode: 'state', label: msg.viewModeState }
+    ]
+    viewOptions.forEach((opt, idx) => {
+      const checked = this.viewMode === opt.mode
+      const optBtn = el('button', `bf-view-mode-item${checked ? ' is-checked' : ''}`)
+      optBtn.type = 'button'
+      optBtn.dataset.viewModeOption = opt.mode
+      optBtn.setAttribute('role', 'menuitemradio')
+      optBtn.setAttribute('aria-checked', String(checked))
+      const lead = el('span', 'bf-view-mode-item-lead')
+      lead.appendChild(this.createViewModeIconSvg(opt.mode, 'bf-menu-icon'))
+      lead.appendChild(el('span', '', opt.label))
+      optBtn.appendChild(lead)
+      if (checked) {
+        const checkMark = el('span', 'bf-view-mode-check', '✓')
+        checkMark.setAttribute('aria-hidden', 'true')
+        optBtn.appendChild(checkMark)
+      } else if (includeShortcuts) {
+        const kbd = el('span', 'bf-view-mode-kbd bf-tabular-nums', String(idx + 1))
+        kbd.setAttribute('aria-hidden', 'true')
+        optBtn.appendChild(kbd)
+      }
+      optBtn.addEventListener('click', (e) => {
+        e.stopPropagation()
+        this.popover = null
+        this.popoverNeedsFocus = false
+        void this.selectViewMode(opt.mode)
+      })
+      viewList.appendChild(optBtn)
+    })
+    return viewList
+  }
+
   private buildPopover(
     snap: FleetSnapshot,
     settledCompletions: readonly FleetRecentCompletion[],
@@ -4630,7 +4773,10 @@ export class BotFleetApp {
     const pop = this.popover
     if (!pop) return null
     const isMenuKind =
-      pop.kind === 'bot-menu' || pop.kind === 'group-menu' || pop.kind === 'more-menu'
+      pop.kind === 'bot-menu' ||
+      pop.kind === 'group-menu' ||
+      pop.kind === 'more-menu' ||
+      pop.kind === 'view-mode'
     const box = el('div', 'bf-popover')
     box.setAttribute('role', isMenuKind ? 'menu' : 'dialog')
     box.tabIndex = -1
@@ -4648,6 +4794,17 @@ export class BotFleetApp {
         return
       }
       if (e.target instanceof HTMLInputElement) return
+      if (pop.kind === 'view-mode' && e.key >= '1' && e.key <= '5') {
+        const targetMode = FLEET_VIEW_MODES[Number(e.key) - 1]
+        if (targetMode) {
+          e.preventDefault()
+          e.stopPropagation()
+          this.popover = null
+          this.popoverNeedsFocus = false
+          void this.selectViewMode(targetMode)
+          return
+        }
+      }
       const items = Array.from(
         box.querySelectorAll<HTMLButtonElement>(
           '.bf-menu-item:not([disabled]), .bf-theme-item:not([disabled]), .bf-view-mode-item:not([disabled])'
@@ -4683,6 +4840,16 @@ export class BotFleetApp {
       lead.appendChild(el('span', '', label))
       btn.appendChild(lead)
       return btn
+    }
+
+    if (pop.kind === 'view-mode') {
+      box.classList.add('bf-view-mode-popover')
+      box.setAttribute('aria-label', msg.viewModePickerAriaLabel)
+      box.style.left = 'auto'
+      box.style.right = '8px'
+      box.style.top = '40px'
+      box.appendChild(this.buildViewModeList(msg, true))
+      return box
     }
 
     if (pop.kind === 'more-menu') {
@@ -4747,66 +4914,11 @@ export class BotFleetApp {
       box.appendChild(el('div', 'bf-popover-sep'))
 
       const viewTitle = el('div', 'bf-popover-title bf-popover-title--icon')
-      viewTitle.appendChild(
-        this.viewMode === 'kanban'
-          ? createKanbanViewSvg('bf-menu-icon')
-          : this.viewMode === 'gantry'
-            ? createGantryViewSvg('bf-menu-icon')
-            : this.viewMode === 'office'
-              ? createOfficeViewSvg('bf-menu-icon')
-              : createDeckViewSvg('bf-menu-icon')
-      )
+      viewTitle.appendChild(this.createViewModeIconSvg(this.viewMode, 'bf-menu-icon'))
       viewTitle.appendChild(el('span', '', msg.moreMenuViewSection))
       box.appendChild(viewTitle)
 
-      const viewList = el('div', 'bf-view-mode-list')
-      viewList.setAttribute('role', 'group')
-      viewList.setAttribute('aria-label', msg.moreMenuViewSection)
-      const viewOptions: Array<{ mode: FleetViewMode; label: string; icon: SVGSVGElement }> = [
-        {
-          mode: 'deck',
-          label: msg.viewModeDeck,
-          icon: createDeckViewSvg('bf-menu-icon')
-        },
-        {
-          mode: 'office',
-          label: msg.viewModeOffice,
-          icon: createOfficeViewSvg('bf-menu-icon')
-        },
-        {
-          mode: 'gantry',
-          label: msg.viewModeGantry,
-          icon: createGantryViewSvg('bf-menu-icon')
-        },
-        {
-          mode: 'kanban',
-          label: msg.viewModeKanban,
-          icon: createKanbanViewSvg('bf-menu-icon')
-        }
-      ]
-      for (const opt of viewOptions) {
-        const checked = this.viewMode === opt.mode
-        const optBtn = el('button', `bf-view-mode-item${checked ? ' is-checked' : ''}`)
-        optBtn.type = 'button'
-        optBtn.dataset.viewModeOption = opt.mode
-        optBtn.setAttribute('role', 'menuitemradio')
-        optBtn.setAttribute('aria-checked', String(checked))
-        const lead = el('span', 'bf-view-mode-item-lead')
-        lead.appendChild(opt.icon)
-        lead.appendChild(el('span', '', opt.label))
-        optBtn.appendChild(lead)
-        if (checked) {
-          const checkMark = el('span', 'bf-view-mode-check', '✓')
-          checkMark.setAttribute('aria-hidden', 'true')
-          optBtn.appendChild(checkMark)
-        }
-        optBtn.addEventListener('click', () => {
-          this.popover = null
-          void this.selectViewMode(opt.mode)
-        })
-        viewList.appendChild(optBtn)
-      }
-      box.appendChild(viewList)
+      box.appendChild(this.buildViewModeList(msg, false))
 
       return box
     }

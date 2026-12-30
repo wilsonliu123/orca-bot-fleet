@@ -20,9 +20,40 @@ export const FLEET_THEMES: readonly FleetTheme[] = [
   'cvd'
 ]
 
-export type FleetViewMode = 'deck' | 'office' | 'gantry' | 'kanban'
+export type FleetViewMode = 'deck' | 'office' | 'gantry' | 'kanban' | 'state'
 
-export const FLEET_VIEW_MODES: readonly FleetViewMode[] = ['deck', 'office', 'gantry', 'kanban']
+export const FLEET_VIEW_MODES: readonly FleetViewMode[] = [
+  'deck',
+  'office',
+  'gantry',
+  'kanban',
+  'state'
+]
+
+export type StateMachineNodeId =
+  | 'needs_you'
+  | 'error'
+  | 'running'
+  | 'waiting'
+  | 'just_finished'
+  | 'planned'
+  | 'idle'
+
+export interface FleetStateTransitionEvent {
+  id: string
+  botId: string
+  botName: string
+  from: StateMachineNodeId
+  to: StateMachineNodeId
+  at: number
+}
+
+export interface FleetStateHistoryResponse {
+  transitions: FleetStateTransitionEvent[]
+  observedStateSinceByBotId: Record<string, number>
+  trackingSinceAt: number
+  capped: boolean
+}
 
 export type WorkerRunState = 'working' | 'waiting' | 'blocked' | 'done' | 'failed'
 
@@ -595,7 +626,9 @@ export function validateFleetTheme(raw: unknown): FleetTheme {
 }
 
 export function validateFleetViewMode(raw: unknown): FleetViewMode {
-  return raw === 'office' || raw === 'gantry' || raw === 'kanban' ? raw : 'deck'
+  return raw === 'office' || raw === 'gantry' || raw === 'kanban' || raw === 'state'
+    ? raw
+    : 'deck'
 }
 
 const OWNER_AVATAR_DATA_URL_RE = /^data:image\/(png|jpeg|webp);base64,([A-Za-z0-9+/]+={0,2})$/
@@ -852,6 +885,10 @@ declare module 'orca' {
     'fleet.replyNeedsYou': {
       input: FleetReplyNeedsYouInput
       output: FleetReplyNeedsYouResponse
+    }
+    'fleet.stateHistory': {
+      input: undefined
+      output: FleetStateHistoryResponse
     }
   }
 

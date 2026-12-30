@@ -267,10 +267,11 @@ html[data-bf-theme="cvd"] .bf-ny-panel {
   border-width: 2px;
 }
 
-/* Inline surfaces (Deck / Kanban / Drawer): flat hairline divider, ZERO nested card boxes */
+/* Inline surfaces (Deck / Kanban / Drawer / State): flat hairline divider, ZERO nested card boxes */
 .bf-ny-panel--deck,
 .bf-ny-panel--kanban,
-.bf-ny-panel--drawer {
+.bf-ny-panel--drawer,
+.bf-ny-panel--state {
   padding: 8px 0 2px;
   margin-top: 4px;
   border: none;
@@ -281,7 +282,8 @@ html[data-bf-theme="cvd"] .bf-ny-panel {
 
 html[data-bf-theme="cvd"] .bf-ny-panel--deck,
 html[data-bf-theme="cvd"] .bf-ny-panel--kanban,
-html[data-bf-theme="cvd"] .bf-ny-panel--drawer {
+html[data-bf-theme="cvd"] .bf-ny-panel--drawer,
+html[data-bf-theme="cvd"] .bf-ny-panel--state {
   border-top-width: 1.5px;
 }
 
@@ -289,7 +291,8 @@ html[data-bf-theme="cvd"] .bf-ny-panel--drawer {
 .bf-ny-panel--deck[data-ny-phase="dispatched_waiting"],
 .bf-ny-panel--kanban[data-ny-phase="dispatched_waiting"],
 .bf-ny-panel--drawer[data-ny-phase="dispatched_waiting"],
-.bf-ny-panel--gantry[data-ny-phase="dispatched_waiting"] {
+.bf-ny-panel--gantry[data-ny-phase="dispatched_waiting"],
+.bf-ny-panel--state[data-ny-phase="dispatched_waiting"] {
   padding: 0;
   border: none;
   background: transparent;

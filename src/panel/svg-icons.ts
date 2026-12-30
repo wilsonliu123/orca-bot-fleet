@@ -963,6 +963,43 @@ export function createKanbanViewSvg(className: string): SVGSVGElement {
 }
 
 /**
+ * Item 1174: Crisp 14x14 State Machine view icon (3 circular nodes + 2 directional links).
+ */
+export function createStateMachineViewSvg(className: string): SVGSVGElement {
+  const svg = svgEl('svg')
+  svg.setAttribute('class', className)
+  svg.setAttribute('width', '14')
+  svg.setAttribute('height', '14')
+  svg.setAttribute('viewBox', '0 0 24 24')
+  svg.setAttribute('fill', 'none')
+  svg.setAttribute('stroke', 'currentColor')
+  svg.setAttribute('stroke-width', '2')
+  svg.setAttribute('stroke-linecap', 'round')
+  svg.setAttribute('stroke-linejoin', 'round')
+  svg.setAttribute('aria-hidden', 'true')
+
+  for (const [cx, cy] of [
+    ['6', '6'],
+    ['18', '6'],
+    ['12', '18']
+  ]) {
+    const node = svgEl('circle')
+    node.setAttribute('cx', cx)
+    node.setAttribute('cy', cy)
+    node.setAttribute('r', '3')
+    svg.appendChild(node)
+  }
+
+  const linkTop = svgEl('path')
+  linkTop.setAttribute('d', 'M9 6h6')
+  const linkDiag = svgEl('path')
+  linkDiag.setAttribute('d', 'M16.5 8.6L13.5 15.4')
+  svg.appendChild(linkTop)
+  svg.appendChild(linkDiag)
+  return svg
+}
+
+/**
  * Item 1046 PR-B: Crisp plus icon (+) for Kanban lane quick-assign/focus button.
  */
 export function createPlusSvg(className: string): SVGSVGElement {

@@ -430,6 +430,31 @@ export interface UiMessages {
   nyReplyOpenNativeChat: string
   nyReplyDraftIndicatorTooltip: string
   nyReplyShortcutHint: string
+  // Item 1174: 5-View Quick-Pick Popover & Route A State Machine View
+  viewModeState: string
+  viewModePickerTooltip: string
+  viewModePickerAriaLabel: string
+  stateStageAriaLabel: string
+  stateNodeNeedsYou: string
+  stateNodeError: string
+  stateNodeRunning: string
+  stateNodeWaiting: string
+  stateNodeJustFinished: string
+  stateNodePlanned: string
+  stateNodeIdle: string
+  stateWhisperColdTooltip: string
+  stateWhisperTitle: (count: number) => string
+  stateWhisperEmpty: string
+  stateTransitResuming: string
+  stateTransitTooltip: string
+  stateSheetCloseTooltip: string
+  stateSheetOpenChat: string
+  stateSheetPausedTitle: string
+  stateSheetRunningNeedsYou: string
+  stateSheetDwellBaseline: string
+  stateSheetEmpty: string
+  stateSheetWorkerCount: (count: number) => string
+  stateSheetNeedsYouPager: (index: number, total: number) => string
 }
 
 export const MESSAGES: Record<LocaleCode, UiMessages> = {

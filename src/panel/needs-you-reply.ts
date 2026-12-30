@@ -20,7 +20,7 @@ export type NeedsYouReplyPhase =
   | 'send_error'
   | 'load_error'
 
-export type NeedsYouReplySurface = 'deck' | 'kanban' | 'office' | 'gantry' | 'drawer'
+export type NeedsYouReplySurface = 'deck' | 'kanban' | 'office' | 'gantry' | 'drawer' | 'state'
 
 export type NeedsYouReplyBannerKind = 'stale' | 'unmounted' | 'uncertain' | 'error'
 
