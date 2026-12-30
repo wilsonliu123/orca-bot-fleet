@@ -89,6 +89,7 @@ export interface UiMessages {
   badgeWaitingTarget: (target: string) => string
   badgePlannedCount: (count: number) => string
   badgeError: string
+  badgePaused: string
   pagerPrevTooltip: string
   pagerNextTooltip: string
   leafWorkerTooltip: (label: string) => string
@@ -281,11 +282,15 @@ export interface UiMessages {
   detailChatsCleanIdleConfirmAction: string
   detailChatsCleanIdleCancelAction: string
   detailChatsClosedSingle: (title: string) => string
+  detailChatsTabClosedSingle: (title: string) => string
   detailChatsClosedBatch: (count: number) => string
+  detailChatsTabClosedBatch: (count: number) => string
   detailChatsClosedPartial: (closed: number, refused: number) => string
   detailChatsCloseAllRefused: (refused: number) => string
   detailChatsCloseUndo: string
   detailChatsCloseFailed: string
+  detailChatsLastTurnFailed: string
+  detailChatsLastTurnInterrupted: string
   detailChatsViewHistory: string
   detailChatsViewReasons: string
   detailChatsRefusalActive: string
