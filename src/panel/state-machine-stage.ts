@@ -414,67 +414,77 @@ export class StateMachineStageController {
   }
 
   private ensureMounted(): void {
-    if (this.stageEl) return
-    const stage = el('section', 'bf-sm-stage')
-    stage.setAttribute('data-sm-stage', '1')
-    stage.setAttribute('role', 'region')
-    stage.hidden = this.hidden
+    if (
+      this.stageEl &&
+      this.stageEl.parentElement === this.host &&
+      this.host.children.length === 1
+    ) {
+      this.stageEl.hidden = this.hidden
+      return
+    }
+    if (!this.stageEl) {
+      const stage = el('section', 'bf-sm-stage')
+      stage.setAttribute('data-sm-stage', '1')
+      stage.setAttribute('role', 'region')
+      stage.hidden = this.hidden
 
-    const frame = el('div', 'sm-stage-frame')
-    const whisperWrap = el('div', 'sm-whisper-wrap')
+      const frame = el('div', 'sm-stage-frame')
+      const whisperWrap = el('div', 'sm-whisper-wrap')
 
-    const board = el('div', 'sm-board')
-    const svg = svgEl('svg')
-    svg.setAttribute('class', 'sm-svg')
-    svg.setAttribute('viewBox', `0 0 ${BOARD_W} ${BOARD_H}`)
-    svg.setAttribute('preserveAspectRatio', 'xMidYMid meet')
-    svg.setAttribute('aria-hidden', 'true')
+      const board = el('div', 'sm-board')
+      const svg = svgEl('svg')
+      svg.setAttribute('class', 'sm-svg')
+      svg.setAttribute('viewBox', `0 0 ${BOARD_W} ${BOARD_H}`)
+      svg.setAttribute('preserveAspectRatio', 'xMidYMid meet')
+      svg.setAttribute('aria-hidden', 'true')
 
-    const transitLayer = el('div', 'sm-transit-layer')
-    const nodesLayer = el('div', 'sm-nodes-layer')
+      const transitLayer = el('div', 'sm-transit-layer')
+      const nodesLayer = el('div', 'sm-nodes-layer')
 
-    board.appendChild(svg)
-    board.appendChild(transitLayer)
-    board.appendChild(nodesLayer)
-    frame.appendChild(whisperWrap)
-    frame.appendChild(board)
+      board.appendChild(svg)
+      board.appendChild(transitLayer)
+      board.appendChild(nodesLayer)
+      frame.appendChild(whisperWrap)
+      frame.appendChild(board)
 
-    const sheet = el('div', 'sm-sheet is-collapsed')
-    sheet.setAttribute('data-sm-sheet', 'closed')
-    sheet.setAttribute('aria-hidden', 'true')
-    sheet.setAttribute('aria-live', 'polite')
-    sheet.hidden = true
-    sheet.addEventListener('click', (e) => {
-      e.stopPropagation()
-    })
+      const sheet = el('div', 'sm-sheet is-collapsed')
+      sheet.setAttribute('data-sm-sheet', 'closed')
+      sheet.setAttribute('aria-hidden', 'true')
+      sheet.setAttribute('aria-live', 'polite')
+      sheet.hidden = true
+      sheet.addEventListener('click', (e) => {
+        e.stopPropagation()
+      })
 
-    stage.appendChild(frame)
-    stage.appendChild(sheet)
+      stage.appendChild(frame)
+      stage.appendChild(sheet)
 
-    // Clicking blank stage area collapses the single-layer drawer & closes whisper popover
-    stage.addEventListener('click', () => {
-      let changed = false
-      if (this.whisperOpen) {
-        this.whisperOpen = false
-        changed = true
-      }
-      if (this.sheetOpen) {
-        this.collapseSheet(true)
-        changed = true
-      }
-      if (changed) {
-        this.renderCurrent()
-      }
-    })
+      // Clicking blank stage area collapses the single-layer drawer & closes whisper popover
+      stage.addEventListener('click', () => {
+        let changed = false
+        if (this.whisperOpen) {
+          this.whisperOpen = false
+          changed = true
+        }
+        if (this.sheetOpen) {
+          this.collapseSheet(true)
+          changed = true
+        }
+        if (changed) {
+          this.renderCurrent()
+        }
+      })
 
-    this.stageEl = stage
-    this.whisperWrapEl = whisperWrap
-    this.boardEl = board
-    this.svgElRef = svg
-    this.transitLayerEl = transitLayer
-    this.nodesLayerEl = nodesLayer
-    this.sheetEl = sheet
-    this.host.appendChild(stage)
+      this.stageEl = stage
+      this.whisperWrapEl = whisperWrap
+      this.boardEl = board
+      this.svgElRef = svg
+      this.transitLayerEl = transitLayer
+      this.nodesLayerEl = nodesLayer
+      this.sheetEl = sheet
+    }
+    this.stageEl.hidden = this.hidden
+    this.host.replaceChildren(this.stageEl)
   }
 
   setHidden(hidden: boolean): void {
@@ -504,19 +514,24 @@ export class StateMachineStageController {
 
   update(input: StateMachineStageUpdateInput): void {
     if (this.disposed) return
-    this.ensureMounted()
     this.lastInput = input
-    if (this.stageEl) {
-      this.stageEl.setAttribute('aria-label', input.msg.stateStageAriaLabel)
-    }
 
     const nowMs = Date.now()
     const newTransitions = this.detectIncrementalTransitions(input.bots, nowMs)
 
-    if (!this.hidden && !this.historyLoadedForVisibility) {
+    if (this.hidden) {
+      return
+    }
+
+    this.ensureMounted()
+    if (this.stageEl) {
+      this.stageEl.setAttribute('aria-label', input.msg.stateStageAriaLabel)
+    }
+
+    if (!this.historyLoadedForVisibility) {
       this.historyLoadedForVisibility = true
       void this.refreshStateHistory()
-    } else if (!this.hidden && newTransitions.length > 0) {
+    } else if (newTransitions.length > 0) {
       const latest = newTransitions[0]
       this.triggerTransitionPulse(latest.from, latest.to)
       void this.refreshStateHistory()
@@ -526,9 +541,7 @@ export class StateMachineStageController {
     this.reconcileSelection(input.bots)
     this.lastNySig = this.cb.nyReplyStore?.getSurfaceRenderSig('state') ?? ''
 
-    if (!this.hidden) {
-      this.renderCurrent()
-    }
+    this.renderCurrent()
   }
 
   dispose(): void {
@@ -891,8 +904,11 @@ export class StateMachineStageController {
 
   private renderCurrent(): void {
     const input = this.lastInput
-    if (!input || this.disposed) return
+    if (!input || this.disposed || this.hidden) return
     this.ensureMounted()
+    if (this.stageEl) {
+      this.stageEl.setAttribute('aria-label', input.msg.stateStageAriaLabel)
+    }
     const nowMs = Date.now()
     const grouped = this.groupBotsByNode(input.bots)
     this.syncJustFinishedTickTimer(grouped.just_finished.length > 0)
