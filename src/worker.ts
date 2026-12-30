@@ -4561,7 +4561,8 @@ export class FleetEngine {
         runningWorkerCount: derived.runningWorkerCount,
         waitingCount: bot.waitingItems.length + (collab?.outboundPendingCount ?? 0),
         unreadCompletionCount: unreadByBot.get(bot.meta.id) ?? 0,
-        lastActivityAt: bot.lastActivityAt
+        lastActivityAt: bot.lastActivityAt,
+        paused: bot.paused
       })
     }
 

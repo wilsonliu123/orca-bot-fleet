@@ -355,4 +355,96 @@ describe('status-bar unit helpers: pluginKey resolution, openPluginPanelLocal, a
       fs.rmSync(root, { recursive: true, force: true })
     }
   })
+
+  it('PR-A + PR-B integration: bot.paused synced from orca bot list flows into status bar P6 (Paused)', async () => {
+    const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'orca-sb-paused-')))
+    const botDir = path.join(root, 'b1')
+    fs.mkdirSync(botDir, { recursive: true })
+    fs.writeFileSync(path.join(botDir, 'bot.json'), JSON.stringify({ id: 'bot-1', name: 'Bot One', agent: 'antigravity' }))
+    fs.writeFileSync(path.join(botDir, 'SOUL.md'), '# Bot One')
+
+    const updates: StatusBarRenderPayload[] = []
+    const panelHandlers = new Map<string, (input: unknown, ctx: { panel: { id: string } }) => unknown>()
+    const noop = { dispose() {} }
+    const orca = {
+      api: { major: 1, minor: 10 },
+      grantedCapabilities: ['workspace:read', 'workspace:write', 'agent:read', 'storage:own'],
+      log() {},
+      commands: { register: () => noop },
+      hooks: { on: () => noop },
+      events: { on: () => noop },
+      panels: {
+        handle(method: string, fn: (input: unknown, ctx: { panel: { id: string } }) => unknown) {
+          panelHandlers.set(method, fn)
+          return noop
+        },
+        post() {}
+      },
+      storage: { get: async () => null, set: async () => {}, delete: async () => {}, keys: async () => [], onDidChange: () => noop },
+      settings: { get: async () => ({}), set: async () => {}, onDidChange: () => noop },
+      secrets: { get: async () => null, set: async () => {}, delete: async () => {} },
+      host: {
+        has: (m: string) => ['workspace.list', 'statusBar.update'].includes(m),
+        async call(method: string, params?: unknown) {
+          if (method === 'statusBar.update') {
+            updates.push(params as StatusBarRenderPayload)
+            return { ok: true }
+          }
+          if (method === 'workspace.list') {
+            return {
+              workspaces: [
+                {
+                  id: 'folder:bot-1',
+                  kind: 'folder',
+                  name: 'Bot One',
+                  path: fs.realpathSync(botDir),
+                  branch: null,
+                  hostId: 'local',
+                  status: { state: 'inactive', unread: false, terminalCount: 0, lastActivityAt: 1_767_000_000_000 }
+                }
+              ],
+              truncated: false,
+              statusTruncated: false
+            }
+          }
+          return { ok: true }
+        }
+      }
+    } as unknown as OrcaWorkerApi
+
+    const engine = new FleetEngine(orca, {
+      botsRoot: root,
+      appSupportDir: path.join(root, 'no-wal'),
+      enableWatchers: false,
+      statusBarLocale: 'en',
+      cliExecFn: async (args) => {
+        if (args[0] === 'bot' && args[1] === 'list') {
+          return {
+            ok: true,
+            result: {
+              bots: [{ id: 'bot-1', name: 'Bot One', paused: true, chatsCount: 1 }]
+            }
+          }
+        }
+        return { ok: true, result: { items: [] } }
+      }
+    })
+
+    try {
+      await engine.start()
+      const connectHandler = panelHandlers.get('fleet.connect')
+      assert.ok(connectHandler)
+      await connectHandler({ visible: true }, { panel: { id: 'p1' } })
+      await new Promise((resolve) => setTimeout(resolve, 60))
+
+      const last = updates.at(-1)
+      assert.ok(last, 'Expected status bar updates after paused bot list sync')
+      assert.equal(last.text, 'Paused')
+      assert.equal(last.icon, 'pause')
+      assert.equal(last.tone, 'neutral')
+    } finally {
+      engine.dispose()
+      fs.rmSync(root, { recursive: true, force: true })
+    }
+  })
 })
