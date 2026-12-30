@@ -53,6 +53,22 @@
         "ui": "html"
       }
     ],
+    "commands": [
+      {
+        "id": "bot-fleet.statusBarClick",
+        "title": "Open Bot Fleet or Focus Needs You"
+      }
+    ],
+    "statusBarItems": [
+      {
+        "id": "fleet-status",
+        "text": "Standby",
+        "icon": "bot",
+        "tone": "neutral",
+        "tooltip": "Bot Fleet",
+        "command": "bot-fleet.statusBarClick"
+      }
+    ],
     "events": [
       {
         "on": "agent.status.changed"

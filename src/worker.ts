@@ -57,6 +57,7 @@ import {
   type CliExecJsonFn,
   DEFAULT_INBOX_LIMIT,
   MAX_ITEM_DISPATCH_REFS,
+  type OpenPluginPanelResult,
   type ParsedBotOpenItems,
   type ParsedOrchestrationWorker,
   type ParsedWorktreePsEntry,
@@ -77,9 +78,21 @@ import {
   isPtyTerminalHandle,
   normalizeDoneHistoryCursor,
   openBotChatFocusLocal,
+  openPluginPanelLocal,
+  resolvePluginKeyLocal,
   sendAgentMessageLocal,
   switchTerminalLocal
 } from './orca-cli.ts'
+import {
+  STATUS_BAR_COMMAND_ID,
+  type StatusBarBotInput,
+  type StatusBarRenderPayload,
+  type StatusBarSyncState,
+  type StatusBarView,
+  computeStatusBarView,
+  isSameStatusBarPayload,
+  normalizeStatusBarLocale
+} from './status-bar.ts'
 import {
   type ApplyGroupSuggestionResult,
   type AvatarPayload,
@@ -142,6 +155,21 @@ const ITEM_DETAIL_CACHE_MAX_ENTRIES = 30
 const PENDING_REPLY_TTL_MS = 180_000
 const PENDING_REPLY_COOLDOWN_MS = 60_000
 const PENDING_REPLY_UNCERTAIN_COOLDOWN_MS = 30_000
+const MAX_LIVE_CHAT_STATES_PER_BOT = 50
+const HIDDEN_EVENT_DEBOUNCE_MS = 250
+const HIDDEN_WAL_DEBOUNCE_MS = 400
+const HIDDEN_WAL_COOLDOWN_MS = 15_000
+const HIDDEN_WAL_MAX_TARGETS = 5
+const HIDDEN_CLI_BACKOFF_STEPS_MS = [15_000, 30_000, 60_000, 120_000] as const
+const STATUS_BAR_COLD_SYNC_THRESHOLD_MS = 301
+const STATUS_BAR_SYNCING_MIN_DWELL_MS = 350
+const STATUS_BAR_URGENT_PRIORITIES = new Set(['P0', 'P1', 'P2'])
+const STATUS_BAR_FATAL_ERROR_CODES = new Set([
+  'unavailable',
+  'not_permitted',
+  'unknown_method',
+  'capability_denied'
+])
 
 interface WorkspaceHostRow {
   id: string
@@ -221,6 +249,10 @@ export interface FleetEngineOptions {
   botListSyncTtlMs?: number
   now?: () => number
   enableWatchers?: boolean
+  enableStatusBar?: boolean
+  statusBarLocale?: string
+  pluginKey?: string
+  openPluginPanel?: () => Promise<OpenPluginPanelResult>
 }
 
 export function supportsAgentsListWorkspaceId(
@@ -264,6 +296,27 @@ function truncateDetailText(raw: string | null | undefined, maxLen: number): str
   const chars = Array.from(clean)
   if (chars.length <= maxLen) return clean
   return `${chars.slice(0, Math.max(1, maxLen - 1)).join('').trimEnd()}…`
+}
+
+function pruneLiveChatStates(map: Map<string, LiveChatStateHint>): void {
+  if (map.size <= MAX_LIVE_CHAT_STATES_PER_BOT) return
+  const ordered = [...map.entries()].sort((a, b) => (a[1].updatedAt ?? 0) - (b[1].updatedAt ?? 0))
+  const excess = map.size - MAX_LIVE_CHAT_STATES_PER_BOT
+  for (let i = 0; i < excess; i += 1) {
+    map.delete(ordered[i][0])
+  }
+}
+
+function setBoundedLiveChatState(
+  map: Map<string, LiveChatStateHint>,
+  chatId: string,
+  hint: LiveChatStateHint
+): void {
+  if (map.has(chatId)) {
+    map.delete(chatId)
+  }
+  map.set(chatId, hint)
+  pruneLiveChatStates(map)
 }
 
 export function deriveBotState(
@@ -336,6 +389,30 @@ export class FleetEngine {
 
   readonly cliRunner: BoundedCliRunner
   readonly avatarLoader: AvatarLoader
+  private readonly hiddenCliRunner: BoundedCliRunner
+
+  private statusBarEnabled: boolean
+  private readonly statusBarLocale: string
+  private cachedPluginKey: string | null
+  private readonly openPluginPanelFn?: () => Promise<OpenPluginPanelResult>
+  private statusBarSyncState: StatusBarSyncState = 'syncing'
+  private statusBarSyncStartedAt = 0
+  private statusBarCanOpenPanel: boolean | null = null
+  private lastStatusBarPayload: StatusBarRenderPayload | null = null
+  private statusBarSyncThresholdTimer: ReturnType<typeof setTimeout> | null = null
+  private statusBarDwellTimer: ReturnType<typeof setTimeout> | null = null
+  private statusBarSyncingShownAt: number | null = null
+  private statusBarMicrotaskQueued = false
+  private statusBarUpdateInFlight = false
+  private statusBarUpdateDirty = false
+  private hiddenEventDebounceTimer: ReturnType<typeof setTimeout> | null = null
+  private hiddenWalDebounceTimer: ReturnType<typeof setTimeout> | null = null
+  private hiddenWalCooldownTimer: ReturnType<typeof setTimeout> | null = null
+  private readonly hiddenPendingBotIds = new Set<string>()
+  private hiddenWalPending = false
+  private lastHiddenWalSweepAt = 0
+  private hiddenCliFailureCount = 0
+  private hiddenCliBackoffUntil = 0
 
   private readonly disposables: Disposable[] = []
   private readonly botsById = new Map<string, InternalBotRecord>()
@@ -470,19 +547,55 @@ export class FleetEngine {
       maxConcurrency: options?.maxCliConcurrency ?? 3,
       timeoutMs: options?.cliTimeoutMs ?? 4_000
     })
+    this.hiddenCliRunner = new BoundedCliRunner({
+      execFn: options?.cliExecFn,
+      maxConcurrency: 1,
+      timeoutMs: options?.cliTimeoutMs ?? 4_000
+    })
     this.avatarLoader = new AvatarLoader(this.botsRoot)
+
+    const hasStatusBarApi = Boolean(this.orca.host?.has?.('statusBar.update'))
+    const wantStatusBar = options?.enableStatusBar ?? hasStatusBarApi
+    this.statusBarEnabled = Boolean(wantStatusBar) && hasStatusBarApi
+    const defaultLocaleTag =
+      options?.statusBarLocale ??
+      process.env.ORCA_LOCALE ??
+      process.env.LC_ALL ??
+      process.env.LANG ??
+      Intl.DateTimeFormat().resolvedOptions().locale
+    this.statusBarLocale = normalizeStatusBarLocale(defaultLocaleTag)
+    this.cachedPluginKey = options?.pluginKey?.trim() || null
+    this.openPluginPanelFn = options?.openPluginPanel
   }
 
   async start(): Promise<void> {
     this.lastBotItemsWalFingerprint = this.readBotItemsWalFingerprint()
+    this.statusBarSyncStartedAt = this.now()
+    this.statusBarSyncState = 'syncing'
+    if (this.statusBarEnabled && !this.disposed) {
+      // Immediately hide static manifest placeholder on cold start (P8a) to avoid first-frame "Standby" flash.
+      void this.flushStatusBarUpdateNow()
+      this.statusBarSyncThresholdTimer = setTimeout(() => {
+        this.statusBarSyncThresholdTimer = null
+        if (this.statusBarSyncState === 'syncing') {
+          this.scheduleStatusBarUpdate()
+        }
+      }, STATUS_BAR_COLD_SYNC_THRESHOLD_MS)
+    }
     await this.loadLocalBotsAndGroups()
     await this.syncHostWorkspaces()
+    if (this.statusBarSyncThresholdTimer) {
+      clearTimeout(this.statusBarSyncThresholdTimer)
+      this.statusBarSyncThresholdTimer = null
+    }
     this.registerEventListeners()
     this.registerRpcHandlers()
+    this.registerCommandHandlers()
     if (this.enableWatchers) {
       this.startBotsWatcher()
       this.startWalDoorbellWatcher()
     }
+    this.scheduleStatusBarUpdate()
   }
 
   dispose(): void {
@@ -496,6 +609,9 @@ export class FleetEngine {
     if (this.walDebounceTimer) clearTimeout(this.walDebounceTimer)
     if (this.idleWalSweepTimer) clearTimeout(this.idleWalSweepTimer)
     if (this.botsDirDebounceTimer) clearTimeout(this.botsDirDebounceTimer)
+    if (this.statusBarSyncThresholdTimer) clearTimeout(this.statusBarSyncThresholdTimer)
+    if (this.statusBarDwellTimer) clearTimeout(this.statusBarDwellTimer)
+    this.clearHiddenTimers()
     this.patchTimer = null
     this.justFinishedTimer = null
     this.collabExpiryTimer = null
@@ -505,6 +621,13 @@ export class FleetEngine {
     this.walDebounceTimer = null
     this.idleWalSweepTimer = null
     this.botsDirDebounceTimer = null
+    this.statusBarSyncThresholdTimer = null
+    this.statusBarDwellTimer = null
+    this.statusBarSyncingShownAt = null
+    this.statusBarMicrotaskQueued = false
+    this.statusBarUpdateDirty = false
+    this.hiddenPendingBotIds.clear()
+    this.hiddenWalPending = false
 
     try {
       this.botsWatcher?.close()
@@ -535,6 +658,7 @@ export class FleetEngine {
       const wake = this.itemDetailGateWaiters.shift()
       wake?.()
     }
+    this.hiddenCliRunner.dispose()
     this.cliRunner.dispose()
     for (const d of this.disposables) {
       try {
@@ -582,6 +706,11 @@ export class FleetEngine {
     const wasEmpty = !this.hasActivePanels()
     this.activePanels.set(panelId, this.now())
     if (wasEmpty && !this.disposed) {
+      this.clearHiddenTimers()
+      this.hiddenPendingBotIds.clear()
+      this.hiddenWalPending = false
+      this.hiddenCliFailureCount = 0
+      this.hiddenCliBackoffUntil = 0
       this.startReconcileTimer()
     }
     return wasEmpty
@@ -1034,6 +1163,7 @@ export class FleetEngine {
   private markCompletionsDirty(): void {
     this.completionsDirty = true
     this.schedulePatchFlush()
+    this.scheduleStatusBarUpdate()
   }
 
   private invalidateBotDoneHistoryCache(botId: string): void {
@@ -1231,10 +1361,21 @@ export class FleetEngine {
     try {
       const res = await this.orca.host.call('workspace.list', { includeStatus: true })
       rows = (res.workspaces ?? []) as WorkspaceHostRow[]
+      this.statusBarSyncState = 'ready'
+      if (this.statusBarSyncThresholdTimer) {
+        clearTimeout(this.statusBarSyncThresholdTimer)
+        this.statusBarSyncThresholdTimer = null
+      }
     } catch (err) {
+      this.statusBarSyncState = 'error'
+      if (this.statusBarSyncThresholdTimer) {
+        clearTimeout(this.statusBarSyncThresholdTimer)
+        this.statusBarSyncThresholdTimer = null
+      }
       this.orca.log(
         `orca-bot-fleet: workspace.list failed: ${err instanceof Error ? err.message : String(err)}`
       )
+      this.scheduleStatusBarUpdate()
       return
     }
 
@@ -1324,6 +1465,7 @@ export class FleetEngine {
 
     // Hydrate terminalId/taskTitle via official agents.list for active worker workspaces
     await this.hydrateActiveWorkerAgents()
+    this.scheduleStatusBarUpdate()
   }
 
   private async hydrateWorkerAgentsMeta(worker: InternalWorkerRecord): Promise<boolean> {
@@ -1461,7 +1603,10 @@ export class FleetEngine {
                   : nextState === 'done' && wasRunning
                     ? 'unread'
                     : 'idle'
-          bot.liveChatStates.set(paneChatId, { state: liveState, updatedAt: eventTs })
+          setBoundedLiveChatState(bot.liveChatStates, paneChatId, {
+            state: liveState,
+            updatedAt: eventTs
+          })
         }
         if (nextState === 'working') {
           if (bot.justFinishedAt !== null) {
@@ -1497,12 +1642,15 @@ export class FleetEngine {
 
         this.markBotDirty(bot.meta.id)
 
-        // Layer 1 dirty signal: when Bot transitions to done/waiting/blocked, always mark dirty
-        // (even while panel is hidden) so reconnect refreshes it immediately with 0 CLI calls while hidden.
+        // Layer 1 dirty signal: when Bot transitions to done/waiting/blocked, always mark dirty.
+        // If panel is active, use foreground refresh; if hidden with status bar enabled, run
+        // targeted single-bot hidden refresh (concurrency <= 1).
         if (nextState === 'done' || nextState === 'waiting' || nextState === 'blocked') {
           this.markBotItemsDirty(bot)
           if (this.hasActivePanels()) {
             this.scheduleBotNeedsYouRefresh(bot.meta.id)
+          } else if (this.statusBarEnabled && !this.disposed) {
+            this.scheduleHiddenBotRefresh(bot.meta.id)
           }
         }
         return
@@ -1571,6 +1719,8 @@ export class FleetEngine {
               this.markBotItemsDirty(owner)
               if (this.hasActivePanels()) {
                 this.scheduleBotNeedsYouRefresh(ownerId)
+              } else if (this.statusBarEnabled && !this.disposed) {
+                this.scheduleHiddenBotRefresh(ownerId)
               }
             }
           }
@@ -1802,6 +1952,7 @@ export class FleetEngine {
               nextLiveStates.set(cid, { state: mappedState, updatedAt: agentTs })
             }
           }
+          pruneLiveChatStates(nextLiveStates)
           bot.liveChatStates = nextLiveStates
           if (wt.status === 'working' || wt.status === 'permission' || wt.status === 'done' || wt.status === 'active' || wt.status === 'inactive') {
             bot.hostState = wt.status
@@ -3222,11 +3373,13 @@ export class FleetEngine {
   private markBotDirty(botId: string): void {
     this.dirtyBotIds.add(botId)
     this.schedulePatchFlush()
+    this.scheduleStatusBarUpdate()
   }
 
   private markGroupsDirty(): void {
     this.groupsDirty = true
     this.schedulePatchFlush()
+    this.scheduleStatusBarUpdate()
   }
 
   private schedulePatchFlush(): void {
@@ -3342,7 +3495,12 @@ export class FleetEngine {
       this.orchDirtyWhileHidden = true
     }
 
-    if (!this.hasActivePanels()) return
+    if (!this.hasActivePanels()) {
+      if (isBotItemsWal && this.statusBarEnabled && !this.disposed) {
+        this.scheduleHiddenWalRefresh(debounceMs)
+      }
+      return
+    }
 
     if (isBotItemsWal) {
       this.pendingBotItemsWal = true
@@ -4356,6 +4514,375 @@ export class FleetEngine {
     this.disposables.push(
       this.orca.panels.handle('fleet.replyNeedsYou', (input) => this.replyNeedsYou(input))
     )
+  }
+
+  private clearHiddenTimers(): void {
+    if (this.hiddenEventDebounceTimer) {
+      clearTimeout(this.hiddenEventDebounceTimer)
+      this.hiddenEventDebounceTimer = null
+    }
+    if (this.hiddenWalDebounceTimer) {
+      clearTimeout(this.hiddenWalDebounceTimer)
+      this.hiddenWalDebounceTimer = null
+    }
+    if (this.hiddenWalCooldownTimer) {
+      clearTimeout(this.hiddenWalCooldownTimer)
+      this.hiddenWalCooldownTimer = null
+    }
+  }
+
+  private computeCurrentStatusBarView(): StatusBarView {
+    const nowTs = this.now()
+    const prunedStore = pruneAndBoundCompletionsStore(this.completionsStore, nowTs)
+    const unreadByBot = new Map<string, number>()
+    let totalUnreadCompletions = 0
+    for (const item of prunedStore.items) {
+      if (item.readAt === null) {
+        totalUnreadCompletions += 1
+        unreadByBot.set(item.botId, (unreadByBot.get(item.botId) ?? 0) + 1)
+      }
+    }
+
+    const botInputs: StatusBarBotInput[] = []
+    for (const bot of this.botsById.values()) {
+      const workers = this.getWorkersForBot(bot.meta.name)
+      const collab = this.collabByBotId.get(bot.meta.id)
+      const derived = deriveBotState(bot, workers, collab)
+      botInputs.push({
+        id: bot.meta.id,
+        name: bot.meta.name,
+        state: derived.state,
+        needsYouCount: derived.needsYouCount,
+        needsYouItems: bot.needsYouItems.map((item) => ({
+          uid: item.uid,
+          chatId: item.chatId,
+          title: item.title
+        })),
+        runningWorkerCount: derived.runningWorkerCount,
+        waitingCount: bot.waitingItems.length + (collab?.outboundPendingCount ?? 0),
+        unreadCompletionCount: unreadByBot.get(bot.meta.id) ?? 0,
+        lastActivityAt: bot.lastActivityAt,
+        paused: bot.paused
+      })
+    }
+
+    return computeStatusBarView({
+      bots: this.statusBarSyncState === 'syncing' ? [] : botInputs,
+      syncState: this.statusBarSyncState,
+      syncElapsedMs: Math.max(0, nowTs - this.statusBarSyncStartedAt),
+      locale: this.statusBarLocale,
+      canOpenPanel: this.statusBarCanOpenPanel,
+      unreadCompletionsCount: totalUnreadCompletions
+    })
+  }
+
+  private scheduleStatusBarUpdate(): void {
+    if (!this.statusBarEnabled || this.disposed) return
+    if (this.statusBarMicrotaskQueued) return
+    this.statusBarMicrotaskQueued = true
+    queueMicrotask(() => {
+      this.statusBarMicrotaskQueued = false
+      if (!this.statusBarEnabled || this.disposed) return
+      void this.flushStatusBarUpdateNow()
+    })
+  }
+
+  private async flushStatusBarUpdateNow(): Promise<void> {
+    if (!this.statusBarEnabled || this.disposed) return
+    if (!this.orca.host.has('statusBar.update')) {
+      this.statusBarEnabled = false
+      return
+    }
+    if (this.statusBarUpdateInFlight) {
+      this.statusBarUpdateDirty = true
+      return
+    }
+
+    const view = this.computeCurrentStatusBarView()
+    const payload = view.payload
+    if (isSameStatusBarPayload(this.lastStatusBarPayload, payload)) {
+      return
+    }
+
+    // Once P8b (Syncing) has actually appeared, enforce a minimum dwell window (>=350ms)
+    // before transitioning to non-urgent states so slow cold starts never flicker for a single frame.
+    // Urgent states (P0/P1/P2) always preempt immediately with zero delay.
+    if (this.statusBarSyncingShownAt !== null && view.priority !== 'P8b') {
+      if (STATUS_BAR_URGENT_PRIORITIES.has(view.priority)) {
+        this.statusBarSyncingShownAt = null
+        if (this.statusBarDwellTimer) {
+          clearTimeout(this.statusBarDwellTimer)
+          this.statusBarDwellTimer = null
+        }
+      } else {
+        const elapsed = this.now() - this.statusBarSyncingShownAt
+        if (elapsed >= 0 && elapsed < STATUS_BAR_SYNCING_MIN_DWELL_MS) {
+          const remaining = STATUS_BAR_SYNCING_MIN_DWELL_MS - elapsed
+          if (!this.statusBarDwellTimer) {
+            this.statusBarDwellTimer = setTimeout(() => {
+              this.statusBarDwellTimer = null
+              this.statusBarSyncingShownAt = null
+              this.scheduleStatusBarUpdate()
+            }, remaining)
+          }
+          return
+        }
+        this.statusBarSyncingShownAt = null
+        if (this.statusBarDwellTimer) {
+          clearTimeout(this.statusBarDwellTimer)
+          this.statusBarDwellTimer = null
+        }
+      }
+    }
+
+    this.statusBarUpdateInFlight = true
+    this.statusBarUpdateDirty = false
+    try {
+      await this.orca.host.call('statusBar.update', payload)
+      this.lastStatusBarPayload = payload
+      if (view.priority === 'P8b') {
+        this.statusBarSyncingShownAt = this.now()
+      }
+    } catch (err) {
+      const code = (err as { code?: string } | null)?.code
+      if (typeof code === 'string' && STATUS_BAR_FATAL_ERROR_CODES.has(code)) {
+        this.statusBarEnabled = false
+        if (this.statusBarDwellTimer) {
+          clearTimeout(this.statusBarDwellTimer)
+          this.statusBarDwellTimer = null
+        }
+        this.clearHiddenTimers()
+        this.hiddenPendingBotIds.clear()
+        this.hiddenWalPending = false
+      }
+      this.orca.log(
+        `orca-bot-fleet: statusBar.update failed${code ? ` (${code})` : ''}: ${err instanceof Error ? err.message : String(err)}`
+      )
+    } finally {
+      this.statusBarUpdateInFlight = false
+      if (this.statusBarUpdateDirty && this.statusBarEnabled && !this.disposed) {
+        this.statusBarUpdateDirty = false
+        void this.flushStatusBarUpdateNow()
+      }
+    }
+  }
+
+  private scheduleHiddenBotRefresh(botId: string): void {
+    if (this.hasActivePanels() || !this.statusBarEnabled || this.disposed) return
+    if (this.now() < this.hiddenCliBackoffUntil) return
+    this.hiddenPendingBotIds.add(botId)
+    if (this.hiddenEventDebounceTimer) clearTimeout(this.hiddenEventDebounceTimer)
+    this.hiddenEventDebounceTimer = setTimeout(() => {
+      this.hiddenEventDebounceTimer = null
+      if (this.hasActivePanels() || !this.statusBarEnabled || this.disposed) {
+        this.hiddenPendingBotIds.clear()
+        return
+      }
+      const ids = [...this.hiddenPendingBotIds]
+      this.hiddenPendingBotIds.clear()
+      for (const id of ids) {
+        this.enqueueHiddenBotOpenItems(id)
+      }
+    }, HIDDEN_EVENT_DEBOUNCE_MS)
+  }
+
+  private scheduleHiddenWalRefresh(debounceMs = HIDDEN_WAL_DEBOUNCE_MS): void {
+    if (this.hasActivePanels() || !this.statusBarEnabled || this.disposed) return
+    this.hiddenWalPending = true
+    if (this.hiddenWalDebounceTimer) clearTimeout(this.hiddenWalDebounceTimer)
+    const delayMs = Math.max(HIDDEN_WAL_DEBOUNCE_MS, debounceMs)
+    this.hiddenWalDebounceTimer = setTimeout(() => {
+      this.hiddenWalDebounceTimer = null
+      if (this.hasActivePanels() || !this.statusBarEnabled || this.disposed) {
+        this.hiddenWalPending = false
+        return
+      }
+      const nowTs = this.now()
+      if (nowTs < this.hiddenCliBackoffUntil) {
+        this.hiddenWalPending = false
+        return
+      }
+      if (this.lastHiddenWalSweepAt > 0) {
+        const elapsed = nowTs - this.lastHiddenWalSweepAt
+        if (elapsed >= 0 && elapsed < HIDDEN_WAL_COOLDOWN_MS) {
+          if (!this.hiddenWalCooldownTimer) {
+            const remaining = Math.max(10, HIDDEN_WAL_COOLDOWN_MS - elapsed)
+            this.hiddenWalCooldownTimer = setTimeout(() => {
+              this.hiddenWalCooldownTimer = null
+              if (!this.hiddenWalPending) return
+              this.runHiddenWalPrioritySweep()
+            }, remaining)
+          }
+          return
+        }
+      }
+      this.runHiddenWalPrioritySweep()
+    }, delayMs)
+  }
+
+  private runHiddenWalPrioritySweep(): void {
+    this.hiddenWalPending = false
+    if (this.hasActivePanels() || !this.statusBarEnabled || this.disposed) return
+    const nowTs = this.now()
+    if (nowTs < this.hiddenCliBackoffUntil) return
+    this.lastHiddenWalSweepAt = nowTs
+
+    const candidates: Array<{ id: string; tier: number; lastActivityAt: number }> = []
+    for (const bot of this.botsById.values()) {
+      const derived = deriveBotState(
+        bot,
+        this.getWorkersForBot(bot.meta.name),
+        this.collabByBotId.get(bot.meta.id)
+      )
+      const hasDirectDirty = bot.itemsDirtySeq > 0 && bot.itemsDirtySeq > bot.syncedItemsSeq
+      const hasRecentFastEvent =
+        bot.lastFastEventTs > 0 && nowTs - bot.lastFastEventTs < 180_000
+
+      let tier = 99
+      if (bot.needsYouItems.length > 0) {
+        tier = 0
+      } else if (hasDirectDirty) {
+        tier = 1
+      } else if (derived.state !== 'idle' || bot.unread || hasRecentFastEvent) {
+        tier = 2
+      }
+      if (tier < 99) {
+        candidates.push({ id: bot.meta.id, tier, lastActivityAt: bot.lastActivityAt })
+      }
+    }
+
+    candidates.sort(
+      (a, b) => a.tier - b.tier || b.lastActivityAt - a.lastActivityAt || a.id.localeCompare(b.id)
+    )
+
+    let targetIds = candidates.slice(0, HIDDEN_WAL_MAX_TARGETS).map((c) => c.id)
+    if (targetIds.length === 0 && this.botsById.size > 0) {
+      const fallbackCap = this.botsById.size > 1 ? Math.min(2, this.botsById.size - 1) : 1
+      targetIds = [...this.botsById.values()]
+        .sort((a, b) => b.lastActivityAt - a.lastActivityAt || a.meta.id.localeCompare(b.meta.id))
+        .slice(0, fallbackCap)
+        .map((b) => b.meta.id)
+    }
+
+    for (const id of targetIds) {
+      this.enqueueHiddenBotOpenItems(id)
+    }
+  }
+
+  private enqueueHiddenBotOpenItems(botId: string): void {
+    if (this.hasActivePanels() || !this.statusBarEnabled || this.disposed) return
+    if (!this.botsById.has(botId)) return
+    this.hiddenCliRunner.scheduleLane(`hidden-open-items:${botId}`, async () => {
+      if (this.hasActivePanels() || !this.statusBarEnabled || this.disposed) return
+      if (this.now() < this.hiddenCliBackoffUntil) return
+      const currentBot = this.botsById.get(botId)
+      if (!currentBot) return
+      const cliStartedAt = this.now()
+      const fetchSeq = this.itemsDirtySeq
+      try {
+        const parsed = await fetchBotOpenItemsLocal(this.hiddenCliRunner, currentBot.meta.name)
+        this.hiddenCliFailureCount = 0
+        this.hiddenCliBackoffUntil = 0
+        this.cliUnavailable = false
+        this.applyOpenItems(botId, parsed, cliStartedAt, fetchSeq)
+      } catch {
+        this.hiddenCliFailureCount += 1
+        const stepIdx = Math.min(
+          this.hiddenCliFailureCount - 1,
+          HIDDEN_CLI_BACKOFF_STEPS_MS.length - 1
+        )
+        this.hiddenCliBackoffUntil = this.now() + HIDDEN_CLI_BACKOFF_STEPS_MS[stepIdx]
+      }
+    })
+  }
+
+  private registerCommandHandlers(): void {
+    if (!this.orca.commands?.register) return
+    this.disposables.push(
+      this.orca.commands.register(STATUS_BAR_COMMAND_ID, () => this.handleStatusBarClick())
+    )
+  }
+
+  private async tryOpenPluginPanel(): Promise<OpenPluginPanelResult> {
+    if (this.openPluginPanelFn) {
+      return await this.openPluginPanelFn()
+    }
+    if (!this.cachedPluginKey) {
+      this.cachedPluginKey = await resolvePluginKeyLocal(this.cliRunner, 'bot-fleet')
+      if (!this.cachedPluginKey) {
+        return {
+          ok: false,
+          errorCode: 'plugin_not_found',
+          error: 'Unable to resolve Bot Fleet pluginKey'
+        }
+      }
+    }
+    return await openPluginPanelLocal(this.cliRunner, {
+      pluginKey: this.cachedPluginKey,
+      panelId: 'fleet'
+    })
+  }
+
+  private findTopRunningBotId(): string | null {
+    const running: Array<{ id: string; lastActivityAt: number }> = []
+    for (const bot of this.botsById.values()) {
+      const derived = deriveBotState(
+        bot,
+        this.getWorkersForBot(bot.meta.name),
+        this.collabByBotId.get(bot.meta.id)
+      )
+      if (derived.state === 'running' || derived.state === 'running_needs_you') {
+        running.push({ id: bot.meta.id, lastActivityAt: bot.lastActivityAt })
+      }
+    }
+    if (running.length === 0) return null
+    running.sort((a, b) => b.lastActivityAt - a.lastActivityAt || a.id.localeCompare(b.id))
+    return running[0].id
+  }
+
+  private async handleStatusBarClick(): Promise<string | undefined> {
+    if (this.disposed) return undefined
+    const view = this.computeCurrentStatusBarView()
+
+    // P0: Sync failure -> trigger resync
+    if (view.priority === 'P0') {
+      await this.syncHostWorkspaces()
+      await this.flushStatusBarUpdateNow()
+      if (this.statusBarSyncState === 'error') {
+        return this.computeCurrentStatusBarView().summaryLine
+      }
+      return undefined
+    }
+
+    // P1: Needs you > 0 -> jump directly to most urgent needs-you chat (never open panel / toggle sidebar)
+    if (view.clickTarget.kind === 'focus-needs-you') {
+      await this.focusNeedsYouItem(view.clickTarget.botId, view.clickTarget.chatId)
+      return undefined
+    }
+
+    // needsYou === 0 -> attempt idempotent panel open via official CLI
+    const openRes = await this.tryOpenPluginPanel()
+    if (openRes.ok) {
+      if (this.statusBarCanOpenPanel !== true) {
+        this.statusBarCanOpenPanel = true
+        this.scheduleStatusBarUpdate()
+      }
+      return undefined
+    }
+
+    if (this.statusBarCanOpenPanel !== false) {
+      this.statusBarCanOpenPanel = false
+      this.scheduleStatusBarUpdate()
+    }
+
+    // Panel open failed: degrade to top running bot if any, else return honest single-line summary
+    const topRunningId = this.findTopRunningBotId()
+    if (topRunningId) {
+      await this.focusBotHome(topRunningId)
+      return undefined
+    }
+
+    return view.summaryLine
   }
 }
 

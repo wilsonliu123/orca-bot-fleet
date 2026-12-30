@@ -2314,3 +2314,136 @@ export async function sendAgentMessageLocal(
     }
   }
 }
+
+export interface OpenPluginPanelResult {
+  ok: boolean
+  errorCode?: string
+  error?: string
+}
+
+function extractCliErrorCode(raw: unknown): string | undefined {
+  if (!raw || typeof raw !== 'object') return undefined
+  const rec = raw as Record<string, unknown>
+  if (typeof rec.code === 'string' && rec.code.trim()) return rec.code.trim()
+  if (typeof rec.errorCode === 'string' && rec.errorCode.trim()) return rec.errorCode.trim()
+  return undefined
+}
+
+/**
+ * Resolves this plugin's local `pluginKey` via `orca plugin list --environment local --json`.
+ * Matches `id === pluginId`, `pluginKey === pluginId`, `pluginKey.endsWith('.' + pluginId)`,
+ * or panel id `'fleet'` under Bot Fleet, preferring a running instance when multiple exist.
+ */
+export async function resolvePluginKeyLocal(
+  runner: BoundedCliRunner,
+  pluginId = 'bot-fleet'
+): Promise<string | null> {
+  try {
+    const payload = (await runner.runJson(
+      ['plugin', 'list', '--environment', 'local', '--json'],
+      DEFAULT_CLI_TIMEOUT_MS,
+      { allowNonZeroJson: true }
+    )) as {
+      ok?: unknown
+      result?: { plugins?: unknown[] }
+    } | null
+
+    const rawPlugins = Array.isArray(payload?.result?.plugins) ? payload!.result!.plugins : []
+    const suffix = `.${pluginId}`
+    const matches: Array<{ key: string; rank: number }> = []
+
+    for (const entry of rawPlugins) {
+      if (!entry || typeof entry !== 'object') continue
+      const rec = entry as Record<string, unknown>
+      const pluginKey = typeof rec.pluginKey === 'string' ? rec.pluginKey.trim() : ''
+      if (!pluginKey) continue
+
+      const id = typeof rec.id === 'string' ? rec.id.trim() : ''
+      const status = typeof rec.status === 'string' ? rec.status.trim() : ''
+      const panels = Array.isArray(rec.panels) ? rec.panels : []
+      const hasFleetPanel = panels.some(
+        (p) => Boolean(p && typeof p === 'object' && (p as Record<string, unknown>).id === 'fleet')
+      )
+
+      const matched =
+        id === pluginId ||
+        pluginKey === pluginId ||
+        pluginKey.endsWith(suffix) ||
+        (hasFleetPanel && typeof rec.name === 'string' && rec.name.trim().toLowerCase() === 'bot fleet')
+
+      if (!matched) continue
+      const rank = (status === 'running' ? 4 : 0) + (id === pluginId || pluginKey.endsWith(suffix) ? 2 : 0) + (hasFleetPanel ? 1 : 0)
+      matches.push({ key: pluginKey, rank })
+    }
+
+    if (matches.length === 0) return null
+    matches.sort((a, b) => b.rank - a.rank)
+    return matches[0].key
+  } catch {
+    return null
+  }
+}
+
+/**
+ * Opens a plugin panel idempotently in Orca's right sidebar via
+ * `orca plugin open <pluginKey> --panel <panelId> --environment local --json`.
+ * Never uses `sidebar.right.toggle`.
+ */
+export async function openPluginPanelLocal(
+  runner: BoundedCliRunner,
+  options?: {
+    pluginKey?: string | null
+    panelId?: string
+    pluginId?: string
+  }
+): Promise<OpenPluginPanelResult> {
+  const panelId = options?.panelId?.trim() || 'fleet'
+  const pluginKey =
+    options?.pluginKey?.trim() || (await resolvePluginKeyLocal(runner, options?.pluginId ?? 'bot-fleet'))
+
+  if (!pluginKey) {
+    return {
+      ok: false,
+      errorCode: 'plugin_not_found',
+      error: 'Unable to resolve Bot Fleet pluginKey'
+    }
+  }
+
+  try {
+    const payload = (await runner.runJson(
+      ['plugin', 'open', pluginKey, '--panel', panelId, '--environment', 'local', '--json'],
+      DEFAULT_CLI_TIMEOUT_MS,
+      { allowNonZeroJson: true }
+    )) as {
+      ok?: unknown
+      code?: unknown
+      errorCode?: unknown
+      error?: unknown
+    } | null
+
+    if (payload && typeof payload === 'object' && payload.ok === true) {
+      return { ok: true }
+    }
+
+    const errMsg = extractCliErrorMessage(payload?.error)
+    const rawCode =
+      extractCliErrorCode(payload?.error) ??
+      extractCliErrorCode(payload) ??
+      (errMsg && /no_workspace/i.test(errMsg) ? 'no_workspace' : undefined)
+
+    return {
+      ok: false,
+      ...(rawCode ? { errorCode: rawCode } : {}),
+      ...(errMsg ? { error: errMsg } : { error: 'plugin open failed' })
+    }
+  } catch (err) {
+    const errMsg = extractCliErrorMessage(err) || 'Failed to execute plugin open'
+    const rawCode =
+      extractCliErrorCode(err) ?? (/no_workspace/i.test(errMsg) ? 'no_workspace' : undefined)
+    return {
+      ok: false,
+      ...(rawCode ? { errorCode: rawCode } : {}),
+      error: errMsg
+    }
+  }
+}
