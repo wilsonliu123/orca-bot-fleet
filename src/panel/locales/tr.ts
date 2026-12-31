@@ -418,5 +418,16 @@ export const tr: UiMessages = {
   flowDoneArchiveHint: '24s arşivlendi',
   flowPlannedStandbyHint: 'Planlı',
   flowJustFinishedTag: 'Az önce bitti · 30sn',
-  flowAllNeedsYouReplied: 'Tüm kararlar gönderildi'
+  flowAllNeedsYouReplied: 'Tüm kararlar gönderildi',
+  kanbanScheduleHourly: (minute) => `Saatlik :${minute}`,
+  kanbanScheduleOnce: (when) => `Tek seferlik · ${when}`,
+  flowEntityWorker: 'Çalışan',
+  flowEntityItem: 'İş öğesi',
+  flowEntityChat: 'Bot sohbeti',
+  flowEntityEvent: 'Olay tetikleyicisi',
+  flowEntitySchedule: 'Zamanlanmış çalışma',
+  flowGroupPlannedItems: 'Planlanan öğeler',
+  flowGroupAutomations: 'Otomasyonlar ve zamanlamalar',
+  flowVisualStateArmed: 'Hazır',
+  flowVisualStateFailed: 'Başarısız'
 }

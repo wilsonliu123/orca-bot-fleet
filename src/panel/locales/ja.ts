@@ -418,5 +418,16 @@ export const ja: UiMessages = {
   flowDoneArchiveHint: '24h 完了済み',
   flowPlannedStandbyHint: '予定待機',
   flowJustFinishedTag: '完了直後 · 30s',
-  flowAllNeedsYouReplied: 'すべての確認を送信済み'
+  flowAllNeedsYouReplied: 'すべての確認を送信済み',
+  kanbanScheduleHourly: (minute) => `毎時 :${minute}`,
+  kanbanScheduleOnce: (when) => `1回のみ · ${when}`,
+  flowEntityWorker: 'ワーカー',
+  flowEntityItem: 'タスク項目',
+  flowEntityChat: 'Bot チャット',
+  flowEntityEvent: 'イベントトリガー',
+  flowEntitySchedule: 'スケジュール実行',
+  flowGroupPlannedItems: '予定タスク',
+  flowGroupAutomations: '自動トリガー・スケジュール',
+  flowVisualStateArmed: '待機中',
+  flowVisualStateFailed: '失敗'
 }

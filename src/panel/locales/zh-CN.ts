@@ -417,5 +417,16 @@ export const zhCN: UiMessages = {
   flowDoneArchiveHint: '24h 交付已归档',
   flowPlannedStandbyHint: '排程待命',
   flowJustFinishedTag: '刚完成 30s',
-  flowAllNeedsYouReplied: '所有待拍板已回复'
+  flowAllNeedsYouReplied: '所有待拍板已回复',
+  kanbanScheduleHourly: (minute) => `每小时 :${minute}`,
+  kanbanScheduleOnce: (when) => `单次排程 · ${when}`,
+  flowEntityWorker: 'Worker 代理',
+  flowEntityItem: '任务工单',
+  flowEntityChat: 'Bot 对话',
+  flowEntityEvent: '事件触发',
+  flowEntitySchedule: '定时排程',
+  flowGroupPlannedItems: '待办工单',
+  flowGroupAutomations: '自动触发与排程',
+  flowVisualStateArmed: '待命触发',
+  flowVisualStateFailed: '执行失败'
 }

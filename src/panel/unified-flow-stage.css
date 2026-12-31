@@ -23,6 +23,7 @@
   --uf-grip: rgba(148, 163, 184, 0.42);
   --uf-l1: #131922;
   --uf-l2: #1b2432;
+  --uf-group-hd-bg: #161e2a;
   --uf-fg: #f1f5f9;
   --uf-muted: #94a3b8;
   --uf-border: #334155;
@@ -75,6 +76,7 @@ html.light:not([data-bf-theme]) {
   --uf-grip: rgba(71, 85, 105, 0.34);
   --uf-l1: #ffffff;
   --uf-l2: #f8fafc;
+  --uf-group-hd-bg: #f4f7fb;
   --uf-fg: #0f172a;
   --uf-muted: #475569;
   --uf-border: #cbd5e1;
@@ -126,6 +128,7 @@ html[data-bf-theme="glass-light"] {
   --uf-grip: rgba(59, 75, 99, 0.34);
   --uf-l1: #ffffff;
   --uf-l2: #f4f8fe;
+  --uf-group-hd-bg: #eff5fd;
   --uf-fg: #0f172a;
   --uf-muted: #3b4b63;
   --uf-border: #bfd0e6;
@@ -177,6 +180,7 @@ html[data-bf-theme="glass-dark"] {
   --uf-grip: rgba(156, 178, 207, 0.44);
   --uf-l1: #101a2e;
   --uf-l2: #192844;
+  --uf-group-hd-bg: #13213a;
   --uf-fg: #f8fafc;
   --uf-muted: #9cb2cf;
   --uf-border: rgba(148, 186, 255, 0.28);
@@ -208,6 +212,7 @@ html[data-bf-theme="terminal"] {
   --uf-grip: #258d66;
   --uf-l1: #06130c;
   --uf-l2: #0a2015;
+  --uf-group-hd-bg: #081a11;
   --uf-fg: #d1fae5;
   --uf-muted: #6ee7b7;
   --uf-border: #258d66;
@@ -257,6 +262,7 @@ html[data-bf-theme="cvd"] {
   --uf-grip: #ffffff;
   --uf-l1: #000000;
   --uf-l2: #121620;
+  --uf-group-hd-bg: #0e1420;
   --uf-fg: #ffffff;
   --uf-muted: #e2e8f0;
   --uf-border: #cbd5e1;
@@ -836,9 +842,32 @@ html[data-bf-theme="cvd"] .bf-station {
 }
 
 .bf-st-ic {
-  font-size: 12px;
-  font-weight: 800;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 12px;
+  height: 12px;
   color: var(--st-c);
+  flex-shrink: 0;
+}
+
+.bf-st-geo,
+.bf-fn-geo,
+.bf-scope-geo,
+.bf-done-geo {
+  width: 11px;
+  height: 11px;
+  display: block;
+  flex-shrink: 0;
+}
+
+.bf-fn-ic,
+.bf-scope-ic,
+.bf-done-bar-ic {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
 }
 
 .bf-station.is-dimple .bf-st-ic {
@@ -1491,10 +1520,10 @@ html[data-bf-theme="cvd"] .bf-seam-splitter {
 }
 
 .bf-list-body {
-  padding: 11px 16px 18px;
+  padding: 9px 16px 14px;
   display: flex;
   flex-direction: column;
-  gap: 11px;
+  gap: 8px;
 }
 
 /* Urgent L2 Inline Reply Card */
@@ -1542,11 +1571,15 @@ html[data-bf-theme="cvd"] .bf-seam-splitter {
   flex-shrink: 0;
 }
 
+html[data-bf-theme="cvd"] .bf-uc-av {
+  border: 1.5px solid var(--uf-ny);
+}
+
 .bf-uc-q {
   font-size: 13px;
   font-weight: 600;
   color: var(--uf-fg);
-  flex: 1 1 200px;
+  flex: 1 1 140px;
   min-width: 0;
   overflow-wrap: anywhere;
 }
@@ -1591,7 +1624,7 @@ html[data-bf-theme="cvd"] .bf-seam-splitter {
 }
 
 .bf-t-row {
-  padding: 9px 4px;
+  padding: 7px 4px;
   border-bottom: 1px solid var(--uf-hairline);
 }
 
@@ -1605,16 +1638,199 @@ html[data-bf-theme="cvd"] .bf-seam-splitter {
 
 .bf-t-task {
   display: flex;
-  align-items: flex-start;
-  gap: 7px;
+  align-items: center;
+  gap: 10px;
   min-width: 0;
 }
 
-.bf-t-glyph {
-  font-size: 12px;
-  font-weight: 800;
+/* R3 Pure Single-Layer 5-Entity Badge (26x26px wide, 24x24px <=559px, zero micro-overlays, zero infinite badge pulse) */
+.bf-entity-badge {
+  width: 26px;
+  height: 26px;
+  border-radius: 7px;
+  border: 1px solid var(--uf-border);
+  background: var(--uf-l2);
+  color: var(--uf-fg);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   flex-shrink: 0;
-  margin-top: 1px;
+  transition: border-color 140ms ease, background-color 140ms ease;
+}
+
+.bf-entity-svg {
+  width: 15px;
+  height: 15px;
+  display: block;
+}
+
+.bf-entity-badge[data-visual-state="running"] {
+  background: var(--uf-work-bg);
+  color: var(--uf-work-fg);
+  border-color: color-mix(in srgb, var(--uf-work) 46%, transparent);
+}
+
+.bf-entity-badge[data-visual-state="waiting"] {
+  background: var(--uf-wait-bg);
+  color: var(--uf-wait-fg);
+  border-color: color-mix(in srgb, var(--uf-wait) 46%, transparent);
+}
+
+.bf-entity-badge[data-visual-state="error"] {
+  background: var(--uf-err-bg);
+  color: var(--uf-err-fg);
+  border-color: var(--uf-err);
+}
+
+.bf-entity-badge[data-visual-state="needs_you"] {
+  background: var(--uf-ny-bg);
+  color: var(--uf-ny-fg);
+  border-color: var(--uf-ny);
+}
+
+.bf-entity-badge[data-visual-state="planned"] {
+  background: var(--uf-plan-bg);
+  color: var(--uf-plan-fg);
+  border-color: var(--uf-border);
+}
+
+.bf-entity-badge[data-visual-state="armed"] {
+  background: var(--uf-plan-bg);
+  color: var(--uf-work-fg);
+  border-color: color-mix(in srgb, var(--uf-work) 38%, var(--uf-border));
+}
+
+.bf-entity-badge[data-visual-state="done_unread"] {
+  background: var(--uf-done-bg);
+  color: var(--uf-done-fg);
+  border-color: var(--uf-done);
+}
+
+.bf-entity-badge[data-visual-state="done_read"] {
+  background: var(--uf-l2);
+  color: var(--uf-muted);
+  border-color: var(--uf-border);
+  opacity: 0.85;
+}
+
+.bf-entity-badge[data-visual-state="done_failed"] {
+  background: var(--uf-err-bg);
+  color: var(--uf-err-fg);
+  border-color: var(--uf-err);
+}
+
+html[data-bf-theme="cvd"] .bf-entity-badge {
+  border-width: 1.5px;
+}
+
+/* R3 Sticky Group Headers Carrying State & Single Running Heartbeat */
+.bf-list-group-hd {
+  position: sticky;
+  top: 36px;
+  z-index: 6;
+  background: var(--uf-group-hd-bg);
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 8px;
+  margin-top: 4px;
+  border-bottom: 1px solid var(--uf-hairline);
+  border-radius: 5px 5px 0 0;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  color: var(--uf-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.bf-t-head + .bf-list-group-hd {
+  margin-top: 0;
+  border-radius: 0;
+}
+
+.bf-list-group-hd.t-err {
+  color: var(--uf-err-fg);
+}
+
+.bf-list-group-hd.t-err .bf-group-geo {
+  color: var(--uf-err);
+}
+
+.bf-list-group-hd.t-work {
+  color: var(--uf-work-fg);
+}
+
+.bf-list-group-hd.t-work .bf-group-geo {
+  color: var(--uf-work);
+}
+
+.bf-list-group-hd.t-wait {
+  color: var(--uf-wait-fg);
+}
+
+.bf-list-group-hd.t-wait .bf-group-geo {
+  color: var(--uf-wait);
+}
+
+.bf-list-group-hd.t-plan {
+  color: var(--uf-plan-fg);
+}
+
+.bf-list-group-hd.t-plan .bf-group-geo {
+  color: var(--uf-plan);
+}
+
+.bf-group-geo-wrap {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 10px;
+  height: 10px;
+  flex-shrink: 0;
+}
+
+.bf-group-geo {
+  width: 10px;
+  height: 10px;
+  display: block;
+  flex-shrink: 0;
+}
+
+.bf-group-geo-wrap.is-heartbeat::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: 999px;
+  border: 1.5px solid var(--uf-work);
+  opacity: 0;
+  transform: scale(1);
+  pointer-events: none;
+  animation: uf-group-pulse-ring 2.4s cubic-bezier(0.23, 1, 0.32, 1) infinite;
+}
+
+@keyframes uf-group-pulse-ring {
+  0% { transform: scale(0.95); opacity: 0.45; }
+  72% { transform: scale(1.9); opacity: 0; }
+  100% { transform: scale(1.9); opacity: 0; }
+}
+
+html[data-bf-theme="cvd"] .bf-group-geo-wrap.is-heartbeat::after {
+  animation: none !important;
+  opacity: 0 !important;
+}
+
+.bf-list-group-name {
+  white-space: nowrap;
+}
+
+.bf-list-group-sep {
+  opacity: 0.55;
+}
+
+.bf-list-group-count {
+  font-variant-numeric: tabular-nums;
+  font-weight: 800;
 }
 
 .bf-t-text {
@@ -1636,6 +1852,7 @@ html[data-bf-theme="cvd"] .bf-seam-splitter {
   color: var(--uf-muted);
   margin-top: 2px;
   overflow-wrap: anywhere;
+  font-variant-numeric: tabular-nums;
 }
 
 .bf-t-origin {
@@ -1683,6 +1900,29 @@ html[data-bf-theme="cvd"] .bf-seam-splitter {
   color: var(--uf-done-fg);
   border: 1px solid var(--uf-done);
   margin-left: 6px;
+}
+
+.bf-fail-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  vertical-align: middle;
+  font-size: 10px;
+  font-weight: 700;
+  padding: 1px 6px;
+  border-radius: 4px;
+  background: var(--uf-err-bg);
+  color: var(--uf-err-fg);
+  border: 1px solid var(--uf-err);
+  margin-left: 6px;
+}
+
+.bf-fail-geo {
+  width: 9px;
+  height: 9px;
+  color: var(--uf-err);
+  display: block;
+  flex-shrink: 0;
 }
 
 .bf-done-bar {
@@ -1844,6 +2084,15 @@ html[data-bf-theme="cvd"] .bf-seam-splitter {
     grid-template-columns: minmax(0, 1fr);
     gap: 5px;
   }
+  .bf-entity-badge {
+    width: 24px;
+    height: 24px;
+    border-radius: 6px;
+  }
+  .bf-entity-svg {
+    width: 14px;
+    height: 14px;
+  }
   .bf-t-ball {
     justify-content: flex-start;
   }
@@ -1859,7 +2108,8 @@ html[data-bf-theme="cvd"] .bf-seam-splitter {
   .cnc-packet-tail,
   .cnc-packet-head,
   .bf-jf-prog,
-  .bf-station.is-echo {
+  .bf-station.is-echo,
+  .bf-group-geo-wrap.is-heartbeat::after {
     animation: none !important;
   }
 }

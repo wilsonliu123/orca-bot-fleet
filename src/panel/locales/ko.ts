@@ -418,5 +418,16 @@ export const ko: UiMessages = {
   flowDoneArchiveHint: '24h 보관됨',
   flowPlannedStandbyHint: '예약 대기',
   flowJustFinishedTag: '방금 완료 · 30s',
-  flowAllNeedsYouReplied: '모든 결정 전송 완료'
+  flowAllNeedsYouReplied: '모든 결정 전송 완료',
+  kanbanScheduleHourly: (minute) => `매시 :${minute}`,
+  kanbanScheduleOnce: (when) => `1회 실행 · ${when}`,
+  flowEntityWorker: '워커',
+  flowEntityItem: '작업 항목',
+  flowEntityChat: 'Bot 대화',
+  flowEntityEvent: '이벤트 트리거',
+  flowEntitySchedule: '예약 실행',
+  flowGroupPlannedItems: '예정된 항목',
+  flowGroupAutomations: '자동 트리거 및 예약',
+  flowVisualStateArmed: '대기 중',
+  flowVisualStateFailed: '실패'
 }
