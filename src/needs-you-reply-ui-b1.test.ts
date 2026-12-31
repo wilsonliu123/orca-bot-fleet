@@ -1558,7 +1558,9 @@ function requireToggleAndOpen(
 ): FakeElement {
   const toggle = scope.querySelector(`[data-ny-toggle="${itemNumber}"]`)
   assert.ok(toggle, `Expected single-item toggle [data-ny-toggle="${itemNumber}"]`)
-  toggle.dispatchClick(harness.docListeners)
+  if (!scope.querySelector(`[data-ny-reply-panel="${itemNumber}"]`)) {
+    toggle.dispatchClick(harness.docListeners)
+  }
   return toggle
 }
 
@@ -1633,8 +1635,9 @@ describe('PR-B 1: Two-step anti-misclick, on-demand itemDetail & never pre-selec
     })
 
     try {
-      // Initial mount + 2 consecutive 2s polling patch cycles must trigger ZERO fleet.itemDetail calls
-      assert.equal(harness.itemDetailRequests.length, 0, 'Mount must not prefetch fleet.itemDetail')
+      // Item 1227 D2: initial drawer open auto-expands 1st eligible Needs You item (#42) once,
+      // then 2 consecutive 2s polling patch cycles must trigger ZERO additional fleet.itemDetail calls
+      assert.equal(harness.itemDetailRequests.length, 1, 'Initial drawer open auto-expands 1st Needs You item once')
 
       for (const seq of [2, 3]) {
         await harness.advanceTime(2_000)
@@ -1649,29 +1652,31 @@ describe('PR-B 1: Two-step anti-misclick, on-demand itemDetail & never pre-selec
       }
       assert.equal(
         harness.itemDetailRequests.length,
-        0,
-        '2s background polling refreshes must issue strictly 0 fleet.itemDetail calls'
-      )
-      assert.equal(
-        harness.root.querySelector('[data-ny-reply-panel="42"]'),
-        null,
-        'Reply panel must remain collapsed before explicit toggle click'
-      )
-
-      // Expand on demand via [data-ny-toggle="42"]
-      requireToggleAndOpen(harness, 42)
-      await flushUi(30)
-
-      assert.equal(
-        harness.itemDetailRequests.length,
         1,
-        'Clicking [data-ny-toggle="42"] must trigger exactly 1 on-demand fleet.itemDetail call'
+        '2s background polling refreshes must issue strictly 0 extra fleet.itemDetail calls'
       )
-      assert.equal(harness.itemDetailRequests[0].botId, bot.id)
-      assert.equal(harness.itemDetailRequests[0].itemNumber, 42)
 
       const panel = requirePanel(harness.root, 42)
       assert.equal(panel.getAttribute('data-ny-phase'), 'ready')
+      assert.equal(harness.itemDetailRequests[0].botId, bot.id)
+      assert.equal(harness.itemDetailRequests[0].itemNumber, 42)
+
+      // Manual collapse hides panel and stays collapsed across subsequent polling
+      const toggleBtn = harness.root.querySelector('[data-ny-toggle="42"]')!
+      toggleBtn.dispatchClick(harness.docListeners)
+      await flushUi(20)
+      assert.equal(harness.root.querySelector('[data-ny-reply-panel="42"]'), null)
+      await harness.advanceTime(2_000)
+      harness.emitPatch({
+        seq: 4,
+        generatedAt: harness.now(),
+        updatedBots: [{ ...bot, lastActivityAt: harness.now() - 500 }],
+        removedBotIds: [],
+        summary: computeSummary([bot])
+      })
+      await flushUi(20)
+      assert.equal(harness.root.querySelector('[data-ny-reply-panel="42"]'), null, 'Manual collapse must persist across polling')
+      assert.equal(harness.itemDetailRequests.length, 1, 'Polling after manual collapse must trigger 0 extra itemDetail calls')
     } finally {
       harness.cleanup()
     }
@@ -2991,6 +2996,12 @@ describe('PR-B 5: Active surface-specific visual & interaction contracts (Unifie
 
     try {
       const container = harness.root.querySelector('.bf-detail-sheet') ?? harness.root
+      // Collapse auto-expanded panel first to verify ↗ native jump never re-expands or calls itemDetail
+      if (container.querySelector('[data-ny-reply-panel="42"]')) {
+        container.querySelector('[data-ny-toggle="42"]')!.dispatchClick(harness.docListeners)
+        await flushUi(15)
+      }
+      const callsBeforeJump = harness.itemDetailRequests.length
       // Clicking ↗ ([data-ny-native-jump="1"]) must jump without expanding
       const nativeJump = container.querySelector('[data-ny-native-jump="1"]')
       assert.ok(nativeJump, 'Needs_you item must expose [data-ny-native-jump="1"] (↗)')
@@ -2998,7 +3009,7 @@ describe('PR-B 5: Active surface-specific visual & interaction contracts (Unifie
       await flushUi(20)
 
       assert.equal(harness.focusNeedsYouRequests.length, 1, 'Clicking ↗ must call fleet.focusNeedsYou')
-      assert.equal(harness.itemDetailRequests.length, 0, 'Clicking ↗ must NOT call fleet.itemDetail')
+      assert.equal(harness.itemDetailRequests.length, callsBeforeJump, 'Clicking ↗ must NOT call fleet.itemDetail')
       assert.equal(
         container.querySelector('[data-ny-reply-panel="42"]'),
         null,
@@ -3094,13 +3105,13 @@ describe('PR-B 5: Active surface-specific visual & interaction contracts (Unifie
         `Wide viewport (>=560px) expanded drawer width must widen into (304, 388]px, got ${wideWidth}px`
       )
 
-      // Shrink viewport to 320px -> drawer width MUST stay <= 300px
+      // Shrink viewport to 320px -> Item 1227 D4.1 narrow drawer width = safeW - 16 = 304px (>=16px scrim)
       harness.setWidth(320)
       await flushUi(25)
       const narrowWidth = Number.parseFloat(flightEl.style.width || '0')
       assert.ok(
-        narrowWidth > 0 && narrowWidth <= 300,
-        `320px narrow viewport drawer width must stay <= 300px, got ${narrowWidth}px`
+        narrowWidth > 0 && narrowWidth <= 304,
+        `320px narrow viewport drawer width must stay <= 304px (leaving >=16px scrim), got ${narrowWidth}px`
       )
     } finally {
       harness.cleanup()

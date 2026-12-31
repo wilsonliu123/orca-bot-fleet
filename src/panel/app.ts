@@ -919,6 +919,12 @@ export class BotFleetApp {
     }
     if (patch.seq <= this.snapshot.seq) return
 
+    const openDetailBotId = this.cardDetail.getOpenBotId()
+    const prevOpenDetailBot = openDetailBotId
+      ? this.snapshot.bots.find((b) => b.id === openDetailBotId)
+      : undefined
+    const prevRecentCompletions = this.snapshot.recentCompletions
+
     const prevNeedsYouById = new Map<string, number>()
     for (const b of this.snapshot.bots) prevNeedsYouById.set(b.id, b.needsYouCount)
 
@@ -975,9 +981,29 @@ export class BotFleetApp {
       this.announce(msg.liveNewNeedsYou(announcedBot.name, announcedBot.count))
     }
 
-    const openDetailBotId = this.cardDetail.getOpenBotId()
     if (openDetailBotId) {
-      this.cardDetail.onBotPatched(botMap.get(openDetailBotId) ?? null)
+      const nextOpenDetailBot = botMap.get(openDetailBotId) ?? null
+      const openBotRemoved = patch.removedBotIds.includes(openDetailBotId)
+      const openBotUpdated = patch.updatedBots.some((b) => b.id === openDetailBotId)
+      const relatedPeerIds = new Set<string>()
+      for (const e of prevOpenDetailBot?.peerEdges ?? []) relatedPeerIds.add(e.peerBotId)
+      for (const e of nextOpenDetailBot?.peerEdges ?? []) relatedPeerIds.add(e.peerBotId)
+      const relatedPeerTouched =
+        patch.removedBotIds.some((id) => relatedPeerIds.has(id)) ||
+        patch.updatedBots.some(
+          (b) =>
+            relatedPeerIds.has(b.id) ||
+            b.peerEdges.some((e) => e.peerBotId === openDetailBotId)
+        )
+      let completionsTouched = false
+      if (patch.recentCompletions !== undefined) {
+        const prevForBot = (prevRecentCompletions ?? []).filter((c) => c.botId === openDetailBotId)
+        const nextForBot = patch.recentCompletions.filter((c) => c.botId === openDetailBotId)
+        completionsTouched = JSON.stringify(prevForBot) !== JSON.stringify(nextForBot)
+      }
+      if (openBotRemoved || openBotUpdated || relatedPeerTouched || completionsTouched) {
+        this.cardDetail.onBotPatched(nextOpenDetailBot)
+      }
     }
 
     if (this.shouldDeferLiveRender()) {

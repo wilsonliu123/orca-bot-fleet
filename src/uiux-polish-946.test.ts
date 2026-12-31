@@ -353,13 +353,13 @@ describe('Item 946 UI/UX Polish — Packages 2, 3 & 4 (Scheme A)', () => {
       await new Promise((r) => setTimeout(r, 15))
       assert.equal(chatsFetchCount, 1)
 
-      // Focus the primary CTA and verify captureDetailFocusTarget + preservation across silent patch
+      // Focus the header Main Chat CTA and verify captureDetailFocusTarget + preservation across silent patch
       const backFace = host.querySelector('.bf-detail-face--back')!
-      const primaryCta = host.querySelector('.bf-detail-cta-primary')!
+      const primaryCta = host.querySelector('.bf-detail-home-cta')!
       primaryCta.focus()
       assert.equal(
         captureDetailFocusTarget(backFace as unknown as HTMLElement, primaryCta)?.selector,
-        '.bf-detail-cta-primary'
+        '.bf-detail-home-cta'
       )
 
       // Silent patch while selecting text MUST defer DOM replacement until selection clears
@@ -374,8 +374,8 @@ describe('Item 946 UI/UX Polish — Packages 2, 3 & 4 (Scheme A)', () => {
       for (const fn of [...(docListeners.get('selectionchange') ?? [])]) fn()
       const rowAfterFlush = host.querySelector('.bf-detail-row-title')
       assert.equal(rowAfterFlush?.textContent, 'Task rev 2')
-      const freshPrimaryCta = host.querySelector('.bf-detail-cta-primary')!
-      assert.equal(freshPrimaryCta.focused, true, 'Silent patch flush must restore focus to .bf-detail-cta-primary')
+      const freshPrimaryCta = host.querySelector('.bf-detail-home-cta')!
+      assert.equal(freshPrimaryCta.focused, true, 'Silent patch flush must restore focus to .bf-detail-home-cta')
 
       // Switch to Chats tab while a deferred detail refresh is pending -> switchTab clears stale deferral
       selectedText = 'Task rev 2'
@@ -663,11 +663,11 @@ describe('Item 946 UI/UX Polish — Packages 2, 3 & 4 (Scheme A)', () => {
       assert.equal(busyHost.querySelector('.bf-detail-stats'), null, 'Item 952 replaces redundant 52px Stat Strip with integrated tab counts')
       const tasksTab = busyHost.querySelector('[data-detail-tab="tasks"]')!
       assert.ok(tasksTab.querySelector('.bf-detail-tab-ny'), 'Tasks tab must surface Bell+M Needs-you badge')
-      // Item 983: grey multi-line .bf-detail-role removed; role summary lives on compact ⓘ info icon tooltip
+      // Item 1227 D1: dead .bf-detail-info-icon removed; role summary lives on Bot name title tooltip
       assert.equal(busyHost.querySelector('.bf-detail-role'), null, 'Item 983 removes .bf-detail-role prose block')
-      const infoBtn = busyHost.querySelector('.bf-detail-info-icon')!
-      assert.ok(infoBtn, 'Item 983 renders low-key ⓘ info icon carrying roleSummary tooltip')
-      assert.ok(infoBtn.title.length > 0 && (infoBtn.getAttribute('aria-label') ?? '').length > 0)
+      assert.equal(busyHost.querySelector('.bf-detail-info-icon'), null, 'Item 1227 removes non-interactive .bf-detail-info-icon')
+      const nameEl = busyHost.querySelector('.bf-detail-name')!
+      assert.ok(nameEl && nameEl.title.length > 0, 'Bot name carries roleSummary tooltip')
     } finally {
       ;(globalThis as Record<string, unknown>).document = prevDoc
       ;(globalThis as Record<string, unknown>).requestAnimationFrame = prevRaf

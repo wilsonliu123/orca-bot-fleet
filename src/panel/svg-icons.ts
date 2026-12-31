@@ -1552,10 +1552,10 @@ export function createFiberEdgesSvg(
   return svg
 }
 
-export type EntityBadgeKind = 'worker' | 'item' | 'chat' | 'event' | 'schedule'
+export type EntityBadgeKind = 'worker' | 'item' | 'chat' | 'event' | 'schedule' | 'home'
 
 /**
- * Pure single-layer 16x16 rounded wireframe entity icon for R3 task list badges.
+ * Pure single-layer 16x16 rounded wireframe entity icon for R3 task list & detail drawer badges.
  * Uniform stroke-width 1.55 with round caps and joins for instant type recognition.
  */
 export function createEntityBadgeSvg(kind: EntityBadgeKind, className = 'bf-entity-svg'): SVGSVGElement {
@@ -1568,6 +1568,19 @@ export function createEntityBadgeSvg(kind: EntityBadgeKind, className = 'bf-enti
   svg.setAttribute('stroke-linecap', 'round')
   svg.setAttribute('stroke-linejoin', 'round')
   svg.setAttribute('aria-hidden', 'true')
+
+  if (kind === 'home') {
+    const roof = svgEl('path')
+    roof.setAttribute('d', 'M2.2 7.6 8 2.6l5.8 5')
+    const body = svgEl('path')
+    body.setAttribute('d', 'M3.8 6.8v5.8a1.2 1.2 0 0 0 1.2 1.2h6a1.2 1.2 0 0 0 1.2-1.2V6.8')
+    const door = svgEl('path')
+    door.setAttribute('d', 'M6.6 13.8V9.9a1.4 1.4 0 0 1 2.8 0v3.9')
+    svg.appendChild(roof)
+    svg.appendChild(body)
+    svg.appendChild(door)
+    return svg
+  }
 
   if (kind === 'worker') {
     const frame = svgEl('rect')
@@ -1635,6 +1648,7 @@ export type FlowStatusGeoKind =
   | 'planned'
   | 'planned_item'
   | 'automation'
+  | 'interruption'
   | 'idle'
 
 /**
@@ -1721,6 +1735,19 @@ export function createFlowStatusGeoSvg(kind: FlowStatusGeoKind, className = 'bf-
     moon.setAttribute('d', 'M9.1 7.6A3.95 3.95 0 0 1 4.4 2.9a4.05 4.05 0 1 0 4.7 4.7Z')
     moon.setAttribute('fill', 'currentColor')
     svg.appendChild(moon)
+    return svg
+  }
+
+  if (kind === 'interruption') {
+    const dashed = svgEl('circle')
+    dashed.setAttribute('cx', '6')
+    dashed.setAttribute('cy', '6')
+    dashed.setAttribute('r', '3.75')
+    dashed.setAttribute('fill', 'none')
+    dashed.setAttribute('stroke', 'currentColor')
+    dashed.setAttribute('stroke-width', '1.65')
+    dashed.setAttribute('stroke-dasharray', '2.1 2.1')
+    svg.appendChild(dashed)
     return svg
   }
 

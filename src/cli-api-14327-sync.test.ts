@@ -1568,15 +1568,15 @@ describe('PR-A Orca 1.4.327 API/CLI zero-permission robustness & speed optimizat
         ctrl.open(bot, origin as unknown as HTMLElement, { initialTab: 'chats' })
         await new Promise((r) => setTimeout(r, 25))
 
-        // Verify lastTurn cold-start semantic icons & data attributes
+        // Verify lastTurn cold-start R3 semantic badges & data attributes
         const rows = host.querySelectorAll('.bf-chat-row')
         assert.equal(rows.length, 2)
         assert.equal(rows[0].dataset.lastTurnOutcome, 'failure')
-        assert.ok(rows[0].querySelector('.bf-chat-icon--failure'), 'Expected failure icon class')
+        assert.ok(rows[0].querySelector('.bf-chat-fail-badge'), 'Expected R3 failure badge class')
         assert.equal(rows[1].dataset.lastTurnOutcome, 'interruption')
         assert.ok(
-          rows[1].querySelector('.bf-chat-icon--interruption'),
-          'Expected interruption icon class'
+          rows[1].querySelector('.bf-chat-state-tag--interruption'),
+          'Expected R3 interruption tag class'
         )
 
         // Click close on external Slack bridge chat -> tab-closed success feedback, NO refused flash

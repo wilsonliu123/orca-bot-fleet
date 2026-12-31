@@ -7,6 +7,7 @@ import type {
 } from './protocol.ts'
 
 export const DEFAULT_STALE_ASK_MS = 45 * 60 * 1000
+export const DEFAULT_NULL_CREATED_QUESTION_TTL_MS = 30 * 60 * 1000
 export const DEFAULT_INACTIVE_ASK_GRACE_MS = 3 * 60 * 1000
 export const DEFAULT_INACTIVE_HANDOFF_GRACE_MS = 15 * 1000
 export const RECENT_SQUAD_TTL_MS = 30 * 60 * 1000
@@ -101,9 +102,11 @@ export interface ResolveCollabGraphOptions {
   workerOwnerLookup?: ReadonlyMap<string, SessionLookupEntry>
   nowMs: number
   staleAskMs?: number
+  nullCreatedQuestionTtlMs?: number
   inactiveAskGraceMs?: number
   inactiveHandoffGraceMs?: number
   recentSquadTtlMs?: number
+  msgFirstSeenAt?: ReadonlyMap<string, number>
   handoffFirstSeenAt?: ReadonlyMap<string, number>
   liveHandoffArrivedAt?: ReadonlyMap<string, number>
   settledHandoffIds?: ReadonlySet<string> | ReadonlyMap<string, number>
@@ -341,7 +344,7 @@ export function isRecentEdgeFreshForSquad(
 ): boolean {
   if (edge.kind !== 'recent') return true
   if (typeof edge.updatedAt !== 'number' || !Number.isFinite(edge.updatedAt) || edge.updatedAt <= 0) {
-    return true
+    return false
   }
   return nowMs - edge.updatedAt <= recentSquadTtlMs
 }
@@ -907,6 +910,10 @@ export function resolveCollabGraphWithMeta(
 ): ResolveCollabGraphResult {
   const { messages, sessionLookup, workerOwnerLookup, nowMs } = options
   const staleAskMs = options.staleAskMs ?? DEFAULT_STALE_ASK_MS
+  const nullCreatedQuestionTtlMs = Math.min(
+    options.nullCreatedQuestionTtlMs ?? DEFAULT_NULL_CREATED_QUESTION_TTL_MS,
+    DEFAULT_NULL_CREATED_QUESTION_TTL_MS
+  )
   const inactiveAskGraceMs = Math.min(
     options.inactiveAskGraceMs ?? DEFAULT_INACTIVE_ASK_GRACE_MS,
     staleAskMs
@@ -916,6 +923,7 @@ export function resolveCollabGraphWithMeta(
     staleAskMs
   )
   const recentSquadTtlMs = options.recentSquadTtlMs ?? RECENT_SQUAD_TTL_MS
+  const msgFirstSeenAt = options.msgFirstSeenAt
   const handoffFirstSeenAt = options.handoffFirstSeenAt
   const liveHandoffArrivedAt = options.liveHandoffArrivedAt
   const settledHandoffIds = options.settledHandoffIds
@@ -928,82 +936,6 @@ export function resolveCollabGraphWithMeta(
     if (!Number.isFinite(expiryAt) || expiryAt <= nowMs) return
     if (expiryAt < nextExpiryAt) nextExpiryAt = expiryAt
     if (isGrace && expiryAt < nextGraceExpiryAt) nextGraceExpiryAt = expiryAt
-  }
-
-  // Step 1: Collect all replied request IDs and un-replied ended-without-answer system status notices
-  const repliedIds = new Set<string>()
-  const replyCreatedAtByRequestId = new Map<string, number>()
-  const endedTurnByChatSubject = new Map<
-    string,
-    { minIndex: number; maxCreatedAt: number | null }
-  >()
-
-  for (let i = 0; i < messages.length; i += 1) {
-    const msg = messages[i]
-    if (msg.type !== 'status') continue
-    if (msg.requestId) {
-      repliedIds.add(msg.requestId)
-      if (msg.createdAt !== null) {
-        const prevTs = replyCreatedAtByRequestId.get(msg.requestId)
-        if (prevTs === undefined || msg.createdAt > prevTs) {
-          replyCreatedAtByRequestId.set(msg.requestId, msg.createdAt)
-        }
-      }
-      continue
-    }
-
-    const isEndedWithoutAnswer =
-      Boolean(msg.endedWithoutAnswer) ||
-      (typeof msg.body === 'string' && ENDED_WITHOUT_ANSWER_RE.test(msg.body))
-    if (!isEndedWithoutAnswer) continue
-    const fromSessionUuid = extractOrcaSessionUuid(msg.from)
-    const normSubject = normalizeCollabSubject(msg.subject)
-    if (!fromSessionUuid || !normSubject) continue
-    const noticeKey = `${fromSessionUuid}:${normSubject}`
-    const existingNotice = endedTurnByChatSubject.get(noticeKey)
-    if (!existingNotice) {
-      endedTurnByChatSubject.set(noticeKey, {
-        minIndex: i,
-        maxCreatedAt: msg.createdAt
-      })
-    } else if (
-      msg.createdAt !== null &&
-      (existingNotice.maxCreatedAt === null || msg.createdAt > existingNotice.maxCreatedAt)
-    ) {
-      existingNotice.maxCreatedAt = msg.createdAt
-    }
-  }
-
-  // Track Side Chats already settled by a newer formal reply (inbox order is newest-first)
-  const settledPeerChats = new Set<string>()
-
-  // Per-bot deduplicated edge maps (key = direction:peerBotId:targetChatId)
-  const edgesByBot = new Map<string, Map<string, InternalEdgeEntry>>()
-
-  const upsertEdge = (botId: string, edge: FleetPeerEdge, order: number) => {
-    let map = edgesByBot.get(botId)
-    if (!map) {
-      map = new Map()
-      edgesByBot.set(botId, map)
-    }
-    const key =
-      edge.direction === 'outbound'
-        ? `${edge.direction}:${edge.peerBotId}:${edge.targetChatId ?? ''}:${edge.sourceDispatchId ?? ''}:${edge.sourceChatId ?? ''}`
-        : `${edge.direction}:${edge.peerBotId}:${edge.targetChatId ?? ''}`
-    const existing = map.get(key)
-    if (!existing) {
-      map.set(key, { edge, order })
-      return
-    }
-    // Preserve pending over recent, and among recent edges keep the freshest updatedAt
-    if (
-      (existing.edge.kind !== 'pending' && edge.kind === 'pending') ||
-      (existing.edge.kind === 'recent' &&
-        edge.kind === 'recent' &&
-        (edge.updatedAt ?? 0) > (existing.edge.updatedAt ?? 0))
-    ) {
-      map.set(key, { edge, order })
-    }
   }
 
   const resolveEndpoint = (
@@ -1041,6 +973,131 @@ export function resolveCollabGraphWithMeta(
       }
     }
     return null
+  }
+
+  // Step 1: Collect all replied request IDs, ended-without-answer notices, and loose no-requestId replies
+  const repliedIds = new Set<string>()
+  const replyCreatedAtByRequestId = new Map<string, number>()
+  const endedTurnByChatSubject = new Map<
+    string,
+    { minIndex: number; maxCreatedAt: number | null }
+  >()
+  const looseReplyByChat = new Map<
+    string,
+    { minIndex: number; maxCreatedAt: number | null }
+  >()
+  const looseReplyBySubject = new Map<
+    string,
+    { minIndex: number; maxCreatedAt: number | null }
+  >()
+
+  const recordReplyMarker = (
+    map: Map<string, { minIndex: number; maxCreatedAt: number | null }>,
+    key: string,
+    idx: number,
+    createdAt: number | null
+  ) => {
+    const existing = map.get(key)
+    if (!existing) {
+      map.set(key, { minIndex: idx, maxCreatedAt: createdAt })
+    } else if (
+      createdAt !== null &&
+      (existing.maxCreatedAt === null || createdAt > existing.maxCreatedAt)
+    ) {
+      existing.maxCreatedAt = createdAt
+    }
+  }
+
+  for (let i = 0; i < messages.length; i += 1) {
+    const msg = messages[i]
+    if (msg.type !== 'status' && msg.type !== 'worker_done') continue
+    if (msg.type === 'status' && msg.requestId) {
+      repliedIds.add(msg.requestId)
+      if (msg.createdAt !== null) {
+        const prevTs = replyCreatedAtByRequestId.get(msg.requestId)
+        if (prevTs === undefined || msg.createdAt > prevTs) {
+          replyCreatedAtByRequestId.set(msg.requestId, msg.createdAt)
+        }
+      }
+      continue
+    }
+
+    if (msg.type === 'status') {
+      const isEndedWithoutAnswer =
+        Boolean(msg.endedWithoutAnswer) ||
+        (typeof msg.body === 'string' && ENDED_WITHOUT_ANSWER_RE.test(msg.body))
+      if (isEndedWithoutAnswer) {
+        const fromSessionUuid = extractOrcaSessionUuid(msg.from)
+        const normSubject = normalizeCollabSubject(msg.subject)
+        if (fromSessionUuid && normSubject) {
+          recordReplyMarker(
+            endedTurnByChatSubject,
+            `${fromSessionUuid}:${normSubject}`,
+            i,
+            msg.createdAt
+          )
+        }
+      }
+    }
+
+    // Loose no-requestId reply (status or worker_done) from Helper -> Lead
+    if (!msg.requestId) {
+      const replyFrom = resolveEndpoint(msg.from)
+      const replyTo = resolveEndpoint(msg.to)
+      if (replyFrom && replyTo && replyFrom.entry.botId !== replyTo.entry.botId) {
+        const helperBotId = replyFrom.entry.botId
+        const leadBotId = replyTo.entry.botId
+        if (replyFrom.chatId) {
+          recordReplyMarker(
+            looseReplyByChat,
+            `${leadBotId}:${helperBotId}:${replyFrom.chatId}`,
+            i,
+            msg.createdAt
+          )
+        }
+        const normSubject = normalizeCollabSubject(msg.subject)
+        if (normSubject) {
+          recordReplyMarker(
+            looseReplyBySubject,
+            `${leadBotId}:${helperBotId}:${normSubject}`,
+            i,
+            msg.createdAt
+          )
+        }
+      }
+    }
+  }
+
+  // Track Side Chats already settled by a newer formal reply (inbox order is newest-first)
+  const settledPeerChats = new Set<string>()
+
+  // Per-bot deduplicated edge maps (key = direction:peerBotId:targetChatId)
+  const edgesByBot = new Map<string, Map<string, InternalEdgeEntry>>()
+
+  const upsertEdge = (botId: string, edge: FleetPeerEdge, order: number) => {
+    let map = edgesByBot.get(botId)
+    if (!map) {
+      map = new Map()
+      edgesByBot.set(botId, map)
+    }
+    const key =
+      edge.direction === 'outbound'
+        ? `${edge.direction}:${edge.peerBotId}:${edge.targetChatId ?? ''}:${edge.sourceDispatchId ?? ''}:${edge.sourceChatId ?? ''}`
+        : `${edge.direction}:${edge.peerBotId}:${edge.targetChatId ?? ''}`
+    const existing = map.get(key)
+    if (!existing) {
+      map.set(key, { edge, order })
+      return
+    }
+    // Preserve pending over recent, and among recent edges keep the freshest updatedAt
+    if (
+      (existing.edge.kind !== 'pending' && edge.kind === 'pending') ||
+      (existing.edge.kind === 'recent' &&
+        edge.kind === 'recent' &&
+        (edge.updatedAt ?? 0) > (existing.edge.updatedAt ?? 0))
+    ) {
+      map.set(key, { edge, order })
+    }
   }
 
   for (let i = 0; i < messages.length; i += 1) {
@@ -1094,10 +1151,10 @@ export function resolveCollabGraphWithMeta(
       const isTargetActive =
         isActiveWorkerRunState(toEntry.state) || Boolean(toEntry.hasActiveChildWorker)
 
-      // Fix 2: Drop unreplied question matched by "ended its turn without answering" when target & child workers are inactive
-      if (msg.type === 'question' && !isTargetActive && targetChatId) {
+      // Fix 2: Drop unreplied question matched by "ended its turn without answering" or loose no-requestId reply when target & child workers are inactive
+      if (msg.type === 'question' && !isTargetActive) {
         const normSubject = normalizeCollabSubject(msg.subject)
-        if (normSubject) {
+        if (targetChatId && normSubject) {
           const notice = endedTurnByChatSubject.get(`${targetChatId}:${normSubject}`)
           if (notice) {
             const noticeAfterQuestion =
@@ -1109,12 +1166,31 @@ export function resolveCollabGraphWithMeta(
             }
           }
         }
+
+        const isReplyNewer = (marker: { minIndex: number; maxCreatedAt: number | null } | undefined) => {
+          if (!marker) return false
+          return msg.createdAt !== null && marker.maxCreatedAt !== null
+            ? marker.maxCreatedAt >= msg.createdAt
+            : marker.minIndex < i
+        }
+        const chatReply = targetChatId
+          ? looseReplyByChat.get(`${fromEntry.botId}:${toEntry.botId}:${targetChatId}`)
+          : undefined
+        const subjectReply = normSubject
+          ? looseReplyBySubject.get(`${fromEntry.botId}:${toEntry.botId}:${normSubject}`)
+          : undefined
+        if (isReplyNewer(chatReply) || isReplyNewer(subjectReply)) {
+          continue
+        }
       }
 
       const graceMs = msg.type === 'handoff' ? inactiveHandoffGraceMs : inactiveAskGraceMs
-      const effectiveCreatedAt =
-        msg.createdAt ??
+      const firstSeen =
+        msgFirstSeenAt?.get(msg.id) ??
         (msg.type === 'handoff' ? (handoffFirstSeenAt?.get(msg.id) ?? null) : null)
+      const effectiveCreatedAt = msg.createdAt ?? firstSeen
+      const questionMaxTtlMs =
+        msg.createdAt === null ? nullCreatedQuestionTtlMs : staleAskMs * 4
 
       // Protect against reviving old inbox messages (within limit=150 window) when target Home Chat is reused
       if (effectiveCreatedAt !== null) {
@@ -1125,7 +1201,7 @@ export function resolveCollabGraphWithMeta(
           }
           continue
         }
-        if (msg.type === 'question' && effectiveAgeMs >= staleAskMs * 4) {
+        if (msg.type === 'question' && effectiveAgeMs >= questionMaxTtlMs) {
           continue
         }
       }
@@ -1142,7 +1218,8 @@ export function resolveCollabGraphWithMeta(
           const anchorTs = Math.max(toEntry.updatedAt, liveArrivedAt, undeliveredAnchor)
           graceAnchor = anchorTs > 0 ? anchorTs : null
         } else {
-          graceAnchor = toEntry.updatedAt > 0 ? toEntry.updatedAt : null
+          // createdAt === null question with !isTargetActive converges immediately; NEVER resurrect via toEntry.updatedAt
+          graceAnchor = null
         }
         const isTargetFresh = graceAnchor !== null && nowMs - graceAnchor < graceMs
         if (!isTargetFresh) {
@@ -1155,12 +1232,12 @@ export function resolveCollabGraphWithMeta(
         const graceExpiry = graceAnchor! + graceMs
         const staleExpiry =
           effectiveCreatedAt !== null
-            ? effectiveCreatedAt + (msg.type === 'handoff' ? staleAskMs : staleAskMs * 4)
+            ? effectiveCreatedAt + (msg.type === 'handoff' ? staleAskMs : questionMaxTtlMs)
             : Infinity
         recordExpiry(Math.min(graceExpiry, staleExpiry), true)
       } else if (effectiveCreatedAt !== null) {
         const staleExpiry =
-          effectiveCreatedAt + (msg.type === 'handoff' ? staleAskMs : staleAskMs * 4)
+          effectiveCreatedAt + (msg.type === 'handoff' ? staleAskMs : questionMaxTtlMs)
         recordExpiry(staleExpiry, false)
       }
 

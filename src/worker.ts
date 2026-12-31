@@ -477,6 +477,7 @@ export class FleetEngine {
   private latestInboxMessages: ParsedInboxMessage[] = []
   private collabByBotId = new Map<string, BotCollabSummary>()
   private readonly handoffFirstSeenAt = new Map<string, number>()
+  private readonly msgFirstSeenAt = new Map<string, number>()
   private readonly liveHandoffArrivedAt = new Map<string, number>()
   private readonly settledHandoffIds = new Map<string, number>()
   private collabBaselineHydrated = false
@@ -530,6 +531,7 @@ export class FleetEngine {
     automations: FleetAutomationItem[]
     status: FleetAutomationStatus
   }> | null = null
+  private automationsWarmupTimer: ReturnType<typeof setTimeout> | null = null
 
   // Dedicated 1-slot FIFO concurrency gate + 45s TTL cache (cap 60) + singleflight for fleet.botDoneHistory
   private doneHistoryGateActive = false
@@ -699,6 +701,10 @@ export class FleetEngine {
     this.itemDetailInFlight.clear()
     this.pendingRepliesByItemNumber.clear()
     this.replyInFlightByItemNumber.clear()
+    if (this.automationsWarmupTimer) {
+      clearTimeout(this.automationsWarmupTimer)
+      this.automationsWarmupTimer = null
+    }
     this.automationsInFlight = null
     while (this.doneHistoryGateWaiters.length > 0) {
       const wake = this.doneHistoryGateWaiters.shift()
@@ -2360,6 +2366,9 @@ export class FleetEngine {
   private recomputeCollabGraph(): Set<string> {
     const nowMs = this.now()
     for (const msg of this.latestInboxMessages) {
+      if ((msg.type === 'handoff' || msg.type === 'question') && msg.createdAt === null) {
+        this.recordBoundedHandoffEntry(this.msgFirstSeenAt, msg.id, nowMs)
+      }
       if (msg.type === 'handoff' && msg.createdAt === null) {
         const isFirstObservation = !this.handoffFirstSeenAt.has(msg.id)
         if (isFirstObservation) {
@@ -2377,6 +2386,7 @@ export class FleetEngine {
       sessionLookup: this.sessionLookup,
       workerOwnerLookup: this.workerOwnerLookup,
       nowMs,
+      msgFirstSeenAt: this.msgFirstSeenAt,
       handoffFirstSeenAt: this.handoffFirstSeenAt,
       liveHandoffArrivedAt: this.liveHandoffArrivedAt,
       settledHandoffIds: this.settledHandoffIds
@@ -2501,6 +2511,23 @@ export class FleetEngine {
     return list.map((entry) => entry.node)
   }
 
+  private enrichPeerEdgesWithLiveState(edges: readonly FleetPeerEdge[]): FleetPeerEdge[] {
+    return edges.map((edge) => {
+      const peerRec = this.botsById.get(edge.peerBotId)
+      if (!peerRec) return edge
+      const peerState = deriveBotState(
+        peerRec,
+        this.getWorkersForBot(peerRec.meta.name),
+        this.collabByBotId.get(peerRec.meta.id)
+      ).state
+      return {
+        ...edge,
+        peerState,
+        peerPaused: Boolean(peerRec.paused)
+      }
+    })
+  }
+
   private toFleetBotNode(bot: InternalBotRecord): FleetBotNode {
     const workers = this.getWorkersForBot(bot.meta.name)
     const collab = this.collabByBotId.get(bot.meta.id)
@@ -2527,7 +2554,7 @@ export class FleetEngine {
       plannedCount: bot.plannedItems.length,
       inProgressCount: bot.inProgressItems.length,
       waitingLabel,
-      peerEdges: collab?.peerEdges ?? [],
+      peerEdges: this.enrichPeerEdgesWithLiveState(collab?.peerEdges ?? []),
       runningWorkerCount: derived.runningWorkerCount,
       workers,
       lastActivityAt: bot.lastActivityAt,
@@ -2559,6 +2586,7 @@ export class FleetEngine {
         plannedItems: [],
         peerEdges: [],
         recentCompletions: [],
+        automations: [],
         generatedAt: nowTs,
         error: 'Bot not found'
       }
@@ -2628,6 +2656,25 @@ export class FleetEngine {
       }
     })
 
+    let automations: FleetAutomationItem[] = []
+    if (this.automationsCache) {
+      if (this.automationsCache.status !== 'unsupported') {
+        automations = this.automationsCache.items
+          .filter((a) => a.botId === bot.meta.id)
+          .map((a) => ({ ...a }))
+      }
+    } else if (!this.disposed && !this.automationsInFlight && !this.automationsWarmupTimer) {
+      this.automationsWarmupTimer = setTimeout(() => {
+        this.automationsWarmupTimer = null
+        if (this.disposed || this.automationsCache) return
+        void this.getAutomationsCached().catch(() => {})
+      }, 0)
+    }
+
+    const pendingPeerEdges = this.enrichPeerEdgesWithLiveState(
+      (collab?.allPeerEdges ?? []).filter((e) => e.kind === 'pending')
+    )
+
     return {
       ok: true,
       botId: bot.meta.id,
@@ -2643,10 +2690,11 @@ export class FleetEngine {
         question: item.question ? truncateDetailText(item.question, 160) : null
       })),
       plannedItems: bot.plannedItems.slice(0, 10).map(toDetailItem),
-      peerEdges: collab?.allPeerEdges ?? [],
+      peerEdges: pendingPeerEdges,
       recentCompletions: this.getCompletionsSnapshot()
         .filter((c) => c.botId === bot.meta.id)
-        .slice(0, 5),
+        .slice(0, 10),
+      automations,
       generatedAt: nowTs
     }
   }
@@ -4287,6 +4335,8 @@ export class FleetEngine {
               includeIdleWalStale: true,
               respectIdleCooldown: false
             })
+          } else {
+            this.recomputeCollabGraph()
           }
         }
         return this.buildSnapshot()
