@@ -20,6 +20,65 @@ export const EMPTY_COMPLETIONS_STORE: FleetRecentCompletionsStoreV1 = {
 const MAX_DISMISSED_MAP_ENTRIES = 120
 const DISMISSED_RETENTION_MS = 7 * 24 * 60 * 60 * 1000
 const WORKTREE_DEDUPE_WINDOW_MS = 15_000
+const CHAT_ID_PREFIX_RE = /^(?:chat:|orca_session_id:)\s*/i
+
+function canonicalCompletionChatId(raw: string | null | undefined): string | null {
+  if (typeof raw !== 'string') return null
+  let clean = raw.trim()
+  while (CHAT_ID_PREFIX_RE.test(clean)) {
+    clean = clean.replace(CHAT_ID_PREFIX_RE, '').trim()
+  }
+  return clean ? clean.toLowerCase() : null
+}
+
+function deduplicateChatCompletions(
+  items: readonly FleetRecentCompletion[],
+  nowMs: number
+): FleetRecentCompletion[] {
+  const passthru: FleetRecentCompletion[] = []
+  const grouped = new Map<string, FleetRecentCompletion[]>()
+
+  for (const item of items) {
+    if (isCompletionExpired(item, nowMs)) continue
+    const normChatId = canonicalCompletionChatId(item.chatId)
+    if ((item.origin ?? 'bot_home') === 'worker' || !normChatId) {
+      passthru.push(item)
+      continue
+    }
+    const key = `${item.botId}\u0000${normChatId}`
+    const bucket = grouped.get(key)
+    if (bucket) {
+      bucket.push(item)
+    } else {
+      grouped.set(key, [item])
+    }
+  }
+
+  for (const bucket of grouped.values()) {
+    if (bucket.length === 1) {
+      passthru.push(bucket[0])
+      continue
+    }
+    const ordered = [...bucket].sort((a, b) => {
+      if (b.completedAt !== a.completedAt) return b.completedAt - a.completedAt
+      return a.id.localeCompare(b.id)
+    })
+    const newest = ordered[0]
+    const summary = ordered.find((i) => i.summary.trim().length > 0)?.summary ?? ''
+    const prLink = ordered.find((i) => i.prLink !== null)?.prLink ?? null
+    const branch = ordered.find((i) => i.branch !== null)?.branch ?? null
+    const outcome = ordered.find((i) => i.outcome !== 'unknown')?.outcome ?? 'unknown'
+    passthru.push({
+      ...newest,
+      summary,
+      prLink,
+      branch,
+      outcome
+    })
+  }
+
+  return passthru
+}
 
 const MACHINE_ID_PATTERNS: readonly RegExp[] = [
   /\borca_session_id:[0-9a-f-]{8,}\b/gi,
@@ -205,7 +264,39 @@ export function reconcileRecentCompletionsStore(
     })
   }
 
-  return pruneAndBoundCompletionsStore({ version: 1, items, dismissedAtByBotId }, nowMs)
+  const deduplicated = deduplicateChatCompletions(items, nowMs)
+  return pruneAndBoundCompletionsStore({ version: 1, items: deduplicated, dismissedAtByBotId }, nowMs)
+}
+
+export function backfillBlankCompletionSummariesInStore(
+  store: FleetRecentCompletionsStoreV1,
+  botId: string,
+  titleByChatId: ReadonlyMap<string, string>,
+  nowMs: number
+): { store: FleetRecentCompletionsStoreV1; changed: boolean } {
+  if (!botId || titleByChatId.size === 0 || store.items.length === 0) {
+    return { store, changed: false }
+  }
+  let changed = false
+  const nextItems = store.items.map((item) => {
+    if (item.botId !== botId) return item
+    if (item.summary.trim().length > 0) return item
+    const normCid = canonicalCompletionChatId(item.chatId)
+    if (!normCid) return item
+    const rawTitle = titleByChatId.get(normCid)
+    if (!rawTitle) return item
+    const sanitized = sanitizeCompletionSummary(rawTitle)
+    if (!sanitized) return item
+    changed = true
+    return { ...item, summary: sanitized }
+  })
+  if (!changed) {
+    return { store, changed: false }
+  }
+  return {
+    store: pruneAndBoundCompletionsStore({ ...store, items: nextItems }, nowMs),
+    changed: true
+  }
 }
 
 export interface RecordCompletionInput {
@@ -240,11 +331,26 @@ export function upsertRecentCompletion(
   }
 
   const sanitizedSummary = sanitizeCompletionSummary(input.summary)
+  const inputOrigin: CompletionOrigin = input.origin ?? 'bot_home'
+  const trimmedInputChatId =
+    typeof input.chatId === 'string' && input.chatId.trim() ? input.chatId.trim() : null
+  const normInputChatId = canonicalCompletionChatId(trimmedInputChatId)
+  const canMergeSameChat = inputOrigin !== 'worker' && normInputChatId !== null
 
   // Check if an existing completion for this bot already covers this completion timestamp
-  const existingIdx = cleanStore.items.findIndex((item) => {
+  let matchedBySameChat = false
+  let existingIdx = cleanStore.items.findIndex((item) => {
     if (item.botId !== input.botId) return false
-    if (item.completedAt === input.completedAt) return true
+    const itemNormChatId = canonicalCompletionChatId(item.chatId)
+    const chatConflict =
+      normInputChatId !== null && itemNormChatId !== null && normInputChatId !== itemNormChatId
+    if (
+      item.completedAt === input.completedAt &&
+      (item.origin ?? 'bot_home') === inputOrigin &&
+      !chatConflict
+    ) {
+      return true
+    }
     if (input.source === 'worktree_ps') {
       // Worktree ps is a passive snapshot: never duplicate an existing completion at or near this timestamp
       if (Math.abs(item.completedAt - input.completedAt) <= WORKTREE_DEDUPE_WINDOW_MS) return true
@@ -254,18 +360,60 @@ export function upsertRecentCompletion(
     return false
   })
 
+  if (existingIdx < 0 && canMergeSameChat) {
+    existingIdx = cleanStore.items.findIndex(
+      (item) =>
+        item.botId === input.botId &&
+        (item.origin ?? 'bot_home') !== 'worker' &&
+        canonicalCompletionChatId(item.chatId) === normInputChatId
+    )
+    if (existingIdx >= 0) {
+      matchedBySameChat = true
+    }
+  }
+
   if (existingIdx >= 0) {
     const existing = cleanStore.items[existingIdx]
-    const nextSummary = existing.summary || sanitizedSummary
-    const nextChatId = existing.chatId ?? input.chatId
-    const nextPrLink = existing.prLink ?? input.prLink
-    const nextBranch = existing.branch ?? input.branch
-    const nextOutcome =
-      existing.outcome !== 'unknown' ? existing.outcome : normalizeCompletionOutcome(input.outcome)
+    const existingNormChatId = canonicalCompletionChatId(existing.chatId)
+    const hasCrossChatConflict =
+      normInputChatId !== null &&
+      existingNormChatId !== null &&
+      normInputChatId !== existingNormChatId
+    const hasCrossOriginConflict = (existing.origin ?? 'bot_home') !== inputOrigin
+    if (input.source === 'worktree_ps' && (hasCrossChatConflict || hasCrossOriginConflict)) {
+      return { store: cleanStore, changed: false }
+    }
+    const normalizedOutcome = normalizeCompletionOutcome(input.outcome)
+    const isNewerOrSameTurn = matchedBySameChat && input.completedAt >= existing.completedAt
+    const isStrictlyNewerTurn = matchedBySameChat && input.completedAt > existing.completedAt
+
+    const nextCompletedAt = matchedBySameChat
+      ? Math.max(existing.completedAt, input.completedAt)
+      : existing.completedAt
+    const nextReadAt = isStrictlyNewerTurn ? null : existing.readAt
+    const nextSummary = isNewerOrSameTurn
+      ? sanitizedSummary || existing.summary
+      : existing.summary || sanitizedSummary
+    const nextChatId = existing.chatId ?? trimmedInputChatId
+    const nextPrLink = isNewerOrSameTurn
+      ? input.prLink ?? existing.prLink
+      : existing.prLink ?? input.prLink
+    const nextBranch = isNewerOrSameTurn
+      ? input.branch ?? existing.branch
+      : existing.branch ?? input.branch
+    const nextOutcome = isNewerOrSameTurn
+      ? normalizedOutcome !== 'unknown'
+        ? normalizedOutcome
+        : existing.outcome
+      : existing.outcome !== 'unknown'
+        ? existing.outcome
+        : normalizedOutcome
     const nextGroupId = input.groupId || existing.groupId
     const nextBotName = input.botName || existing.botName
 
-    const didEnrich =
+    const didChange =
+      nextCompletedAt !== existing.completedAt ||
+      nextReadAt !== existing.readAt ||
       nextSummary !== existing.summary ||
       nextChatId !== existing.chatId ||
       nextPrLink !== existing.prLink ||
@@ -274,7 +422,7 @@ export function upsertRecentCompletion(
       nextGroupId !== existing.groupId ||
       nextBotName !== existing.botName
 
-    if (!didEnrich) {
+    if (!didChange) {
       return { store: cleanStore, changed: false }
     }
     const updatedItems = [...cleanStore.items]
@@ -282,6 +430,8 @@ export function upsertRecentCompletion(
       ...existing,
       botName: nextBotName,
       groupId: nextGroupId,
+      completedAt: nextCompletedAt,
+      readAt: nextReadAt,
       summary: nextSummary,
       chatId: nextChatId,
       prLink: nextPrLink,
@@ -313,7 +463,7 @@ export function upsertRecentCompletion(
     groupId: input.groupId,
     completedAt: input.completedAt,
     summary: sanitizedSummary,
-    chatId: input.chatId,
+    chatId: trimmedInputChatId,
     prLink: input.prLink,
     branch: input.branch,
     outcome: normalizeCompletionOutcome(input.outcome),

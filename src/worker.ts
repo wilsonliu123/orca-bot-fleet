@@ -26,6 +26,7 @@ import {
 } from './collab.ts'
 import {
   type RecordCompletionInput,
+  backfillBlankCompletionSummariesInStore,
   clearAllCompletionsInStore,
   dismissCompletionInStore,
   getNextCompletionExpiryAt,
@@ -49,6 +50,7 @@ import {
   validateGroupSuggestionEntries
 } from './grouping.ts'
 import {
+  normalizeChatSessionId,
   parseBotItemDetail,
   validateAndFormatNeedsYouReply
 } from './needs-you-reply.ts'
@@ -163,6 +165,7 @@ const PENDING_REPLY_TTL_MS = 180_000
 const PENDING_REPLY_COOLDOWN_MS = 60_000
 const PENDING_REPLY_UNCERTAIN_COOLDOWN_MS = 30_000
 const MAX_LIVE_CHAT_STATES_PER_BOT = 50
+const MAX_CHAT_TITLES_PER_BOT = MAX_LIVE_CHAT_STATES_PER_BOT
 const HIDDEN_EVENT_DEBOUNCE_MS = 250
 const HIDDEN_WAL_DEBOUNCE_MS = 400
 const HIDDEN_WAL_COOLDOWN_MS = 15_000
@@ -202,6 +205,7 @@ interface InternalBotRecord {
   agentState: WorkerRunState | null
   activeChatSessionId: string | null
   liveChatStates: Map<string, LiveChatStateHint>
+  chatTitleById: Map<string, string>
   unread: boolean
   lastActivityAt: number
   justFinishedAt: number | null
@@ -324,6 +328,39 @@ function setBoundedLiveChatState(
   }
   map.set(chatId, hint)
   pruneLiveChatStates(map)
+}
+
+function canonicalBotChatId(raw: string | null | undefined): string | null {
+  const clean = normalizeChatSessionId(raw)
+  return clean ? clean.toLowerCase() : null
+}
+
+function extractMeaningfulChatTitle(
+  activityTitle: string | null | undefined,
+  conversationName: string | null | undefined
+): string {
+  for (const raw of [activityTitle, conversationName]) {
+    if (!raw || typeof raw !== 'string') continue
+    const trimmed = raw.trim()
+    if (!trimmed || trimmed.toLowerCase() === 'home') continue
+    const clean = sanitizeCompletionSummary(trimmed)
+    if (clean) return clean
+  }
+  return ''
+}
+
+function setBoundedChatTitle(map: Map<string, string>, chatId: string, title: string): void {
+  const key = canonicalBotChatId(chatId)
+  if (!key || !title) return
+  if (map.has(key)) {
+    map.delete(key)
+  }
+  map.set(key, title)
+  while (map.size > MAX_CHAT_TITLES_PER_BOT) {
+    const oldestKey = map.keys().next().value
+    if (oldestKey === undefined) break
+    map.delete(oldestKey)
+  }
 }
 
 export function deriveBotState(
@@ -1000,6 +1037,7 @@ export class FleetEngine {
           agentState: null,
           activeChatSessionId: null,
           liveChatStates: new Map(),
+          chatTitleById: new Map(),
           unread: false,
           lastActivityAt: 0,
           justFinishedAt: null,
@@ -1213,6 +1251,24 @@ export class FleetEngine {
     } else {
       this.schedulePersistCompletions()
     }
+    return true
+  }
+
+  private backfillBlankCompletionsForBot(botId: string): boolean {
+    const bot = this.botsById.get(botId)
+    if (!bot || bot.chatTitleById.size === 0) return false
+    const res = backfillBlankCompletionSummariesInStore(
+      this.completionsStore,
+      botId,
+      bot.chatTitleById,
+      this.now()
+    )
+    if (!res.changed) return false
+    this.completionsStore = res.store
+    this.invalidateBotDoneHistoryCache(botId)
+    this.scheduleCompletionExpiry()
+    this.markCompletionsDirty()
+    this.schedulePersistCompletions()
     return true
   }
 
@@ -1638,12 +1694,44 @@ export class FleetEngine {
           bot.unread = true
           this.scheduleJustFinishedExpiry()
           const workers = this.getWorkersForBot(bot.meta.name)
-          const latestWorker = workers[0]
-          const primaryItem = bot.inProgressItems[0]
-          const summary =
-            sanitizeCompletionSummary(latestWorker?.taskTitle) ||
-            sanitizeCompletionSummary(primaryItem?.title) ||
-            ''
+          let summary = ''
+          let chatId: string | null = null
+          let prLink: FleetWorkerNode['prLink'] = null
+          let branch: string | null = null
+          if (paneChatId) {
+            const normPaneChatId = canonicalBotChatId(paneChatId)
+            const matchedWorker = normPaneChatId
+              ? workers.find((w) => canonicalBotChatId(w.originChatId) === normPaneChatId) ?? null
+              : null
+            const matchedItem = normPaneChatId
+              ? bot.inProgressItems.find((item) => canonicalBotChatId(item.chatId) === normPaneChatId) ?? null
+              : null
+            const cachedTitle = normPaneChatId ? bot.chatTitleById.get(normPaneChatId) : undefined
+            summary =
+              sanitizeCompletionSummary(matchedWorker?.taskTitle) ||
+              sanitizeCompletionSummary(matchedItem?.title) ||
+              sanitizeCompletionSummary(cachedTitle) ||
+              ''
+            chatId = paneChatId
+            prLink = matchedWorker?.prLink ?? matchedItem?.prLink ?? null
+            branch = matchedWorker?.branch ?? null
+          } else {
+            const latestWorker = workers[0]
+            const primaryItem = bot.inProgressItems[0]
+            const fallbackChatId = prevChatSessionId ?? primaryItem?.chatId ?? null
+            const normFallbackChatId = canonicalBotChatId(fallbackChatId)
+            const fallbackCachedTitle = normFallbackChatId
+              ? bot.chatTitleById.get(normFallbackChatId)
+              : undefined
+            summary =
+              sanitizeCompletionSummary(latestWorker?.taskTitle) ||
+              sanitizeCompletionSummary(primaryItem?.title) ||
+              sanitizeCompletionSummary(fallbackCachedTitle) ||
+              ''
+            chatId = fallbackChatId
+            prLink = latestWorker?.prLink ?? primaryItem?.prLink ?? null
+            branch = latestWorker?.branch ?? null
+          }
           const assignment = this.groupsStore.assignments[bot.meta.id]
           this.recordCompletion({
             botId: bot.meta.id,
@@ -1651,9 +1739,9 @@ export class FleetEngine {
             groupId: assignment?.groupId ?? 'grp-uncategorized',
             completedAt: eventTs,
             summary,
-            chatId: paneChatId ?? prevChatSessionId ?? primaryItem?.chatId ?? null,
-            prLink: latestWorker?.prLink ?? primaryItem?.prLink ?? null,
-            branch: latestWorker?.branch ?? null,
+            chatId,
+            prLink,
+            branch,
             outcome: normalizeCompletionOutcome(ev.mainAgent?.outcome ?? 'success'),
             source: 'event'
           })
@@ -1918,6 +2006,16 @@ export class FleetEngine {
           bot.workspaceListId = wt.worktreeId
           this.botIdByWorkspaceListId.set(wt.worktreeId, botId)
         }
+        // Non-conflicting static metadata: cache per-chat titles from worktree_ps and self-heal blank summaries
+        for (const agent of wt.agents) {
+          const title = extractMeaningfulChatTitle(agent.activity?.title, agent.conversationName)
+          if (!title) continue
+          const sessionCid = agent.orcaSessionId?.trim() || null
+          const paneCid = extractOrcaChatIdFromPaneKey(agent.paneKey)
+          if (sessionCid) setBoundedChatTitle(bot.chatTitleById, sessionCid, title)
+          if (paneCid && paneCid !== sessionCid) setBoundedChatTitle(bot.chatTitleById, paneCid, title)
+        }
+        this.backfillBlankCompletionsForBot(botId)
         // Stale guard: NEVER overwrite status if a faster Layer 0 event arrived after cliStartedAt
         if (bot.lastFastEventTs <= cliStartedAt) {
           const prevAgentState = bot.agentState

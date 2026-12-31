@@ -1514,4 +1514,798 @@ describe('completed receipt dock: pure store, lifecycle, anti-false-positive, la
     })
     assert.deepEqual(metaCalls, ['focus', 'markRead'])
   })
+
+  it('prevents cross-chatId title misattribution in handleAgentStatusChanged when multiple chats run concurrently', async () => {
+    const { root, pathsByName } = createTempBotsDir(['UT Developer'])
+    let fakeNow = 90_000_000
+    const chatA = 'fa6c8386-1111-4111-8111-111111111111'
+    const chatB = 'ad39fdfb-2222-4222-8222-222222222222'
+    const chatC = 'a5dc77bc-3333-4333-8333-333333333333'
+
+    const fake = createFakeOrca({
+      workspaces: [
+        {
+          id: 'folder:ut-dev',
+          kind: 'folder',
+          name: 'UT Developer',
+          path: pathsByName['UT Developer'],
+          branch: null,
+          hostId: 'local',
+          status: { state: 'inactive', unread: false, terminalCount: 0, lastActivityAt: fakeNow - 60_000 }
+        }
+      ]
+    })
+
+    const engine = new FleetEngine(fake.orca, {
+      botsRoot: root,
+      enableWatchers: false,
+      now: () => fakeNow,
+      patchDebounceMs: 5,
+      cliExecFn: async (args) => {
+        if (args[0] === 'worktree') return { ok: true, result: { worktrees: [] } }
+        if (args[0] === 'orchestration') return { ok: true, result: { workers: [], messages: [] } }
+        return { ok: true, result: { items: [] } }
+      }
+    })
+
+    try {
+      await engine.start()
+      await fake.request('fleet.connect', { visible: true }, 'p-1')
+      const botId = engine.buildSnapshot().bots.find((b) => b.name === 'UT Developer')!.id
+
+      // Seed inProgressItems[0] belonging ONLY to chatA, plus worktree_ps title cache for chatB (no item for chatB/chatC)
+      engine.applyOpenItems(
+        botId,
+        {
+          needsYouItems: [],
+          waitingItems: [],
+          plannedItems: [],
+          inProgressItems: [
+            {
+              uid: 'item-1209',
+              number: 1209,
+              status: 'in_progress',
+              title: 'Issue #183 Wave 2B',
+              question: null,
+              wait: null,
+              chatId: chatA,
+              chatKind: 'side',
+              prLink: { label: 'PR #183', url: 'https://example.com/pull/183' },
+              updatedAt: fakeNow
+            }
+          ],
+          allItems: []
+        },
+        fakeNow
+      )
+
+      engine.applyWorktreePsSnapshot(
+        parseWorktreePsPayload({
+          ok: true,
+          result: {
+            worktrees: [
+              {
+                worktreeId: 'folder:ut-dev',
+                path: pathsByName['UT Developer'],
+                displayName: 'UT Developer',
+                bot: 'UT Developer',
+                botHome: true,
+                status: 'working',
+                unread: false,
+                isActive: false,
+                lastActivityAt: fakeNow,
+                agents: [
+                  {
+                    state: 'working',
+                    orcaSessionId: chatA,
+                    conversationName: 'sipx agent: Issue #183（ai3-sipx Wave 2B）',
+                    activity: { status: 'working', unread: false, title: 'sipx agent: Issue #183（ai3-sipx Wave 2B）', sortAt: fakeNow }
+                  },
+                  {
+                    state: 'working',
+                    orcaSessionId: chatB,
+                    conversationName: 'sipx agent: [ai3-sipx] Issue #189',
+                    activity: { status: 'working', unread: false, title: 'sipx agent: [ai3-sipx] Issue #189', sortAt: fakeNow }
+                  }
+                ]
+              }
+            ]
+          }
+        }),
+        [],
+        fakeNow
+      )
+
+      // 1. chatB finishes -> must use chatB cached title, NEVER misattribute chatA's inProgressItems[0]!
+      fakeNow += 1_000
+      fake.emit('agent.status.changed', {
+        workspaceId: 'folder:ut-dev',
+        workspaceListId: 'folder:ut-dev',
+        paneKey: `structured-agent-session-${chatB}:pane-2`,
+        state: 'working',
+        receivedAt: fakeNow
+      })
+      fakeNow += 1_000
+      fake.emit('agent.status.changed', {
+        workspaceId: 'folder:ut-dev',
+        workspaceListId: 'folder:ut-dev',
+        paneKey: `structured-agent-session-${chatB}:pane-2`,
+        state: 'done',
+        receivedAt: fakeNow
+      })
+
+      const recB = engine.getRecentCompletions().find((c) => c.chatId === chatB)
+      assert.ok(recB, 'Expected completion recorded for chatB')
+      assert.equal(recB.summary, 'sipx agent: [ai3-sipx] Issue #189')
+      assert.equal(recB.prLink, null, 'Must not steal prLink from unrelated chatA inProgressItems[0]')
+
+      // 2. chatC (no matching item, no cached title) finishes -> must fall back to empty string, NEVER steal chatA's title!
+      fakeNow += 1_000
+      fake.emit('agent.status.changed', {
+        workspaceId: 'folder:ut-dev',
+        workspaceListId: 'folder:ut-dev',
+        paneKey: `structured-agent-session-${chatC}:pane-3`,
+        state: 'working',
+        receivedAt: fakeNow
+      })
+      fakeNow += 1_000
+      fake.emit('agent.status.changed', {
+        workspaceId: 'folder:ut-dev',
+        workspaceListId: 'folder:ut-dev',
+        paneKey: `structured-agent-session-${chatC}:pane-3`,
+        state: 'done',
+        receivedAt: fakeNow
+      })
+
+      const recC = engine.getRecentCompletions().find((c) => c.chatId === chatC)
+      assert.ok(recC, 'Expected completion recorded for chatC')
+      assert.equal(recC.summary, '', 'Unknown chatC must never steal chatA inProgressItems[0].title')
+
+      // 3. chatA finishes -> accurately matches chatA's own inProgressItem
+      fakeNow += 1_000
+      fake.emit('agent.status.changed', {
+        workspaceId: 'folder:ut-dev',
+        workspaceListId: 'folder:ut-dev',
+        paneKey: `structured-agent-session-${chatA}:pane-1`,
+        state: 'working',
+        receivedAt: fakeNow
+      })
+      fakeNow += 1_000
+      fake.emit('agent.status.changed', {
+        workspaceId: 'folder:ut-dev',
+        workspaceListId: 'folder:ut-dev',
+        paneKey: `structured-agent-session-${chatA}:pane-1`,
+        state: 'done',
+        receivedAt: fakeNow
+      })
+
+      const recA = engine.getRecentCompletions().find((c) => c.chatId === chatA)
+      assert.ok(recA, 'Expected completion recorded for chatA')
+      assert.equal(recA.summary, 'Issue #183 Wave 2B')
+      assert.deepEqual(recA.prLink, { label: 'PR #183', url: 'https://example.com/pull/183' })
+    } finally {
+      engine.dispose()
+      fs.rmSync(root, { recursive: true, force: true })
+    }
+  })
+
+  it('caches worktree_ps conversation titles when bot has 0 open items, preserves readable titles, and self-heals persisted blank records', async () => {
+    // 1. Verify sanitizeCompletionSummary keeps real conversation titles intact
+    assert.equal(
+      sanitizeCompletionSummary('sipx agent: Issue #183（ai3-sipx Wave 2B）'),
+      'sipx agent: Issue #183（ai3-sipx Wave 2B）'
+    )
+    assert.equal(
+      sanitizeCompletionSummary("sipx agent's worker: [ai3-sipx] !333 — Issue #187"),
+      "sipx agent's worker: [ai3-sipx] !333 — Issue #187"
+    )
+
+    const { root, pathsByName } = createTempBotsDir(['PR Reviewer'])
+    let fakeNow = 95_000_000
+    const chatPersisted = 'd0440142-4444-4444-8444-444444444444'
+    const chatLive = '45e42289-5555-4555-8555-555555555555'
+
+    // Pre-seed persisted storage with a historical blank-summary completion
+    const fake = createFakeOrca({
+      workspaces: [
+        {
+          id: 'folder:pr-rev',
+          kind: 'folder',
+          name: 'PR Reviewer',
+          path: pathsByName['PR Reviewer'],
+          branch: null,
+          hostId: 'local',
+          status: { state: 'inactive', unread: false, terminalCount: 0, lastActivityAt: fakeNow - 60_000 }
+        }
+      ],
+      initialStorage: {
+        [RECENT_COMPLETIONS_STORAGE_KEY]: {
+          version: 1,
+          items: [
+            {
+              id: 'rc-pr-reviewer-old',
+              botId: 'dir:pr-reviewer',
+              botName: 'PR Reviewer',
+              groupId: 'grp-uncategorized',
+              completedAt: fakeNow - 30_000,
+              summary: '',
+              chatId: chatPersisted,
+              prLink: null,
+              branch: null,
+              outcome: 'success',
+              origin: 'bot_home',
+              readAt: null
+            }
+          ],
+          dismissedAtByBotId: {}
+        }
+      }
+    })
+
+    const engine = new FleetEngine(fake.orca, {
+      botsRoot: root,
+      enableWatchers: false,
+      now: () => fakeNow,
+      patchDebounceMs: 5,
+      cliExecFn: async (args) => {
+        if (args[0] === 'worktree') return { ok: true, result: { worktrees: [] } }
+        if (args[0] === 'orchestration') return { ok: true, result: { workers: [], messages: [] } }
+        return { ok: true, result: { items: [] } }
+      }
+    })
+
+    try {
+      await engine.start()
+      await fake.request('fleet.connect', { visible: true }, 'p-1')
+      assert.equal(engine.getRecentCompletions()[0].summary, '')
+
+      // Emit a newer Layer 0 event so lastFastEventTs > cliStartedAt to verify self-heal still works
+      fakeNow += 500
+      const psCliStartedAt = fakeNow - 200
+      fake.emit('agent.status.changed', {
+        workspaceId: 'folder:pr-rev',
+        workspaceListId: 'folder:pr-rev',
+        paneKey: `structured-agent-session-${chatLive}:pane-1`,
+        state: 'working',
+        receivedAt: fakeNow
+      })
+
+      // Apply worktree_ps with 0 open items, containing conversationName / activity.title for both chats
+      engine.applyWorktreePsSnapshot(
+        parseWorktreePsPayload({
+          ok: true,
+          result: {
+            worktrees: [
+              {
+                worktreeId: 'folder:pr-rev',
+                path: pathsByName['PR Reviewer'],
+                displayName: 'PR Reviewer',
+                bot: 'PR Reviewer',
+                botHome: true,
+                status: 'working',
+                unread: false,
+                isActive: false,
+                lastActivityAt: fakeNow,
+                agents: [
+                  {
+                    state: 'done',
+                    orcaSessionId: chatPersisted,
+                    conversationName: "sipx agent's worker: [ai3-sipx] !333 — Issue #187",
+                    activity: { status: 'done', unread: true, title: 'Home', sortAt: fakeNow - 30_000 }
+                  },
+                  {
+                    state: 'working',
+                    orcaSessionId: chatLive,
+                    conversationName: "sipx agent's worker: Issue #182 Wave 2A PR Review (247a93d1)",
+                    activity: {
+                      status: 'working',
+                      unread: false,
+                      title: "sipx agent's worker: Issue #182 Wave 2A PR Review (247a93d1)",
+                      sortAt: fakeNow
+                    }
+                  }
+                ]
+              }
+            ]
+          }
+        }),
+        [],
+        psCliStartedAt
+      )
+
+      // Historical blank record MUST be self-healed immediately!
+      const healed = engine.getRecentCompletions().find((c) => c.chatId === chatPersisted)
+      assert.ok(healed, 'Expected historical completion to remain present')
+      assert.equal(
+        healed.summary,
+        "sipx agent's worker: [ai3-sipx] !333 — Issue #187",
+        'worktree_ps must self-heal persisted summary === "" records (skipping generic "Home" title)'
+      )
+
+      // Now chatLive finishes with 0 open items -> gets cached title from worktree_ps!
+      fakeNow += 1_000
+      fake.emit('agent.status.changed', {
+        workspaceId: 'folder:pr-rev',
+        workspaceListId: 'folder:pr-rev',
+        paneKey: `structured-agent-session-${chatLive}:pane-1`,
+        state: 'done',
+        receivedAt: fakeNow
+      })
+
+      const liveRec = engine.getRecentCompletions().find((c) => c.chatId === chatLive)
+      assert.ok(liveRec, 'Expected completion for chatLive')
+      assert.equal(
+        liveRec.summary,
+        "sipx agent's worker: Issue #182 Wave 2A PR Review (247a93d1)",
+        'Event completion with 0 open items must use cached worktree_ps title'
+      )
+
+      // Wait for debounced persistence and verify healed summary is written to storage
+      await new Promise((r) => setTimeout(r, 320))
+      const persisted = fake.storageMap.get(RECENT_COMPLETIONS_STORAGE_KEY) as FleetRecentCompletionsStoreV1
+      const persistedHealed = persisted.items.find((i) => i.chatId === chatPersisted)
+      assert.equal(persistedHealed?.summary, "sipx agent's worker: [ai3-sipx] !333 — Issue #187")
+
+      // Verify chatTitleById stays bounded (<= 50): feed 55 unique chats, oldest (#0) is evicted while newest (#54) survives
+      const manyAgents = Array.from({ length: 55 }, (_, i) => {
+        const hex = i.toString(16).padStart(12, '0')
+        return {
+          state: 'done' as const,
+          orcaSessionId: `00000000-0000-4000-8000-${hex}`,
+          conversationName: `Topic #${i}`,
+          activity: { status: 'done', unread: false, title: `Topic #${i}`, sortAt: fakeNow + i }
+        }
+      })
+      fakeNow += 2_000
+      engine.applyWorktreePsSnapshot(
+        parseWorktreePsPayload({
+          ok: true,
+          result: {
+            worktrees: [
+              {
+                worktreeId: 'folder:pr-rev',
+                path: pathsByName['PR Reviewer'],
+                displayName: 'PR Reviewer',
+                bot: 'PR Reviewer',
+                botHome: true,
+                status: 'inactive',
+                unread: false,
+                isActive: false,
+                lastActivityAt: fakeNow,
+                agents: manyAgents
+              }
+            ]
+          }
+        }),
+        [],
+        fakeNow
+      )
+      const evictedCid = '00000000-0000-4000-8000-000000000000'
+      const retainedCid = `00000000-0000-4000-8000-${(54).toString(16).padStart(12, '0')}`
+      fakeNow += 1_000
+      fake.emit('agent.status.changed', {
+        workspaceId: 'folder:pr-rev',
+        workspaceListId: 'folder:pr-rev',
+        paneKey: `structured-agent-session-${evictedCid}:pane-1`,
+        state: 'working',
+        receivedAt: fakeNow
+      })
+      fakeNow += 1_000
+      fake.emit('agent.status.changed', {
+        workspaceId: 'folder:pr-rev',
+        workspaceListId: 'folder:pr-rev',
+        paneKey: `structured-agent-session-${evictedCid}:pane-1`,
+        state: 'done',
+        receivedAt: fakeNow
+      })
+      assert.equal(
+        engine.getRecentCompletions().find((c) => c.chatId === evictedCid)?.summary,
+        '',
+        'Oldest entry beyond 50-entry cap must be evicted from chatTitleById'
+      )
+
+      fakeNow += 1_000
+      fake.emit('agent.status.changed', {
+        workspaceId: 'folder:pr-rev',
+        workspaceListId: 'folder:pr-rev',
+        paneKey: `structured-agent-session-${retainedCid}:pane-1`,
+        state: 'working',
+        receivedAt: fakeNow
+      })
+      fakeNow += 1_000
+      fake.emit('agent.status.changed', {
+        workspaceId: 'folder:pr-rev',
+        workspaceListId: 'folder:pr-rev',
+        paneKey: `structured-agent-session-${retainedCid}:pane-1`,
+        state: 'done',
+        receivedAt: fakeNow
+      })
+      assert.equal(
+        engine.getRecentCompletions().find((c) => c.chatId === retainedCid)?.summary,
+        'Topic #54',
+        'Most recent entries within 50-entry cap must remain cached in chatTitleById'
+      )
+    } finally {
+      engine.dispose()
+      fs.rmSync(root, { recursive: true, force: true })
+    }
+  })
+
+  it('deduplicates same-(botId, chatId) multi-turn events in upsertRecentCompletion and persisted load without over-merging workers or null chatIds', () => {
+    const now = 100_000_000
+    let store: FleetRecentCompletionsStoreV1 = { version: 1, items: [], dismissedAtByBotId: {} }
+
+    // Turn 1 of (bot-ut, chat-183) with real summary
+    store = upsertRecentCompletion(
+      store,
+      {
+        botId: 'bot-ut',
+        botName: 'UT Developer',
+        groupId: 'grp-sipx',
+        completedAt: now - 30_000,
+        summary: 'Issue #183 Wave 2B',
+        chatId: 'chat-183',
+        prLink: null,
+        branch: null,
+        outcome: 'success',
+        source: 'event'
+      },
+      now - 30_000
+    ).store
+    // Mark Turn 1 as read
+    store = markCompletionReadInStore(store, { botId: 'bot-ut' }, now - 25_000).store
+    assert.equal(store.items.length, 1)
+    assert.equal(store.items[0].readAt, now - 25_000)
+
+    // Turn 2 of SAME (bot-ut, chat-183) with empty summary -> merges into 1 row, updates completedAt, resets readAt=null, keeps old non-empty summary!
+    const turn2 = upsertRecentCompletion(
+      store,
+      {
+        botId: 'bot-ut',
+        botName: 'UT Developer',
+        groupId: 'grp-sipx',
+        completedAt: now - 10_000,
+        summary: '',
+        chatId: 'chat-183',
+        prLink: null,
+        branch: null,
+        outcome: 'success',
+        source: 'event'
+      },
+      now - 10_000
+    )
+    assert.equal(turn2.changed, true)
+    store = turn2.store
+    assert.equal(store.items.length, 1, 'Same (botId, chatId) turns must merge into 1 row')
+    assert.equal(store.items[0].completedAt, now - 10_000)
+    assert.equal(store.items[0].readAt, null, 'New turn must reset readAt to null')
+    assert.equal(store.items[0].summary, 'Issue #183 Wave 2B', 'Empty new summary must preserve previous non-empty summary')
+
+    // Turn 3 of SAME (bot-ut, chat-183) with updated non-empty summary -> updates summary in place
+    store = upsertRecentCompletion(
+      store,
+      {
+        botId: 'bot-ut',
+        botName: 'UT Developer',
+        groupId: 'grp-sipx',
+        completedAt: now - 5_000,
+        summary: 'Issue #183 Wave 2B — final pass',
+        chatId: 'chat-183',
+        prLink: null,
+        branch: null,
+        outcome: 'success',
+        source: 'event'
+      },
+      now - 5_000
+    ).store
+    assert.equal(store.items.length, 1)
+    assert.equal(store.items[0].summary, 'Issue #183 Wave 2B — final pass')
+
+    // Guardrail 1: origin === 'worker' with SAME (bot-ut, chat-183) must NOT merge into bot_home row!
+    store = upsertRecentCompletion(
+      store,
+      {
+        botId: 'bot-ut',
+        botName: 'UT Developer',
+        groupId: 'grp-sipx',
+        completedAt: now - 4_000,
+        summary: 'Worker subtask A',
+        chatId: 'chat-183',
+        prLink: null,
+        branch: 'feat/w1',
+        outcome: 'success',
+        origin: 'worker',
+        source: 'event'
+      },
+      now - 4_000
+    ).store
+    store = upsertRecentCompletion(
+      store,
+      {
+        botId: 'bot-ut',
+        botName: 'UT Developer',
+        groupId: 'grp-sipx',
+        completedAt: now - 3_000,
+        summary: 'Worker subtask B',
+        chatId: 'chat-183',
+        prLink: null,
+        branch: 'feat/w2',
+        outcome: 'success',
+        origin: 'worker',
+        source: 'event'
+      },
+      now - 3_000
+    ).store
+    assert.equal(store.items.length, 3, 'Worker-origin records must never merge with bot_home or each other')
+
+    // Guardrail 2: chatId === null events must NOT merge with each other
+    store = upsertRecentCompletion(
+      store,
+      {
+        botId: 'bot-ut',
+        botName: 'UT Developer',
+        groupId: 'grp-sipx',
+        completedAt: now - 2_000,
+        summary: 'Null chat 1',
+        chatId: null,
+        prLink: null,
+        branch: null,
+        outcome: 'success',
+        source: 'event'
+      },
+      now - 2_000
+    ).store
+    store = upsertRecentCompletion(
+      store,
+      {
+        botId: 'bot-ut',
+        botName: 'UT Developer',
+        groupId: 'grp-sipx',
+        completedAt: now - 1_000,
+        summary: 'Null chat 2',
+        chatId: null,
+        prLink: null,
+        branch: null,
+        outcome: 'success',
+        source: 'event'
+      },
+      now - 1_000
+    ).store
+    assert.equal(store.items.length, 5, 'Null chatId records must never be merged')
+
+    // Persisted load deduplication via reconcileRecentCompletionsStore
+    const rawPersisted = {
+      version: 1,
+      items: [
+        {
+          id: 'rc-dup-1',
+          botId: 'bot-ut',
+          botName: 'UT Developer',
+          groupId: 'grp-sipx',
+          completedAt: now - 1_000,
+          summary: '',
+          chatId: 'fa6c8386',
+          prLink: null,
+          branch: null,
+          outcome: 'success',
+          origin: 'bot_home',
+          readAt: null
+        },
+        {
+          id: 'rc-dup-2',
+          botId: 'bot-ut',
+          botName: 'UT Developer',
+          groupId: 'grp-sipx',
+          completedAt: now - 5_000,
+          summary: 'Issue #183 Wave 2B',
+          chatId: 'fa6c8386',
+          prLink: null,
+          branch: null,
+          outcome: 'success',
+          origin: 'bot_home',
+          readAt: now - 4_000
+        },
+        {
+          id: 'rc-dup-3',
+          botId: 'bot-ut',
+          botName: 'UT Developer',
+          groupId: 'grp-sipx',
+          completedAt: now - 10_000,
+          summary: 'Older summary',
+          chatId: 'fa6c8386',
+          prLink: null,
+          branch: null,
+          outcome: 'success',
+          origin: 'bot_home',
+          readAt: now - 9_000
+        },
+        {
+          id: 'rc-worker-keep',
+          botId: 'bot-ut',
+          botName: 'UT Developer',
+          groupId: 'grp-sipx',
+          completedAt: now - 6_000,
+          summary: 'Independent worker',
+          chatId: 'fa6c8386',
+          prLink: null,
+          branch: 'feat/w',
+          outcome: 'success',
+          origin: 'worker',
+          readAt: null
+        },
+        {
+          id: 'rc-null-1',
+          botId: 'bot-ut',
+          botName: 'UT Developer',
+          groupId: 'grp-sipx',
+          completedAt: now - 7_000,
+          summary: 'Null 1',
+          chatId: null,
+          prLink: null,
+          branch: null,
+          outcome: 'success',
+          origin: 'bot_home',
+          readAt: null
+        },
+        {
+          id: 'rc-null-2',
+          botId: 'bot-ut',
+          botName: 'UT Developer',
+          groupId: 'grp-sipx',
+          completedAt: now - 8_000,
+          summary: 'Null 2',
+          chatId: null,
+          prLink: null,
+          branch: null,
+          outcome: 'success',
+          origin: 'bot_home',
+          readAt: null
+        }
+      ],
+      dismissedAtByBotId: {}
+    }
+
+    const reconciled = reconcileRecentCompletionsStore(rawPersisted, now)
+    const homeForChat = reconciled.items.filter(
+      (i) => i.botId === 'bot-ut' && i.chatId === 'fa6c8386' && i.origin !== 'worker'
+    )
+    assert.equal(homeForChat.length, 1, 'Persisted duplicate (botId, chatId) bot_home items must deduplicate to 1')
+    assert.equal(homeForChat[0].completedAt, now - 1_000, 'Must keep newest completedAt')
+    assert.equal(homeForChat[0].summary, 'Issue #183 Wave 2B', 'Must keep newest non-empty summary when newest row is blank')
+    assert.equal(homeForChat[0].readAt, null, 'Must preserve unread state of newest row')
+    assert.equal(
+      reconciled.items.filter((i) => i.origin === 'worker').length,
+      1,
+      'Must preserve independent worker record'
+    )
+    assert.equal(
+      reconciled.items.filter((i) => i.chatId === null).length,
+      2,
+      'Must preserve separate null-chatId records'
+    )
+  })
+
+  it('prevents worktree_ps snapshots from polluting cross-chat or worker records and merges same-chat worktree_ps turns beyond 15s', () => {
+    const now = 110_000_000
+    let store: FleetRecentCompletionsStoreV1 = { version: 1, items: [], dismissedAtByBotId: {} }
+
+    // 1. Seed a blank-summary event for chatC + an independent blank worker record
+    store = upsertRecentCompletion(
+      store,
+      {
+        botId: 'bot-ut',
+        botName: 'UT Developer',
+        groupId: 'grp-sipx',
+        completedAt: now - 5_000,
+        summary: '',
+        chatId: 'chat-c',
+        prLink: null,
+        branch: null,
+        outcome: 'success',
+        source: 'event'
+      },
+      now
+    ).store
+    store = upsertRecentCompletion(
+      store,
+      {
+        botId: 'bot-wk',
+        botName: 'Worker Bot',
+        groupId: 'grp-sipx',
+        completedAt: now - 5_000,
+        summary: '',
+        chatId: 'chat-home',
+        prLink: null,
+        branch: null,
+        outcome: 'success',
+        origin: 'worker',
+        source: 'event'
+      },
+      now
+    ).store
+
+    // 2. worktree_ps for a DIFFERENT chat (chat-home) within 15s / older timestamp MUST NOT pollute chat-c!
+    const crossChatPs = upsertRecentCompletion(
+      store,
+      {
+        botId: 'bot-ut',
+        botName: 'UT Developer',
+        groupId: 'grp-sipx',
+        completedAt: now - 6_000,
+        summary: 'Home chat title should not leak into chat-c',
+        chatId: 'chat-home',
+        prLink: { label: 'PR #99', url: 'https://example.com/pull/99' },
+        branch: 'feat/home',
+        outcome: 'success',
+        source: 'worktree_ps'
+      },
+      now
+    )
+    assert.equal(crossChatPs.changed, false, 'Cross-chat worktree_ps suppression must not mutate unrelated chat-c row')
+    const chatCRec = crossChatPs.store.items.find((i) => i.botId === 'bot-ut' && i.chatId === 'chat-c')!
+    assert.equal(chatCRec.summary, '', 'chat-c summary must remain empty instead of being polluted by chat-home')
+    assert.equal(chatCRec.prLink, null, 'chat-c prLink must not be polluted by chat-home')
+
+    // 3. worktree_ps (bot_home) within 15s of a worker-origin row MUST NOT pollute the worker row!
+    const crossOriginPs = upsertRecentCompletion(
+      crossChatPs.store,
+      {
+        botId: 'bot-wk',
+        botName: 'Worker Bot',
+        groupId: 'grp-sipx',
+        completedAt: now - 3_000,
+        summary: 'Home title should not leak into worker row',
+        chatId: 'chat-home',
+        prLink: { label: 'PR #100', url: 'https://example.com/pull/100' },
+        branch: 'main',
+        outcome: 'success',
+        source: 'worktree_ps'
+      },
+      now
+    )
+    assert.equal(crossOriginPs.changed, false, 'Cross-origin worktree_ps suppression must not mutate worker row')
+    const wkRec = crossOriginPs.store.items.find((i) => i.botId === 'bot-wk' && i.origin === 'worker')!
+    assert.equal(wkRec.summary, '', 'Worker row summary must not be polluted by bot_home worktree_ps')
+
+    // 4. worktree_ps reporting a new turn >15s later for the SAME (botId, chatHome) merges in-place (no duplicate row)
+    let homeStore: FleetRecentCompletionsStoreV1 = { version: 1, items: [], dismissedAtByBotId: {} }
+    homeStore = upsertRecentCompletion(
+      homeStore,
+      {
+        botId: 'bot-home-only',
+        botName: 'Home Bot',
+        groupId: 'grp-sipx',
+        completedAt: now - 120_000,
+        summary: 'Home turn 1',
+        chatId: 'chat-home-1',
+        prLink: null,
+        branch: null,
+        outcome: 'success',
+        source: 'worktree_ps'
+      },
+      now - 120_000
+    ).store
+    homeStore = markCompletionReadInStore(homeStore, { botId: 'bot-home-only' }, now - 100_000).store
+    const homeTurn2 = upsertRecentCompletion(
+      homeStore,
+      {
+        botId: 'bot-home-only',
+        botName: 'Home Bot',
+        groupId: 'grp-sipx',
+        completedAt: now - 10_000,
+        summary: 'Home turn 2',
+        chatId: 'chat-home-1',
+        prLink: null,
+        branch: null,
+        outcome: 'success',
+        source: 'worktree_ps'
+      },
+      now
+    )
+    assert.equal(homeTurn2.changed, true)
+    assert.equal(homeTurn2.store.items.length, 1, 'Same (botId, chatId) worktree_ps turn >15s later must merge in-place')
+    assert.equal(homeTurn2.store.items[0].completedAt, now - 10_000)
+    assert.equal(homeTurn2.store.items[0].summary, 'Home turn 2')
+    assert.equal(homeTurn2.store.items[0].readAt, null, 'Newer worktree_ps turn must reset readAt to null')
+  })
 })
