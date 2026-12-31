@@ -335,8 +335,7 @@ export function upsertRecentCompletion(
   const trimmedInputChatId =
     typeof input.chatId === 'string' && input.chatId.trim() ? input.chatId.trim() : null
   const normInputChatId = canonicalCompletionChatId(trimmedInputChatId)
-  const canMergeSameChatEvent =
-    input.source === 'event' && inputOrigin !== 'worker' && normInputChatId !== null
+  const canMergeSameChat = inputOrigin !== 'worker' && normInputChatId !== null
 
   // Check if an existing completion for this bot already covers this completion timestamp
   let matchedBySameChat = false
@@ -361,7 +360,7 @@ export function upsertRecentCompletion(
     return false
   })
 
-  if (existingIdx < 0 && canMergeSameChatEvent) {
+  if (existingIdx < 0 && canMergeSameChat) {
     existingIdx = cleanStore.items.findIndex(
       (item) =>
         item.botId === input.botId &&
@@ -375,6 +374,15 @@ export function upsertRecentCompletion(
 
   if (existingIdx >= 0) {
     const existing = cleanStore.items[existingIdx]
+    const existingNormChatId = canonicalCompletionChatId(existing.chatId)
+    const hasCrossChatConflict =
+      normInputChatId !== null &&
+      existingNormChatId !== null &&
+      normInputChatId !== existingNormChatId
+    const hasCrossOriginConflict = (existing.origin ?? 'bot_home') !== inputOrigin
+    if (input.source === 'worktree_ps' && (hasCrossChatConflict || hasCrossOriginConflict)) {
+      return { store: cleanStore, changed: false }
+    }
     const normalizedOutcome = normalizeCompletionOutcome(input.outcome)
     const isNewerOrSameTurn = matchedBySameChat && input.completedAt >= existing.completedAt
     const isStrictlyNewerTurn = matchedBySameChat && input.completedAt > existing.completedAt

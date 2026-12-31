@@ -2184,4 +2184,128 @@ describe('completed receipt dock: pure store, lifecycle, anti-false-positive, la
       'Must preserve separate null-chatId records'
     )
   })
+
+  it('prevents worktree_ps snapshots from polluting cross-chat or worker records and merges same-chat worktree_ps turns beyond 15s', () => {
+    const now = 110_000_000
+    let store: FleetRecentCompletionsStoreV1 = { version: 1, items: [], dismissedAtByBotId: {} }
+
+    // 1. Seed a blank-summary event for chatC + an independent blank worker record
+    store = upsertRecentCompletion(
+      store,
+      {
+        botId: 'bot-ut',
+        botName: 'UT Developer',
+        groupId: 'grp-sipx',
+        completedAt: now - 5_000,
+        summary: '',
+        chatId: 'chat-c',
+        prLink: null,
+        branch: null,
+        outcome: 'success',
+        source: 'event'
+      },
+      now
+    ).store
+    store = upsertRecentCompletion(
+      store,
+      {
+        botId: 'bot-wk',
+        botName: 'Worker Bot',
+        groupId: 'grp-sipx',
+        completedAt: now - 5_000,
+        summary: '',
+        chatId: 'chat-home',
+        prLink: null,
+        branch: null,
+        outcome: 'success',
+        origin: 'worker',
+        source: 'event'
+      },
+      now
+    ).store
+
+    // 2. worktree_ps for a DIFFERENT chat (chat-home) within 15s / older timestamp MUST NOT pollute chat-c!
+    const crossChatPs = upsertRecentCompletion(
+      store,
+      {
+        botId: 'bot-ut',
+        botName: 'UT Developer',
+        groupId: 'grp-sipx',
+        completedAt: now - 6_000,
+        summary: 'Home chat title should not leak into chat-c',
+        chatId: 'chat-home',
+        prLink: { label: 'PR #99', url: 'https://example.com/pull/99' },
+        branch: 'feat/home',
+        outcome: 'success',
+        source: 'worktree_ps'
+      },
+      now
+    )
+    assert.equal(crossChatPs.changed, false, 'Cross-chat worktree_ps suppression must not mutate unrelated chat-c row')
+    const chatCRec = crossChatPs.store.items.find((i) => i.botId === 'bot-ut' && i.chatId === 'chat-c')!
+    assert.equal(chatCRec.summary, '', 'chat-c summary must remain empty instead of being polluted by chat-home')
+    assert.equal(chatCRec.prLink, null, 'chat-c prLink must not be polluted by chat-home')
+
+    // 3. worktree_ps (bot_home) within 15s of a worker-origin row MUST NOT pollute the worker row!
+    const crossOriginPs = upsertRecentCompletion(
+      crossChatPs.store,
+      {
+        botId: 'bot-wk',
+        botName: 'Worker Bot',
+        groupId: 'grp-sipx',
+        completedAt: now - 3_000,
+        summary: 'Home title should not leak into worker row',
+        chatId: 'chat-home',
+        prLink: { label: 'PR #100', url: 'https://example.com/pull/100' },
+        branch: 'main',
+        outcome: 'success',
+        source: 'worktree_ps'
+      },
+      now
+    )
+    assert.equal(crossOriginPs.changed, false, 'Cross-origin worktree_ps suppression must not mutate worker row')
+    const wkRec = crossOriginPs.store.items.find((i) => i.botId === 'bot-wk' && i.origin === 'worker')!
+    assert.equal(wkRec.summary, '', 'Worker row summary must not be polluted by bot_home worktree_ps')
+
+    // 4. worktree_ps reporting a new turn >15s later for the SAME (botId, chatHome) merges in-place (no duplicate row)
+    let homeStore: FleetRecentCompletionsStoreV1 = { version: 1, items: [], dismissedAtByBotId: {} }
+    homeStore = upsertRecentCompletion(
+      homeStore,
+      {
+        botId: 'bot-home-only',
+        botName: 'Home Bot',
+        groupId: 'grp-sipx',
+        completedAt: now - 120_000,
+        summary: 'Home turn 1',
+        chatId: 'chat-home-1',
+        prLink: null,
+        branch: null,
+        outcome: 'success',
+        source: 'worktree_ps'
+      },
+      now - 120_000
+    ).store
+    homeStore = markCompletionReadInStore(homeStore, { botId: 'bot-home-only' }, now - 100_000).store
+    const homeTurn2 = upsertRecentCompletion(
+      homeStore,
+      {
+        botId: 'bot-home-only',
+        botName: 'Home Bot',
+        groupId: 'grp-sipx',
+        completedAt: now - 10_000,
+        summary: 'Home turn 2',
+        chatId: 'chat-home-1',
+        prLink: null,
+        branch: null,
+        outcome: 'success',
+        source: 'worktree_ps'
+      },
+      now
+    )
+    assert.equal(homeTurn2.changed, true)
+    assert.equal(homeTurn2.store.items.length, 1, 'Same (botId, chatId) worktree_ps turn >15s later must merge in-place')
+    assert.equal(homeTurn2.store.items[0].completedAt, now - 10_000)
+    assert.equal(homeTurn2.store.items[0].summary, 'Home turn 2')
+    assert.equal(homeTurn2.store.items[0].readAt, null, 'Newer worktree_ps turn must reset readAt to null')
+  })
 })
