@@ -5,16 +5,14 @@ import { describe, it } from 'node:test'
 import { validateAndFormatNeedsYouReply } from './needs-you-reply.ts'
 import { BotFleetApp } from './panel/app.ts'
 import { CardDetailController } from './panel/card-detail.ts'
-import { GantryStageController } from './panel/gantry-stage.ts'
 import {
   MESSAGES,
   SUPPORTED_LOCALES,
   type LocaleCode
 } from './panel/i18n.ts'
-import { KanbanStageController } from './panel/kanban-stage.ts'
 import { NeedsYouReplyStore } from './panel/needs-you-reply.ts'
-import { OfficeStageController } from './panel/office-stage.ts'
 import { buildSquadGraph } from './panel/squad-graph.ts'
+import { UnifiedFlowStageController } from './panel/unified-flow-stage.ts'
 import {
   computeSummary,
   type FleetBotDetail,
@@ -71,9 +69,7 @@ const BASELINE_CAPABILITIES = [
 const SURFACE_SOURCE_FILES = [
   path.join(PANEL_DIR, 'needs-you-reply.ts'),
   path.join(PANEL_DIR, 'app.ts'),
-  path.join(PANEL_DIR, 'kanban-stage.ts'),
-  path.join(PANEL_DIR, 'office-stage.ts'),
-  path.join(PANEL_DIR, 'gantry-stage.ts'),
+  path.join(PANEL_DIR, 'unified-flow-stage.ts'),
   path.join(PANEL_DIR, 'card-detail.ts')
 ] as const
 
@@ -1255,17 +1251,11 @@ async function mountBotFleetApp(options: {
   })
 
   let activeMode: FleetViewMode = currentSnap.viewMode
-  let kanbanCtrl: KanbanStageController | null = null
-  let officeCtrl: OfficeStageController | null = null
-  let gantryCtrl: GantryStageController | null = null
+  let flowCtrl: UnifiedFlowStageController | null = null
 
   const teardownStage = () => {
-    kanbanCtrl?.dispose()
-    kanbanCtrl = null
-    officeCtrl?.dispose()
-    officeCtrl = null
-    gantryCtrl?.dispose()
-    gantryCtrl = null
+    flowCtrl?.dispose()
+    flowCtrl = null
     stageSlot.replaceChildren()
   }
 
@@ -1273,121 +1263,74 @@ async function mountBotFleetApp(options: {
     teardownStage()
     activeMode = mode
     nyStore.syncWithBots(currentSnap.bots)
-    if (mode === 'office') {
-      officeCtrl = new OfficeStageController(stageSlot as unknown as HTMLElement, {
+    if (mode === 'state') {
+      // Unified flow view mounts NeedsYouReplyPanel inline in urgent cards
+      detailCtrl.close()
+      flowCtrl = new UnifiedFlowStageController(stageSlot as unknown as HTMLElement, {
         populateAvatarSlot: (slot, bot) => {
           slot.textContent = bot.name.slice(0, 1)
         },
-        getOpenChatsCount: () => 1,
-        onFocusBot: () => {},
-        onFocusPeerCollab: () => {},
-        onOpenBotDetail: (bot, originEl, opts) => {
-          void detailCtrl.open(bot, originEl, opts)
-        },
-        onOpenBotMenu: () => {},
-        onFocusNeedsYou: (botId, itemUid, chatId) => {
-          void req('fleet.focusNeedsYou', { botId, itemUid, chatId })
-        },
-        nyReplyStore: nyStore,
-        prefersReducedMotion: () => Boolean(options.reducedMotion ?? true)
-      })
-      officeCtrl.update({
-        groups: currentSnap.groups,
-        bots: currentSnap.bots,
-        width,
-        locale,
-        msg,
-        organizeMode: false
-      })
-    } else if (mode === 'gantry') {
-      gantryCtrl = new GantryStageController(stageSlot as unknown as HTMLElement, {
-        populateAvatarSlot: (slot, bot) => {
-          slot.textContent = bot.name.slice(0, 1)
-        },
-        getOpenChatsCount: () => 1,
-        onFocusBot: () => {},
-        onFocusPeerCollab: () => {},
-        onOpenBotDetail: (bot, originEl, opts) => {
-          void detailCtrl.open(bot, originEl, opts)
-        },
-        onOpenBotMenu: () => {},
-        onFocusNeedsYou: (botId, itemUid, chatId) => {
-          void req('fleet.focusNeedsYou', { botId, itemUid, chatId })
-        },
-        nyReplyStore: nyStore,
-        prefersReducedMotion: () => Boolean(options.reducedMotion ?? true)
-      })
-      gantryCtrl.update({
-        groups: currentSnap.groups,
-        bots: currentSnap.bots,
-        width,
-        locale,
-        msg,
-        organizeMode: false
-      })
-    } else {
-      // 'deck' and 'kanban' both mount KanbanStageController in PR 1 (Deck cards retired; Kanban preserves [data-ny-toggle] contract)
-      kanbanCtrl = new KanbanStageController(stageSlot as unknown as HTMLElement, {
-        populateAvatarSlot: (slot, bot) => {
-          slot.textContent = bot.name.slice(0, 1)
-        },
-        getOpenChatsCount: () => 1,
+        fetchStateHistory: () =>
+          Promise.resolve({
+            transitions: [],
+            observedStateSinceByBotId: {},
+            trackingSinceAt: virtualNow,
+            capped: false
+          }),
         fetchKanbanData: (input) => req('fleet.kanbanData', input) as Promise<FleetKanbanDataResponse>,
-        fetchBotDoneHistory: (input) => req('fleet.botDoneHistory', input) as Promise<never>,
+        fetchFlowSplitRatio: () => Promise.resolve({ ok: true, ratio: 0.38 }),
+        persistFlowSplitRatio: (ratio) => Promise.resolve({ ok: true, ratio }),
         onFocusBot: () => {},
-        onOpenBotDetail: (bot, originEl, opts) => {
-          void detailCtrl.open(bot, originEl, opts)
-        },
+        onFocusWorker: () => {},
         onFocusNeedsYou: (botId, itemUid, chatId) => {
           void req('fleet.focusNeedsYou', { botId, itemUid, chatId })
         },
+        onFocusPeerCollab: () => {},
+        onFocusCompletion: () => {},
+        onMarkAllCompletionsRead: () => {},
+        onOpenBotDetail: (bot, originEl, opts) => {
+          void detailCtrl.open(bot, originEl, opts)
+        },
         nyReplyStore: nyStore,
-        prefersReducedMotion: () => Boolean(options.reducedMotion ?? true)
+        now: () => virtualNow
       })
-      kanbanCtrl.update({
-        groups: currentSnap.groups,
+      flowCtrl.update({
         bots: currentSnap.bots,
-        recentCompletions: currentSnap.recentCompletions,
+        recentCompletions: currentSnap.recentCompletions ?? [],
+        generatedAt: currentSnap.generatedAt,
         seq: currentSnap.seq,
         width,
+        height,
         locale,
-        msg,
-        organizeMode: false
+        msg
       })
+    } else {
+      // Two-step [data-ny-toggle] surface lives in CardDetailController Tasks tab
+      const primaryBot =
+        currentSnap.bots.find((b) => b.needsYouItems.length > 0) ?? currentSnap.bots[0]
+      if (primaryBot) {
+        void detailCtrl.open(primaryBot, null, { initialTab: 'tasks' })
+      }
     }
   }
 
   const updateCurrentStage = () => {
     nyStore.syncWithBots(currentSnap.bots)
-    if (officeCtrl) {
-      officeCtrl.update({
-        groups: currentSnap.groups,
+    if (flowCtrl) {
+      flowCtrl.update({
         bots: currentSnap.bots,
-        width,
-        locale,
-        msg,
-        organizeMode: false
-      })
-    } else if (gantryCtrl) {
-      gantryCtrl.update({
-        groups: currentSnap.groups,
-        bots: currentSnap.bots,
-        width,
-        locale,
-        msg,
-        organizeMode: false
-      })
-    } else if (kanbanCtrl) {
-      kanbanCtrl.update({
-        groups: currentSnap.groups,
-        bots: currentSnap.bots,
-        recentCompletions: currentSnap.recentCompletions,
+        recentCompletions: currentSnap.recentCompletions ?? [],
+        generatedAt: currentSnap.generatedAt,
         seq: currentSnap.seq,
         width,
+        height,
         locale,
-        msg,
-        organizeMode: false
+        msg
       })
+    }
+    const openBotId = detailCtrl.getOpenBotId()
+    if (openBotId) {
+      detailCtrl.onBotPatched(currentSnap.bots.find((b) => b.id === openBotId) ?? null)
     }
   }
 
@@ -2788,9 +2731,9 @@ describe('PR-B 4: Dispatched receipt, 45-60s timeout, draft preservation, single
     }
   })
 
-  it('4.5 synchronizes drafts and dispatched_waiting receipts across Deck <-> Kanban <-> Office <-> Gantry <-> Drawer', async () => {
+  it('4.5 synchronizes drafts and dispatched_waiting receipts across Drawer <-> Unified Flow Stage', async () => {
     const grp = makeGroup({ id: 'grp-sync', name: 'Sync Fleet' })
-    const item42 = makeNeedsYouItem({ uid: 'ny-sync-42', number: 42, title: 'Cross-view synced decision' })
+    const item42 = makeNeedsYouItem({ uid: 'ny-sync-42', number: 42, title: 'Cross-surface synced decision' })
     const bot = makeBot({
       id: 'bot-sync',
       name: 'Sync Pilot',
@@ -2815,69 +2758,41 @@ describe('PR-B 4: Dispatched receipt, 45-60s timeout, draft preservation, single
     })
 
     try {
-      // 1. Create unsent draft in Deck (select option 1 + note)
+      // 1. Create unsent draft in Drawer Tasks tab (select option 1 + note)
       requireToggleAndOpen(harness, 42)
       await flushUi(30)
-      const deckPanel = requirePanel(harness.root, 42)
-      activateOption(deckPanel.querySelector('[data-ny-opt-q="0"][data-ny-opt-idx="1"]')!, deckPanel, harness.docListeners)
-      deckPanel.querySelector('[data-ny-note-toggle="1"]')!.dispatchClick(harness.docListeners)
+      const drawerPanel = requirePanel(harness.root, 42)
+      activateOption(drawerPanel.querySelector('[data-ny-opt-q="0"][data-ny-opt-idx="1"]')!, drawerPanel, harness.docListeners)
+      drawerPanel.querySelector('[data-ny-note-toggle="1"]')!.dispatchClick(harness.docListeners)
       await flushUi(10)
-      findTextInputInPanel(deckPanel).dispatchInput('Cross-surface draft note', harness.docListeners)
+      findTextInputInPanel(drawerPanel).dispatchInput('Cross-surface draft note', harness.docListeners)
       await flushUi(15)
 
-      // 2. Switch to Kanban -> same draft immediately visible
-      await harness.switchViewMode('kanban')
-      let kanbanPanel = harness.root.querySelector('[data-ny-reply-panel="42"]')
-      if (!kanbanPanel) {
-        requireToggleAndOpen(harness, 42)
-        await flushUi(25)
-        kanbanPanel = requirePanel(harness.root, 42)
-      }
+      // 2. Switch to Unified Flow Stage -> same unsent draft immediately visible inline
+      await harness.switchViewMode('state')
+      const flowPanel = requirePanel(harness.root, 42)
       assert.equal(
-        isOptionSelected(kanbanPanel.querySelector('[data-ny-opt-q="0"][data-ny-opt-idx="1"]')!),
+        isOptionSelected(flowPanel.querySelector('[data-ny-opt-q="0"][data-ny-opt-idx="1"]')!),
         true,
-        'Kanban must immediately reflect unsent option draft from Deck'
+        'Unified Flow Stage must immediately reflect unsent option draft from Drawer'
       )
       assert.equal(
-        findTextInputInPanel(kanbanPanel).value,
+        findTextInputInPanel(flowPanel).value,
         'Cross-surface draft note',
-        'Kanban must immediately reflect unsent note draft from Deck'
+        'Unified Flow Stage must immediately reflect unsent note draft from Drawer'
       )
 
-      // 3. Submit from Kanban -> enters dispatched_waiting
-      kanbanPanel.querySelector('[data-ny-submit="1"]')!.dispatchClick(harness.docListeners)
+      // 3. Submit from Unified Flow Stage -> enters dispatched_waiting
+      flowPanel.querySelector('[data-ny-submit="1"]')!.dispatchClick(harness.docListeners)
       await flushUi(30)
-      assert.ok(harness.root.querySelector('[data-ny-receipt="42"]'), 'Kanban must show receipt after send')
+      assert.ok(harness.root.querySelector('[data-ny-receipt="42"]'), 'Unified Flow Stage must show receipt after send')
 
-      // 4. Switch to Office -> immediately reflects dispatched state
-      await harness.switchViewMode('office')
-      const officePlacard = harness.root.querySelector('.bf-office-placard')
-      assert.ok(officePlacard, 'Office placard must exist')
-      assert.ok(
-        officePlacard.classList.contains('bf-office-placard--dispatched') ||
-          Boolean(harness.root.querySelector('[data-ny-receipt="42"]')),
-        'Office must immediately reflect dispatched_waiting state from Kanban'
-      )
-
-      // 5. Switch to Gantry -> immediately reflects RESUMING / dispatched state
-      await harness.switchViewMode('gantry')
-      const gantryBeacon = harness.root.querySelector('.bf-gantry-pad-beacon')
-      assert.ok(gantryBeacon, 'Gantry beacon must exist')
-      assert.ok(
-        gantryBeacon.classList.contains('is-resuming') ||
-          Boolean(harness.root.querySelector('[data-ny-receipt="42"]')),
-        'Gantry must immediately reflect dispatched_waiting / RESUMING state'
-      )
-
-      // 6. Switch to Deck and open Drawer Tasks tab -> both reflect dispatched receipt
-      await harness.switchViewMode('deck')
-      assert.ok(harness.root.querySelector('[data-ny-receipt="42"]'), 'Deck must reflect dispatched receipt')
-
+      // 4. Open Drawer Tasks tab -> immediately reflects dispatched receipt
       await harness.openDrawerTasks(bot.id)
       const drawerEl = harness.root.querySelector('.bf-detail-sheet') ?? harness.root
       assert.ok(
         drawerEl.querySelector('[data-ny-receipt="42"]'),
-        'Drawer Tasks tab must immediately reflect dispatched receipt'
+        'Drawer Tasks tab must immediately reflect dispatched receipt from Unified Flow Stage'
       )
     } finally {
       harness.cleanup()
@@ -3063,11 +2978,11 @@ describe('PR-B 4: Dispatched receipt, 45-60s timeout, draft preservation, single
 // Suite 5: Five Surface-Specific Contracts (Deck, Kanban, Office, Gantry, Drawer)
 // ============================================================================
 
-describe('PR-B 5: Five surface-specific visual & interaction contracts', () => {
-  it('5.1 Deck/Kanban surface: expands inline inside urgent card, ↗ native jump does NOT expand (0 itemDetail), and post-send converges to dispatched receipt', async () => {
-    const grp = makeGroup({ id: 'grp-deck', name: 'Deck Squad' })
-    const item42 = makeNeedsYouItem({ uid: 'ny-deck-42', number: 42, title: 'Deck inline reply' })
-    const bot = makeBot({ id: 'bot-deck', name: 'Deck Lead', groupId: grp.id, needsYouItems: [item42] })
+describe('PR-B 5: Active surface-specific visual & interaction contracts (Unified Flow & Drawer)', () => {
+  it('5.1 Drawer & Unified Flow surface: ↗ native jump does NOT expand (0 itemDetail), inline reply submits and converges to dispatched receipt', async () => {
+    const grp = makeGroup({ id: 'grp-deck', name: 'Flow Squad' })
+    const item42 = makeNeedsYouItem({ uid: 'ny-deck-42', number: 42, title: 'Flow inline reply' })
+    const bot = makeBot({ id: 'bot-deck', name: 'Flow Lead', groupId: grp.id, needsYouItems: [item42] })
 
     const harness = await mountBotFleetApp({
       snapshot: makeSnapshot({ groups: [grp], bots: [bot], viewMode: 'deck' }),
@@ -3075,13 +2990,9 @@ describe('PR-B 5: Five surface-specific visual & interaction contracts', () => {
     })
 
     try {
-      const card =
-        harness.root.querySelector(`[data-ny-bot-id="${bot.id}"]`) ??
-        harness.root.querySelector(`[data-bot-id="${bot.id}"]`)
-      assert.ok(card, 'Expected bot urgent card')
-
+      const container = harness.root.querySelector('.bf-detail-sheet') ?? harness.root
       // Clicking ↗ ([data-ny-native-jump="1"]) must jump without expanding
-      const nativeJump = card.querySelector('[data-ny-native-jump="1"]')
+      const nativeJump = container.querySelector('[data-ny-native-jump="1"]')
       assert.ok(nativeJump, 'Needs_you item must expose [data-ny-native-jump="1"] (↗)')
       nativeJump.dispatchClick(harness.docListeners)
       await flushUi(20)
@@ -3089,256 +3000,27 @@ describe('PR-B 5: Five surface-specific visual & interaction contracts', () => {
       assert.equal(harness.focusNeedsYouRequests.length, 1, 'Clicking ↗ must call fleet.focusNeedsYou')
       assert.equal(harness.itemDetailRequests.length, 0, 'Clicking ↗ must NOT call fleet.itemDetail')
       assert.equal(
-        card.querySelector('[data-ny-reply-panel="42"]'),
+        container.querySelector('[data-ny-reply-panel="42"]'),
         null,
         'Clicking ↗ must NOT expand inline reply panel'
       )
 
-      // Expand inside card via toggle, select & submit -> converges to dispatched receipt
-      requireToggleAndOpen(harness, 42, card)
+      // Reopen Drawer Tasks tab (native jump auto-closes drawer), expand via toggle, select & submit -> converges to dispatched receipt
+      await harness.openDrawerTasks(bot.id)
+      const reopened = harness.root.querySelector('.bf-detail-sheet') ?? harness.root
+      requireToggleAndOpen(harness, 42, reopened)
       await flushUi(30)
 
-      const panel = requirePanel(card, 42)
+      const panel = requirePanel(reopened, 42)
       activateOption(panel.querySelector('[data-ny-opt-q="0"][data-ny-opt-idx="0"]')!, panel, harness.docListeners)
       panel.querySelector('[data-ny-submit="1"]')!.dispatchClick(harness.docListeners)
       await flushUi(25)
 
-      const receipt = card.querySelector('[data-ny-receipt="42"]')
-      assert.ok(receipt, 'Card must render [data-ny-receipt="42"] after send')
+      const receipt = reopened.querySelector('[data-ny-receipt="42"]')
+      assert.ok(receipt, 'Surface must render [data-ny-receipt="42"] after send')
       assert.ok(
-        receipt.classList.contains('is-dispatched') ||
-          card.classList.contains('bf-kanban-card--dispatched') ||
-          Boolean(card.querySelector('.is-dispatched')),
-        'Card must converge to dispatched receipt state after send'
-      )
-    } finally {
-      harness.cleanup()
-    }
-  })
-
-  it('5.2 Kanban: Urgent L2 needs_you card expands in-place with single-open gate and switches to .bf-kanban-card--dispatched after send', async () => {
-    const grp = makeGroup({ id: 'grp-kb', name: 'Kanban Squad' })
-    const item42 = makeNeedsYouItem({ uid: 'ny-kb-42', number: 42, title: 'Kanban urgent decision A' })
-    const item43 = makeNeedsYouItem({ uid: 'ny-kb-43', number: 43, title: 'Kanban urgent decision B' })
-    const bot = makeBot({
-      id: 'bot-kb',
-      name: 'Kanban Lead',
-      groupId: grp.id,
-      needsYouItems: [item42, item43]
-    })
-
-    const harness = await mountBotFleetApp({
-      snapshot: makeSnapshot({ groups: [grp], bots: [bot], viewMode: 'kanban' }),
-      width: 820,
-      itemDetailHandler: ({ itemNumber }) =>
-        makeItemDetailSuccess({ botId: bot.id, itemNumber, version: 6, askEventId: `evt-kb-${itemNumber}` })
-    })
-
-    try {
-      const urgentSection = harness.root.querySelector('.bf-kanban-section--urgent')
-      assert.ok(urgentSection, 'Expected Kanban Urgent L2 section')
-
-      // Expand #42 in-place
-      requireToggleAndOpen(harness, 42, urgentSection)
-      await flushUi(30)
-      assert.ok(urgentSection.querySelector('[data-ny-reply-panel="42"]'), 'Urgent L2 card #42 must expand in-place')
-
-      // Expand #43 -> enforces single-open gate (#42 collapses)
-      requireToggleAndOpen(harness, 43, urgentSection)
-      await flushUi(30)
-      assert.equal(
-        urgentSection.querySelector('[data-ny-reply-panel="42"]'),
-        null,
-        'Kanban Urgent L2 must enforce single-open gate'
-      )
-      const panel43 = requirePanel(urgentSection, 43)
-
-      // Submit #43 -> card transitions to .bf-kanban-card--dispatched
-      activateOption(panel43.querySelector('[data-ny-opt-q="0"][data-ny-opt-idx="1"]')!, panel43, harness.docListeners)
-      panel43.querySelector('[data-ny-submit="1"]')!.dispatchClick(harness.docListeners)
-      await flushUi(30)
-
-      assert.ok(
-        urgentSection.querySelector('.bf-kanban-card--dispatched'),
-        'Sent Kanban Urgent L2 card must transition to .bf-kanban-card--dispatched'
-      )
-      assert.ok(
-        urgentSection.querySelector('[data-ny-receipt="43"]'),
-        'Sent Kanban Urgent L2 card must display [data-ny-receipt="43"]'
-      )
-    } finally {
-      harness.cleanup()
-    }
-  })
-
-  it('5.3 Office: .bf-office-placard is a clickable button (not aria-hidden), mounts panel in top-level .bf-office-stage slot for wide/narrow, and marks .bf-office-placard--dispatched after send', async () => {
-    const grp = makeGroup({ id: 'grp-off', name: 'Office Wing' })
-    const item42 = makeNeedsYouItem({ uid: 'ny-off-42', number: 42, title: 'Office desk signoff' })
-    const bot = makeBot({ id: 'bot-off', name: 'Office Architect', groupId: grp.id, needsYouItems: [item42] })
-
-    const harness = await mountBotFleetApp({
-      snapshot: makeSnapshot({ groups: [grp], bots: [bot], viewMode: 'office' }),
-      width: 720,
-      itemDetailHandler: () =>
-        makeItemDetailSuccess({ botId: bot.id, itemNumber: 42, version: 4, askEventId: 'evt-off-42' })
-    })
-
-    try {
-      const stage = harness.root.querySelector('.bf-office-stage')
-      assert.ok(stage, 'Expected .bf-office-stage')
-      const grid = stage.querySelector('.bf-office-grid')
-      assert.ok(grid, 'Expected .bf-office-grid inside .bf-office-stage')
-
-      const placard = stage.querySelector('.bf-office-placard')
-      assert.ok(placard, 'Expected .bf-office-placard for needs_you bot')
-      assert.equal(
-        placard.tagName,
-        'BUTTON',
-        '.bf-office-placard must be a clickable <button> element'
-      )
-      assert.notEqual(
-        placard.getAttribute('aria-hidden'),
-        'true',
-        '.bf-office-placard must NOT have aria-hidden="true"'
-      )
-
-      // Wide viewport (>= 560px): clicking placard opens reply panel in top-level slot outside .bf-office-grid
-      placard.dispatchClick(harness.docListeners)
-      await flushUi(30)
-
-      const widePanel = requirePanel(stage, 42)
-      assert.equal(
-        grid.contains(widePanel),
-        false,
-        'Office reply bubble card must mount in a top-level slot under .bf-office-stage (outside .bf-office-grid)'
-      )
-      assert.equal(stage.dataset.officeLayout, 'wide')
-
-      // Narrow viewport (< 560px): transitions cleanly to narrow bottom-dock layout while keeping panel open
-      harness.setWidth(360)
-      await flushUi(25)
-
-      const narrowPanel = requirePanel(stage, 42)
-      assert.equal(stage.dataset.officeLayout, 'narrow')
-      assert.equal(
-        grid.contains(narrowPanel),
-        false,
-        'Office narrow bottom dock must remain mounted in top-level .bf-office-stage slot'
-      )
-
-      // Submit reply -> placard transitions to .bf-office-placard--dispatched
-      activateOption(narrowPanel.querySelector('[data-ny-opt-q="0"][data-ny-opt-idx="0"]')!, narrowPanel, harness.docListeners)
-      narrowPanel.querySelector('[data-ny-submit="1"]')!.dispatchClick(harness.docListeners)
-      await flushUi(30)
-
-      const updatedPlacard = stage.querySelector('.bf-office-placard')
-      assert.ok(updatedPlacard, 'Office placard must remain present in dispatched state')
-      assert.ok(
-        updatedPlacard.classList.contains('bf-office-placard--dispatched'),
-        'Sent Office placard must transition to .bf-office-placard--dispatched'
-      )
-    } finally {
-      harness.cleanup()
-    }
-  })
-
-  it('5.4 Gantry: clicking T-HOLD beacon or held stage chip opens console below .bf-gantry-canvas-wrap (0 persistent rAF), and post-send switches beacon to RESUMING (.is-resuming)', async () => {
-    const grp = makeGroup({ id: 'grp-gan', name: 'Launch Ops' })
-    const item42 = makeNeedsYouItem({ uid: 'ny-gan-42', number: 42, title: 'Clear launch hold' })
-    const bot = makeBot({
-      id: 'bot-gan',
-      name: 'Pad Commander',
-      groupId: grp.id,
-      state: 'running_needs_you',
-      needsYouCount: 1,
-      needsYouItems: [item42],
-      runningWorkerCount: 1,
-      workers: [makeWorker({ id: 'wk-gan-1', state: 'blocked', taskTitle: 'Stage 1 ignition hold' })]
-    })
-
-    const harness = await mountBotFleetApp({
-      snapshot: makeSnapshot({ groups: [grp], bots: [bot], viewMode: 'gantry' }),
-      width: 820,
-      deferRaf: true,
-      reducedMotion: true,
-      itemDetailHandler: () =>
-        makeItemDetailSuccess({ botId: bot.id, itemNumber: 42, version: 10, askEventId: 'evt-gan-42' })
-    })
-
-    try {
-      harness.flushRaf(6)
-      const padCard = harness.root.querySelector('.bf-gantry-pad-card')
-      assert.ok(padCard, 'Expected .bf-gantry-pad-card')
-      const canvasWrap = padCard.querySelector('.bf-gantry-canvas-wrap')
-      assert.ok(canvasWrap, 'Expected .bf-gantry-canvas-wrap')
-
-      // 1. Clicking held stage chip opens release console below canvas wrap
-      const holdChip = padCard.querySelector('.bf-gantry-stage-chip.is-hold')
-      assert.ok(holdChip, 'Expected held stage chip .bf-gantry-stage-chip.is-hold')
-      holdChip.dispatchClick(harness.docListeners)
-      await flushUi(30)
-      harness.flushRaf(6)
-
-      const panelFromChip = requirePanel(padCard, 42)
-      assert.equal(
-        canvasWrap.contains(panelFromChip),
-        false,
-        'Gantry release console must NOT cover or mount inside .bf-gantry-canvas-wrap'
-      )
-      const wrapIdx = padCard.children.indexOf(canvasWrap)
-      const panelChildIdx = padCard.children.findIndex((ch) => ch === panelFromChip || ch.contains(panelFromChip))
-      assert.ok(
-        wrapIdx >= 0 && panelChildIdx > wrapIdx,
-        'Gantry release console must be positioned below .bf-gantry-canvas-wrap'
-      )
-
-      // 2. Clicking T-HOLD beacon toggles / opens release console
-      const beacon = padCard.querySelector('.bf-gantry-pad-beacon.is-hold')
-      assert.ok(beacon, 'Expected T-HOLD beacon .bf-gantry-pad-beacon.is-hold')
-      beacon.dispatchClick(harness.docListeners)
-      await flushUi(20)
-      harness.flushRaf(6)
-      if (!padCard.querySelector('[data-ny-reply-panel="42"]')) {
-        // First click collapsed the already-open panel; click again to verify beacon opens it
-        beacon.dispatchClick(harness.docListeners)
-        await flushUi(30)
-        harness.flushRaf(6)
-      }
-      const panel = requirePanel(padCard, 42)
-
-      // 0 persistent rAF loop while expanded (6 frames is plenty to drain one-shot scheduleRender)
-      harness.flushRaf(6)
-      assert.equal(
-        harness.getPendingRafCount(),
-        0,
-        'Gantry release console must maintain 0 persistent rAF loops'
-      )
-
-      // 3. Submit -> beacon immediately transitions to RESUMING (.is-resuming) + single-line receipt
-      activateOption(panel.querySelector('[data-ny-opt-q="0"][data-ny-opt-idx="1"]')!, panel, harness.docListeners)
-      panel.querySelector('[data-ny-submit="1"]')!.dispatchClick(harness.docListeners)
-      await flushUi(30)
-      harness.flushRaf(6)
-
-      const updatedBeacon = padCard.querySelector('.bf-gantry-pad-beacon')
-      assert.ok(updatedBeacon, 'Expected gantry beacon after send')
-      assert.ok(
-        updatedBeacon.classList.contains('is-resuming'),
-        'Gantry beacon must immediately gain .is-resuming class after reply is sent'
-      )
-      assert.match(
-        updatedBeacon.textContent,
-        /RESUMING/i,
-        `Gantry beacon text must immediately switch to RESUMING (got "${updatedBeacon.textContent}")`
-      )
-      assert.ok(
-        padCard.querySelector('[data-ny-receipt="42"]'),
-        'Gantry pad must converge to single-line telemetry receipt [data-ny-receipt="42"]'
-      )
-      assert.equal(
-        harness.getPendingRafCount(),
-        0,
-        'Gantry post-send state must keep 0 persistent rAF loops'
+        receipt.classList.contains('is-dispatched') || Boolean(reopened.querySelector('.is-dispatched')),
+        'Surface must converge to dispatched receipt state after send'
       )
     } finally {
       harness.cleanup()

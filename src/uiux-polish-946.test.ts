@@ -9,7 +9,6 @@ import type {
   FleetGroup,
   FleetRecentCompletionsStoreV1
 } from './protocol.ts'
-import { executeIdleTileActivation } from './panel/app.ts'
 import {
   CardDetailController,
   captureDetailFocusTarget,
@@ -18,18 +17,7 @@ import {
   shouldCollapseDetailRole
 } from './panel/card-detail.ts'
 import { MESSAGES, SUPPORTED_LOCALES, getMessages } from './panel/i18n.ts'
-import {
-  SHORT_VIEWPORT_CANVAS_HEIGHT,
-  YOU_HUB_COMPACT_HEIGHT,
-  YOU_HUB_HEIGHT,
-  computeTopologyLayout,
-  shouldMergeOffpageChipIntoBadge
-} from './panel/layout.ts'
-import {
-  SquadStageController,
-  buildSquadGraph,
-  createAmbientCollabArcsSvg
-} from './panel/squad-stage.ts'
+import { buildSquadGraph } from './panel/squad-graph.ts'
 import {
   clearAllCompletionsInStore,
   reconcileRecentCompletionsStore
@@ -259,27 +247,6 @@ function contrastRatio(hexA: string, hexB: string): number {
 }
 
 describe('Item 946 UI/UX Polish — Packages 2, 3 & 4 (Scheme A)', () => {
-  it('Package 2.1: organizeMode idle tile opens context menu (WCAG 2.5.7), renders lock btn, and hides quick-chat', () => {
-    const calls: string[] = []
-    executeIdleTileActivation({
-      metaOrCtrl: false,
-      organizeMode: true,
-      hasUnreadReceipt: true,
-      onFocusBot: () => calls.push('focus'),
-      onOpenDetail: () => calls.push('detail'),
-      onMarkRead: () => calls.push('markRead'),
-      onOpenOrganizeMenu: () => calls.push('menu')
-    })
-    assert.deepEqual(calls, ['menu'], 'Organize mode activation must open bot context menu directly')
-
-    const appSrc = readPanelFile('app.ts')
-    const css = readPanelFile('styles.css')
-    assert.ok(appSrc.includes("kind: 'bot-menu'"))
-    assert.ok(css.includes('.bf-shell.is-organize .bf-quick-chat-btn'))
-    assert.ok(css.includes('.bf-idle-tile .bf-lock-btn'))
-    assert.ok(appSrc.includes('if (this.organizeMode)'))
-  })
-
   it('Package 2.2: 3D flip card preserves focus across fleet.patch, defers during active text selection, and silently refreshes Chats', async () => {
     const prevDoc = (globalThis as Record<string, unknown>).document
     const prevWin = (globalThis as Record<string, unknown>).window
@@ -478,7 +445,6 @@ describe('Item 946 UI/UX Polish — Packages 2, 3 & 4 (Scheme A)', () => {
     // Esc focus return + overlay focus restoration + receipt dock anchor
     assert.ok(appSrc.includes('[data-more-menu="1"]'))
     assert.ok(appSrc.includes('[data-search-toggle="1"]'))
-    assert.ok(appSrc.includes('[data-receipt-dock="1"]'))
 
     // 24px WCAG 2.5.8 spotlight capsule
     const spotCap = css.match(/(?:^|\n)\.bf-spotlight-capsule\s*\{[^}]*\}/)
@@ -518,86 +484,9 @@ describe('Item 946 UI/UX Polish — Packages 2, 3 & 4 (Scheme A)', () => {
     assert.match(css, /\.bf-portrait-frame\s*\{[^}]*rgba\(255,\s*255,\s*255,\s*0\.08\)/)
     assert.equal(appSrc.includes('.bf-theme-menu, .bf-receipt-tray, .bf-detail-face--back'), false)
 
-    // CVD topic-picker geometric glyphs (● / ✓)
-    const prevDoc = (globalThis as Record<string, unknown>).document
-    ;(globalThis as Record<string, unknown>).document = {
-      createElement: (tag: string) => new FakeEl(tag),
-      createElementNS: (_ns: string, tag: string) => new FakeEl(tag)
-    }
-    try {
-      const lead = makeBot({
-        id: 'lead-1',
-        name: 'Lead',
-        state: 'running',
-        peerEdges: [
-          { peerBotId: 'h-1', peerBotName: 'Helper', direction: 'outbound', kind: 'pending', targetChatId: 'c1', topicShort: 'Active topic' },
-          { peerBotId: 'h-1', peerBotName: 'Helper', direction: 'outbound', kind: 'recent', targetChatId: 'c2', topicShort: 'Recent topic', updatedAt: Date.now() }
-        ]
-      })
-      const helper = makeBot({ id: 'h-1', name: 'Helper', state: 'running' })
-      const graph = buildSquadGraph([lead, helper])
-      const squadCtrl = new SquadStageController({
-        populateAvatarSlot: () => {},
-        onOpenBotDetail: () => {},
-        onFocusPeerCollab: () => {},
-        prefersReducedMotion: () => true,
-        isCvdTheme: () => true
-      })
-      ;(squadCtrl as unknown as { subPopover: unknown }).subPopover = {
-        kind: 'topic-picker',
-        helperBotId: 'h-1',
-        anchorX: 100,
-        anchorY: 100
-      }
-      const pop = (
-        squadCtrl as unknown as {
-          buildSubPopover: (
-            s: unknown,
-            layout: { stageW: number; stageH: number },
-            m: unknown,
-            r: () => void
-          ) => FakeEl | null
-        }
-      ).buildSubPopover(graph.squads[0], { stageW: 340, stageH: 480 }, getMessages('en'), () => {})
-      assert.ok(pop)
-      const cvdMarks = pop!.querySelectorAll('.bf-squad-topic-cvd').map((n) => n.textContent)
-      assert.deepEqual(cvdMarks, ['●', '✓'])
-
-      // Multi-lane SVG gets .is-multi-lane class
-      const multiSvg = createAmbientCollabArcsSvg({
-        collabRail: {
-          arcs: [],
-          overflowArcs: [],
-          overflowCount: 0,
-          overflowPillRect: null,
-          offpageChips: [],
-          laneCount: 2,
-          corridorHeight: 31,
-          downgradedUltraShort: false,
-          collapsedAllToOverflow: false
-        },
-        width: 480,
-        height: 460,
-        theme: 'follow',
-        msg: getMessages('en'),
-        onHoverArc: () => {},
-        onLeaveArc: () => {},
-        onActivateArc: () => {}
-      }) as unknown as FakeEl
-      assert.ok(multiSvg.getAttribute('class')?.includes('is-multi-lane'))
-    } finally {
-      ;(globalThis as Record<string, unknown>).document = prevDoc
-    }
-
     // 3.3 Topbar summary pill de-buttonized
     const sumPill = css.match(/(?:^|\n)\.bf-summary-pill\s*\{[^}]*\}/)
     assert.ok(sumPill && /border:\s*none/.test(sumPill[0]) && /background:\s*transparent/.test(sumPill[0]))
-
-    // 3.4 Multi-lane hit width 8px & compact offpage merge predicate
-    assert.match(css, /\.bf-collab-ambient-svg\.is-multi-lane\s+\.bf-collab-arc-hit\s*\{[^}]*stroke-width:\s*8/)
-    assert.equal(shouldMergeOffpageChipIntoBadge(80, true), true)
-    assert.equal(shouldMergeOffpageChipIntoBadge(80, false), false)
-    assert.equal(shouldMergeOffpageChipIntoBadge(84, true), false)
 
     // 3.5 Receipt tray enter animation, clearCompletions undo store roundtrip, tabular-nums, no text-wrap: balance, prefers-contrast: more, 0 transition: all
     assert.ok(css.includes('@keyframes bf-receipt-tray-enter'))
@@ -644,54 +533,6 @@ describe('Item 946 UI/UX Polish — Packages 2, 3 & 4 (Scheme A)', () => {
   })
 
   it('Package 4 (Scheme A): short-viewport 30px YOU hub frees >=28px, 3D Stat Strip orders Needs you | Working | Waiting/Planned, hides on empty standby, collapses role when >=3 active tasks & mounts 0-blur scroll fade', async () => {
-    const bots = [
-      makeBot({
-        id: 'b1',
-        name: 'Lead A',
-        groupId: 'grp-sipx',
-        state: 'needs_you',
-        needsYouCount: 1,
-        needsYouItems: [{ uid: 'ny1', number: 1, title: 'Review', question: 'OK?', chatId: 'c1', chatKind: 'home', prLink: null }]
-      }),
-      makeBot({ id: 'b2', name: 'Worker B', groupId: 'grp-project', state: 'running', inProgressCount: 1, runningWorkerCount: 1 })
-    ]
-
-    // Short viewport: height 440 -> canvasHeight 404 (< 460)
-    const shortLay = computeTopologyLayout({
-      width: 480,
-      height: 440,
-      lens: 'overview',
-      selectedGroupId: null,
-      groups: TEST_GROUPS,
-      bots,
-      activePage: 0,
-      idlePage: 0,
-      filterNeedsYouOnly: false,
-      organizeMode: false,
-      showAutoBanner: false
-    })
-    assert.ok(shortLay.canvasHeight < SHORT_VIEWPORT_CANVAS_HEIGHT)
-    assert.equal(shortLay.hubRect.h, YOU_HUB_COMPACT_HEIGHT)
-    assert.ok(shortLay.hubRect.y <= 5)
-
-    // Standard viewport: height 560 -> canvasHeight 524 (>= 460) keeps 40px YOU hub
-    const tallLay = computeTopologyLayout({
-      width: 480,
-      height: 560,
-      lens: 'overview',
-      selectedGroupId: null,
-      groups: TEST_GROUPS,
-      bots,
-      activePage: 0,
-      idlePage: 0,
-      filterNeedsYouOnly: false,
-      organizeMode: false,
-      showAutoBanner: false
-    })
-    assert.equal(tallLay.hubRect.h, YOU_HUB_HEIGHT)
-    // Short viewport tier3Y sits significantly higher than standard viewport, freeing vertical space
-    assert.ok(tallLay.activeBots[0].rect.y - shortLay.activeBots[0].rect.y >= 24)
-
     // Urgency stat ordering helper
     const msg = getMessages('zh-TW')
     const raw = computeDetailStatStrip(

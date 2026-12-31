@@ -12,7 +12,7 @@ import {
   type CardDetailCallbacks
 } from './panel/card-detail.ts'
 import { MESSAGES, SUPPORTED_LOCALES, getMessages } from './panel/i18n.ts'
-import { buildSquadGraph } from './panel/squad-stage.ts'
+import { buildSquadGraph } from './panel/squad-graph.ts'
 import type {
   FleetBotChatItem,
   FleetBotChatsResponse,

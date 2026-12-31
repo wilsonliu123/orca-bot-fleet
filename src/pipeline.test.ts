@@ -2602,11 +2602,10 @@ describe('pipeline: Fast Path <250ms, CLI concurrency <=3, stale guard, 0-CLI wh
     syncDocumentLang(fakeDoc, 'ja')
     assert.equal(fakeDoc.documentElement.lang, 'ja')
 
-    // 3. De-nested interactive elements + aria-live="polite" + zero menu emojis in app.ts
-    assert.equal(appSrc.includes("setAttribute('role', 'button')"), false, 'Card containers must not use role="button" wrapping nested buttons')
-    assert.ok(appSrc.includes("el('button', 'bf-tc-identity')"), 'Active cards must use sibling identity <button>')
-    assert.ok(appSrc.includes("el('button', 'bf-standby-main')"), 'Standby rows must use sibling main <button>')
-    assert.ok(appSrc.includes("el('button', 'bf-tc-ny-btn')"), 'Needs-you callouts must use sibling <button>')
+    // 3. De-nested interactive elements + aria-live="polite" + zero menu emojis in app.ts & unified-flow-stage.ts
+    const unifiedSrc = fs.readFileSync(path.join(srcDir, 'panel/unified-flow-stage.ts'), 'utf8')
+    assert.equal(appSrc.includes("setAttribute('role', 'button')"), false, 'app.ts must not use role="button" wrapping nested buttons')
+    assert.ok(unifiedSrc.includes("el('button'"), 'Unified flow stage must use semantic <button> triggers')
     assert.ok(appSrc.includes("setAttribute('aria-live', 'polite')"), 'App must mount aria-live="polite" region')
     assert.ok(appSrc.includes('hasActiveTextSelection()'), 'Click handlers must guard active text selection')
     for (const emoji of ['🔓', '✏️', '🗑', '🔒']) {

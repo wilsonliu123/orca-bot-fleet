@@ -4,6 +4,29 @@ All notable changes to `orca-bot-fleet` are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.13.0] - 2026-12-31
+
+### Added
+
+- **5→1 Unified Flow-Top / List-Bottom Single View (PR #48)**: Converged Bot Fleet into one cohesive Flow-Top / List-Bottom workspace (`src/panel/unified-flow-stage.ts`, `src/panel/unified-flow-stage.css`, `src/panel/squad-graph.ts`, `src/panel/app.ts`) with **0 new permissions** (`needsReconsent: false`) and preserved `engines.orca: ">=1.4.259"` compatibility:
+  - **Top CNC Lifecycle Status Flow**: Row 1 traces `Planned → Working → Done | Standby` and Row 2 surfaces `Needs You`, `Waiting`, and `Error` detours enforcing **1 Bot = 1 Token** (`running_needs_you` docks in `Needs You` with an active running indicator), collapsing smoothly into a calm-day dimple row when exceptions are `0`. Clicking any station or Bot token serves as the sole visual filter with an optical downward detent.
+  - **Draggable 38:62 CNC Chamfer Seam**: Resizable horizontal split (`20%–56%`, default `38%`) supporting pointer drag, keyboard arrows, double-click reset, and `storage:own` persistence via `fleet.getFlowSplitRatio` / `fleet.setFlowSplitRatio` (`fleet.flowSplitRatio.v1`).
+  - **Full-Width 3-Track Swiss Task Catalog & Inline `Needs you` Replies**: Combines inline `NeedsYouReplyPanel` decision cards (with per-item optimistic `dispatched_waiting` locking and lit `Needs You → Working` return grooves), a 3-track `Task | Initiator | Holding · Jump` catalog preserving cross-bot parallel ball ownership, a collapsible `Done` section with built-in `Mark all read`, a `Standby` ready index sorted by 24h completions, and an ultra-clean 38px topbar carrying the cold-start-honest Whisper transition pill plus strictly 2 right controls (`Search` and `⋯` Theme switcher).
+  - **5 Optical Themes, `<620px` Narrow Sidebar & 11-Locale Parity**: Full parity across `Follow Orca`, `Liquid Glass · Light` (zero dark surface blocks), `Liquid Glass · Dark`, `Terminal`, and `Color-Safe AAA` (pure `#000` canvas + distinct SVG `stroke-dasharray` grooves), responsive down to `340px` across all 11 built-in Orca UI languages.
+
+### Fixed
+
+- **Completed Deliveries Reliability — Zero Blank Rows, Cross-Chat Isolation & Multi-Turn Deduplication (PR #49)**: Hardened `src/completions.ts`, `src/worker.ts`, and `src/panel/unified-flow-stage.ts` so empty completion summaries fall back cleanly to localized `receiptFallbackSummary` (eliminating blank Done rows), `worktree_ps` and `handleAgentStatusChanged` snapshots strictly isolate per-`chatId` and worker origins to prevent cross-chat title misattribution, and repeated turns in the same `(botId, chatId)` merge cleanly without duplicate entries.
+- **Unified Flow Concurrency & Multi-Item Edge Cases (PR #48)**: Caught up queued `seq` updates during in-flight `kanbanData`/`stateHistory` hydration, scoped urgent card dispatched states per `(botId, itemNumber)` so multi-item Bot tokens wait until all items are answered, and tracked all concurrently open flow cards in `NeedsYouReplyStore.isOpenAnywhere` for automatic stale-question refreshes.
+
+### Removed
+
+- **Retired Legacy Multi-View Stages & Obsolete UI**: Completed the PR 2 cleanup removing the retired multi-view surfaces (`office-stage.*`, `gantry-stage.*`, `kanban-stage.*`, `state-machine-stage.*`, `squad-stage.ts`, `collab-cluster.ts`, `layout.ts`), legacy Command Deck rendering, view-mode switcher, duplicate topbar alert chips, Organize Mode / AI Grouping modal, bottom Receipt Dock, seasonal festive micro-elements, obsolete multi-view screenshots, and 16 retired-view-only test files. Retained the harmless `fleet.setViewMode` compatibility stub, silent `fleet.groups.v1` retention, and all **330 unit and integration tests** across **30 test files** (`orca plugin test .`).
+
+### Changed
+
+- **Refreshed All Marketplace & Documentation Screenshots for Single View**: Replaced all 4 Orca Community Directory listing images (`assets/bot-fleet-cover.png`, `assets/bot-fleet-overview-dark.png`, `assets/bot-fleet-overview-light.png`, `assets/bot-fleet-features-dark.png` at `1600×1000`) and all 8 `docs/screenshots/*.png` README visuals with freshly rendered `v0.13.0` single-view captures using 100% synthetic fictional fleet data and zero personal or real workspace information, and updated `orca-plugin.json` metadata and `README.md`.
+
 ## [0.12.0] - 2026-12-30
 
 ### Added

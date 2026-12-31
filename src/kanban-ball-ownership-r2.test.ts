@@ -1,6 +1,4 @@
 import assert from 'node:assert/strict'
-import fs from 'node:fs'
-import path from 'node:path'
 import { describe, it } from 'node:test'
 import {
   type ParsedInboxMessage,
@@ -9,17 +7,12 @@ import {
   resolveCollabGraphWithMeta
 } from './collab.ts'
 import { buildBotKanbanColumns } from './kanban-model.ts'
-import { getMessages } from './panel/i18n.ts'
-import { KanbanStageController } from './panel/kanban-stage.ts'
 import type {
   FleetBotNode,
   FleetKanbanBotData,
-  FleetKanbanDataResponse,
   FleetKanbanItem
 } from './protocol.ts'
 
-const SRC_DIR = path.dirname(new URL(import.meta.url).pathname)
-const KANBAN_STAGE_CSS_FILE = path.join(SRC_DIR, 'panel', 'kanban-stage.css')
 const BASE_NOW = 1_768_400_000_000
 
 function makeItem(
@@ -429,89 +422,6 @@ describe('PR Reviewer R2 Regression Guards (Kanban v2)', () => {
       peerWaits[1].id,
       'Unattributed synthetic_peer_wait cards from distinct sourceDispatchIds must have distinct IDs'
     )
-
-    // Verify UI drawer renders BOTH rows in 'all' overview AND when selecting Peer Bot (Q2=A)
-    const g = globalThis as Record<string, unknown>
-    const prevDoc = g.document
-    const prevWin = g.window
-    const host = new SimpleElement('div')
-    g.window = { innerWidth: 920 }
-    g.document = {
-      createElement: (tag: string) => new SimpleElement(tag),
-      createElementNS: (_ns: string, tag: string) => new SimpleElement(tag),
-      createDocumentFragment: () => new SimpleElement('#FRAGMENT'),
-      addEventListener() {},
-      removeEventListener() {}
-    }
-
-    const kanbanData: FleetKanbanDataResponse = {
-      generatedAt: BASE_NOW,
-      seq: 1,
-      bots: {
-        'bot-r2-origin': makeBotData('bot-r2-origin'),
-        'bot-r2-peer': makeBotData('bot-r2-peer')
-      },
-      automations: [],
-      automationsStatus: 'empty'
-    }
-
-    const ctrl = new KanbanStageController(host as unknown as HTMLElement, {
-      populateAvatarSlot: () => {},
-      getOpenChatsCount: () => 1,
-      fetchKanbanData: async () => kanbanData,
-      fetchBotDoneHistory: async () => ({ ok: true, botId: 'bot-r2-origin', items: [], nextCursor: null }),
-      onFocusBot: () => {},
-      onOpenBotDetail: () => {},
-      onFocusPeerCollab: () => {},
-      prefersReducedMotion: () => true
-    })
-
-    try {
-      ctrl.update({
-        groups: [{ id: 'grp-r2', name: 'Core', order: 1, isCustom: true }],
-        bots: [botOrigin, botPeer],
-        seq: 1,
-        width: 920,
-        locale: 'en',
-        msg: getMessages('en')
-      })
-
-      const toggleBtn = host.querySelector('button[data-kanban-unattributed-toggle="1"]')
-      assert.ok(toggleBtn, 'Expected unattributed toggle')
-      toggleBtn.dispatchClick()
-
-      const rowsAll = host.querySelectorAll('[data-kanban-unattributed-row]')
-      assert.equal(rowsAll.length, 2, 'Overview unattributed drawer must show both concurrent peer waits')
-
-      // Select Peer Bot (Q2=A) -> must still show both unattributed peer waits without dedup loss
-      const peerNav = host.querySelector('button[data-kanban-bot-nav="bot-r2-peer"]')
-      assert.ok(peerNav, 'Expected Peer Bot in active radar via held unattributed waits')
-      peerNav.dispatchClick()
-      const rowsPeer = host.querySelectorAll('[data-kanban-unattributed-row]')
-      assert.equal(rowsPeer.length, 2, 'Peer Bot single-bot scope must show both concurrent unattributed waits')
-    } finally {
-      ctrl.dispose()
-      g.document = prevDoc
-      g.window = prevWin
-    }
-  })
-
-  it('R2.3 left-anchors +N overflow popover inside .bf-kanban-holder-cell on medium/narrow (<740px / <520px) viewports to prevent left clipping', () => {
-    const css = fs.readFileSync(KANBAN_STAGE_CSS_FILE, 'utf8').replace(/\/\*[\s\S]*?\*\//g, '')
-    assert.match(
-      css,
-      /\.bf-kanban-holder-overflow-wrap\s*\{[^}]*position\s*:\s*static/,
-      'Medium/narrow layout must set .bf-kanban-holder-overflow-wrap { position: static } so popover anchors to .bf-kanban-holder-cell'
-    )
-    assert.match(
-      css,
-      /\.bf-kanban-holder-popover\s*\{[^}]*left\s*:\s*0\s*;[^}]*right\s*:\s*auto/,
-      'Medium/narrow layout must left-anchor .bf-kanban-holder-popover (left: 0; right: auto)'
-    )
-    assert.match(
-      css,
-      /\.bf-kanban-holder-cell\.has-multi\s+\.bf-kanban-holder-popover\s*\{[^}]*left\s*:\s*20px\s*;[^}]*right\s*:\s*auto\s*;[^}]*max-width\s*:\s*calc\(\s*100%\s*-\s*20px\s*\)/,
-      'Narrow .has-multi layout must anchor popover at left: 20px with max-width: calc(100% - 20px)'
-    )
+    assert.equal(botPeer.id, 'bot-r2-peer')
   })
 })
