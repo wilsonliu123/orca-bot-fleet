@@ -420,5 +420,16 @@ export const de: UiMessages = {
   flowDoneArchiveHint: '24h archiviert',
   flowPlannedStandbyHint: 'Geplant',
   flowJustFinishedTag: 'Gerade fertig · 30s',
-  flowAllNeedsYouReplied: 'Alle Entscheidungen gesendet'
+  flowAllNeedsYouReplied: 'Alle Entscheidungen gesendet',
+  kanbanScheduleHourly: (minute) => `Stündlich :${minute}`,
+  kanbanScheduleOnce: (when) => `Einmalig · ${when}`,
+  flowEntityWorker: 'Worker-Prozess',
+  flowEntityItem: 'Aufgabe',
+  flowEntityChat: 'Bot-Chat',
+  flowEntityEvent: 'Ereignis-Auslöser',
+  flowEntitySchedule: 'Geplante Ausführung',
+  flowGroupPlannedItems: 'Geplante Aufgaben',
+  flowGroupAutomations: 'Automationen & Zeitpläne',
+  flowVisualStateArmed: 'Bereit',
+  flowVisualStateFailed: 'Fehlgeschlagen'
 }

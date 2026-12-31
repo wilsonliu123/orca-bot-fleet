@@ -1551,3 +1551,187 @@ export function createFiberEdgesSvg(
 
   return svg
 }
+
+export type EntityBadgeKind = 'worker' | 'item' | 'chat' | 'event' | 'schedule'
+
+/**
+ * Pure single-layer 16x16 rounded wireframe entity icon for R3 task list badges.
+ * Uniform stroke-width 1.55 with round caps and joins for instant type recognition.
+ */
+export function createEntityBadgeSvg(kind: EntityBadgeKind, className = 'bf-entity-svg'): SVGSVGElement {
+  const svg = svgEl('svg')
+  svg.setAttribute('class', className)
+  svg.setAttribute('viewBox', '0 0 16 16')
+  svg.setAttribute('fill', 'none')
+  svg.setAttribute('stroke', 'currentColor')
+  svg.setAttribute('stroke-width', '1.55')
+  svg.setAttribute('stroke-linecap', 'round')
+  svg.setAttribute('stroke-linejoin', 'round')
+  svg.setAttribute('aria-hidden', 'true')
+
+  if (kind === 'worker') {
+    const frame = svgEl('rect')
+    frame.setAttribute('x', '1.8')
+    frame.setAttribute('y', '2.6')
+    frame.setAttribute('width', '12.4')
+    frame.setAttribute('height', '10.8')
+    frame.setAttribute('rx', '2.2')
+    const prompt = svgEl('path')
+    prompt.setAttribute('d', 'M4.8 6.3 7.1 8.1 4.8 9.9M8.5 10.1h2.7')
+    svg.appendChild(frame)
+    svg.appendChild(prompt)
+    return svg
+  }
+
+  if (kind === 'item') {
+    const card = svgEl('rect')
+    card.setAttribute('x', '2.6')
+    card.setAttribute('y', '1.8')
+    card.setAttribute('width', '10.8')
+    card.setAttribute('height', '12.4')
+    card.setAttribute('rx', '2.1')
+    const lines = svgEl('path')
+    lines.setAttribute('d', 'M5.4 5.5h5.2M5.4 8.2h5.2M5.4 10.9h3.2')
+    svg.appendChild(card)
+    svg.appendChild(lines)
+    return svg
+  }
+
+  if (kind === 'chat') {
+    const bubble = svgEl('path')
+    bubble.setAttribute(
+      'd',
+      'M2.6 4.4A2.2 2.2 0 0 1 4.8 2.2h6.4a2.2 2.2 0 0 1 2.2 2.2v4.6a2.2 2.2 0 0 1-2.2 2.2H6.9l-2.9 2.3a.45.45 0 0 1-.73-.35v-2.06A2.2 2.2 0 0 1 2.6 9V4.4Z'
+    )
+    svg.appendChild(bubble)
+    return svg
+  }
+
+  if (kind === 'event') {
+    const bolt = svgEl('path')
+    bolt.setAttribute('d', 'M8.85 1.5 3.0 8.85h4.55l-.75 5.65 6.2-7.35H8.45l.4-5.65Z')
+    svg.appendChild(bolt)
+    return svg
+  }
+
+  // schedule: rounded clock wireframe
+  const dial = svgEl('circle')
+  dial.setAttribute('cx', '8')
+  dial.setAttribute('cy', '8')
+  dial.setAttribute('r', '5.75')
+  const hands = svgEl('path')
+  hands.setAttribute('d', 'M8 4.8V8l2.3 1.45')
+  svg.appendChild(dial)
+  svg.appendChild(hands)
+  return svg
+}
+
+export type FlowStatusGeoKind =
+  | 'running'
+  | 'waiting'
+  | 'error'
+  | 'needs_you'
+  | 'done'
+  | 'planned'
+  | 'planned_item'
+  | 'automation'
+  | 'idle'
+
+/**
+ * Geometric status mark shared between top CNC stations and bottom sticky group headers
+ * for shape isomorphism and CVD 3A color-independent recognition.
+ */
+export function createFlowStatusGeoSvg(kind: FlowStatusGeoKind, className = 'bf-geo-svg'): SVGSVGElement {
+  const svg = svgEl('svg')
+  svg.setAttribute('class', className)
+  svg.setAttribute('viewBox', '0 0 12 12')
+  svg.setAttribute('aria-hidden', 'true')
+
+  if (kind === 'running') {
+    const dot = svgEl('circle')
+    dot.setAttribute('cx', '6')
+    dot.setAttribute('cy', '6')
+    dot.setAttribute('r', '3.8')
+    dot.setAttribute('fill', 'currentColor')
+    svg.appendChild(dot)
+    return svg
+  }
+
+  if (kind === 'waiting') {
+    const left = svgEl('rect')
+    left.setAttribute('x', '2.5')
+    left.setAttribute('y', '2.1')
+    left.setAttribute('width', '2.4')
+    left.setAttribute('height', '7.8')
+    left.setAttribute('rx', '0.85')
+    left.setAttribute('fill', 'currentColor')
+    const right = svgEl('rect')
+    right.setAttribute('x', '7.1')
+    right.setAttribute('y', '2.1')
+    right.setAttribute('width', '2.4')
+    right.setAttribute('height', '7.8')
+    right.setAttribute('rx', '0.85')
+    right.setAttribute('fill', 'currentColor')
+    svg.appendChild(left)
+    svg.appendChild(right)
+    return svg
+  }
+
+  if (kind === 'error') {
+    const tri = svgEl('path')
+    tri.setAttribute(
+      'd',
+      'M5.28 2.15a.82.82 0 0 1 1.44 0l3.7 6.65a.82.82 0 0 1-.72 1.22H2.3a.82.82 0 0 1-.72-1.22l3.7-6.65Z'
+    )
+    tri.setAttribute('fill', 'currentColor')
+    svg.appendChild(tri)
+    return svg
+  }
+
+  if (kind === 'needs_you') {
+    const dia = svgEl('path')
+    dia.setAttribute('d', 'M6 1.55 10.45 6 6 10.45 1.55 6 6 1.55Z')
+    dia.setAttribute('fill', 'currentColor')
+    svg.appendChild(dia)
+    return svg
+  }
+
+  if (kind === 'done') {
+    const chk = svgEl('path')
+    chk.setAttribute('d', 'M2.3 6.3 4.8 8.85 9.8 3.5')
+    chk.setAttribute('fill', 'none')
+    chk.setAttribute('stroke', 'currentColor')
+    chk.setAttribute('stroke-width', '1.85')
+    chk.setAttribute('stroke-linecap', 'round')
+    chk.setAttribute('stroke-linejoin', 'round')
+    svg.appendChild(chk)
+    return svg
+  }
+
+  if (kind === 'automation') {
+    const bolt = svgEl('path')
+    bolt.setAttribute('d', 'M6.85 1.4 2.75 6.55h3.1l-.55 4.05 4.1-5.15H6.3l.55-4.05Z')
+    bolt.setAttribute('fill', 'currentColor')
+    svg.appendChild(bolt)
+    return svg
+  }
+
+  if (kind === 'idle') {
+    const moon = svgEl('path')
+    moon.setAttribute('d', 'M9.1 7.6A3.95 3.95 0 0 1 4.4 2.9a4.05 4.05 0 1 0 4.7 4.7Z')
+    moon.setAttribute('fill', 'currentColor')
+    svg.appendChild(moon)
+    return svg
+  }
+
+  // planned / planned_item: hollow geometric ring
+  const ring = svgEl('circle')
+  ring.setAttribute('cx', '6')
+  ring.setAttribute('cy', '6')
+  ring.setAttribute('r', '3.75')
+  ring.setAttribute('fill', 'none')
+  ring.setAttribute('stroke', 'currentColor')
+  ring.setAttribute('stroke-width', '1.65')
+  svg.appendChild(ring)
+  return svg
+}

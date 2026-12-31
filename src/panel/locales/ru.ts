@@ -418,5 +418,16 @@ export const ru: UiMessages = {
   flowDoneArchiveHint: 'Архив 24ч',
   flowPlannedStandbyHint: 'По расписанию',
   flowJustFinishedTag: 'Завершено · 30с',
-  flowAllNeedsYouReplied: 'Все решения отправлены'
+  flowAllNeedsYouReplied: 'Все решения отправлены',
+  kanbanScheduleHourly: (minute) => `Каждый час :${minute}`,
+  kanbanScheduleOnce: (when) => `Однократно · ${when}`,
+  flowEntityWorker: 'Воркер',
+  flowEntityItem: 'Задача',
+  flowEntityChat: 'Чат бота',
+  flowEntityEvent: 'Триггер события',
+  flowEntitySchedule: 'Запланированный запуск',
+  flowGroupPlannedItems: 'Запланированные задачи',
+  flowGroupAutomations: 'Автоматизации и расписания',
+  flowVisualStateArmed: 'Готов к запуску',
+  flowVisualStateFailed: 'Сбой'
 }

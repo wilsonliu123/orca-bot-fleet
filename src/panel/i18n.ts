@@ -473,6 +473,18 @@ export interface UiMessages {
   flowPlannedStandbyHint: string
   flowJustFinishedTag: string
   flowAllNeedsYouReplied: string
+  // Task List R3: 5-entity badges, sticky group headers & humanized schedules
+  kanbanScheduleHourly: (minute: string) => string
+  kanbanScheduleOnce: (when: string) => string
+  flowEntityWorker: string
+  flowEntityItem: string
+  flowEntityChat: string
+  flowEntityEvent: string
+  flowEntitySchedule: string
+  flowGroupPlannedItems: string
+  flowGroupAutomations: string
+  flowVisualStateArmed: string
+  flowVisualStateFailed: string
 }
 
 export const MESSAGES: Record<LocaleCode, UiMessages> = {

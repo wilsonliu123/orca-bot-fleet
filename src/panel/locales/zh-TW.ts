@@ -417,5 +417,16 @@ export const zhTW: UiMessages = {
   flowDoneArchiveHint: '24h 交付已歸檔',
   flowPlannedStandbyHint: '排程待命',
   flowJustFinishedTag: '剛完成 30s',
-  flowAllNeedsYouReplied: '所有待拍板已回覆'
+  flowAllNeedsYouReplied: '所有待拍板已回覆',
+  kanbanScheduleHourly: (minute) => `每小時 :${minute}`,
+  kanbanScheduleOnce: (when) => `單次排程 · ${when}`,
+  flowEntityWorker: 'Worker 代理',
+  flowEntityItem: '任務開單',
+  flowEntityChat: 'Bot 對話',
+  flowEntityEvent: '事件觸發',
+  flowEntitySchedule: '排程任務',
+  flowGroupPlannedItems: '待辦開單',
+  flowGroupAutomations: '自動觸發與排程',
+  flowVisualStateArmed: '待命觸發',
+  flowVisualStateFailed: '執行失敗'
 }

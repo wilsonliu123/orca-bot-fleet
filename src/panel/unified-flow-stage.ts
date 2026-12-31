@@ -15,10 +15,15 @@ import {
   clampFlowSplitRatio
 } from '../protocol.ts'
 import { type KanbanCard, buildBotKanbanColumns } from '../kanban-model.ts'
-import { formatRelativeTime } from './card-detail.ts'
+import { formatBranchLabel, formatRelativeTime } from './card-detail.ts'
 import type { LocaleCode, UiMessages } from './i18n.ts'
 import type { NeedsYouReplyItemRef, NeedsYouReplyStore } from './needs-you-reply.ts'
-import { svgEl } from './svg-icons.ts'
+import {
+  type EntityBadgeKind,
+  createEntityBadgeSvg,
+  createFlowStatusGeoSvg,
+  svgEl
+} from './svg-icons.ts'
 
 export type FlowStationKey =
   | 'planned'
@@ -95,12 +100,34 @@ export interface UnifiedFlowStageUpdateInput {
   msg: UiMessages
 }
 
+type TaskListVisualState =
+  | 'running'
+  | 'waiting'
+  | 'error'
+  | 'needs_you'
+  | 'armed'
+  | 'planned'
+  | 'done_unread'
+  | 'done_read'
+  | 'done_failed'
+
+type TaskListGroupKey = 'error' | 'running' | 'waiting' | 'planned_item' | 'automation'
+
+const TASK_LIST_GROUP_ORDER: readonly TaskListGroupKey[] = [
+  'error',
+  'running',
+  'waiting',
+  'planned_item',
+  'automation'
+]
+
 interface UnifiedTaskRow {
   id: string
   tier: 'needs_you' | 'error' | 'running' | 'waiting' | 'planned'
   originBot: FleetBotNode
   title: string
   subtitle: string | null
+  subtitleTitle: string | null
   needsYouItem: FleetNeedsYouItem | null
   card: KanbanCard | null
   peerHolders: FleetPeerEdge[]
@@ -193,6 +220,235 @@ function formatClockTime(ts: number): string {
   const mm = String(d.getMinutes()).padStart(2, '0')
   const ss = String(d.getSeconds()).padStart(2, '0')
   return `${hh}:${mm}:${ss}`
+}
+
+function parseCronMinute(field: string): number | null {
+  if (!/^\d{1,2}$/.test(field)) return null
+  const val = Number(field)
+  return Number.isInteger(val) && val >= 0 && val <= 59 ? val : null
+}
+
+function parseCronHourList(field: string): number[] | null {
+  const tokens = field.split(',')
+  if (tokens.length === 0) return null
+  const hours: number[] = []
+  for (const tok of tokens) {
+    if (!/^\d{1,2}$/.test(tok)) return null
+    const val = Number(tok)
+    if (!Number.isInteger(val) || val < 0 || val > 23) return null
+    hours.push(val)
+  }
+  return hours
+}
+
+function formatHourMinute(hour: number, minute: number): string {
+  return `${String(hour).padStart(2, '0')}:${String(minute).padStart(2, '0')}`
+}
+
+/**
+ * Pure zero-dependency humanizer for webhook events, 5-field cron schedules, and one-time triggers.
+ * Raw schedule expressions are preserved separately in element `title` attributes for hover audit.
+ */
+export function formatAutomationScheduleLabel(
+  kind: string,
+  rawLabel: string,
+  msg: UiMessages
+): string {
+  const normKind = typeof kind === 'string' ? kind.trim().toLowerCase() : ''
+  const raw = typeof rawLabel === 'string' ? rawLabel.trim() : ''
+  const rawLower = raw.toLowerCase()
+
+  if (
+    normKind === 'webhook' ||
+    rawLower === 'webhook' ||
+    rawLower.startsWith('webhook:')
+  ) {
+    return msg.kanbanScheduleWebhook
+  }
+
+  // One-time trigger: e.g. "Once 2026-12-31 18:00Z"
+  const onceMatch = /^once\s+(\d{4}-\d{2}-\d{2})\s+(\d{1,2}:\d{2})(?::\d{2})?\s*(Z|UTC)?$/i.exec(raw)
+  if (onceMatch) {
+    const [, datePart, timePart, tzPart] = onceMatch
+    const suffix = tzPart ? ' UTC' : ''
+    return msg.kanbanScheduleOnce(`${datePart} ${timePart}${suffix}`)
+  }
+  if (normKind === 'once') {
+    const stripped = raw.replace(/^once\s+/i, '').replace(/Z$/i, ' UTC').trim()
+    return stripped ? msg.kanbanScheduleOnce(stripped) : msg.kanbanScheduleFallback
+  }
+
+  if (!raw) {
+    return msg.kanbanScheduleFallback
+  }
+
+  const parts = raw.split(/\s+/)
+  if (parts.length !== 5) {
+    return msg.kanbanScheduleFallback
+  }
+
+  const [minField, hourField, domField, monField, dowField] = parts
+
+  // Every N minutes: */15 * * * *
+  const everyMinMatch = /^\*\/(\d+)$/.exec(minField)
+  if (
+    everyMinMatch &&
+    hourField === '*' &&
+    domField === '*' &&
+    monField === '*' &&
+    dowField === '*'
+  ) {
+    const mins = Number(everyMinMatch[1])
+    if (Number.isInteger(mins) && mins >= 1 && mins <= 59) {
+      return msg.kanbanScheduleEveryMinutes(mins)
+    }
+    return msg.kanbanScheduleFallback
+  }
+
+  const minute = parseCronMinute(minField)
+  // Hourly at :MM: e.g. 15 * * * *
+  if (minute !== null && hourField === '*' && domField === '*' && monField === '*' && dowField === '*') {
+    return msg.kanbanScheduleHourly(String(minute).padStart(2, '0'))
+  }
+
+  const hours = parseCronHourList(hourField)
+  if (minute !== null && hours !== null && domField === '*' && monField === '*') {
+    const formattedTimes = hours.map((h) => formatHourMinute(h, minute)).join(' · ')
+    if (dowField === '*') {
+      return msg.kanbanScheduleDaily(formattedTimes)
+    }
+    if (dowField === '1-5' || dowField.toUpperCase() === 'MON-FRI') {
+      return msg.kanbanScheduleWeekdays(formattedTimes)
+    }
+  }
+
+  return msg.kanbanScheduleFallback
+}
+
+function formatWorkerSubtitle(worker: FleetWorkerNode | undefined): string | null {
+  if (!worker) return null
+  const branch = formatBranchLabel(worker.branch)
+  if (branch) return `⎇ ${branch}`
+  const repo = typeof worker.repo === 'string' ? worker.repo.trim() : ''
+  return repo || null
+}
+
+function resolveTaskRowEntity(row: UnifiedTaskRow): EntityBadgeKind {
+  const card = row.card
+  if (card?.origin === 'automation') {
+    return card.automation?.kind === 'event' ? 'event' : 'schedule'
+  }
+  if (card?.origin === 'synthetic_worker') {
+    return 'worker'
+  }
+  if (card?.origin === 'item') {
+    return row.workers.length > 0 ? 'worker' : 'item'
+  }
+  return 'chat'
+}
+
+function resolveTaskRowVisualState(row: UnifiedTaskRow): TaskListVisualState {
+  if (row.tier === 'needs_you') return 'needs_you'
+  if (row.tier === 'error') return 'error'
+  if (row.tier === 'running') return 'running'
+  if (row.tier === 'waiting') return 'waiting'
+  return row.card?.origin === 'automation' ? 'armed' : 'planned'
+}
+
+function resolveTaskRowGroupKey(row: UnifiedTaskRow): TaskListGroupKey {
+  if (row.tier === 'error') return 'error'
+  if (row.tier === 'running') return 'running'
+  if (row.tier === 'waiting') return 'waiting'
+  return row.card?.origin === 'automation' ? 'automation' : 'planned_item'
+}
+
+function getEntityLabel(entity: EntityBadgeKind, msg: UiMessages): string {
+  switch (entity) {
+    case 'worker':
+      return msg.flowEntityWorker
+    case 'item':
+      return msg.flowEntityItem
+    case 'chat':
+      return msg.flowEntityChat
+    case 'event':
+      return msg.flowEntityEvent
+    case 'schedule':
+      return msg.flowEntitySchedule
+  }
+}
+
+function getVisualStateLabel(state: TaskListVisualState, msg: UiMessages): string {
+  switch (state) {
+    case 'running':
+      return msg.stateNodeRunning
+    case 'waiting':
+      return msg.stateNodeWaiting
+    case 'error':
+      return msg.stateNodeError
+    case 'needs_you':
+      return msg.stateNodeNeedsYou
+    case 'armed':
+      return msg.flowVisualStateArmed
+    case 'planned':
+      return msg.stateNodePlanned
+    case 'done_unread':
+      return `${msg.kanbanColDone} · ${msg.receiptNewBadge}`
+    case 'done_read':
+      return msg.kanbanColDone
+    case 'done_failed':
+      return msg.flowVisualStateFailed
+  }
+}
+
+function getGroupHeaderLabel(group: TaskListGroupKey, msg: UiMessages): string {
+  switch (group) {
+    case 'error':
+      return msg.stateNodeError
+    case 'running':
+      return msg.stateNodeRunning
+    case 'waiting':
+      return msg.stateNodeWaiting
+    case 'planned_item':
+      return msg.flowGroupPlannedItems
+    case 'automation':
+      return msg.flowGroupAutomations
+  }
+}
+
+function getGroupHeaderTone(group: TaskListGroupKey): FlowTone {
+  switch (group) {
+    case 'error':
+      return 'err'
+    case 'running':
+      return 'work'
+    case 'waiting':
+      return 'wait'
+    case 'planned_item':
+    case 'automation':
+      return 'plan'
+  }
+}
+
+function createEntityBadgeEl(
+  entity: EntityBadgeKind,
+  visualState: TaskListVisualState,
+  msg: UiMessages,
+  rawDetail?: string | null
+): HTMLElement {
+  const badge = el('span', 'bf-entity-badge')
+  badge.dataset.entity = entity
+  badge.dataset.visualState = visualState
+  badge.setAttribute('role', 'img')
+
+  const entityLabel = getEntityLabel(entity, msg)
+  const stateLabel = getVisualStateLabel(visualState, msg)
+  const baseLabel = `${entityLabel} · ${stateLabel}`
+  const trimmedDetail = typeof rawDetail === 'string' ? rawDetail.trim() : ''
+
+  badge.setAttribute('aria-label', baseLabel)
+  badge.title = trimmedDetail ? `${baseLabel} · ${trimmedDetail}` : baseLabel
+  badge.appendChild(createEntityBadgeSvg(entity, 'bf-entity-svg'))
+  return badge
 }
 
 export class UnifiedFlowStageController {
@@ -873,7 +1129,7 @@ export class UnifiedFlowStageController {
       buckets.waiting.length === 0 &&
       buckets.error.length === 0
 
-    const taskRows = this.buildUnifiedTaskRows(input.bots)
+    const taskRows = this.buildUnifiedTaskRows(input.bots, input.msg)
     const plannedCount = Math.max(
       buckets.planned.length,
       taskRows.filter((r) => r.tier === 'planned').length
@@ -1022,10 +1278,9 @@ export class UnifiedFlowStageController {
     })
 
     if (isEmptyDetour) {
-      appendAll(node, 
-        el('span', 'bf-st-ic', meta.glyph),
-        el('span', 'bf-st-lbl', label)
-      )
+      const ic = el('span', 'bf-st-ic')
+      ic.appendChild(createFlowStatusGeoSvg(key, 'bf-st-geo'))
+      appendAll(node, ic, el('span', 'bf-st-lbl', label))
       const numEl = el('span', 'bf-st-num', '0')
       numEl.dataset.flowStationCount = '1'
       node.appendChild(numEl)
@@ -1034,7 +1289,9 @@ export class UnifiedFlowStageController {
 
     const head = el('div', 'bf-st-head')
     const hl = el('span', 'bf-st-head-l')
-    appendAll(hl, el('span', 'bf-st-ic', meta.glyph), el('span', 'bf-st-lbl', label))
+    const ic = el('span', 'bf-st-ic')
+    ic.appendChild(createFlowStatusGeoSvg(key, 'bf-st-geo'))
+    appendAll(hl, ic, el('span', 'bf-st-lbl', label))
 
     const hr = el('span', 'bf-st-head-r')
     const numEl = el('span', 'bf-st-num', String(displayCount))
@@ -1200,10 +1457,10 @@ export class UnifiedFlowStageController {
       p.style.setProperty('--p-bg', `var(--uf-${STATION_META[k].tone}-bg)`)
       p.style.setProperty('--p-fg', `var(--uf-${STATION_META[k].tone}-fg)`)
       p.setAttribute('aria-label', `${getStationLabel(k, input.msg)} ${cnt}`)
-      appendAll(p, 
-        el('span', '', STATION_META[k].glyph),
-        el('span', '', String(cnt))
-      )
+      const ic = el('span', 'bf-fn-ic')
+      ic.style.color = `var(--uf-${STATION_META[k].tone})`
+      ic.appendChild(createFlowStatusGeoSvg(k, 'bf-fn-geo'))
+      appendAll(p, ic, el('span', '', String(cnt)))
       p.addEventListener('click', () => this.setScope('station', k))
       return p
     }
@@ -1512,7 +1769,7 @@ export class UnifiedFlowStageController {
     }
   }
 
-  private buildUnifiedTaskRows(bots: readonly FleetBotNode[]): UnifiedTaskRow[] {
+  private buildUnifiedTaskRows(bots: readonly FleetBotNode[], msg: UiMessages): UnifiedTaskRow[] {
     const rows: UnifiedTaskRow[] = []
     const peerStateByBotId = new Map<string, BotState>(bots.map((b) => [b.id, b.state]))
     const automations = this.kanbanData?.automations ?? []
@@ -1603,10 +1860,12 @@ export class UnifiedFlowStageController {
               : null)
         }
 
+        const workerSub = formatWorkerSubtitle(workers[0])
         const subtitle =
           card.item?.waitText ??
           (tier === 'waiting' ? bot.waitingLabel : null) ??
-          (workers[0]?.branch ? workers[0].branch : null)
+          workerSub
+        const subtitleTitle = workers[0]?.branch?.trim() || workers[0]?.repo?.trim() || null
 
         rows.push({
           id: `${bot.id}:${card.id}`,
@@ -1614,6 +1873,7 @@ export class UnifiedFlowStageController {
           originBot: bot,
           title: card.title,
           subtitle,
+          subtitleTitle,
           needsYouItem: nyItem,
           card,
           peerHolders: peers,
@@ -1634,12 +1894,14 @@ export class UnifiedFlowStageController {
         const tier = card.tier ?? 'waiting'
         const peers = card.peerEdge ? [card.peerEdge] : []
         const workers = card.worker ? [card.worker] : []
+        const workerSub = formatWorkerSubtitle(workers[0])
         rows.push({
           id: `${bot.id}:${card.id}`,
           tier,
           originBot: bot,
           title: card.title,
-          subtitle: card.peerEdge?.topicShort ?? null,
+          subtitle: card.peerEdge?.topicShort ?? workerSub,
+          subtitleTitle: workers[0]?.branch?.trim() || workers[0]?.repo?.trim() || null,
           needsYouItem: null,
           card,
           peerHolders: peers,
@@ -1663,6 +1925,7 @@ export class UnifiedFlowStageController {
           originBot: bot,
           title: bot.waitingLabel || bot.name,
           subtitle: bot.specialty || null,
+          subtitleTitle: null,
           needsYouItem: null,
           card: null,
           peerHolders: outboundPeers,
@@ -1673,12 +1936,17 @@ export class UnifiedFlowStageController {
 
       // Planned cards
       for (const card of columns.planned) {
+        const rawSchedule = card.automation?.scheduleLabel?.trim() || null
+        const humanSchedule = card.automation
+          ? formatAutomationScheduleLabel(card.automation.kind, rawSchedule ?? '', msg)
+          : null
         rows.push({
           id: `${bot.id}:${card.id}`,
           tier: 'planned',
           originBot: bot,
           title: card.title,
-          subtitle: card.automation?.scheduleLabel ?? null,
+          subtitle: humanSchedule,
+          subtitleTitle: rawSchedule,
           needsYouItem: null,
           card,
           peerHolders: [],
@@ -1693,6 +1961,7 @@ export class UnifiedFlowStageController {
           originBot: bot,
           title: bot.name,
           subtitle: bot.specialty || null,
+          subtitleTitle: null,
           needsYouItem: null,
           card: null,
           peerHolders: [],
@@ -1732,8 +2001,9 @@ export class UnifiedFlowStageController {
       const sk = this.scope.value as FlowStationKey
       const meta = STATION_META[sk]
       const chip = el('span', 'bf-scope-pill')
-      const glyph = el('span', '', meta.glyph)
-      glyph.style.color = `var(--uf-${meta.tone}-fg)`
+      const glyph = el('span', 'bf-scope-ic')
+      glyph.style.color = `var(--uf-${meta.tone})`
+      glyph.appendChild(createFlowStatusGeoSvg(sk, 'bf-scope-geo'))
       const lbl = el('span', '', getStationLabel(sk, msg))
       const clearBtn = el('button', 'bf-scope-x', '×')
       clearBtn.type = 'button'
@@ -1869,14 +2139,15 @@ export class UnifiedFlowStageController {
       toggleBtn.setAttribute('aria-expanded', String(!this.doneCollapsed))
       const chev = el('span', 'bf-done-bar-chev', this.doneCollapsed ? '▸' : '▾')
       chev.setAttribute('aria-hidden', 'true')
-      const glyph = el('span', 'bf-t-glyph', '✓')
-      glyph.style.color = 'var(--uf-done)'
+      const doneIc = el('span', 'bf-done-bar-ic')
+      doneIc.style.color = 'var(--uf-done)'
+      doneIc.appendChild(createFlowStatusGeoSvg('done', 'bf-done-geo'))
       const title = el(
         'span',
         'bf-done-bar-title',
         `${msg.kanbanColDone} · ${input.recentCompletions.length}`
       )
-      appendAll(toggleBtn, chev, glyph, title)
+      appendAll(toggleBtn, chev, doneIc, title)
       if (unreadCompletionsCount > 0) {
         toggleBtn.appendChild(
           el('span', 'bf-st-unread-dot', msg.kanbanDoneUnreadBadge(unreadCompletionsCount))
@@ -1924,6 +2195,7 @@ export class UnifiedFlowStageController {
     card.dataset.dispatched = isDispatched ? 'true' : 'false'
 
     const top = el('div', 'bf-uc-top')
+    const badge = createEntityBadgeEl(resolveTaskRowEntity(row), 'needs_you', msg, row.subtitleTitle)
     const av = el('span', 'bf-uc-av')
     av.dataset.avatarBot = bot.id
     this.cb.populateAvatarSlot(av, bot)
@@ -1939,7 +2211,7 @@ export class UnifiedFlowStageController {
     if (bot.paused) {
       meta.appendChild(el('span', 'bf-uc-tag', msg.badgePaused))
     }
-    appendAll(top, av, qEl, meta)
+    appendAll(top, badge, av, qEl, meta)
     card.appendChild(top)
 
     if (item && item.number !== null && this.cb.nyReplyStore) {
@@ -1987,73 +2259,108 @@ export class UnifiedFlowStageController {
     )
     tbl.appendChild(head)
 
+    const grouped = new Map<TaskListGroupKey, UnifiedTaskRow[]>()
+    for (const key of TASK_LIST_GROUP_ORDER) grouped.set(key, [])
     for (const row of rows) {
-      const meta = STATION_META[row.tier]
-      const tr = el('div', 'bf-t-row')
-      tr.dataset.flowTaskRow = row.id
+      grouped.get(resolveTaskRowGroupKey(row))!.push(row)
+    }
 
-      const taskCol = el('div', 'bf-t-task')
-      const glyph = el('span', 'bf-t-glyph', meta.glyph)
-      glyph.style.color = `var(--uf-${meta.tone})`
+    const nonEmptyGroups = TASK_LIST_GROUP_ORDER
+      .map((key) => ({ key, rows: grouped.get(key)! }))
+      .filter((g) => g.rows.length > 0)
 
-      const textCol = el('div', 'bf-t-text')
-      textCol.appendChild(el('div', 'bf-t-name', row.title))
-      const isHeldByFocusedBot =
-        this.scope.kind === 'bot' &&
-        this.scope.value !== null &&
-        row.originBot.id !== this.scope.value
-      const subParts: string[] = []
-      if (isHeldByFocusedBot) {
-        subParts.push(`${msg.kanbanColInitiator}: ${row.originBot.name}`)
+    const showGroupHeaders = this.scope.kind !== 'station' || nonEmptyGroups.length >= 2
+
+    for (const group of nonEmptyGroups) {
+      if (showGroupHeaders) {
+        const tone = getGroupHeaderTone(group.key)
+        const hd = el('div', `bf-list-group-hd t-${tone}`)
+        hd.dataset.group = group.key
+        const geoWrap = el(
+          'span',
+          group.key === 'running' ? 'bf-group-geo-wrap is-heartbeat' : 'bf-group-geo-wrap'
+        )
+        geoWrap.appendChild(createFlowStatusGeoSvg(group.key, 'bf-group-geo'))
+        const nameEl = el('span', 'bf-list-group-name', getGroupHeaderLabel(group.key, msg))
+        const sepEl = el('span', 'bf-list-group-sep', '·')
+        sepEl.setAttribute('aria-hidden', 'true')
+        const cntEl = el('span', 'bf-list-group-count', String(group.rows.length))
+        appendAll(hd, geoWrap, nameEl, sepEl, cntEl)
+        tbl.appendChild(hd)
       }
-      if (row.subtitle) {
-        subParts.push(row.subtitle)
-      }
-      if (subParts.length > 0) {
-        textCol.appendChild(el('div', 'bf-t-sub', subParts.join(' · ')))
-      }
-      appendAll(taskCol, glyph, textCol)
 
-      const originCol = el('div', 'bf-t-origin', row.originBot.name)
+      for (const row of group.rows) {
+        const tr = el('div', 'bf-t-row')
+        tr.dataset.flowTaskRow = row.id
 
-      const ballCol = el('div', 'bf-t-ball')
-      if (row.peerHolders.length > 0) {
-        for (const edge of row.peerHolders.slice(0, 2)) {
-          const jBtn = el('button', 'bf-ball-btn', `${edge.peerBotName} ↗`)
-          jBtn.type = 'button'
-          jBtn.dataset.flowHolderJump = edge.peerBotId
-          jBtn.addEventListener('click', (e) => {
+        const taskCol = el('div', 'bf-t-task')
+        const entity = resolveTaskRowEntity(row)
+        const visualState = resolveTaskRowVisualState(row)
+        const badge = createEntityBadgeEl(entity, visualState, msg, row.subtitleTitle)
+
+        const textCol = el('div', 'bf-t-text')
+        textCol.appendChild(el('div', 'bf-t-name', row.title))
+        const isHeldByFocusedBot =
+          this.scope.kind === 'bot' &&
+          this.scope.value !== null &&
+          row.originBot.id !== this.scope.value
+        const subParts: string[] = []
+        if (isHeldByFocusedBot) {
+          subParts.push(`${msg.kanbanColInitiator}: ${row.originBot.name}`)
+        }
+        if (row.subtitle) {
+          subParts.push(row.subtitle)
+        }
+        if (subParts.length > 0) {
+          const subEl = el('div', 'bf-t-sub', subParts.join(' · '))
+          if (row.subtitleTitle) {
+            subEl.title = row.subtitleTitle
+          }
+          textCol.appendChild(subEl)
+        }
+        appendAll(taskCol, badge, textCol)
+
+        const originCol = el('div', 'bf-t-origin', row.originBot.name)
+
+        const ballCol = el('div', 'bf-t-ball')
+        if (row.peerHolders.length > 0) {
+          for (const edge of row.peerHolders.slice(0, 2)) {
+            const jBtn = el('button', 'bf-ball-btn', `${edge.peerBotName} ↗`)
+            jBtn.type = 'button'
+            jBtn.dataset.flowHolderJump = edge.peerBotId
+            jBtn.addEventListener('click', (e) => {
+              e.stopPropagation()
+              this.cb.onFocusPeerCollab(edge.peerBotId, edge.targetChatId, edge.topicShort)
+            })
+            ballCol.appendChild(jBtn)
+          }
+          if (row.peerHolders.length > 2) {
+            ballCol.appendChild(el('span', 'bf-t-sub', `+${row.peerHolders.length - 2}`))
+          }
+        } else if (row.workers.length > 0) {
+          const wk = row.workers[0]
+          const wBtn = el('button', 'bf-ball-btn', `${wk.name} ↗`)
+          wBtn.type = 'button'
+          wBtn.dataset.flowWorkerJump = wk.id
+          wBtn.addEventListener('click', (e) => {
             e.stopPropagation()
-            this.cb.onFocusPeerCollab(edge.peerBotId, edge.targetChatId, edge.topicShort)
+            this.cb.onFocusWorker(row.originBot.id, wk.id)
           })
-          ballCol.appendChild(jBtn)
+          ballCol.appendChild(wBtn)
+        } else {
+          const selfBtn = el('button', 'bf-ball-btn', `${row.originBot.name} ↗`)
+          selfBtn.type = 'button'
+          selfBtn.dataset.flowOpenChat = row.originBot.id
+          selfBtn.addEventListener('click', (e) => {
+            e.stopPropagation()
+            this.cb.onFocusBot(row.originBot)
+          })
+          ballCol.appendChild(selfBtn)
         }
-        if (row.peerHolders.length > 2) {
-          ballCol.appendChild(el('span', 'bf-t-sub', `+${row.peerHolders.length - 2}`))
-        }
-      } else if (row.workers.length > 0) {
-        const wk = row.workers[0]
-        const wBtn = el('button', 'bf-ball-btn', `${wk.name} ↗`)
-        wBtn.type = 'button'
-        wBtn.dataset.flowWorkerJump = wk.id
-        wBtn.addEventListener('click', (e) => {
-          e.stopPropagation()
-          this.cb.onFocusWorker(row.originBot.id, wk.id)
-        })
-        ballCol.appendChild(wBtn)
-      } else {
-        const selfBtn = el('button', 'bf-ball-btn', `${row.originBot.name} ↗`)
-        selfBtn.type = 'button'
-        selfBtn.dataset.flowOpenChat = row.originBot.id
-        selfBtn.addEventListener('click', (e) => {
-          e.stopPropagation()
-          this.cb.onFocusBot(row.originBot)
-        })
-        ballCol.appendChild(selfBtn)
-      }
 
-      appendAll(tr, taskCol, originCol, ballCol)
-      tbl.appendChild(tr)
+        appendAll(tr, taskCol, originCol, ballCol)
+        tbl.appendChild(tr)
+      }
     }
 
     return tbl
@@ -2209,14 +2516,33 @@ export class UnifiedFlowStageController {
       tr.tabIndex = 0
 
       const taskCol = el('div', 'bf-t-task')
-      const glyph = el('span', 'bf-t-glyph', isUnread ? '●' : '✓')
-      glyph.style.color = 'var(--uf-done)'
+      const entity: EntityBadgeKind = comp.origin === 'worker' ? 'worker' : 'chat'
+      const visualState: TaskListVisualState =
+        comp.outcome === 'failed'
+          ? 'done_failed'
+          : isUnread
+            ? 'done_unread'
+            : 'done_read'
+      const cleanBranch = formatBranchLabel(comp.branch)
+      const badge = createEntityBadgeEl(entity, visualState, msg, comp.branch ?? null)
 
+      const textCol = el('div', 'bf-t-text')
       const nameEl = el('div', 'bf-t-name', comp.summary.trim() || msg.receiptFallbackSummary)
-      if (isJf) {
+      if (comp.outcome === 'failed') {
+        const failPill = el('span', 'bf-fail-badge')
+        failPill.appendChild(createFlowStatusGeoSvg('error', 'bf-fail-geo'))
+        failPill.appendChild(document.createTextNode(msg.flowVisualStateFailed))
+        nameEl.appendChild(failPill)
+      } else if (isJf) {
         nameEl.appendChild(el('span', 'bf-jf-badge', msg.flowJustFinishedTag))
       }
-      appendAll(taskCol, glyph, nameEl)
+      textCol.appendChild(nameEl)
+      if (cleanBranch && comp.origin === 'worker') {
+        const subEl = el('div', 'bf-t-sub', `⎇ ${cleanBranch}`)
+        if (comp.branch) subEl.title = comp.branch
+        textCol.appendChild(subEl)
+      }
+      appendAll(taskCol, badge, textCol)
 
       const originCol = el('div', 'bf-t-origin', comp.botName)
       const timeCol = el('div', 'bf-t-ball')
@@ -2243,11 +2569,12 @@ export class UnifiedFlowStageController {
       tr.setAttribute('role', 'button')
       tr.tabIndex = 0
       const taskCol = el('div', 'bf-t-task')
-      const glyph = el('span', 'bf-t-glyph', '●')
-      glyph.style.color = 'var(--uf-done)'
+      const badge = createEntityBadgeEl('chat', 'done_unread', msg)
+      const textCol = el('div', 'bf-t-text')
       const nameEl = el('div', 'bf-t-name', bot.name)
       nameEl.appendChild(el('span', 'bf-jf-badge', msg.flowJustFinishedTag))
-      appendAll(taskCol, glyph, nameEl)
+      textCol.appendChild(nameEl)
+      appendAll(taskCol, badge, textCol)
       const originCol = el('div', 'bf-t-origin', bot.name)
       const timeCol = el('div', 'bf-t-ball')
       timeCol.appendChild(
