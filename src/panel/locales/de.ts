@@ -431,5 +431,6 @@ export const de: UiMessages = {
   flowGroupPlannedItems: 'Geplante Aufgaben',
   flowGroupAutomations: 'Automationen & Zeitpläne',
   flowVisualStateArmed: 'Bereit',
-  flowVisualStateFailed: 'Fehlgeschlagen'
+  flowVisualStateFailed: 'Fehlgeschlagen',
+  flowIdleChatsBtn: (count) => `Inaktive Chats ${count}`
 }

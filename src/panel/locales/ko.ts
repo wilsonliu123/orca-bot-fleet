@@ -429,5 +429,6 @@ export const ko: UiMessages = {
   flowGroupPlannedItems: '예정된 항목',
   flowGroupAutomations: '자동 트리거 및 예약',
   flowVisualStateArmed: '대기 중',
-  flowVisualStateFailed: '실패'
+  flowVisualStateFailed: '실패',
+  flowIdleChatsBtn: (count) => `유휴 창 ${count}`
 }

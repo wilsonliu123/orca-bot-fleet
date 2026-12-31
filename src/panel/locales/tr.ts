@@ -429,5 +429,6 @@ export const tr: UiMessages = {
   flowGroupPlannedItems: 'Planlanan öğeler',
   flowGroupAutomations: 'Otomasyonlar ve zamanlamalar',
   flowVisualStateArmed: 'Hazır',
-  flowVisualStateFailed: 'Başarısız'
+  flowVisualStateFailed: 'Başarısız',
+  flowIdleChatsBtn: (count) => `Boşta sohbet ${count}`
 }

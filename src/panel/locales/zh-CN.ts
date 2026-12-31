@@ -428,5 +428,6 @@ export const zhCN: UiMessages = {
   flowGroupPlannedItems: '待办工单',
   flowGroupAutomations: '自动触发与排程',
   flowVisualStateArmed: '待命触发',
-  flowVisualStateFailed: '执行失败'
+  flowVisualStateFailed: '执行失败',
+  flowIdleChatsBtn: (count) => `闲置窗口 ${count}`
 }

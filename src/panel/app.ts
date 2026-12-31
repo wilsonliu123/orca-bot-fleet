@@ -293,6 +293,21 @@ export function isLiquidGlassTheme(theme: FleetTheme): boolean {
   return theme === 'glass-light' || theme === 'glass-dark'
 }
 
+function getThemeLabel(theme: FleetTheme, msg: UiMessages): string {
+  switch (theme) {
+    case 'glass-light':
+      return msg.themeGlassLight
+    case 'glass-dark':
+      return msg.themeGlassDark
+    case 'terminal':
+      return msg.themeTerminal
+    case 'cvd':
+      return msg.themeCvdFull
+    default:
+      return msg.themeFollow
+  }
+}
+
 export function isChromiumLiquidRefractSupported(
   ua?: string,
   cssSupports?: (prop: string, value: string) => boolean
@@ -488,8 +503,13 @@ export class BotFleetApp {
       fetchFlowSplitRatio: () => orca.plugin.request('fleet.getFlowSplitRatio', undefined),
       persistFlowSplitRatio: (ratio) =>
         orca.plugin.request('fleet.setFlowSplitRatio', { ratio }),
+      fetchBotChats: (botId) =>
+        orca.plugin.request('fleet.botChats', { botId, includeClosed: false }),
       onFocusBot: (bot) => {
         void this.focusBot(bot)
+      },
+      onFocusBotChat: (botId, chatId) => {
+        void this.focusBotChat(botId, chatId)
       },
       onFocusWorker: (botId, workerId) => {
         void this.focusWorker(botId, workerId)
@@ -537,6 +557,7 @@ export class BotFleetApp {
         this.openExternalPr(url)
       },
       onChatsCountUpdated: (botId, openTotal) => {
+        this.unifiedFlowStage.invalidateBotIdleChats(botId)
         if (this.openChatsCountCache.get(botId) !== openTotal) {
           this.openChatsCountCache.set(botId, openTotal)
           this.scheduleRender()
@@ -1572,13 +1593,19 @@ export class BotFleetApp {
     right.appendChild(searchBtn)
 
     const isMoreOpen = this.popover?.kind === 'more-menu'
-    const moreBtn = el('button', `bf-btn bf-btn-icon bf-more-btn${isMoreOpen ? ' is-active' : ''}`, '⋯')
+    const themeName = getThemeLabel(this.theme, msg)
+    const moreBtn = el(
+      'button',
+      `bf-btn bf-btn-icon bf-more-btn bf-theme-btn${isMoreOpen ? ' is-active' : ''}`
+    )
     moreBtn.type = 'button'
     moreBtn.dataset.moreMenu = '1'
-    moreBtn.title = msg.moreMenuAriaLabel
-    moreBtn.setAttribute('aria-label', msg.moreMenuAriaLabel)
+    moreBtn.dataset.themeMenuToggle = '1'
+    moreBtn.title = msg.themeButtonTooltip(themeName)
+    moreBtn.setAttribute('aria-label', msg.themeButtonAriaLabel)
     moreBtn.setAttribute('aria-haspopup', 'menu')
     moreBtn.setAttribute('aria-expanded', String(isMoreOpen))
+    moreBtn.appendChild(createThemeIconSvg(this.theme, 'bf-theme-btn-svg'))
     moreBtn.addEventListener('click', (e) => {
       e.stopPropagation()
       if (this.popover?.kind === 'more-menu') {

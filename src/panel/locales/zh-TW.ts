@@ -428,5 +428,6 @@ export const zhTW: UiMessages = {
   flowGroupPlannedItems: '待辦開單',
   flowGroupAutomations: '自動觸發與排程',
   flowVisualStateArmed: '待命觸發',
-  flowVisualStateFailed: '執行失敗'
+  flowVisualStateFailed: '執行失敗',
+  flowIdleChatsBtn: (count) => `閒置視窗 ${count}`
 }

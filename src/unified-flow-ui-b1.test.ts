@@ -1848,14 +1848,17 @@ describe('4. Bottom 100% full-width 3-track list interactions', () => {
         'Idle standby ready index must sort descending by 24h completion count'
       )
 
-      // One-click open chat
-      const chatBtn = rows[0].querySelector('[data-flow-open-chat="bot-idle-top"]')
-      assert.ok(chatBtn, 'Standby row must provide [data-flow-open-chat="<botId>"] button')
-      chatBtn.dispatchClick(harness.docListeners)
+      // One-click open Home chat directly via standby row body (Item 1226 removed duplicate chat button)
+      assert.equal(
+        rows[0].querySelector('[data-flow-open-chat="bot-idle-top"]'),
+        null,
+        'Standby row must omit redundant [data-flow-open-chat] button now that row body opens Home chat directly'
+      )
+      rows[0].dispatchClick(harness.docListeners)
       await sleep(20)
       assert.ok(
         harness.focusBotRequests.includes('bot-idle-top'),
-        'Clicking open-chat button must invoke fleet.focusBot for bot-idle-top'
+        'Clicking standby row body must invoke fleet.focusBot for bot-idle-top'
       )
 
       // Open shared CardDetailController (triggers fleet.botDetail RPC)

@@ -429,5 +429,6 @@ export const ja: UiMessages = {
   flowGroupPlannedItems: '予定タスク',
   flowGroupAutomations: '自動トリガー・スケジュール',
   flowVisualStateArmed: '待機中',
-  flowVisualStateFailed: '失敗'
+  flowVisualStateFailed: '失敗',
+  flowIdleChatsBtn: (count) => `待機チャット ${count}`
 }
