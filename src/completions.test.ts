@@ -17,14 +17,8 @@ import {
   upsertRecentCompletion
 } from './completions.ts'
 import { parseWorktreePsPayload } from './orca-cli.ts'
-import { executeIdleTileActivation } from './panel/app.ts'
 import { computeDetailSectionPlan } from './panel/card-detail.ts'
 import { MESSAGES, SUPPORTED_LOCALES } from './panel/i18n.ts'
-import {
-  BOTTOM_DOCK_RESERVE_PX,
-  computeTopologyLayout,
-  rectsOverlap
-} from './panel/layout.ts'
 import {
   type FleetBotDetail,
   type FleetBotNode,
@@ -889,91 +883,6 @@ describe('completed receipt dock: pure store, lifecycle, anti-false-positive, la
     }
   })
 
-  it('enforces layout geometry invariants: 0 items -> bottomDockReserve=0, activeBots=0 -> merged Standby, 340px zero overlap', () => {
-    const activeBots = [
-      makeBot('b1', 'Bot One', 'needs_you', true),
-      makeBot('b2', 'Bot Two', 'running', true),
-      makeBot('b3', 'Bot Three', 'waiting', false)
-    ]
-
-    // 1. 0 settled completions -> bottomDockReserve === 0 and bottomDockRect === null
-    const layoutZero = computeTopologyLayout({
-      width: 340,
-      height: 520,
-      lens: 'overview',
-      selectedGroupId: null,
-      groups: TEST_GROUPS,
-      bots: activeBots,
-      activePage: 0,
-      idlePage: 0,
-      filterNeedsYouOnly: false,
-      organizeMode: false,
-      showAutoBanner: false,
-      settledCompletionCount: 0
-    })
-    assert.equal(layoutZero.bottomDockReserve, 0)
-    assert.equal(layoutZero.bottomDockRect, null)
-
-    // 2. With settled completions at 340px -> bottomDockReserve === 36, ZERO overlap with Tier 3 & Tier 4 leaves!
-    for (const h of [380, 460, 540, 640]) {
-      const layoutWithDock = computeTopologyLayout({
-        width: 340,
-        height: h,
-        lens: 'overview',
-        selectedGroupId: null,
-        groups: TEST_GROUPS,
-        bots: activeBots,
-        activePage: 0,
-        idlePage: 0,
-        filterNeedsYouOnly: false,
-        organizeMode: false,
-        showAutoBanner: false,
-        settledCompletionCount: 3
-      })
-      assert.equal(layoutWithDock.bottomDockReserve, BOTTOM_DOCK_RESERVE_PX)
-      assert.ok(layoutWithDock.bottomDockRect, `Expected bottomDockRect at 340x${h}`)
-      const dock = layoutWithDock.bottomDockRect!
-      assert.equal(dock.h, 30)
-      assert.equal(dock.y + dock.h, h, `Zone 3 Dock must pin flush to viewport bottom at 340x${h}`)
-
-      for (const b of layoutWithDock.activeBots) {
-        assert.ok(
-          b.rect.y + b.rect.h <= layoutWithDock.canvasHeight,
-          `Tier 3 bot ${b.bot.id} overflows Zone 2A stage above Zone 3 dock at 340x${h}`
-        )
-      }
-      for (const leaf of layoutWithDock.leafNodes) {
-        assert.ok(
-          leaf.rect.y + leaf.rect.h <= layoutWithDock.canvasHeight,
-          `Tier 4 leaf ${leaf.id} overflows Zone 2A stage above Zone 3 dock at 340x${h}`
-        )
-      }
-    }
-
-    // 3. Item 952 Zone 2B + Zone 3: activeBots === 0 promotes Standby Shelf to expanded-hero & keeps Zone 3 dock pinned at bottom
-    const idleBots = [makeBot('i1', 'Idle One', 'idle'), makeBot('i2', 'Idle Two', 'idle')]
-    const layoutStandby = computeTopologyLayout({
-      width: 340,
-      height: 520,
-      lens: 'overview',
-      selectedGroupId: null,
-      groups: TEST_GROUPS,
-      bots: idleBots,
-      activePage: 0,
-      idlePage: 0,
-      filterNeedsYouOnly: false,
-      organizeMode: false,
-      showAutoBanner: false,
-      settledCompletionCount: 2
-    })
-    assert.equal(layoutStandby.activeBots.length, 0)
-    assert.equal(layoutStandby.standbyCapsuleRect, null, 'Floating mid-air standbyCapsuleRect must be removed when idle bots exist')
-    assert.equal(layoutStandby.standbyShelf.mode, 'expanded-hero', '0 active bots must promote Standby Shelf to expanded-hero')
-    assert.equal(layoutStandby.bottomDockReserve, BOTTOM_DOCK_RESERVE_PX, 'Zone 3 Receipt Dock must stay anchored when activeBots === 0')
-    assert.ok(layoutStandby.bottomDockRect, 'Zone 3 Receipt Dock must remain visible at bottom when activeBots === 0')
-    assert.equal(layoutStandby.bottomDockRect!.y + layoutStandby.bottomDockRect!.h, 520, 'Zone 3 Receipt Dock must pin to viewport bottom')
-  })
-
   it('places recent_completed strictly after needs_you -> working -> waiting -> collab on 3D back card', () => {
     const bot = makeBot('b-detail', 'Detail Bot', 'idle')
     const baseDetail: FleetBotDetail = {
@@ -1475,44 +1384,6 @@ describe('completed receipt dock: pure store, lifecycle, anti-false-positive, la
     )
     assert.equal(afterClearPs.changed, false)
     assert.equal(afterClearPs.store.items.length, 0)
-  })
-
-  it('orders Idle Tile activation so openBotDetail runs BEFORE markCompletionRead and guards organizeMode', () => {
-    // 1. organizeMode=true: must NOT open detail and must NOT clear unread receipt
-    const orgCalls: string[] = []
-    executeIdleTileActivation({
-      metaOrCtrl: false,
-      organizeMode: true,
-      hasUnreadReceipt: true,
-      onFocusBot: () => orgCalls.push('focus'),
-      onOpenDetail: () => orgCalls.push('openDetail'),
-      onMarkRead: () => orgCalls.push('markRead')
-    })
-    assert.deepEqual(orgCalls, [], 'organizeMode click must not open detail or clear unread')
-
-    // 2. Normal click with unread receipt: openDetail MUST run strictly BEFORE markRead (so originEl stays in DOM!)
-    const normalCalls: string[] = []
-    executeIdleTileActivation({
-      metaOrCtrl: false,
-      organizeMode: false,
-      hasUnreadReceipt: true,
-      onFocusBot: () => normalCalls.push('focus'),
-      onOpenDetail: () => normalCalls.push('openDetail'),
-      onMarkRead: () => normalCalls.push('markRead')
-    })
-    assert.deepEqual(normalCalls, ['openDetail', 'markRead'])
-
-    // 3. Cmd/Ctrl click with unread receipt: focusBot runs before markRead, no detail card opened
-    const metaCalls: string[] = []
-    executeIdleTileActivation({
-      metaOrCtrl: true,
-      organizeMode: false,
-      hasUnreadReceipt: true,
-      onFocusBot: () => metaCalls.push('focus'),
-      onOpenDetail: () => metaCalls.push('openDetail'),
-      onMarkRead: () => metaCalls.push('markRead')
-    })
-    assert.deepEqual(metaCalls, ['focus', 'markRead'])
   })
 
   it('prevents cross-chatId title misattribution in handleAgentStatusChanged when multiple chats run concurrently', async () => {

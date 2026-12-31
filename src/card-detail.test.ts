@@ -19,7 +19,7 @@ import {
   sanitizeDisplayTitle
 } from './panel/card-detail.ts'
 import { getMessages } from './panel/i18n.ts'
-import { buildSquadGraph } from './panel/squad-stage.ts'
+import { buildSquadGraph } from './panel/squad-graph.ts'
 
 function makeBot(overrides: Partial<FleetBotNode> = {}): FleetBotNode {
   return {

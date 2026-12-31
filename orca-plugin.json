@@ -4,31 +4,31 @@
   "execution": "trusted-worker",
   "id": "bot-fleet",
   "name": "Bot Fleet",
-  "version": "0.12.0",
-  "description": "Real-time multi-view Bot command panel (Command Deck, 2.5D Office, 3D Launchpad Gantry, and Swiss Catalog Index Kanban) with inline Needs You decision replies across every view, magnetic collab clusters, AI grouping, and 5 optical themes.",
+  "version": "0.13.0",
+  "description": "Real-time unified Flow-Top / List-Bottom Bot command panel with CNC lifecycle status flow, draggable 38:62 split, inline Needs You decision replies, cross-bot live ball-ownership jumps, bottom status bar capsule, 5 optical themes, and 11 locales.",
   "icon": "assets/icon.png",
   "cover": {
     "path": "assets/bot-fleet-cover.png",
-    "alt": "Bot Fleet v0.11.0 Command Deck in Liquid Glass Dark with inline Needs You reply, 2-column masonry, collab rails, and Receipt Dock"
+    "alt": "Bot Fleet v0.13.0 unified Flow-Top / List-Bottom view in Liquid Glass Dark with CNC lifecycle flow, inline Needs You reply, and 3-track task list"
   },
   "screenshots": [
     {
       "path": "assets/bot-fleet-overview-dark.png",
-      "alt": "V1 Swiss Catalog Index Kanban in Liquid Glass Dark with 20-bot Status Radar, Segmented Control, inline Urgent reply, and collapsible Done",
-      "caption": "V1 Swiss Catalog Index Kanban with 20-bot Status Radar, top Urgent inline reply, and collapsible Done",
-      "theme": "dark"
-    },
-    {
-      "path": "assets/bot-fleet-features-dark.png",
-      "alt": "2.5D Office View in Liquid Glass Dark with grouped Bot desks, inline Needs You Bell Popover, and cyan Paper-Plane Dispatched Badge",
-      "caption": "2.5D Office View with inline Needs You Bell Popover and Paper-Plane Dispatched Badges",
+      "alt": "Unified view in Liquid Glass Dark showing Working station optical detent, 3-track Task/Initiator/Holding list, and multi-bot live jump pills",
+      "caption": "Unified view (Liquid Glass Dark) with optical station detent and cross-bot live jump pills",
       "theme": "dark"
     },
     {
       "path": "assets/bot-fleet-overview-light.png",
-      "alt": "3D Launchpad Gantry in Daylight Liquid Glass Light with 4-column 3D truss towers, concrete plinths, flame trench, and T-HOLD console",
-      "caption": "3D Launchpad Gantry (Liquid Glass Light) with 4-column 3D tower yaw and bottom T-HOLD clearance console",
+      "alt": "Unified Flow-Top / List-Bottom view in Daylight Liquid Glass Light with frosted light surfaces, CNC lifecycle flow, and inline Needs You reply",
+      "caption": "Unified view (Liquid Glass Light) with frosted daylight surfaces and inline Needs You reply",
       "theme": "light"
+    },
+    {
+      "path": "assets/bot-fleet-features-dark.png",
+      "alt": "Flat Detail Drawer over the unified view in Liquid Glass Dark showing live Bot chats, protected active channels, and one-click idle cleanup",
+      "caption": "Flat Detail Drawer (Tasks | Chats) over the unified view with live chat switching and idle cleanup",
+      "theme": "dark"
     }
   ],
   "author": {

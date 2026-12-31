@@ -6,7 +6,7 @@ import { describe, it } from 'node:test'
 import type { OrcaWorkerApi, PluginEventName, PluginEvents } from 'orca/worker'
 import { CardDetailController } from './panel/card-detail.ts'
 import { getMessages } from './panel/i18n.ts'
-import { buildSquadGraph } from './panel/squad-stage.ts'
+import { buildSquadGraph } from './panel/squad-graph.ts'
 import type { FleetBotDetail, FleetBotNode } from './protocol.ts'
 import { FleetEngine } from './worker.ts'
 
