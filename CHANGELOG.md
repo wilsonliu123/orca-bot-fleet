@@ -4,6 +4,26 @@ All notable changes to `orca-bot-fleet` are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.13.2] - 2026-12-31
+
+### Added
+
+- **4 Click-Reduction Refinements, Glass Deck Pure-CSS Light Field & Explicit Topbar Theme Icon (PR #53)**: Streamlined daily task/idle/reply interactions and restored subtle ambient depth on Liquid Glass themes (`src/panel/unified-flow-stage.ts`, `src/panel/unified-flow-stage.css`, `src/panel/app.ts`, `src/panel/needs-you-reply.ts`, `src/panel/needs-you-reply.css`, `src/panel/i18n.ts`, and all 11 locale packs) with **0 new permissions** (`needsReconsent: false`) and preserved `engines.orca: ">=1.4.259"` compatibility:
+  - **4 Single-Step Click Reductions**: Enabled direct 1-click primary jump on task rows, clickable `Initiator` origin links, interactive `+N` overflow holder/worker popovers, and a conditional single-bot idle-chat action button (`flowIdleChatsBtn`, localized across all 11 locales) that opens directly to the Detail Drawer `Chats` tab when closable idle chats exist.
+  - **Liquid Glass Multi-Source Pure-CSS Light Field & `prefers-reduced-transparency` Fallback**: Restored multi-source radial-gradient ambient light fields on the upper CNC deck chassis for both `Liquid Glass · Light` (zero dark surface blocks) and `Liquid Glass · Dark` while keeping `.bf-list-pane` 100% solid `var(--uf-l1)`, degrading cleanly to solid `#eef2f7` / `#090e1a` under `prefers-reduced-transparency: reduce`.
+  - **Explicit Topbar Theme Icon & `Needs You` Reply Polish**: Replaced the generic `⋯` ellipsis button with an explicit active-theme SVG icon and localized tooltip while keeping strictly 2 topbar-right buttons, added universal `Cmd/Ctrl+Enter` submission across `NeedsYouReplyPanel` (preserving 2-step anti-misclick guardrails), and added an unread dot on unviewed attachment capsules that clears once opened.
+
+### Fixed
+
+- **Detail Drawer Residual Hourglass Elimination, 0-CLI Background Automations Warmup & 100% R3 Tasks/Chats Alignment (PR #54)**: Hardened `src/collab.ts`, `src/worker.ts`, `src/panel/card-detail.ts`, `src/panel/styles.css`, `src/panel/svg-icons.ts`, `src/panel/app.ts`, `src/panel/unified-flow-stage.ts`, and `src/protocol.ts` with **0 new permissions**:
+  - **Eliminated Residual Flipping Hourglass & Ghost Collaborations**: Tightened collaboration state settlement in `src/collab.ts` so settled peer edges and finished collaborations no longer leave lingering hourglass badges or ghost waiting states in the Detail Drawer.
+  - **0-Extra-CLI Cold Automations Warmup**: Marked matching Bots dirty after cold automations cache warmup in `src/worker.ts` so newly warmed scheduled/event automations appear promptly in the Detail Drawer without extra CLI polling.
+  - **100% R3 Tasks/Chats Alignment, Header Main-Chat Shortcut & CVD Solid Scrim**: Aligned both Detail Drawer `Tasks` and `Chats` tabs to the R3 5-entity wireframe badge and grouped hierarchy (`home`, `worker`, `item`, `chat`, `event`, `schedule`), added a direct Header main-chat shortcut button, enforced zero-blur solid `#000000` backdrop scrims (`backdrop-filter: none`) in `Color-Safe AAA` (CVD), and expanded automated coverage from 343 to **383 unit and integration tests** across **33 test files** (`orca plugin test .`, adding `src/ux-clicks-glass-b1.test.ts` and `src/detail-drawer-r3-b1.test.ts`).
+
+### Changed
+
+- **Refreshed Sanitized `v0.13.2` Showcase & Documentation Screenshots**: Regenerated all 4 Orca Community Directory listing images (`assets/bot-fleet-cover.png`, `assets/bot-fleet-overview-dark.png`, `assets/bot-fleet-overview-light.png`, `assets/bot-fleet-features-dark.png` at `1600×1000`) and all 8 `docs/screenshots/*.png` README visuals from the live `v0.13.2` UI showcasing the restored Glass top deck light fields, explicit topbar theme icon, and R3 Detail Drawer using 100% synthetic fictional fleet data and zero dark surface blocks in light themes.
+
 ## [0.13.1] - 2026-12-31
 
 ### Changed

@@ -4,30 +4,30 @@
   "execution": "trusted-worker",
   "id": "bot-fleet",
   "name": "Bot Fleet",
-  "version": "0.13.1",
-  "description": "Real-time unified Flow-Top / List-Bottom Bot command panel with CNC lifecycle status flow, draggable 38:62 split, minimalist 5-entity task badges & sticky state groups, inline Needs You replies, cross-bot live jump pills, status bar capsule, 5 optical themes, and 11 locales.",
+  "version": "0.13.2",
+  "description": "Real-time unified Flow-Top / List-Bottom Bot command panel with CNC lifecycle status flow, draggable 38:62 split, minimalist 5-entity task badges & sticky state groups, inline Needs You replies, cross-bot live jump pills, R3 Detail Drawer, status bar capsule, 5 optical themes, and 11 locales.",
   "icon": "assets/icon.png",
   "cover": {
     "path": "assets/bot-fleet-cover.png",
-    "alt": "Bot Fleet v0.13.1 unified view in Liquid Glass Dark with CNC lifecycle flow, inline Needs You reply, sticky state groups, and 5-entity wireframe badges"
+    "alt": "Bot Fleet v0.13.2 in Liquid Glass Dark with ambient deck light field, theme icon, inline Needs You reply, and R3 5-entity wireframe badges"
   },
   "screenshots": [
     {
       "path": "assets/bot-fleet-overview-dark.png",
-      "alt": "Unified view in Liquid Glass Dark showing Working station optical detent, 5-entity wireframe badges, branch subtitles, and cross-bot live jump pills",
-      "caption": "Unified view (Liquid Glass Dark) with optical station detent, R3 entity badges, and cross-bot live jump pills",
+      "alt": "Unified view in Liquid Glass Dark with ambient light field, Working station detent, R3 entity badges, and cross-bot live jump pills",
+      "caption": "Unified view (Liquid Glass Dark) with ambient light field, station detent, R3 badges, and 1-click jumps",
       "theme": "dark"
     },
     {
       "path": "assets/bot-fleet-overview-light.png",
-      "alt": "Unified view in Daylight Liquid Glass Light with frosted light surfaces, CNC lifecycle flow, inline Needs You reply, and R3 sticky task groups",
-      "caption": "Unified view (Liquid Glass Light) with frosted daylight surfaces, inline Needs You reply, and R3 task list",
+      "alt": "Unified view in Liquid Glass Light with frosted ambient light field, theme icon, inline Needs You reply, and solid white R3 task list",
+      "caption": "Unified view (Liquid Glass Light) with ambient porcelain light field, inline Needs You reply, and R3 list",
       "theme": "light"
     },
     {
       "path": "assets/bot-fleet-features-dark.png",
-      "alt": "Flat Detail Drawer over the unified view in Liquid Glass Dark showing live Bot chats, protected active channels, and one-click idle cleanup",
-      "caption": "Flat Detail Drawer (Tasks | Chats) over the unified view with live chat switching and idle cleanup",
+      "alt": "R3 Flat Detail Drawer in Liquid Glass Dark showing header Home chat shortcut, 5-entity wireframe rows, and one-click idle cleanup",
+      "caption": "R3 Flat Detail Drawer (Tasks | Chats) with Home shortcut, 5-entity badges, and one-click idle cleanup",
       "theme": "dark"
     }
   ],
