@@ -4,6 +4,17 @@ All notable changes to `orca-bot-fleet` are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.13.1] - 2026-12-31
+
+### Changed
+
+- **Task List R3 — Essential Minimalist 5-Entity Badges, Sticky Group Headers & Humanized Subtitles (PR #51)**: Refined the unified 3-track task catalog (`src/panel/unified-flow-stage.ts`, `src/panel/unified-flow-stage.css`, `src/panel/svg-icons.ts`, `src/panel/i18n.ts`, and all 11 locale packs) with **0 new permissions** (`needsReconsent: false`) and preserved `engines.orca: ">=1.4.259"` compatibility:
+  - **5 Pure Single-Layer Wireframe Entity Badges**: Replaced generic status dots (`◉`/`○`) with 5 rounded `16×16` single-stroke wireframe badges (`worker`, `item`, `chat`, `event`, `schedule`) carrying semantic visual states (`running`, `waiting`, `error`, `needs_you`, `planned`, `armed`, `done_unread`, `done_read`, `done_failed`) across all 5 optical themes including Color-Safe AAA.
+  - **5-Order Sticky Group Headers & Unified Group Heartbeat**: Grouped active and planned rows under sticky state headers in fixed priority order (`Error` → `Working` → `Waiting` → `Planned items` → `Automations & schedules`) with a single group-level heartbeat on `Working` and CNC-matched geometric status icons (`createFlowStatusGeoSvg`) matching the top flow spine.
+  - **Branch & 11-Locale Humanized Automation Subtitles**: Standardized worker branch subtitles (`⎇ <branch>`, preserving raw refs in `title` hover tooltips) and humanized cron, webhook, and one-time automation schedules (`Hourly :MM`, `Daily HH:MM`, `One-time · ...`, `Webhook event`, etc.) across all 11 built-in Orca UI locales (`en`, `zh-CN`, `zh-TW`, `ja`, `ko`, `es`, `fr`, `pt`, `ru`, `tr`, `de`).
+  - **Non-Color `Failed` Badge in `Done` & Expanded Regression Coverage**: Added an explicit non-color `Failed` pill with error-triangle geometry for failed deliveries in `Done` and added `src/task-list-r3-b1.test.ts`, expanding automated coverage from 330 to **343 unit and integration tests** across **31 test files** (`orca plugin test .`).
+- **Refreshed Showcase & Documentation Screenshots for `v0.13.1`**: Regenerated all 4 Orca Community Directory listing images (`assets/bot-fleet-cover.png`, `assets/bot-fleet-overview-dark.png`, `assets/bot-fleet-overview-light.png`, `assets/bot-fleet-features-dark.png` at `1600×1000`) and all 8 `docs/screenshots/*.png` README visuals from the live `v0.13.1` R3 UI using 100% synthetic fictional fleet data and zero dark surface blocks in light themes.
+
 ## [0.13.0] - 2026-12-31
 
 ### Added
