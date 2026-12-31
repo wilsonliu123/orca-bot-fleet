@@ -398,6 +398,8 @@ function getEntityLabel(entity: EntityBadgeKind, msg: UiMessages): string {
       return msg.flowEntityEvent
     case 'schedule':
       return msg.flowEntitySchedule
+    case 'home':
+      return msg.detailChatsSourceHome
   }
 }
 

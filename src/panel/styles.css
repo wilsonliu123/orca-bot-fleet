@@ -13957,3 +13957,389 @@ html[data-bf-theme="cvd"] .bf-ai-member-chip.is-locked {
   border: 1.5px solid var(--bf-cvd-amber);
   color: var(--bf-cvd-amber-fg);
 }
+
+/* ==========================================================================
+ * Item 1227: Detail Drawer R3 Alignment (0 footer, 7 static group headers,
+ * single-layer entity badges, honest chat meta marks, CVD scrim matte)
+ * ========================================================================== */
+
+.bf-detail-header-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex: 0 0 auto;
+}
+
+.bf-detail-home-cta {
+  height: 28px;
+  padding: 0 9px;
+  border-radius: 8px;
+  border: 1px solid var(--bf-blue-border);
+  background: var(--bf-blue-bg);
+  color: var(--bf-blue-fg);
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 1;
+  white-space: nowrap;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: border-color 140ms ease, background-color 140ms ease, color 140ms ease;
+}
+
+.bf-detail-home-cta:hover {
+  background: var(--bf-cta-hover-bg);
+  color: var(--bf-cta-hover-fg);
+}
+
+.bf-detail-tab-count {
+  font-size: 11px;
+  font-weight: 700;
+  opacity: 0.78;
+}
+
+.bf-detail-tab-geo {
+  width: 9px;
+  height: 9px;
+  display: block;
+  flex: 0 0 9px;
+  color: var(--bf-amber);
+}
+
+.bf-detail-tab-prio {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 auto;
+}
+
+.bf-detail-tab-prio--error .bf-detail-tab-geo {
+  color: var(--bf-error);
+}
+
+.bf-detail-tab-prio--amber .bf-detail-tab-geo {
+  color: var(--bf-amber);
+}
+
+.bf-detail-tab-prio--blue .bf-detail-tab-geo {
+  color: var(--bf-blue);
+}
+
+.bf-detail-tab-prio--waiting .bf-detail-tab-geo {
+  color: var(--bf-waiting);
+}
+
+.bf-detail-tab-prio--emerald .bf-detail-tab-geo {
+  color: var(--bf-emerald);
+}
+
+.bf-detail-tab-cvd--error {
+  color: var(--bf-error);
+}
+
+.bf-detail-tab-cvd--waiting {
+  color: var(--bf-waiting);
+}
+
+/* Detail Drawer bottom breathing room + unmistakable scroll fade cue */
+.bf-detail-body {
+  padding-bottom: 18px;
+}
+
+.bf-detail-scroll-fade {
+  height: 28px;
+  background: linear-gradient(to bottom, transparent 0%, var(--bf-card-elev) 88%);
+}
+
+/* Needs You explicit collapse/expand chevron */
+.bf-detail-ny-chev {
+  flex: 0 0 auto;
+  font-size: 11px;
+  line-height: 1;
+  color: var(--bf-amber-fg);
+  opacity: 0.78;
+  margin-left: 2px;
+}
+
+/* Detail Drawer 7-Group Static Headers (strictly position: static, zero top: 36px overlap) */
+.bf-detail-group-hd {
+  position: static;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 2px 4px;
+  margin-top: 2px;
+  border-bottom: 1px solid var(--bf-border);
+  background: transparent;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  color: var(--bf-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.bf-detail-group-hd.t-ny {
+  color: var(--bf-amber-fg);
+}
+
+.bf-detail-group-hd.t-ny .bf-group-geo {
+  color: var(--bf-amber);
+}
+
+.bf-detail-group-hd.t-err {
+  color: var(--bf-error-fg);
+}
+
+.bf-detail-group-hd.t-err .bf-group-geo {
+  color: var(--bf-error);
+}
+
+.bf-detail-group-hd.t-work {
+  color: var(--bf-blue-fg);
+}
+
+.bf-detail-group-hd.t-work .bf-group-geo {
+  color: var(--bf-blue);
+}
+
+.bf-detail-group-hd.t-wait {
+  color: var(--bf-waiting-fg);
+}
+
+.bf-detail-group-hd.t-wait .bf-group-geo {
+  color: var(--bf-waiting);
+}
+
+.bf-detail-group-hd.t-plan {
+  color: var(--bf-planned-fg);
+}
+
+.bf-detail-group-hd.t-plan .bf-group-geo {
+  color: var(--bf-planned-border);
+}
+
+.bf-detail-group-hd.t-done {
+  color: var(--bf-emerald-fg);
+}
+
+.bf-detail-group-hd.t-done .bf-group-geo {
+  color: var(--bf-emerald);
+}
+
+.bf-detail-group-name {
+  white-space: nowrap;
+}
+
+.bf-detail-group-sep {
+  opacity: 0.55;
+}
+
+.bf-detail-group-count {
+  font-weight: 800;
+}
+
+/* Detail Drawer R3 row & Needs You alignment */
+.bf-detail-ny-head {
+  align-items: center;
+}
+
+.bf-detail-ny-toggle,
+.bf-detail-ny-static {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.bf-detail-body .bf-entity-badge {
+  width: 24px;
+  height: 24px;
+  border-radius: 6px;
+}
+
+.bf-detail-body .bf-entity-svg {
+  width: 14px;
+  height: 14px;
+}
+
+.bf-entity-badge[data-visual-state="idle"] {
+  background: var(--bf-bg);
+  color: var(--bf-muted);
+  border-color: var(--bf-border);
+}
+
+.bf-detail-row--error {
+  border-color: var(--bf-error-border);
+}
+
+.bf-detail-row--waiting {
+  border-color: var(--bf-waiting-border);
+}
+
+.bf-detail-row--automation {
+  border-style: dashed;
+}
+
+.bf-detail-recent-item {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+}
+
+.bf-detail-recent-item .bf-detail-row--recent {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+/* Chats tab R3 geometric meta status tags & right-aligned collab peer avatar */
+.bf-chat-meta {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  flex-wrap: nowrap;
+}
+
+.bf-chat-state-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  font-size: 10px;
+  font-weight: 700;
+  line-height: 1;
+  white-space: nowrap;
+  flex: 0 0 auto;
+}
+
+.bf-chat-state-geo {
+  width: 10px;
+  height: 10px;
+  display: block;
+  flex: 0 0 10px;
+}
+
+.bf-chat-state-tag--blocked {
+  color: var(--bf-amber-fg);
+}
+
+.bf-chat-state-tag--blocked .bf-chat-state-geo {
+  color: var(--bf-amber);
+}
+
+.bf-chat-state-tag--working {
+  color: var(--bf-blue-fg);
+}
+
+.bf-chat-state-tag--working .bf-chat-state-geo {
+  color: var(--bf-blue);
+}
+
+.bf-chat-state-tag--waiting {
+  color: var(--bf-waiting-fg);
+}
+
+.bf-chat-state-tag--waiting .bf-chat-state-geo {
+  color: var(--bf-waiting);
+}
+
+.bf-chat-state-tag--unread {
+  color: var(--bf-emerald-fg);
+}
+
+.bf-chat-state-tag--unread .bf-chat-state-geo {
+  color: var(--bf-emerald);
+}
+
+.bf-chat-state-tag--interruption {
+  color: var(--bf-fg);
+  opacity: 0.72;
+  font-weight: 600;
+}
+
+.bf-chat-state-tag--interruption .bf-chat-state-geo {
+  color: var(--bf-fg);
+}
+
+/* Borderless inline failure status in .bf-chat-meta aligned with sibling state tags */
+.bf-chat-meta .bf-fail-badge.bf-chat-fail-badge {
+  border: none;
+  background: transparent;
+  padding: 0;
+  margin-left: 0;
+  font-size: 10px;
+  font-weight: 700;
+  line-height: 1;
+  color: var(--bf-error-fg);
+  flex: 0 0 auto;
+}
+
+.bf-chat-meta .bf-chat-fail-badge .bf-fail-geo {
+  width: 10px;
+  height: 10px;
+  color: var(--bf-error);
+}
+
+.bf-chat-trail {
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 5px;
+  flex: 0 0 14px;
+  width: 14px;
+}
+
+.bf-chat-list.has-collab-peers .bf-chat-trail {
+  flex: 0 0 36px;
+  width: 36px;
+}
+
+.bf-chat-trail .bf-chat-arrow {
+  opacity: 0.52;
+  font-size: 11px;
+  color: var(--bf-muted);
+  flex: 0 0 auto;
+}
+
+.bf-chat-main:hover .bf-chat-trail .bf-chat-arrow,
+.bf-chat-main:focus-visible .bf-chat-trail .bf-chat-arrow {
+  opacity: 1;
+  color: var(--bf-blue-fg);
+}
+
+.bf-chat-main .bf-chat-peer-av {
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  flex: 0 0 16px;
+}
+
+/* Stronger WCAG 1.4.11 >= 3:1 lock icon contrast on light & dark surfaces */
+.bf-chat-lock-icon {
+  color: var(--bf-fg);
+  opacity: 0.58;
+}
+
+/* Stronger dark scrim separation (zero new backdrop-filter layers) */
+html[data-bf-theme="glass-dark"] .bf-detail-scrim {
+  background: rgba(6, 10, 18, 0.72);
+}
+
+/* CVD AAA Detail Drawer Scrim & Group Header Matte Overrides */
+html[data-bf-theme="cvd"] .bf-detail-scrim {
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  background: rgba(0, 0, 0, 0.78);
+}
+
+html[data-bf-theme="cvd"] .bf-detail-home-cta {
+  background: #001c2a;
+  border: 1.5px solid var(--bf-cvd-blue);
+  color: var(--bf-on-accent);
+}
+
+html[data-bf-theme="cvd"] .bf-detail-group-hd {
+  border-bottom-color: var(--bf-cvd-border);
+}

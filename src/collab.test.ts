@@ -808,6 +808,7 @@ describe('collab: pure cross-bot collaboration graph & pending peer ask detectio
             from: 'orca_session_id:sess-pluginer-home',
             to: 'orca_session_id:sess-rev-fresh',
             subject: '[orca-bot-fleet] Single Ask Subject',
+            createdAt: NOW - 30_000,
             handled: true
           },
           {
@@ -817,6 +818,7 @@ describe('collab: pure cross-bot collaboration graph & pending peer ask detectio
             to: 'run:run_xyz',
             subject: 'Re: [orca-bot-fleet] Single Ask Subject',
             body: 'PR 审查员 ended its turn without answering your question.',
+            createdAt: NOW - 60_000,
             handled: true
           },
           {
@@ -825,6 +827,7 @@ describe('collab: pure cross-bot collaboration graph & pending peer ask detectio
             from: 'orca_session_id:sess-pluginer-home',
             to: 'orca_session_id:sess-rev-fresh',
             subject: '[orca-bot-fleet] Single Ask Subject',
+            createdAt: NOW - 90_000,
             handled: true
           }
         ]
@@ -901,25 +904,27 @@ describe('collab: pure cross-bot collaboration graph & pending peer ask detectio
         botNameById
       )
 
-    const freshMsg = parseOrchestrationInboxPayload({
-      ok: true,
-      result: {
-        messages: [
-          {
-            id: 'msg_1m',
-            type: 'question',
-            from: 'orca_session_id:sess-a',
-            to: 'orca_session_id:sess-b',
-            subject: 'Just sent 1m ago',
-            handled: true
-          }
-        ]
-      }
-    })
+    const makeQuestionMsg = (createdAgoMs: number) =>
+      parseOrchestrationInboxPayload({
+        ok: true,
+        result: {
+          messages: [
+            {
+              id: 'msg_1m',
+              type: 'question',
+              from: 'orca_session_id:sess-a',
+              to: 'orca_session_id:sess-b',
+              subject: 'Just sent 1m ago',
+              createdAt: NOW - createdAgoMs,
+              handled: true
+            }
+          ]
+        }
+      })
 
     // 1 minute ago -> inside 3-minute debounce window -> pending
     const g1m = resolveCollabGraph({
-      messages: freshMsg,
+      messages: makeQuestionMsg(60_000),
       sessionLookup: makeDoneLookup(60_000),
       nowMs: NOW
     })
@@ -927,7 +932,7 @@ describe('collab: pure cross-bot collaboration graph & pending peer ask detectio
 
     // 5 minutes ago -> past 3-minute debounce window, target still done -> dropped
     const g5m = resolveCollabGraph({
-      messages: freshMsg,
+      messages: makeQuestionMsg(5 * 60_000),
       sessionLookup: makeDoneLookup(5 * 60_000),
       nowMs: NOW
     })
@@ -1365,32 +1370,34 @@ describe('collab: pure cross-bot collaboration graph & pending peer ask detectio
         botNameById
       )
 
-    const qMsgs = parseOrchestrationInboxPayload({
-      ok: true,
-      result: {
-        messages: [
-          {
-            id: 'msg_q_keep_3m',
-            type: 'question',
-            from: 'orca_session_id:sess-a',
-            to: 'orca_session_id:sess-b',
-            subject: 'Normal question without ended-turn notice',
-            handled: true
-          }
-        ]
-      }
-    })
+    const makeQMsgs = (createdAgoMs: number) =>
+      parseOrchestrationInboxPayload({
+        ok: true,
+        result: {
+          messages: [
+            {
+              id: 'msg_q_keep_3m',
+              type: 'question',
+              from: 'orca_session_id:sess-a',
+              to: 'orca_session_id:sess-b',
+              subject: 'Normal question without ended-turn notice',
+              createdAt: NOW - createdAgoMs,
+              handled: true
+            }
+          ]
+        }
+      })
 
     // 60s ago (> 15s handoff grace, < 3m question grace) -> MUST still be pending
     assert.equal(
-      resolveCollabGraph({ messages: qMsgs, sessionLookup: makeDoneLookup(60_000), nowMs: NOW }).get('bot-a')
+      resolveCollabGraph({ messages: makeQMsgs(60_000), sessionLookup: makeDoneLookup(60_000), nowMs: NOW }).get('bot-a')
         ?.outboundPendingCount,
       1,
       'Question at 60s must retain 3m debounce window'
     )
     // 4m ago (> 3m question grace) -> converges out of pending
     assert.equal(
-      resolveCollabGraph({ messages: qMsgs, sessionLookup: makeDoneLookup(4 * 60_000), nowMs: NOW }).get('bot-a')
+      resolveCollabGraph({ messages: makeQMsgs(4 * 60_000), sessionLookup: makeDoneLookup(4 * 60_000), nowMs: NOW }).get('bot-a')
         ?.outboundPendingCount ?? 0,
       0,
       'Question at 4m (> 3m grace) must expire'
@@ -1463,6 +1470,7 @@ describe('collab: pure cross-bot collaboration graph & pending peer ask detectio
             from: 'orca_session_id:sess-a',
             to: 'orca_session_id:sess-c',
             subject: 'Question 60s ago',
+            createdAt: NOW - 60_000,
             handled: true
           }
         ]

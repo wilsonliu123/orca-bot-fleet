@@ -3,14 +3,19 @@ import {
   type BotChatCloseRefusalCategory,
   type BotChatState,
   type BotState,
+  type FleetAutomationItem,
   type FleetBotChatItem,
   type FleetBotChatsResponse,
   type FleetBotDetail,
   type FleetBotNode,
   type FleetCloseBotChatsResponse,
+  type FleetDetailItem,
   type FleetGroup,
+  type FleetNeedsYouItem,
   type FleetPeerEdge,
+  type FleetRecentCompletion,
   type FleetWaitingDetailItem,
+  type FleetWorkerNode,
   type FocusResult
 } from '../protocol.ts'
 import {
@@ -22,7 +27,6 @@ import {
   selectIdleChatsForBatchClose,
   selectVisibleBotChats
 } from '../bot-chats.ts'
-import { shortenPeerBotName } from '../collab.ts'
 import {
   type LocaleCode,
   type UiMessages,
@@ -30,10 +34,7 @@ import {
 } from './i18n.ts'
 import {
   type Rect,
-  type SquadColorSlot,
-  type SquadGraph,
-  SQUAD_CVD_SHAPES,
-  SQUAD_CVD_TAGS
+  type SquadGraph
 } from './squad-graph.ts'
 import {
   type NeedsYouReplyItemRef,
@@ -41,22 +42,15 @@ import {
   createNeedsYouReceiptElement
 } from './needs-you-reply.ts'
 import {
-  createAlertTriangleSvg,
-  createBellSvg,
+  type EntityBadgeKind,
+  type FlowStatusGeoKind,
   createBroomCleanSvg,
-  createChatBubbleSvg,
-  createCheckSvg,
-  createGearSvg,
+  createEntityBadgeSvg,
+  createFlowStatusGeoSvg,
   createHistoryUndoSvg,
-  createHomeChatSvg,
-  createHourglassSvg,
-  createInfoCircleSvg,
-  createLockSvg,
-  createPlannedSvg,
-  createReplyAssistSvg,
-  createStandbyIconSvg,
-  createWindowsStackSvg
+  createLockSvg
 } from './svg-icons.ts'
+import { formatAutomationScheduleLabel } from './unified-flow-stage.ts'
 
 export const DETAIL_SKELETON_DELAY_MS = 180
 export const DETAIL_SKELETON_MIN_HOLD_MS = 220
@@ -70,6 +64,212 @@ export const REDUCED_CLOSE_DURATION_MS = 120
 export const WORKING_INITIAL_LIMIT = 3
 export const PLANNED_NORMAL_LIMIT = 2
 export const PLANNED_PROMOTED_LIMIT = 4
+export const LOW_PRIORITY_INITIAL_LIMIT = 5
+export const LOW_PRIORITY_ORPHAN_THRESHOLD = 6
+
+export type DetailGroupKey =
+  | 'needs_you'
+  | 'error'
+  | 'running'
+  | 'waiting'
+  | 'planned_item'
+  | 'automation'
+  | 'done'
+
+type DetailBadgeVisualState =
+  | 'running'
+  | 'waiting'
+  | 'error'
+  | 'needs_you'
+  | 'planned'
+  | 'armed'
+  | 'done_unread'
+  | 'done_read'
+  | 'done_failed'
+  | 'idle'
+
+interface DetailTasksPlan {
+  needsYouItems: FleetNeedsYouItem[]
+  soloBlockedWorkers: FleetWorkerNode[]
+  failedWorkers: FleetWorkerNode[]
+  workingWorkers: FleetWorkerNode[]
+  inProgressItems: FleetDetailItem[]
+  inboundPendingEdges: FleetPeerEdge[]
+  waitingWorkers: FleetWorkerNode[]
+  waitingItems: FleetWaitingDetailItem[]
+  uncoveredOutboundPendingEdges: FleetPeerEdge[]
+  plannedItems: FleetDetailItem[]
+  automations: FleetAutomationItem[]
+  recentCompletions: FleetRecentCompletion[]
+  needsYouTotal: number
+  errorTotal: number
+  runningTotal: number
+  waitingTotal: number
+  plannedTotal: number
+  automationTotal: number
+  doneTotal: number
+  totalTasksCount: number
+}
+
+export function getChatStateCvdGlyph(state: BotChatState | 'error' | 'failure'): string {
+  switch (state) {
+    case 'error':
+    case 'failure':
+      return '▲'
+    case 'blocked':
+      return '◆'
+    case 'working':
+      return '●'
+    case 'waiting':
+      return '❚❚'
+    case 'unread':
+      return '✓'
+    case 'ended':
+      return '◌'
+    case 'idle':
+    default:
+      return '○'
+  }
+}
+
+function sliceLowPriority<T>(
+  items: readonly T[],
+  expanded: boolean
+): { visible: T[]; hiddenCount: number } {
+  if (expanded || items.length <= LOW_PRIORITY_ORPHAN_THRESHOLD) {
+    return { visible: [...items], hiddenCount: 0 }
+  }
+  return {
+    visible: items.slice(0, LOW_PRIORITY_INITIAL_LIMIT),
+    hiddenCount: items.length - LOW_PRIORITY_INITIAL_LIMIT
+  }
+}
+
+function formatDetailWorkerSubtitle(wk: FleetWorkerNode): string | null {
+  const branch = formatBranchLabel(wk.branch)
+  if (branch) return `⎇ ${branch}`
+  const repo = typeof wk.repo === 'string' ? wk.repo.trim() : ''
+  return repo || null
+}
+
+function buildDetailTasksPlan(detail: FleetBotDetail, bot: FleetBotNode | null): DetailTasksPlan {
+  const needsYouItems = detail.needsYouItems
+  const nyChatIds = new Set<string>()
+  const nyTitles = new Set<string>()
+  for (const ny of needsYouItems) {
+    if (ny.chatId) nyChatIds.add(ny.chatId)
+    const normTitle = sanitizeDisplayTitle(ny.title).toLowerCase()
+    if (normTitle) nyTitles.add(normTitle)
+  }
+
+  const soloBlockedWorkers: FleetWorkerNode[] = []
+  const failedWorkers: FleetWorkerNode[] = []
+  const workingWorkers: FleetWorkerNode[] = []
+  const waitingWorkers: FleetWorkerNode[] = []
+  const seenWorkerTitles = new Set<string>()
+
+  for (const wk of bot?.workers ?? []) {
+    if (wk.state === 'done') continue
+    const title = sanitizeDisplayTitle(wk.taskTitle || wk.name, wk.name)
+    const normTitle = title.toLowerCase()
+    if (normTitle) seenWorkerTitles.add(normTitle)
+
+    if (wk.state === 'failed') {
+      failedWorkers.push(wk)
+    } else if (wk.state === 'blocked') {
+      const dupByChat = Boolean(wk.originChatId && nyChatIds.has(wk.originChatId))
+      const dupByTitle = Boolean(normTitle && nyTitles.has(normTitle))
+      if (!dupByChat && !dupByTitle) {
+        soloBlockedWorkers.push(wk)
+      }
+    } else if (wk.state === 'waiting') {
+      waitingWorkers.push(wk)
+    } else if (wk.state === 'working') {
+      workingWorkers.push(wk)
+    }
+  }
+
+  const inProgressItems: FleetDetailItem[] = []
+  const seenInProgressTitles = new Set<string>(seenWorkerTitles)
+  for (const item of detail.inProgressItems) {
+    const title = sanitizeDisplayTitle(item.title)
+    if (!title) continue
+    const norm = title.toLowerCase()
+    if (seenInProgressTitles.has(norm)) continue
+    seenInProgressTitles.add(norm)
+    inProgressItems.push(item)
+  }
+
+  // Strictly pending edges only (defensive filter against any historical recent edge)
+  const pendingEdges = detail.peerEdges.filter((e) => e.kind === 'pending')
+  const inboundPendingEdges = pendingEdges.filter((e) => e.direction === 'inbound')
+  const outboundPendingEdges = pendingEdges.filter((e) => e.direction === 'outbound')
+
+  // Waiting + Outbound Pending merge & dedup by (peerBotId, chatId)
+  const waitingItems = detail.waitingItems
+  const coveredPeerChatKeys = new Set<string>()
+  const coveredPeerNoChatTopics = new Set<string>()
+  for (const item of waitingItems) {
+    if (!item.targetPeerBotId) continue
+    if (item.chatId) {
+      coveredPeerChatKeys.add(`${item.targetPeerBotId}::${item.chatId}`)
+    } else {
+      const normTitle = sanitizeDisplayTitle(item.title || item.waitText).toLowerCase()
+      if (normTitle) {
+        coveredPeerNoChatTopics.add(`${item.targetPeerBotId}::${normTitle}`)
+      }
+    }
+  }
+
+  const uncoveredOutboundPendingEdges = outboundPendingEdges.filter((edge) => {
+    if (edge.targetChatId && coveredPeerChatKeys.has(`${edge.peerBotId}::${edge.targetChatId}`)) {
+      return false
+    }
+    const normTopic = sanitizeDisplayTitle(edge.topicShort).toLowerCase()
+    if (normTopic && coveredPeerNoChatTopics.has(`${edge.peerBotId}::${normTopic}`)) {
+      return false
+    }
+    return true
+  })
+
+  const plannedItems = detail.plannedItems
+  const automations = detail.automations ?? []
+  const recentCompletions = detail.recentCompletions ?? []
+
+  const needsYouTotal = needsYouItems.length + soloBlockedWorkers.length
+  const errorTotal = failedWorkers.length
+  const runningTotal = workingWorkers.length + inProgressItems.length + inboundPendingEdges.length
+  const waitingTotal =
+    waitingWorkers.length + waitingItems.length + uncoveredOutboundPendingEdges.length
+  const plannedTotal = plannedItems.length
+  const automationTotal = automations.length
+  const doneTotal = recentCompletions.length
+  const totalTasksCount =
+    needsYouTotal + errorTotal + runningTotal + waitingTotal + plannedTotal + automationTotal
+
+  return {
+    needsYouItems,
+    soloBlockedWorkers,
+    failedWorkers,
+    workingWorkers,
+    inProgressItems,
+    inboundPendingEdges,
+    waitingWorkers,
+    waitingItems,
+    uncoveredOutboundPendingEdges,
+    plannedItems,
+    automations,
+    recentCompletions,
+    needsYouTotal,
+    errorTotal,
+    runningTotal,
+    waitingTotal,
+    plannedTotal,
+    automationTotal,
+    doneTotal,
+    totalTasksCount
+  }
+}
 
 export function hasActiveTextSelection(
   win: { getSelection?: () => { toString(): string } | null } | undefined =
@@ -141,6 +341,8 @@ export interface DetailOverlayState {
   skeletonVisible: boolean
   expandedWorking: boolean
   expandedPlanned: boolean
+  expandedAutomations: boolean
+  expandedDone: boolean
   roleExpanded: boolean
   chatsLoadState: 'idle' | 'loading' | 'loaded' | 'error'
   chatsSkeletonVisible: boolean
@@ -167,6 +369,8 @@ export function createInitialDetailState(): DetailOverlayState {
     skeletonVisible: false,
     expandedWorking: false,
     expandedPlanned: false,
+    expandedAutomations: false,
+    expandedDone: false,
     roleExpanded: false,
     chatsLoadState: 'idle',
     chatsSkeletonVisible: false,
@@ -187,13 +391,15 @@ export function createInitialDetailState(): DetailOverlayState {
 export function computeDetailCardRect(
   viewportW: number,
   viewportH: number,
-  expandedReply = false
+  _expandedReply = false
 ): Rect {
   const safeW = Math.max(240, Math.floor(viewportW))
   const safeH = Math.max(280, Math.floor(viewportH))
-  const maxW = expandedReply ? (safeW >= 560 ? 388 : 300) : 304
-  const w = Math.min(Math.max(200, safeW - 28), maxW)
-  const h = Math.min(Math.max(240, safeH - 24), 560)
+  const w =
+    safeW <= 360
+      ? Math.min(380, Math.max(280, safeW - 16))
+      : Math.min(380, Math.max(280, safeW - 24))
+  const h = Math.min(Math.max(240, safeH - 24), 600)
   const centeredY = Math.round((safeH - h) / 2)
   return {
     x: Math.round((safeW - w) / 2),
@@ -482,6 +688,7 @@ export function captureDetailFocusTarget(
     'bf-chat-cleanup-btn',
     'bf-chat-history-toggle',
     'bf-detail-flip-btn',
+    'bf-detail-home-cta',
     'bf-detail-cta-primary',
     'bf-detail-cta-secondary',
     'bf-detail-retry-btn'
@@ -512,21 +719,23 @@ export function computeDetailSectionPlan(
   bot: FleetBotNode | null
 ): DetailSectionPlan {
   const workingTasks = buildWorkingTasks(detail, bot)
-  const outboundPendingEdges = detail.peerEdges.filter(
-    (e) => e.direction === 'outbound' && e.kind === 'pending'
-  )
-  const hasWorking = workingTasks.length > 0
+  const pendingEdges = detail.peerEdges.filter((e) => e.kind === 'pending')
+  const outboundPendingEdges = pendingEdges.filter((e) => e.direction === 'outbound')
+  const inboundPendingEdges = pendingEdges.filter((e) => e.direction === 'inbound')
+  const hasWorking = workingTasks.length > 0 || inboundPendingEdges.length > 0
   const hasWaiting = detail.waitingItems.length > 0 || outboundPendingEdges.length > 0
   const hasNeedsYou = detail.needsYouItems.length > 0
-  const hasCollab = detail.peerEdges.length > 0
+  const hasCollab = pendingEdges.length > 0
   const hasPlanned = detail.plannedItems.length > 0
+  const hasAutomations = (detail.automations?.length ?? 0) > 0
   const hasRecentCompleted = (detail.recentCompletions?.length ?? 0) > 0
 
   const plannedPromoted =
     detail.state === 'planned' && hasPlanned && !hasWorking && !hasWaiting && !hasNeedsYou
   const plannedInitialLimit = plannedPromoted ? PLANNED_PROMOTED_LIMIT : PLANNED_NORMAL_LIMIT
 
-  const noTaskActivity = !hasWorking && !hasWaiting && !hasNeedsYou && !hasPlanned
+  const noTaskActivity =
+    !hasWorking && !hasWaiting && !hasNeedsYou && !hasPlanned && !hasAutomations
   const isJustFinishedOnly =
     noTaskActivity && detail.state === 'just_finished' && !hasRecentCompleted
   const isEmptyStandby =
@@ -658,11 +867,14 @@ export class CardDetailController {
   private bodyEl: HTMLElement | null = null
   private bodyScrollFadeEl: HTMLElement | null = null
   private feedbackHostEl: HTMLElement | null = null
-  private footerEl: HTMLElement | null = null
   private chatsListHostEl: HTMLElement | null = null
   private pendingSilentDetailApply: (() => void) | null = null
   private pendingSilentChatsApply: (() => void) | null = null
   private selectionDeferredCleanup: (() => void) | null = null
+  private deferredFlushTimer: ReturnType<typeof setTimeout> | null = null
+  private isImeComposing = false
+  private didAutoExpandNeedsYou = false
+  private lastDetailFingerprint = ''
 
   private activeFeedback: {
     botId: string
@@ -764,6 +976,8 @@ export class CardDetailController {
       if (toggleBtn) {
         toggleBtn.setAttribute('aria-expanded', String(isOpen))
         toggleBtn.title = isOpen ? msg.nyReplyCollapseTooltip : msg.nyReplyExpandTooltip
+        const chev = toggleBtn.querySelector<HTMLElement>('.bf-detail-ny-chev')
+        if (chev) chev.textContent = isOpen ? '▾' : '▸'
         const titleRow = toggleBtn.querySelector<HTMLElement>('.bf-detail-ny-title')
         const existingDot = titleRow?.querySelector<HTMLElement>('.bf-ny-draft-dot')
         if (hasDraft && !isOpen) {
@@ -924,6 +1138,9 @@ export class CardDetailController {
     this.currentChats = null
     this.chatsListHostEl = null
     this.needsYouExpanded = false
+    this.didAutoExpandNeedsYou = false
+    this.isImeComposing = false
+    this.lastDetailFingerprint = ''
     this.lastNySurfaceSig = this.cb.nyReplyStore?.getSurfaceRenderSig('drawer') ?? ''
 
     this.mountModalDom(bot)
@@ -1154,6 +1371,10 @@ export class CardDetailController {
       clearTimeout(this.flashClearTimer)
       this.flashClearTimer = null
     }
+    if (this.deferredFlushTimer) {
+      clearTimeout(this.deferredFlushTimer)
+      this.deferredFlushTimer = null
+    }
     if (this.openRafId !== null) {
       if (typeof cancelAnimationFrame === 'function') {
         cancelAnimationFrame(this.openRafId)
@@ -1274,8 +1495,41 @@ export class CardDetailController {
     }
   }
 
+  private isFocusInReplyPanel(): boolean {
+    const active =
+      typeof document !== 'undefined' ? (document.activeElement as HTMLElement | null) : null
+    if (!active || !this.backFaceEl) return false
+    if (typeof this.backFaceEl.contains === 'function' && !this.backFaceEl.contains(active)) {
+      return false
+    }
+    return Boolean(typeof active.closest === 'function' && active.closest('[data-ny-reply-panel]'))
+  }
+
+  private shouldDeferSilentRefresh(): boolean {
+    return hasActiveTextSelection() || this.isImeComposing || this.isFocusInReplyPanel()
+  }
+
+  private tryFlushDeferredSilentRefreshes(): void {
+    if (!this.pendingSilentDetailApply && !this.pendingSilentChatsApply) return
+    if (this.shouldDeferSilentRefresh()) return
+    const detailFn = this.pendingSilentDetailApply
+    const chatsFn = this.pendingSilentChatsApply
+    this.clearSelectionDeferral()
+    if (detailFn) this.runWithFocusPreservation(detailFn)
+    if (chatsFn) this.runWithFocusPreservation(chatsFn)
+  }
+
+  private scheduleDeferredFlushCheck(): void {
+    if (!this.pendingSilentDetailApply && !this.pendingSilentChatsApply) return
+    if (this.deferredFlushTimer) clearTimeout(this.deferredFlushTimer)
+    this.deferredFlushTimer = setTimeout(() => {
+      this.deferredFlushTimer = null
+      this.tryFlushDeferredSilentRefreshes()
+    }, 10)
+  }
+
   private runOrDeferSilentRefresh(kind: 'detail' | 'chats', apply: () => void): void {
-    if (!hasActiveTextSelection()) {
+    if (!this.shouldDeferSilentRefresh()) {
       this.runWithFocusPreservation(apply)
       return
     }
@@ -1288,18 +1542,20 @@ export class CardDetailController {
     if (typeof document === 'undefined' || typeof document.addEventListener !== 'function') return
 
     const tryFlush = () => {
-      if (hasActiveTextSelection()) return
-      const detailFn = this.pendingSilentDetailApply
-      const chatsFn = this.pendingSilentChatsApply
-      this.clearSelectionDeferral()
-      if (detailFn) this.runWithFocusPreservation(detailFn)
-      if (chatsFn) this.runWithFocusPreservation(chatsFn)
+      this.tryFlushDeferredSilentRefreshes()
+    }
+    const onFocusOrCompositionEnd = () => {
+      this.scheduleDeferredFlushCheck()
     }
     document.addEventListener('selectionchange', tryFlush)
     document.addEventListener('pointerup', tryFlush)
+    document.addEventListener('focusout', onFocusOrCompositionEnd)
+    document.addEventListener('compositionend', onFocusOrCompositionEnd)
     this.selectionDeferredCleanup = () => {
       document.removeEventListener('selectionchange', tryFlush)
       document.removeEventListener('pointerup', tryFlush)
+      document.removeEventListener('focusout', onFocusOrCompositionEnd)
+      document.removeEventListener('compositionend', onFocusOrCompositionEnd)
     }
   }
 
@@ -1333,11 +1589,13 @@ export class CardDetailController {
     this.bodyEl = null
     this.bodyScrollFadeEl = null
     this.feedbackHostEl = null
-    this.footerEl = null
     this.chatsListHostEl = null
     this.activeFeedback = null
     this.feedbackPaused = false
     this.pendingFocusFirstNeedsYouCta = false
+    this.isImeComposing = false
+    this.didAutoExpandNeedsYou = false
+    this.lastDetailFingerprint = ''
     this.state = createInitialDetailState()
     this.currentDetail = null
     this.currentChats = null
@@ -1395,6 +1653,16 @@ export class CardDetailController {
     backFace.setAttribute('aria-modal', 'true')
     backFace.setAttribute('aria-label', msg.detailDialogAriaLabel(bot.name))
     backFace.tabIndex = -1
+    backFace.addEventListener('compositionstart', () => {
+      this.isImeComposing = true
+    })
+    backFace.addEventListener('compositionend', () => {
+      this.isImeComposing = false
+      this.scheduleDeferredFlushCheck()
+    })
+    backFace.addEventListener('focusout', () => {
+      this.scheduleDeferredFlushCheck()
+    })
 
     const header = el('header', 'bf-detail-header')
     const bodyWrap = el('div', 'bf-detail-body-wrap')
@@ -1407,12 +1675,10 @@ export class CardDetailController {
     const feedbackHost = el('div', 'bf-detail-feedback-region')
     feedbackHost.setAttribute('aria-live', 'polite')
     feedbackHost.setAttribute('aria-atomic', 'false')
-    const footer = el('footer', 'bf-detail-footer')
 
     backFace.appendChild(header)
     backFace.appendChild(bodyWrap)
     backFace.appendChild(feedbackHost)
-    backFace.appendChild(footer)
 
     flight.appendChild(backFace)
     stage.appendChild(flight)
@@ -1426,11 +1692,9 @@ export class CardDetailController {
     this.bodyEl = body
     this.bodyScrollFadeEl = bodyScrollFade
     this.feedbackHostEl = feedbackHost
-    this.footerEl = footer
 
     this.renderHeader(bot, null)
     this.renderBody(bot, null)
-    this.renderFooter(bot, null)
 
     this.host.replaceChildren(overlay)
   }
@@ -1487,6 +1751,75 @@ export class CardDetailController {
     })
   }
 
+  private computeDetailFingerprint(bot: FleetBotNode, detail: FleetBotDetail): string {
+    const referencedPeerIds = new Set<string>()
+    for (const w of detail.waitingItems) {
+      if (w.targetPeerBotId) referencedPeerIds.add(w.targetPeerBotId)
+    }
+    for (const e of detail.peerEdges) {
+      if (e.kind === 'pending') referencedPeerIds.add(e.peerBotId)
+    }
+    const peerStates = [...referencedPeerIds].sort().map((id) => {
+      const peer = this.cb.getBotById(id)
+      return peer ? [id, peer.name, peer.state, Boolean(peer.paused)] : [id, null, null, false]
+    })
+    return JSON.stringify({
+      ok: detail.ok,
+      botId: detail.botId,
+      name: detail.name,
+      roleSummary: detail.roleSummary,
+      state: detail.state,
+      waitingLabel: detail.waitingLabel,
+      inProgressItems: detail.inProgressItems,
+      waitingItems: detail.waitingItems,
+      needsYouItems: detail.needsYouItems,
+      plannedItems: detail.plannedItems,
+      peerEdges: detail.peerEdges.filter((e) => e.kind === 'pending'),
+      recentCompletions: detail.recentCompletions ?? [],
+      automations: detail.automations ?? [],
+      botState: bot.state,
+      botName: bot.name,
+      botGroupId: bot.groupId,
+      botPaused: Boolean(bot.paused),
+      workers: bot.workers.map((w) => ({
+        id: w.id,
+        name: w.name,
+        state: w.state,
+        branch: w.branch,
+        repo: w.repo,
+        taskTitle: w.taskTitle,
+        originChatId: w.originChatId ?? null,
+        prLink: w.prLink
+      })),
+      peerStates
+    })
+  }
+
+  private maybeAutoExpandFirstNeedsYou(bot: FleetBotNode, detail: FleetBotDetail): void {
+    if (this.didAutoExpandNeedsYou) return
+    this.didAutoExpandNeedsYou = true
+    const nyStore = this.cb.nyReplyStore
+    if (!nyStore || this.state.activeTab !== 'tasks') return
+    if (this.hasExpandedReplyInDrawer()) return
+
+    const eligible = detail.needsYouItems.find((ny) => {
+      if (ny.number === null) return false
+      const entry = nyStore.getEntry(bot.id, ny.number)
+      return !entry || entry.phase !== 'dispatched_waiting'
+    })
+    if (!eligible || eligible.number === null) return
+
+    nyStore.toggle('drawer', {
+      botId: bot.id,
+      itemNumber: eligible.number,
+      itemUid: eligible.uid,
+      title: eligible.title,
+      question: eligible.question,
+      chatId: eligible.chatId
+    })
+    this.lastNySurfaceSig = nyStore.getSurfaceRenderSig('drawer')
+  }
+
   private loadDetailForBot(botId: string, silent: boolean): void {
     const reqId = ++this.fetchSeq
 
@@ -1538,15 +1871,31 @@ export class CardDetailController {
           }
           const prevTab = this.state.activeTab
           const isInitialDetail = this.currentDetail === null
+          const nextFingerprint = this.computeDetailFingerprint(bot, detail)
+          if (
+            silent &&
+            !isInitialDetail &&
+            this.state.loadState === 'loaded' &&
+            nextFingerprint === this.lastDetailFingerprint
+          ) {
+            this.currentDetail = detail
+            return
+          }
           this.currentDetail = detail
-          const plan = computeDetailSectionPlan(detail, bot)
+          this.lastDetailFingerprint = nextFingerprint
+          const tasksPlan = buildDetailTasksPlan(detail, bot)
           const autoLandTab: DetailTabKey =
-            isInitialDetail && !this.state.userPickedTab && plan.isEmptyStandby ? 'chats' : prevTab
+            isInitialDetail && !this.state.userPickedTab && tasksPlan.totalTasksCount === 0
+              ? 'chats'
+              : prevTab
           this.state = {
             ...this.state,
             activeTab: autoLandTab,
             loadState: 'loaded',
             skeletonVisible: false
+          }
+          if (isInitialDetail) {
+            this.maybeAutoExpandFirstNeedsYou(bot, detail)
           }
           const renderUpdate = () => {
             if (
@@ -1566,7 +1915,6 @@ export class CardDetailController {
                 this.bodyEl.scrollTop = liveScrollTop
               }
             }
-            this.renderFooter(liveBot, this.currentDetail)
             this.syncBodyScrollFade()
             if (
               this.pendingFocusFirstNeedsYouCta &&
@@ -1786,7 +2134,6 @@ export class CardDetailController {
     }
     this.renderHeader(bot, this.currentDetail)
     this.renderBody(bot, this.currentDetail)
-    this.renderFooter(bot, this.currentDetail)
     if (this.bodyEl) {
       this.bodyEl.scrollTop = 0
     }
@@ -1801,17 +2148,26 @@ export class CardDetailController {
     }
   }
 
-  private getChatsTabPriorityIndicator(): { tone: 'amber' | 'blue' | 'emerald'; cvdGlyph: string } | null {
+  private getChatsTabPriorityIndicator(): {
+    tone: 'error' | 'amber' | 'blue' | 'waiting' | 'emerald'
+    cvdGlyph: string
+  } | null {
     const openChats = this.currentChats?.openChats
     if (!openChats || openChats.length === 0) return null
+    if (openChats.some((c) => !c.closed && c.state === 'idle' && c.lastTurn?.outcome === 'failure')) {
+      return { tone: 'error', cvdGlyph: '▲' }
+    }
     if (openChats.some((c) => c.state === 'blocked')) {
-      return { tone: 'amber', cvdGlyph: '▲' }
+      return { tone: 'amber', cvdGlyph: '◆' }
     }
     if (openChats.some((c) => c.state === 'working')) {
       return { tone: 'blue', cvdGlyph: '●' }
     }
+    if (openChats.some((c) => c.state === 'waiting')) {
+      return { tone: 'waiting', cvdGlyph: '❚❚' }
+    }
     if (openChats.some((c) => c.state === 'unread')) {
-      return { tone: 'emerald', cvdGlyph: '■' }
+      return { tone: 'emerald', cvdGlyph: '✓' }
     }
     return null
   }
@@ -1839,16 +2195,11 @@ export class CardDetailController {
 
     const identity = el('div', 'bf-detail-identity')
     const nameRow = el('div', 'bf-detail-name-row')
-    nameRow.appendChild(el('div', 'bf-detail-name', detail?.name || bot.name))
+    const nameEl = el('div', 'bf-detail-name', detail?.name || bot.name)
     if (roleSummary) {
-      const infoBtn = el('button', 'bf-detail-info-icon')
-      infoBtn.type = 'button'
-      infoBtn.dataset.detailRoleInfo = '1'
-      infoBtn.title = roleSummary
-      infoBtn.setAttribute('aria-label', roleSummary)
-      infoBtn.appendChild(createInfoCircleSvg('bf-detail-info-svg'))
-      nameRow.appendChild(infoBtn)
+      nameEl.title = roleSummary
     }
+    nameRow.appendChild(nameEl)
     identity.appendChild(nameRow)
 
     const group = this.cb.getGroupById(bot.groupId)
@@ -1862,17 +2213,28 @@ export class CardDetailController {
     }
     topRow.appendChild(identity)
 
+    const headerActions = el('div', 'bf-detail-header-actions')
+    const homeBtn = el('button', 'bf-detail-home-cta', `${msg.detailChatsSourceHome} ↗`)
+    homeBtn.type = 'button'
+    homeBtn.title = msg.detailCtaHomeChat
+    homeBtn.setAttribute('aria-label', msg.detailCtaHomeChat)
+    homeBtn.addEventListener('click', () => {
+      void this.runTaskFocusAndClose(() => this.cb.onFocusBot(bot))
+    })
+    headerActions.appendChild(homeBtn)
+
     const flipBtn = el('button', 'bf-detail-flip-btn', '×')
     flipBtn.type = 'button'
     flipBtn.title = msg.detailCloseTooltip
     flipBtn.setAttribute('aria-label', msg.detailCloseTooltip)
     flipBtn.addEventListener('click', () => this.close())
-    topRow.appendChild(flipBtn)
+    headerActions.appendChild(flipBtn)
+    topRow.appendChild(headerActions)
 
     const frag = document.createDocumentFragment()
     frag.appendChild(topRow)
 
-    // Item 983: Icon-first 28px dual segmented tablist ([GearSvg N · BellSvg M] | [WindowsStackSvg K])
+    // Clear text + exact total count dual segmented tablist
     const tablist = el('div', 'bf-mode-seg bf-detail-seg')
     tablist.setAttribute('role', 'tablist')
     tablist.setAttribute('aria-label', msg.detailTablistAriaLabel)
@@ -1881,11 +2243,17 @@ export class CardDetailController {
     const isChats = this.state.activeTab === 'chats'
     const isCvd = this.cb.isCvdTheme?.() ?? false
 
-    const stats = computeDetailStatStrip(detail, bot, msg)
-    const needsYouCount = stats.find((c) => c.key === 'needs_you')?.count ?? 0
-    const workingCount = stats.find((c) => c.key === 'working')?.count ?? 0
-    const secondaryCount = stats.find((c) => c.key === 'waiting' || c.key === 'planned')?.count ?? 0
-    const totalTasksCount = needsYouCount + workingCount + secondaryCount
+    let totalTasksCount = 0
+    let needsYouCount = 0
+    if (detail) {
+      const plan = buildDetailTasksPlan(detail, bot)
+      totalTasksCount = plan.totalTasksCount
+      needsYouCount = plan.needsYouTotal
+    } else {
+      needsYouCount = bot.needsYouCount
+      const workingCount = Math.max(bot.inProgressCount, bot.runningWorkerCount)
+      totalTasksCount = needsYouCount + workingCount + bot.waitingCount + bot.plannedCount
+    }
 
     const tasksTab = el(
       'button',
@@ -1906,17 +2274,14 @@ export class CardDetailController {
         : tasksLabel
     tasksTab.title = tasksFullAria
     tasksTab.setAttribute('aria-label', tasksFullAria)
-    tasksTab.appendChild(createGearSvg('bf-detail-tab-svg bf-detail-tab-svg--tasks'))
+    tasksTab.appendChild(el('span', 'bf-detail-tab-label', msg.detailTabTasks))
     tasksTab.appendChild(
-      el('span', 'bf-detail-tab-label bf-tabular-nums', String(totalTasksCount))
+      el('span', 'bf-detail-tab-count bf-tabular-nums', String(totalTasksCount))
     )
     if (needsYouCount > 0) {
-      const sep = el('span', 'bf-detail-tab-sep', '·')
-      sep.setAttribute('aria-hidden', 'true')
-      tasksTab.appendChild(sep)
       const nyBadge = el('span', 'bf-detail-tab-ny bf-tabular-nums')
       nyBadge.setAttribute('aria-hidden', 'true')
-      nyBadge.appendChild(createBellSvg('bf-detail-tab-svg bf-detail-tab-svg--ny', false))
+      nyBadge.appendChild(createFlowStatusGeoSvg('needs_you', 'bf-detail-tab-geo'))
       nyBadge.appendChild(el('span', '', String(needsYouCount)))
       tasksTab.appendChild(nyBadge)
     }
@@ -1940,10 +2305,10 @@ export class CardDetailController {
         : msg.detailTabChats
     chatsTab.title = chatsLabel
     chatsTab.setAttribute('aria-label', chatsLabel)
-    chatsTab.appendChild(createWindowsStackSvg('bf-detail-tab-svg bf-detail-tab-svg--chats'))
+    chatsTab.appendChild(el('span', 'bf-detail-tab-label', msg.detailTabChats))
     if (this.currentChats && this.currentChats.ok) {
       chatsTab.appendChild(
-        el('span', 'bf-detail-tab-label bf-tabular-nums', String(this.currentChats.openTotal))
+        el('span', 'bf-detail-tab-count bf-tabular-nums', String(this.currentChats.openTotal))
       )
     }
 
@@ -1959,9 +2324,20 @@ export class CardDetailController {
           cvdMark.setAttribute('aria-hidden', 'true')
           chatsTab.appendChild(cvdMark)
         } else {
-          const dot = el('span', `bf-detail-tab-dot bf-detail-tab-dot--${prio.tone}`)
-          dot.setAttribute('aria-hidden', 'true')
-          chatsTab.appendChild(dot)
+          const geoKind: FlowStatusGeoKind =
+            prio.tone === 'error'
+              ? 'error'
+              : prio.tone === 'amber'
+                ? 'needs_you'
+                : prio.tone === 'blue'
+                  ? 'running'
+                  : prio.tone === 'waiting'
+                    ? 'waiting'
+                    : 'done'
+          const geoWrap = el('span', `bf-detail-tab-prio bf-detail-tab-prio--${prio.tone}`)
+          geoWrap.setAttribute('aria-hidden', 'true')
+          geoWrap.appendChild(createFlowStatusGeoSvg(geoKind, 'bf-detail-tab-geo'))
+          chatsTab.appendChild(geoWrap)
         }
       }
     }
@@ -1988,6 +2364,122 @@ export class CardDetailController {
     frag.appendChild(tablist)
 
     header.replaceChildren(frag)
+  }
+
+  private createDetailEntityBadge(
+    entity: EntityBadgeKind,
+    visualState: DetailBadgeVisualState,
+    msg: UiMessages,
+    rawDetail?: string | null
+  ): HTMLElement {
+    const badge = el('span', 'bf-entity-badge')
+    badge.dataset.entity = entity
+    badge.dataset.visualState = visualState
+    badge.setAttribute('role', 'img')
+
+    const entityLabel =
+      entity === 'worker'
+        ? msg.flowEntityWorker
+        : entity === 'item'
+          ? msg.flowEntityItem
+          : entity === 'event'
+            ? msg.flowEntityEvent
+            : entity === 'schedule'
+              ? msg.flowEntitySchedule
+              : entity === 'home'
+                ? msg.detailChatsSourceHome
+                : msg.flowEntityChat
+    const stateLabel =
+      visualState === 'running'
+        ? msg.stateNodeRunning
+        : visualState === 'waiting'
+          ? msg.stateNodeWaiting
+          : visualState === 'error'
+            ? msg.stateNodeError
+            : visualState === 'needs_you'
+              ? msg.stateNodeNeedsYou
+              : visualState === 'armed'
+                ? msg.flowVisualStateArmed
+                : visualState === 'planned'
+                  ? msg.stateNodePlanned
+                  : visualState === 'done_failed'
+                    ? msg.flowVisualStateFailed
+                    : visualState === 'done_unread'
+                      ? `${msg.kanbanColDone} · ${msg.receiptNewBadge}`
+                      : visualState === 'done_read'
+                        ? msg.kanbanColDone
+                        : msg.stateNodeIdle
+    const baseLabel = `${entityLabel} · ${stateLabel}`
+    const trimmed = typeof rawDetail === 'string' ? rawDetail.trim() : ''
+    badge.setAttribute('aria-label', baseLabel)
+    badge.title = trimmed ? `${baseLabel} · ${trimmed}` : baseLabel
+    badge.appendChild(createEntityBadgeSvg(entity, 'bf-entity-svg'))
+    return badge
+  }
+
+  private createDetailGroupHeader(
+    groupKey: DetailGroupKey,
+    count: number,
+    msg: UiMessages
+  ): HTMLElement {
+    const tone =
+      groupKey === 'needs_you'
+        ? 'ny'
+        : groupKey === 'error'
+          ? 'err'
+          : groupKey === 'running'
+            ? 'work'
+            : groupKey === 'waiting'
+              ? 'wait'
+              : groupKey === 'done'
+                ? 'done'
+                : 'plan'
+    const label =
+      groupKey === 'needs_you'
+        ? msg.stateNodeNeedsYou
+        : groupKey === 'error'
+          ? msg.stateNodeError
+          : groupKey === 'running'
+            ? msg.stateNodeRunning
+            : groupKey === 'waiting'
+              ? msg.stateNodeWaiting
+              : groupKey === 'planned_item'
+                ? msg.flowGroupPlannedItems
+                : groupKey === 'automation'
+                  ? msg.flowGroupAutomations
+                  : msg.detailSectionRecentCompleted
+
+    const hd = el('div', `bf-detail-group-hd t-${tone}`)
+    hd.dataset.group = groupKey
+    const geoWrap = el(
+      'span',
+      groupKey === 'running' ? 'bf-group-geo-wrap is-heartbeat' : 'bf-group-geo-wrap'
+    )
+    geoWrap.setAttribute('aria-hidden', 'true')
+    geoWrap.appendChild(createFlowStatusGeoSvg(groupKey, 'bf-group-geo'))
+    hd.appendChild(geoWrap)
+    hd.appendChild(el('span', 'bf-detail-group-name', label))
+    hd.appendChild(el('span', 'bf-detail-group-sep', '·'))
+    hd.appendChild(el('span', 'bf-detail-group-count bf-tabular-nums', String(count)))
+    return hd
+  }
+
+  private resolveHonestPeerStatusLabel(
+    peerBot: FleetBotNode | undefined,
+    edgeState: BotState | null | undefined,
+    edgePaused: boolean | undefined,
+    itemTargetState: BotState | null | undefined,
+    msg: UiMessages
+  ): string {
+    if (peerBot?.paused || edgePaused) {
+      return msg.badgePaused
+    }
+    const state = peerBot?.state ?? edgeState ?? itemTargetState ?? 'idle'
+    if (state === 'needs_you' || state === 'running_needs_you') return msg.stateNodeNeedsYou
+    if (state === 'running') return msg.stateNodeRunning
+    if (state === 'waiting') return msg.stateNodeWaiting
+    if (state === 'error') return msg.stateNodeError
+    return msg.stateNodeIdle
   }
 
   private renderBody(bot: FleetBotNode, detail: FleetBotDetail | null): void {
@@ -2023,11 +2515,8 @@ export class CardDetailController {
       frag.appendChild(errBar)
     }
 
-    // Item 952 B.2: Redundant 52px 3-cell Stat Strip removed (counts integrated into segmented Tasks tab, freeing +56px)
-    const plan = detail ? computeDetailSectionPlan(detail, bot) : null
-
     // Anti-flicker skeleton only after 180ms if still loading
-    if (!detail || !plan) {
+    if (!detail) {
       if (this.state.skeletonVisible) {
         const skel = el('div', 'bf-detail-body-skel')
         skel.setAttribute('aria-busy', 'true')
@@ -2040,39 +2529,46 @@ export class CardDetailController {
       return
     }
 
-    if (plan.isEmptyStandby) {
-      frag.appendChild(el('div', 'bf-detail-empty', msg.detailEmptyStandby))
+    const plan = buildDetailTasksPlan(detail, bot)
+    const hasAnyContent = plan.totalTasksCount > 0 || plan.doneTotal > 0
+
+    if (!hasAnyContent) {
+      if (detail.state === 'just_finished') {
+        const doneRow = el('div', 'bf-detail-done-note')
+        doneRow.appendChild(createFlowStatusGeoSvg('done', 'bf-detail-section-icon bf-detail-icon--emerald'))
+        doneRow.appendChild(el('span', '', msg.detailJustFinishedNote))
+        frag.appendChild(doneRow)
+      } else {
+        frag.appendChild(el('div', 'bf-detail-empty', msg.detailEmptyStandby))
+      }
       body.replaceChildren(frag)
       this.syncBodyScrollFade()
       return
     }
 
-    if (plan.isJustFinishedOnly) {
-      const doneRow = el('div', 'bf-detail-done-note')
-      doneRow.appendChild(createCheckSvg('bf-detail-section-icon bf-detail-icon--emerald', false))
-      doneRow.appendChild(el('span', '', msg.detailJustFinishedNote))
-      frag.appendChild(doneRow)
-    }
-
-    const squadGraph = this.cb.getSquadGraph()
     const nowMs = Date.now()
 
-    for (const section of plan.sections) {
-      if (section === 'working') {
-        frag.appendChild(this.buildWorkingSection(bot, plan, msg))
-      } else if (section === 'waiting') {
-        frag.appendChild(this.buildWaitingSection(bot, detail, nowMs, msg))
-      } else if (section === 'needs_you') {
-        frag.appendChild(this.buildNeedsYouSection(bot, detail, msg))
-      } else if (section === 'collab') {
-        const collabEl = this.buildCollabSection(bot, detail, squadGraph, msg)
-        if (collabEl) frag.appendChild(collabEl)
-      } else if (section === 'planned') {
-        frag.appendChild(this.buildPlannedSection(bot, detail, plan, msg))
-      } else if (section === 'recent_completed') {
-        const recentEl = this.buildRecentCompletedSection(bot, detail, nowMs, msg)
-        if (recentEl) frag.appendChild(recentEl)
-      }
+    // Strict 7-group order: needs_you -> error -> running -> waiting -> planned_item -> automation -> done
+    if (plan.needsYouTotal > 0) {
+      frag.appendChild(this.buildNeedsYouGroup(bot, plan, msg))
+    }
+    if (plan.errorTotal > 0) {
+      frag.appendChild(this.buildErrorGroup(bot, plan, msg))
+    }
+    if (plan.runningTotal > 0) {
+      frag.appendChild(this.buildRunningGroup(bot, plan, msg))
+    }
+    if (plan.waitingTotal > 0) {
+      frag.appendChild(this.buildWaitingGroup(bot, detail, plan, nowMs, msg))
+    }
+    if (plan.plannedTotal > 0) {
+      frag.appendChild(this.buildPlannedGroup(bot, plan, msg))
+    }
+    if (plan.automationTotal > 0) {
+      frag.appendChild(this.buildAutomationGroup(bot, plan, msg))
+    }
+    if (plan.doneTotal > 0) {
+      frag.appendChild(this.buildDoneGroup(bot, plan, nowMs, msg))
     }
 
     body.replaceChildren(frag)
@@ -2122,10 +2618,16 @@ export class CardDetailController {
       return
     }
 
+    const effectiveExpandedLimit =
+      this.state.chatsQuery.trim().length === 0 &&
+      chatsData.openChats.length === this.state.chatsExpandedLimit + 1
+        ? this.state.chatsExpandedLimit + 1
+        : this.state.chatsExpandedLimit
+
     const selection = selectVisibleBotChats({
       openChats: chatsData.openChats,
       query: this.state.chatsQuery,
-      expandedLimit: this.state.chatsExpandedLimit
+      expandedLimit: effectiveExpandedLimit
     })
 
     if (selection.showFilterBar) {
@@ -2193,10 +2695,16 @@ export class CardDetailController {
     const isCvd = this.cb.isCvdTheme?.() ?? false
     const nowMs = Date.now()
 
+    const effectiveExpandedLimit =
+      this.state.chatsQuery.trim().length === 0 &&
+      chatsData.openChats.length === this.state.chatsExpandedLimit + 1
+        ? this.state.chatsExpandedLimit + 1
+        : this.state.chatsExpandedLimit
+
     const selection = selectVisibleBotChats({
       openChats: chatsData.openChats,
       query: this.state.chatsQuery,
-      expandedLimit: this.state.chatsExpandedLimit
+      expandedLimit: effectiveExpandedLimit
     })
 
     const canCloseChats = Boolean(chatsData.canCloseChats)
@@ -2283,7 +2791,13 @@ export class CardDetailController {
     }
 
     if (selection.items.length > 0) {
-      const openList = el('div', 'bf-chat-list')
+      const hasCollabPeers = selection.items.some(
+        (c) => c.source === 'collab' && Boolean(this.resolveCollabPeerBotForChat(bot, c))
+      )
+      const openList = el(
+        'div',
+        `bf-chat-list${hasCollabPeers ? ' has-collab-peers' : ''}`
+      )
       for (const chat of selection.items) {
         openList.appendChild(this.buildBotChatRow(bot, chat, nowMs, msg, isCvd, canCloseChats))
       }
@@ -2454,21 +2968,7 @@ export class CardDetailController {
   }
 
   private getChatStateCvdGlyph(state: BotChatState): string {
-    switch (state) {
-      case 'blocked':
-        return '▲'
-      case 'working':
-        return '●'
-      case 'waiting':
-        return '◆'
-      case 'unread':
-        return '■'
-      case 'ended':
-        return '◌'
-      case 'idle':
-      default:
-        return '○'
-    }
+    return getChatStateCvdGlyph(state)
   }
 
   private getChatStateLabel(state: BotChatState, msg: UiMessages): string {
@@ -2607,44 +3107,24 @@ export class CardDetailController {
       mainBtn.setAttribute('aria-label', `${displayTitle} (${stateLabel})`)
     }
 
-    const leadSlot = el('span', `bf-chat-lead-icon bf-chat-lead-icon--${chat.state}`)
-    leadSlot.setAttribute('aria-hidden', 'true')
-    if (isHomeChat) {
-      const homeOutcomeCls =
-        lastTurnOutcome === 'failure' || lastTurnOutcome === 'interruption'
-          ? ` bf-chat-icon--${lastTurnOutcome}`
-          : ''
-      leadSlot.appendChild(
-        createHomeChatSvg(`bf-chat-icon bf-chat-icon--home bf-chat-icon--${chat.state}${homeOutcomeCls}`)
-      )
-    } else if (chat.source === 'collab') {
-      const peerBot = this.resolveCollabPeerBotForChat(bot, chat)
-      if (peerBot) {
-        const av = el('span', 'bf-chat-peer-av')
-        av.dataset.avatarBot = peerBot.id
-        this.cb.populateAvatarSlot(av, peerBot)
-        leadSlot.appendChild(av)
-      } else {
-        leadSlot.appendChild(createReplyAssistSvg('bf-chat-icon bf-chat-icon--collab'))
-      }
-    } else if (chat.state === 'blocked') {
-      leadSlot.appendChild(createBellSvg('bf-chat-icon bf-chat-icon--blocked', false))
-    } else if (chat.state === 'working') {
-      leadSlot.appendChild(createGearSvg('bf-chat-icon bf-chat-icon--working'))
-    } else if (chat.state === 'waiting') {
-      leadSlot.appendChild(createHourglassSvg('bf-chat-icon bf-chat-icon--waiting', false))
-    } else if (chat.state === 'unread') {
-      leadSlot.appendChild(createCheckSvg('bf-chat-icon bf-chat-icon--unread', false))
-    } else if (lastTurnOutcome === 'failure') {
-      leadSlot.appendChild(createAlertTriangleSvg('bf-chat-icon bf-chat-icon--failure'))
-    } else if (lastTurnOutcome === 'interruption') {
-      leadSlot.appendChild(createStandbyIconSvg('bf-chat-icon bf-chat-icon--interruption'))
-    } else if (lastTurnOutcome === 'success') {
-      leadSlot.appendChild(createCheckSvg('bf-chat-icon bf-chat-icon--success', false))
-    } else {
-      leadSlot.appendChild(createChatBubbleSvg('bf-chat-icon bf-chat-icon--idle'))
-    }
-    mainBtn.appendChild(leadSlot)
+    // R3 Single-layer .bf-entity-badge (home 16x16/1.55 wireframe or chat), honest state never swallowed
+    const chatEntity: EntityBadgeKind = isHomeChat ? 'home' : 'chat'
+    const chatVisualState: DetailBadgeVisualState =
+      chat.state === 'blocked'
+        ? 'needs_you'
+        : chat.state === 'working'
+          ? 'running'
+          : chat.state === 'waiting'
+            ? 'waiting'
+            : chat.state === 'unread'
+              ? 'done_unread'
+              : lastTurnOutcome === 'failure'
+                ? 'done_failed'
+                : chat.closed || chat.state === 'ended'
+                  ? 'done_read'
+                  : 'idle'
+    const leadBadge = this.createDetailEntityBadge(chatEntity, chatVisualState, msg)
+    mainBtn.appendChild(leadBadge)
 
     const mid = el('div', 'bf-chat-mid')
     mid.appendChild(el('span', 'bf-chat-title', displayTitle))
@@ -2652,9 +3132,43 @@ export class CardDetailController {
     const cleanSummary =
       chat.summary && chat.summary.trim() !== displayTitle.trim() ? chat.summary.trim() : ''
     const relTime = formatRelativeTime(chat.lastActivityAt, nowMs, msg)
-    const hasMeta = Boolean(cleanSummary || relTime)
+
+    // R3 isomorphic geometric status mark at start of .bf-chat-meta for non-idle open chats
+    let metaStatusEl: HTMLElement | null = null
+    if (!chat.closed) {
+      if (chat.state === 'blocked') {
+        metaStatusEl = el('span', 'bf-chat-state-tag bf-chat-state-tag--blocked')
+        metaStatusEl.appendChild(createFlowStatusGeoSvg('needs_you', 'bf-chat-state-geo'))
+        metaStatusEl.appendChild(el('span', '', msg.detailChatsStateBlocked))
+      } else if (chat.state === 'working') {
+        metaStatusEl = el('span', 'bf-chat-state-tag bf-chat-state-tag--working')
+        metaStatusEl.appendChild(createFlowStatusGeoSvg('running', 'bf-chat-state-geo'))
+        metaStatusEl.appendChild(el('span', '', msg.stateNodeRunning))
+      } else if (chat.state === 'waiting') {
+        metaStatusEl = el('span', 'bf-chat-state-tag bf-chat-state-tag--waiting')
+        metaStatusEl.appendChild(createFlowStatusGeoSvg('waiting', 'bf-chat-state-geo'))
+        metaStatusEl.appendChild(el('span', '', msg.detailChatsStateWaiting))
+      } else if (chat.state === 'unread') {
+        metaStatusEl = el('span', 'bf-chat-state-tag bf-chat-state-tag--unread')
+        metaStatusEl.appendChild(createFlowStatusGeoSvg('done', 'bf-chat-state-geo'))
+        metaStatusEl.appendChild(el('span', '', msg.detailChatsStateUnread))
+      } else if (lastTurnOutcome === 'failure') {
+        metaStatusEl = el('span', 'bf-fail-badge bf-chat-fail-badge')
+        metaStatusEl.appendChild(createFlowStatusGeoSvg('error', 'bf-fail-geo'))
+        metaStatusEl.appendChild(el('span', '', msg.detailChatsLastTurnFailed))
+      } else if (lastTurnOutcome === 'interruption') {
+        metaStatusEl = el('span', 'bf-chat-state-tag bf-chat-state-tag--interruption')
+        metaStatusEl.appendChild(createFlowStatusGeoSvg('interruption', 'bf-chat-state-geo'))
+        metaStatusEl.appendChild(el('span', '', msg.detailChatsLastTurnInterrupted))
+      }
+    }
+
+    const hasMeta = Boolean(metaStatusEl || cleanSummary || relTime)
     if (hasMeta) {
       const meta = el('div', 'bf-chat-meta')
+      if (metaStatusEl) {
+        meta.appendChild(metaStatusEl)
+      }
       if (cleanSummary) {
         meta.appendChild(el('span', 'bf-chat-summary', cleanSummary))
       }
@@ -2665,10 +3179,25 @@ export class CardDetailController {
     }
     mainBtn.appendChild(mid)
 
+    // Right-aligned fixed trail column (optional collab peer avatar + always-visible arrow)
+    // preserves exact timestamp vertical alignment across all rows AND DOM order: badge < mid < peerAvatar
+    const trail = el('span', 'bf-chat-trail')
+    if (chat.source === 'collab') {
+      const peerBot = this.resolveCollabPeerBotForChat(bot, chat)
+      if (peerBot) {
+        const av = el('span', 'bf-chat-peer-av')
+        av.dataset.avatarBot = peerBot.id
+        av.title = peerBot.name
+        this.cb.populateAvatarSlot(av, peerBot)
+        trail.appendChild(av)
+      }
+    }
+
     const arrowGlyph = chat.closed ? '↺' : '↗'
     const arrow = el('span', 'bf-chat-arrow', isOpening ? '…' : arrowGlyph)
     arrow.setAttribute('aria-hidden', 'true')
-    mainBtn.appendChild(arrow)
+    trail.appendChild(arrow)
+    mainBtn.appendChild(trail)
 
     mainBtn.addEventListener('click', () => {
       if (hasActiveTextSelection()) return
@@ -3413,212 +3942,53 @@ export class CardDetailController {
     host.replaceChildren(bar)
   }
 
-  private buildWorkingSection(
+  private buildWorkerRow(
     bot: FleetBotNode,
-    plan: DetailSectionPlan,
+    wk: FleetWorkerNode,
+    visualState: 'needs_you' | 'error' | 'running' | 'waiting',
     msg: UiMessages
   ): HTMLElement {
-    const sec = el('section', 'bf-detail-section')
-    sec.setAttribute('aria-label', msg.detailSectionWorking)
+    const row = el('button', `bf-detail-row bf-detail-row--${wk.state}`)
+    row.type = 'button'
+    row.dataset.workerId = wk.id
+    row.appendChild(this.createDetailEntityBadge('worker', visualState, msg))
 
-    const tasks = plan.workingTasks
-    const visible = this.state.expandedWorking
-      ? tasks
-      : tasks.slice(0, plan.workingInitialLimit)
-
-    const list = el('div', 'bf-detail-list')
-    for (const task of visible) {
-      const row = el('button', `bf-detail-row bf-detail-row--${task.state}`)
-      row.type = 'button'
-      if (task.workerId) row.dataset.workerId = task.workerId
-      else if (task.itemUid) row.dataset.itemUid = task.itemUid
-      if (task.state === 'working') {
-        row.appendChild(createGearSvg('bf-detail-row-icon bf-detail-icon--blue'))
-      } else if (task.state === 'blocked') {
-        row.appendChild(createBellSvg('bf-detail-row-icon bf-detail-icon--amber', false))
-      } else if (task.state === 'failed') {
-        row.appendChild(createAlertTriangleSvg('bf-detail-row-icon bf-detail-icon--error'))
-      } else {
-        row.appendChild(createHourglassSvg('bf-detail-row-icon bf-detail-icon--waiting', false))
-      }
-
-      const textCol = el('div', 'bf-detail-row-text')
-      textCol.appendChild(el('span', 'bf-detail-row-title', task.title))
-      if (task.sublabel) {
-        textCol.appendChild(el('span', 'bf-detail-row-sub', task.sublabel))
-      }
-      row.appendChild(textCol)
-      row.appendChild(el('span', 'bf-detail-row-arrow', '↗'))
-
-      row.addEventListener('click', () => {
-        if (hasActiveTextSelection()) return
-        void this.runTaskFocusAndClose(() =>
-          task.kind === 'worker' && task.workerId
-            ? this.cb.onFocusWorker(bot.id, task.workerId)
-            : this.cb.onFocusNeedsYou(bot.id, task.itemUid, task.chatId)
-        )
-      })
-      list.appendChild(row)
+    const textCol = el('div', 'bf-detail-row-text')
+    const title = sanitizeDisplayTitle(wk.taskTitle || wk.name, wk.name)
+    textCol.appendChild(el('span', 'bf-detail-row-title', title))
+    const sub = formatDetailWorkerSubtitle(wk)
+    if (sub) {
+      textCol.appendChild(el('span', 'bf-detail-row-sub', sub))
     }
-    sec.appendChild(list)
+    row.appendChild(textCol)
+    row.appendChild(el('span', 'bf-detail-row-arrow', '↗'))
 
-    if (tasks.length > plan.workingInitialLimit) {
-      const restCount = tasks.length - plan.workingInitialLimit
-      const toggleLabel = this.state.expandedWorking
-        ? msg.detailCollapseList
-        : msg.detailExpandMore(restCount)
-      const toggle = el(
-        'button',
-        'bf-detail-expand-btn bf-tabular-nums',
-        this.state.expandedWorking ? '▴' : `▾ +${restCount}`
-      )
-      toggle.type = 'button'
-      toggle.title = toggleLabel
-      toggle.setAttribute('aria-label', toggleLabel)
-      toggle.addEventListener('click', () => {
-        this.state = { ...this.state, expandedWorking: !this.state.expandedWorking }
-        this.renderBody(bot, this.currentDetail)
-      })
-      sec.appendChild(toggle)
-    }
-
-    return sec
-  }
-
-  private buildWaitingSection(
-    bot: FleetBotNode,
-    detail: FleetBotDetail,
-    nowMs: number,
-    msg: UiMessages
-  ): HTMLElement {
-    const sec = el('section', 'bf-detail-section')
-    sec.setAttribute('aria-label', msg.detailSectionWaiting)
-
-    const list = el('div', 'bf-detail-list')
-    const outboundPending = detail.peerEdges.filter(
-      (e) => e.direction === 'outbound' && e.kind === 'pending'
-    )
-
-    if (detail.waitingItems.length > 0) {
-      for (const item of detail.waitingItems) {
-        list.appendChild(this.buildWaitingItemCard(bot, item, outboundPending, nowMs, msg))
-      }
-    } else {
-      // Pure peer-collab waiting (from orchestration inbox without bot item)
-      for (const edge of outboundPending) {
-        const peerBot = this.cb.getBotById(edge.peerBotId)
-        const synthetic: FleetWaitingDetailItem = {
-          uid: `peer-${edge.peerBotId}-${edge.targetChatId ?? ''}`,
-          number: null,
-          title: edge.topicShort || msg.squadSummaryLeadWaiting(edge.peerBotName),
-          waitText: edge.topicShort,
-          waitAt: null,
-          chatId: edge.targetChatId,
-          prLink: null,
-          targetPeerBotId: edge.peerBotId,
-          targetPeerBotName: edge.peerBotName,
-          targetPeerState: peerBot?.state ?? null
-        }
-        list.appendChild(this.buildWaitingItemCard(bot, synthetic, outboundPending, nowMs, msg))
-      }
-    }
-
-    sec.appendChild(list)
-    return sec
-  }
-
-  private buildWaitingItemCard(
-    bot: FleetBotNode,
-    item: FleetWaitingDetailItem,
-    outboundPending: readonly FleetPeerEdge[],
-    nowMs: number,
-    msg: UiMessages
-  ): HTMLElement {
-    const card = el('button', 'bf-detail-wait-card')
-    card.type = 'button'
-    card.dataset.itemUid = item.uid
-
-    const leftSlot = el('div', 'bf-detail-wait-avatar-wrap')
-    const peerBot = item.targetPeerBotId ? this.cb.getBotById(item.targetPeerBotId) : undefined
-    if (peerBot) {
-      const av = el('div', 'bf-detail-mini-avatar')
-      av.dataset.avatarBot = peerBot.id
-      this.cb.populateAvatarSlot(av, peerBot)
-      leftSlot.appendChild(av)
-
-      const peerState = item.targetPeerState ?? peerBot.state
-      const dotTone =
-        peerState === 'needs_you'
-          ? 'amber'
-          : peerState === 'running' || peerState === 'running_needs_you'
-            ? 'blue'
-            : peerState === 'waiting'
-              ? 'waiting'
-              : peerState === 'error'
-                ? 'error'
-                : 'emerald'
-      leftSlot.appendChild(el('span', `bf-detail-peer-dot bf-detail-peer-dot--${dotTone}`))
-    } else {
-      const hgWrap = el('div', 'bf-detail-wait-external-icon')
-      hgWrap.appendChild(createHourglassSvg('bf-detail-row-icon bf-detail-icon--waiting', false))
-      leftSlot.appendChild(hgWrap)
-    }
-    card.appendChild(leftSlot)
-
-    const mid = el('div', 'bf-detail-wait-mid')
-    const who = item.targetPeerBotName || msg.detailWaitingExternal
-    const relTime = formatRelativeTime(item.waitAt, nowMs, msg)
-    const metaRow = el('div', 'bf-detail-wait-meta')
-    metaRow.appendChild(el('span', 'bf-detail-wait-who', who))
-    if (relTime) {
-      metaRow.appendChild(el('span', 'bf-detail-wait-time', relTime))
-    }
-    mid.appendChild(metaRow)
-
-    const topicText = sanitizeDisplayTitle(item.title || item.waitText, who)
-    mid.appendChild(el('div', 'bf-detail-wait-topic', topicText))
-    card.appendChild(mid)
-    card.appendChild(el('span', 'bf-detail-row-arrow', '↗'))
-
-    card.addEventListener('click', () => {
+    row.addEventListener('click', () => {
       if (hasActiveTextSelection()) return
-      void this.runTaskFocusAndClose(() => {
-        if (item.targetPeerBotId) {
-          const edge = outboundPending.find((e) => e.peerBotId === item.targetPeerBotId)
-          return this.cb.onFocusPeerCollab(
-            item.targetPeerBotId,
-            edge?.targetChatId ?? item.chatId,
-            edge?.topicShort ?? item.title
-          )
-        }
-        return this.cb.onFocusNeedsYou(bot.id, item.uid, item.chatId)
-      })
+      void this.runTaskFocusAndClose(() => this.cb.onFocusWorker(bot.id, wk.id))
     })
-
-    return card
+    return row
   }
 
-  private buildNeedsYouSection(
+  private buildNeedsYouGroup(
     bot: FleetBotNode,
-    detail: FleetBotDetail,
+    plan: DetailTasksPlan,
     msg: UiMessages
   ): HTMLElement {
     const sec = el('section', 'bf-detail-section')
-    sec.setAttribute('aria-label', msg.detailSectionNeedsYou)
+    sec.setAttribute('aria-label', msg.stateNodeNeedsYou)
+    sec.appendChild(this.createDetailGroupHeader('needs_you', plan.needsYouTotal, msg))
 
     const nyStore = this.cb.nyReplyStore
     const list = el('div', 'bf-detail-list')
-    const totalCount = detail.needsYouItems.length
-    const visibleItems =
-      this.needsYouExpanded || totalCount <= 4
-        ? detail.needsYouItems
-        : detail.needsYouItems.slice(0, 4)
 
-    for (const ny of visibleItems) {
+    for (const ny of plan.needsYouItems) {
       const nyNumber = ny.number
       const nyEntry = nyStore && nyNumber !== null ? nyStore.getEntry(bot.id, nyNumber) : null
       const isDispatched = Boolean(nyEntry && nyEntry.phase === 'dispatched_waiting')
-      const isOpen = Boolean(nyStore && nyNumber !== null && nyStore.isOpen('drawer', bot.id, nyNumber))
+      const isOpen = Boolean(
+        nyStore && nyNumber !== null && nyStore.isOpen('drawer', bot.id, nyNumber)
+      )
       const hasDraft = Boolean(nyStore && nyNumber !== null && nyStore.hasDraft(bot.id, nyNumber))
       const nyRef: NeedsYouReplyItemRef | null =
         nyNumber !== null
@@ -3640,7 +4010,6 @@ export class CardDetailController {
       const content = el('div', 'bf-detail-ny-content')
       const cleanTitle = sanitizeDisplayTitle(ny.title)
       const titleRow = el('div', 'bf-detail-ny-title')
-      titleRow.appendChild(createBellSvg('bf-detail-ny-bell', false))
       titleRow.appendChild(el('span', '', cleanTitle))
       if (hasDraft && !isOpen) {
         const draftDot = el('span', 'bf-ny-draft-dot')
@@ -3648,7 +4017,7 @@ export class CardDetailController {
         titleRow.appendChild(draftDot)
       }
       content.appendChild(titleRow)
-      if (ny.question) {
+      if (ny.question && !nyStore && !ny.question.toLowerCase().includes(cleanTitle.toLowerCase())) {
         content.appendChild(el('div', 'bf-detail-ny-question', ny.question))
       }
 
@@ -3658,7 +4027,11 @@ export class CardDetailController {
         toggleBtn.setAttribute('data-ny-toggle', String(nyRef.itemNumber))
         toggleBtn.setAttribute('aria-expanded', String(isOpen))
         toggleBtn.title = isOpen ? msg.nyReplyCollapseTooltip : msg.nyReplyExpandTooltip
+        toggleBtn.appendChild(this.createDetailEntityBadge('item', 'needs_you', msg))
         toggleBtn.appendChild(content)
+        const chev = el('span', 'bf-detail-ny-chev', isOpen ? '▾' : '▸')
+        chev.setAttribute('aria-hidden', 'true')
+        toggleBtn.appendChild(chev)
         toggleBtn.addEventListener('click', (e) => {
           e.stopPropagation()
           if (hasActiveTextSelection()) return
@@ -3666,7 +4039,10 @@ export class CardDetailController {
         })
         head.appendChild(toggleBtn)
       } else {
-        head.appendChild(content)
+        const leadRow = el('div', 'bf-detail-ny-static')
+        leadRow.appendChild(this.createDetailEntityBadge('item', 'needs_you', msg))
+        leadRow.appendChild(content)
+        head.appendChild(leadRow)
       }
 
       const goBtn = el('button', 'bf-detail-ny-cta', '↗')
@@ -3716,146 +4092,260 @@ export class CardDetailController {
       list.appendChild(card)
     }
 
-    if (totalCount > 4) {
-      const remaining = totalCount - 4
-      const moreBtn = el(
-        'button',
-        'bf-detail-ny-expand-more bf-tabular-nums',
-        this.needsYouExpanded
-          ? msg.detailCollapseList
-          : `+${remaining} · ${msg.detailExpandMore(remaining)}`
-      )
-      moreBtn.type = 'button'
-      moreBtn.addEventListener('click', (e) => {
-        e.stopPropagation()
-        this.needsYouExpanded = !this.needsYouExpanded
-        this.renderBody(bot, detail)
-      })
-      list.appendChild(moreBtn)
+    for (const wk of plan.soloBlockedWorkers) {
+      list.appendChild(this.buildWorkerRow(bot, wk, 'needs_you', msg))
     }
 
     sec.appendChild(list)
     return sec
   }
 
-  private buildCollabSection(
+  private buildErrorGroup(
     bot: FleetBotNode,
-    detail: FleetBotDetail,
-    squadGraph: SquadGraph,
-    msg: UiMessages
-  ): HTMLElement | null {
-    const outbound = detail.peerEdges.filter((e) => e.direction === 'outbound')
-    const inbound = detail.peerEdges.filter((e) => e.direction === 'inbound')
-    if (outbound.length === 0 && inbound.length === 0) return null
-
-    const sec = el('section', 'bf-detail-section')
-    sec.setAttribute(
-      'aria-label',
-      outbound.length > 0 ? msg.detailSectionCollabLead : msg.detailSectionCollabHelper
-    )
-
-    // Lead Bot -> Helper Bot avatar capsules
-    if (outbound.length > 0) {
-      const chips = el('div', 'bf-detail-helper-chips')
-      const seenHelpers = new Set<string>()
-      for (const edge of outbound) {
-        if (seenHelpers.has(edge.peerBotId)) continue
-        seenHelpers.add(edge.peerBotId)
-        const helperBot = this.cb.getBotById(edge.peerBotId)
-        const chip = el('button', `bf-detail-helper-chip${edge.kind === 'pending' ? ' is-pending' : ''}`)
-        chip.type = 'button'
-        chip.title = msg.cardCollabOutbound(edge.peerBotName, edge.topicShort)
-        chip.setAttribute('aria-label', msg.cardCollabOutbound(edge.peerBotName, edge.topicShort))
-        chip.appendChild(createHourglassSvg('bf-detail-chip-dir', false))
-        if (helperBot) {
-          const av = el('span', 'bf-detail-chip-avatar')
-          av.dataset.avatarBot = helperBot.id
-          this.cb.populateAvatarSlot(av, helperBot)
-          chip.appendChild(av)
-        }
-        chip.appendChild(el('span', 'bf-detail-chip-name', shortenPeerBotName(edge.peerBotName)))
-        chip.addEventListener('click', () => {
-          void this.runTaskFocusAndClose(() =>
-            this.cb.onFocusPeerCollab(edge.peerBotId, edge.targetChatId, edge.topicShort)
-          )
-        })
-        chips.appendChild(chip)
-      }
-      sec.appendChild(chips)
-    }
-
-    // Helper Bot -> Many-to-many Lead Bot support list
-    if (inbound.length > 0) {
-      const list = el('div', 'bf-detail-list')
-      const isCvd = this.cb.isCvdTheme?.() ?? false
-      for (const edge of inbound.slice(0, 6)) {
-        const leadBot = this.cb.getBotById(edge.peerBotId)
-        const slot: SquadColorSlot = squadGraph.leadColorSlotById.get(edge.peerBotId) ?? 0
-        const row = el('button', 'bf-detail-lead-row')
-        row.type = 'button'
-        row.title = msg.cardCollabInbound(edge.peerBotName, edge.topicShort)
-        row.setAttribute('aria-label', msg.cardCollabInbound(edge.peerBotName, edge.topicShort))
-        row.appendChild(createReplyAssistSvg('bf-detail-lead-dir'))
-
-        if (isCvd) {
-          row.appendChild(
-            el(
-              'span',
-              `bf-squad-cvd-glyph bf-squad-fg--${slot}`,
-              `${SQUAD_CVD_SHAPES[slot]} ${SQUAD_CVD_TAGS[slot]}`
-            )
-          )
-        }
-        if (leadBot) {
-          const av = el('span', 'bf-detail-mini-avatar')
-          av.dataset.avatarBot = leadBot.id
-          this.cb.populateAvatarSlot(av, leadBot)
-          row.appendChild(av)
-        }
-        const info = el('div', 'bf-detail-row-text')
-        info.appendChild(el('span', 'bf-detail-row-title', edge.peerBotName))
-        if (edge.topicShort) {
-          info.appendChild(el('span', 'bf-detail-row-sub', edge.topicShort))
-        }
-        row.appendChild(info)
-        row.appendChild(el('span', 'bf-detail-row-arrow', '↗'))
-        row.addEventListener('click', () => {
-          if (hasActiveTextSelection()) return
-          void this.runTaskFocusAndClose(() =>
-            this.cb.onFocusPeerCollab(bot.id, edge.targetChatId, edge.topicShort)
-          )
-        })
-        list.appendChild(row)
-      }
-      sec.appendChild(list)
-    }
-
-    return sec
-  }
-
-  private buildPlannedSection(
-    bot: FleetBotNode,
-    detail: FleetBotDetail,
-    plan: DetailSectionPlan,
+    plan: DetailTasksPlan,
     msg: UiMessages
   ): HTMLElement {
     const sec = el('section', 'bf-detail-section')
-    sec.setAttribute('aria-label', msg.detailSectionPlanned)
-
-    const items = detail.plannedItems
-    const visible = this.state.expandedPlanned
-      ? items
-      : items.slice(0, plan.plannedInitialLimit)
+    sec.setAttribute('aria-label', msg.stateNodeError)
+    sec.appendChild(this.createDetailGroupHeader('error', plan.errorTotal, msg))
 
     const list = el('div', 'bf-detail-list')
+    for (const wk of plan.failedWorkers) {
+      list.appendChild(this.buildWorkerRow(bot, wk, 'error', msg))
+    }
+    sec.appendChild(list)
+    return sec
+  }
+
+  private buildRunningGroup(
+    bot: FleetBotNode,
+    plan: DetailTasksPlan,
+    msg: UiMessages
+  ): HTMLElement {
+    const sec = el('section', 'bf-detail-section')
+    sec.setAttribute('aria-label', msg.stateNodeRunning)
+    sec.appendChild(this.createDetailGroupHeader('running', plan.runningTotal, msg))
+
+    const list = el('div', 'bf-detail-list')
+
+    for (const wk of plan.workingWorkers) {
+      list.appendChild(this.buildWorkerRow(bot, wk, 'running', msg))
+    }
+
+    for (const item of plan.inProgressItems) {
+      const row = el('button', 'bf-detail-row bf-detail-row--working')
+      row.type = 'button'
+      row.dataset.itemUid = item.uid
+      row.appendChild(this.createDetailEntityBadge('item', 'running', msg))
+
+      const textCol = el('div', 'bf-detail-row-text')
+      textCol.appendChild(el('span', 'bf-detail-row-title', sanitizeDisplayTitle(item.title)))
+      if (item.prLink?.label) {
+        textCol.appendChild(el('span', 'bf-detail-row-sub', item.prLink.label))
+      }
+      row.appendChild(textCol)
+      row.appendChild(el('span', 'bf-detail-row-arrow', '↗'))
+      row.addEventListener('click', () => {
+        if (hasActiveTextSelection()) return
+        void this.runTaskFocusAndClose(() =>
+          this.cb.onFocusNeedsYou(bot.id, item.uid, item.chatId)
+        )
+      })
+      list.appendChild(row)
+    }
+
+    // Inbound pending edges at end of Running (blue-framed chat badge + assisting Lead Bot subtitle)
+    for (const edge of plan.inboundPendingEdges) {
+      const leadBot = this.cb.getBotById(edge.peerBotId)
+      const assistLabel = msg.cardCollabInbound(edge.peerBotName, '')
+      const row = el('button', 'bf-detail-row bf-detail-row--inbound')
+      row.type = 'button'
+      row.title = msg.cardCollabInbound(edge.peerBotName, edge.topicShort)
+      row.setAttribute('aria-label', msg.cardCollabInbound(edge.peerBotName, edge.topicShort))
+      row.appendChild(this.createDetailEntityBadge('chat', 'running', msg))
+
+      const textCol = el('div', 'bf-detail-row-text')
+      textCol.appendChild(
+        el('span', 'bf-detail-row-title', sanitizeDisplayTitle(edge.topicShort, assistLabel))
+      )
+      textCol.appendChild(el('span', 'bf-detail-row-sub', assistLabel))
+      row.appendChild(textCol)
+
+      if (leadBot) {
+        const av = el('span', 'bf-detail-mini-avatar')
+        av.dataset.avatarBot = leadBot.id
+        av.title = leadBot.name
+        this.cb.populateAvatarSlot(av, leadBot)
+        row.appendChild(av)
+      }
+      row.appendChild(el('span', 'bf-detail-row-arrow', '↗'))
+      row.addEventListener('click', () => {
+        if (hasActiveTextSelection()) return
+        void this.runTaskFocusAndClose(() =>
+          this.cb.onFocusPeerCollab(bot.id, edge.targetChatId, edge.topicShort)
+        )
+      })
+      list.appendChild(row)
+    }
+
+    sec.appendChild(list)
+    return sec
+  }
+
+  private buildWaitingGroup(
+    bot: FleetBotNode,
+    detail: FleetBotDetail,
+    plan: DetailTasksPlan,
+    nowMs: number,
+    msg: UiMessages
+  ): HTMLElement {
+    const sec = el('section', 'bf-detail-section')
+    sec.setAttribute('aria-label', msg.stateNodeWaiting)
+    sec.appendChild(this.createDetailGroupHeader('waiting', plan.waitingTotal, msg))
+
+    const list = el('div', 'bf-detail-list')
+    const outboundPending = detail.peerEdges.filter(
+      (e) => e.direction === 'outbound' && e.kind === 'pending'
+    )
+
+    for (const wk of plan.waitingWorkers) {
+      list.appendChild(this.buildWorkerRow(bot, wk, 'waiting', msg))
+    }
+
+    for (const item of plan.waitingItems) {
+      const peerBot = item.targetPeerBotId ? this.cb.getBotById(item.targetPeerBotId) : undefined
+      const matchedEdge = item.targetPeerBotId
+        ? outboundPending.find(
+            (e) =>
+              e.peerBotId === item.targetPeerBotId &&
+              (!item.chatId || !e.targetChatId || e.targetChatId === item.chatId)
+          )
+        : undefined
+      const peerName = item.targetPeerBotName || peerBot?.name || null
+      const peerStatusText = peerName
+        ? this.resolveHonestPeerStatusLabel(
+            peerBot,
+            matchedEdge?.peerState,
+            matchedEdge?.peerPaused,
+            item.targetPeerState,
+            msg
+          )
+        : null
+      const relTime = formatRelativeTime(item.waitAt, nowMs, msg)
+      const subParts = [
+        peerName ? `${peerName} · ${peerStatusText}` : msg.detailWaitingExternal,
+        relTime
+      ].filter(Boolean)
+
+      const row = el('button', 'bf-detail-row bf-detail-row--waiting')
+      row.type = 'button'
+      row.dataset.itemUid = item.uid
+      row.appendChild(this.createDetailEntityBadge('item', 'waiting', msg))
+
+      const textCol = el('div', 'bf-detail-row-text')
+      const titleText = sanitizeDisplayTitle(
+        item.title || item.waitText,
+        peerName || msg.detailWaitingExternal
+      )
+      textCol.appendChild(el('span', 'bf-detail-row-title', titleText))
+      textCol.appendChild(el('span', 'bf-detail-row-sub bf-tabular-nums', subParts.join(' · ')))
+      row.appendChild(textCol)
+
+      if (peerBot) {
+        const av = el('span', 'bf-detail-mini-avatar')
+        av.dataset.avatarBot = peerBot.id
+        av.title = peerBot.name
+        this.cb.populateAvatarSlot(av, peerBot)
+        row.appendChild(av)
+      }
+      row.appendChild(el('span', 'bf-detail-row-arrow', '↗'))
+
+      row.addEventListener('click', () => {
+        if (hasActiveTextSelection()) return
+        void this.runTaskFocusAndClose(() => {
+          if (item.targetPeerBotId) {
+            return this.cb.onFocusPeerCollab(
+              item.targetPeerBotId,
+              matchedEdge?.targetChatId ?? item.chatId,
+              matchedEdge?.topicShort ?? item.title
+            )
+          }
+          return this.cb.onFocusNeedsYou(bot.id, item.uid, item.chatId)
+        })
+      })
+      list.appendChild(row)
+    }
+
+    // Uncovered outbound pending edges (never swallowed when waitingItems is non-empty)
+    for (const edge of plan.uncoveredOutboundPendingEdges) {
+      const peerBot = this.cb.getBotById(edge.peerBotId)
+      const peerStatusText = this.resolveHonestPeerStatusLabel(
+        peerBot,
+        edge.peerState,
+        edge.peerPaused,
+        null,
+        msg
+      )
+      const row = el('button', 'bf-detail-row bf-detail-row--waiting')
+      row.type = 'button'
+      row.title = msg.cardCollabOutbound(edge.peerBotName, edge.topicShort)
+      row.setAttribute('aria-label', msg.cardCollabOutbound(edge.peerBotName, edge.topicShort))
+      row.appendChild(this.createDetailEntityBadge('chat', 'waiting', msg))
+
+      const textCol = el('div', 'bf-detail-row-text')
+      const titleText = sanitizeDisplayTitle(
+        edge.topicShort,
+        msg.cardCollabOutbound(edge.peerBotName, '')
+      )
+      textCol.appendChild(el('span', 'bf-detail-row-title', titleText))
+      textCol.appendChild(
+        el('span', 'bf-detail-row-sub', `${edge.peerBotName} · ${peerStatusText}`)
+      )
+      row.appendChild(textCol)
+
+      if (peerBot) {
+        const av = el('span', 'bf-detail-mini-avatar')
+        av.dataset.avatarBot = peerBot.id
+        av.title = peerBot.name
+        this.cb.populateAvatarSlot(av, peerBot)
+        row.appendChild(av)
+      }
+      row.appendChild(el('span', 'bf-detail-row-arrow', '↗'))
+
+      row.addEventListener('click', () => {
+        if (hasActiveTextSelection()) return
+        void this.runTaskFocusAndClose(() =>
+          this.cb.onFocusPeerCollab(edge.peerBotId, edge.targetChatId, edge.topicShort)
+        )
+      })
+      list.appendChild(row)
+    }
+
+    sec.appendChild(list)
+    return sec
+  }
+
+  private buildPlannedGroup(
+    bot: FleetBotNode,
+    plan: DetailTasksPlan,
+    msg: UiMessages
+  ): HTMLElement {
+    const sec = el('section', 'bf-detail-section')
+    sec.setAttribute('aria-label', msg.flowGroupPlannedItems)
+    sec.appendChild(this.createDetailGroupHeader('planned_item', plan.plannedTotal, msg))
+
+    const { visible, hiddenCount } = sliceLowPriority(plan.plannedItems, this.state.expandedPlanned)
+    const list = el('div', 'bf-detail-list')
+
     for (const item of visible) {
       const row = el('button', 'bf-detail-row bf-detail-row--planned')
       row.type = 'button'
       row.dataset.itemUid = item.uid
-      row.appendChild(createPlannedSvg('bf-detail-row-icon bf-detail-icon--planned'))
+      row.appendChild(this.createDetailEntityBadge('item', 'planned', msg))
       const textCol = el('div', 'bf-detail-row-text')
       textCol.appendChild(el('span', 'bf-detail-row-title', sanitizeDisplayTitle(item.title)))
       row.appendChild(textCol)
+      row.appendChild(el('span', 'bf-detail-row-arrow', '↗'))
       row.addEventListener('click', () => {
         if (hasActiveTextSelection()) return
         void this.runTaskFocusAndClose(() =>
@@ -3868,8 +4358,8 @@ export class CardDetailController {
     }
     sec.appendChild(list)
 
-    if (items.length > plan.plannedInitialLimit) {
-      const rest = items.length - plan.plannedInitialLimit
+    if (hiddenCount > 0 || (this.state.expandedPlanned && plan.plannedTotal > LOW_PRIORITY_ORPHAN_THRESHOLD)) {
+      const rest = plan.plannedTotal - LOW_PRIORITY_INITIAL_LIMIT
       const toggleLabel = this.state.expandedPlanned
         ? msg.detailCollapseList
         : msg.detailExpandMore(rest)
@@ -3891,49 +4381,123 @@ export class CardDetailController {
     return sec
   }
 
-  private buildRecentCompletedSection(
+  private buildAutomationGroup(
     bot: FleetBotNode,
-    detail: FleetBotDetail,
+    plan: DetailTasksPlan,
+    msg: UiMessages
+  ): HTMLElement {
+    const sec = el('section', 'bf-detail-section')
+    sec.setAttribute('aria-label', msg.flowGroupAutomations)
+    sec.appendChild(this.createDetailGroupHeader('automation', plan.automationTotal, msg))
+
+    const { visible, hiddenCount } = sliceLowPriority(
+      plan.automations,
+      this.state.expandedAutomations
+    )
+    const list = el('div', 'bf-detail-list')
+
+    for (const auto of visible) {
+      const entity: EntityBadgeKind = auto.kind === 'event' ? 'event' : 'schedule'
+      const rawSchedule = auto.scheduleLabel?.trim() ?? ''
+      const humanSchedule = formatAutomationScheduleLabel(auto.kind, rawSchedule, msg)
+
+      const row = el('button', 'bf-detail-row bf-detail-row--automation')
+      row.type = 'button'
+      row.dataset.automationId = auto.id
+      row.appendChild(this.createDetailEntityBadge(entity, 'armed', msg, rawSchedule))
+
+      const textCol = el('div', 'bf-detail-row-text')
+      textCol.appendChild(el('span', 'bf-detail-row-title', sanitizeDisplayTitle(auto.name)))
+      const subEl = el('span', 'bf-detail-row-sub', humanSchedule)
+      if (rawSchedule) {
+        subEl.title = rawSchedule
+      }
+      textCol.appendChild(subEl)
+      row.appendChild(textCol)
+      row.appendChild(el('span', 'bf-detail-row-arrow', '↗'))
+      row.addEventListener('click', () => {
+        if (hasActiveTextSelection()) return
+        void this.runTaskFocusAndClose(() => this.cb.onFocusBot(bot))
+      })
+      list.appendChild(row)
+    }
+    sec.appendChild(list)
+
+    if (
+      hiddenCount > 0 ||
+      (this.state.expandedAutomations && plan.automationTotal > LOW_PRIORITY_ORPHAN_THRESHOLD)
+    ) {
+      const rest = plan.automationTotal - LOW_PRIORITY_INITIAL_LIMIT
+      const toggleLabel = this.state.expandedAutomations
+        ? msg.detailCollapseList
+        : msg.detailExpandMore(rest)
+      const toggle = el(
+        'button',
+        'bf-detail-expand-btn bf-tabular-nums',
+        this.state.expandedAutomations ? '▴' : `▾ +${rest}`
+      )
+      toggle.type = 'button'
+      toggle.title = toggleLabel
+      toggle.setAttribute('aria-label', toggleLabel)
+      toggle.addEventListener('click', () => {
+        this.state = { ...this.state, expandedAutomations: !this.state.expandedAutomations }
+        this.renderBody(bot, this.currentDetail)
+      })
+      sec.appendChild(toggle)
+    }
+
+    return sec
+  }
+
+  private buildDoneGroup(
+    bot: FleetBotNode,
+    plan: DetailTasksPlan,
     nowMs: number,
     msg: UiMessages
-  ): HTMLElement | null {
-    const items = (detail.recentCompletions ?? []).slice(0, 5)
-    if (items.length === 0) return null
-
+  ): HTMLElement {
     const sec = el('section', 'bf-detail-section bf-detail-section--recent')
     sec.setAttribute('aria-label', msg.detailSectionRecentCompleted)
+    sec.appendChild(this.createDetailGroupHeader('done', plan.doneTotal, msg))
 
+    const { visible, hiddenCount } = sliceLowPriority(plan.recentCompletions, this.state.expandedDone)
     const list = el('div', 'bf-detail-list')
-    const isCvd = this.cb.isCvdTheme?.() ?? false
-    for (const item of items) {
+
+    for (const item of visible) {
+      const isFailed = item.outcome === 'failed'
       const isUnread = item.readAt === null
+      const visualState: DetailBadgeVisualState = isFailed
+        ? 'done_failed'
+        : isUnread
+          ? 'done_unread'
+          : 'done_read'
+      const entity: EntityBadgeKind =
+        item.origin === 'worker' ? 'worker' : item.origin === 'item' ? 'item' : 'chat'
+
       const rowWrap = el(
         'div',
-        `bf-detail-recent-item${isUnread ? ' is-unread' : ' is-read'}`
+        `bf-detail-recent-item${isFailed ? ' is-failed' : isUnread ? ' is-unread' : ' is-read'}`
       )
       const rowBtn = el('button', 'bf-detail-row bf-detail-row--recent')
       rowBtn.type = 'button'
-
-      if (isCvd) {
-        rowBtn.appendChild(
-          el(
-            'span',
-            `bf-detail-recent-glyph${isUnread ? ' is-unread' : ' is-read'}`,
-            '✓'
-          )
-        )
-      } else {
-        rowBtn.appendChild(
-          el('span', `bf-detail-recent-dot${isUnread ? ' is-unread' : ' is-read'}`)
-        )
-      }
+      rowBtn.appendChild(this.createDetailEntityBadge(entity, visualState, msg))
 
       const textCol = el('div', 'bf-detail-row-text')
       const summary = sanitizeDisplayTitle(item.summary, msg.receiptFallbackSummary)
-      textCol.appendChild(el('span', 'bf-detail-row-title', summary))
+      const titleLine = el('span', 'bf-detail-row-title')
+      titleLine.appendChild(document.createTextNode(summary))
+      if (isFailed) {
+        const failPill = el('span', 'bf-fail-badge')
+        failPill.appendChild(createFlowStatusGeoSvg('error', 'bf-fail-geo'))
+        failPill.appendChild(el('span', '', msg.flowVisualStateFailed))
+        titleLine.appendChild(failPill)
+      }
+      textCol.appendChild(titleLine)
+
       const rel = formatRelativeTime(item.completedAt, nowMs, msg)
-      if (rel) {
-        textCol.appendChild(el('span', 'bf-detail-row-sub bf-tabular-nums', rel))
+      const branch = formatBranchLabel(item.branch)
+      const subParts = [branch ? `⎇ ${branch}` : '', rel].filter(Boolean)
+      if (subParts.length > 0) {
+        textCol.appendChild(el('span', 'bf-detail-row-sub bf-tabular-nums', subParts.join(' · ')))
       }
       rowBtn.appendChild(textCol)
       rowBtn.appendChild(el('span', 'bf-detail-row-arrow', '↗'))
@@ -3961,6 +4525,30 @@ export class CardDetailController {
     }
 
     sec.appendChild(list)
+
+    if (
+      hiddenCount > 0 ||
+      (this.state.expandedDone && plan.doneTotal > LOW_PRIORITY_ORPHAN_THRESHOLD)
+    ) {
+      const rest = plan.doneTotal - LOW_PRIORITY_INITIAL_LIMIT
+      const toggleLabel = this.state.expandedDone
+        ? msg.detailCollapseList
+        : msg.detailExpandMore(rest)
+      const toggle = el(
+        'button',
+        'bf-detail-expand-btn bf-tabular-nums',
+        this.state.expandedDone ? '▴' : `▾ +${rest}`
+      )
+      toggle.type = 'button'
+      toggle.title = toggleLabel
+      toggle.setAttribute('aria-label', toggleLabel)
+      toggle.addEventListener('click', () => {
+        this.state = { ...this.state, expandedDone: !this.state.expandedDone }
+        this.renderBody(bot, this.currentDetail)
+      })
+      sec.appendChild(toggle)
+    }
+
     return sec
   }
 
@@ -3975,32 +4563,5 @@ export class CardDetailController {
     }
     const closeBtn = backFace.querySelector<HTMLElement>('.bf-detail-flip-btn')
     ;(closeBtn ?? backFace).focus()
-  }
-
-  private renderFooter(bot: FleetBotNode, _detail: FleetBotDetail | null): void {
-    const footer = this.footerEl
-    if (!footer) return
-    const { msg } = this.cb.getLocaleAndMsg()
-    const isChatsTab = this.state.activeTab === 'chats'
-
-    footer.className = `bf-detail-footer${isChatsTab ? ' is-chats-tab' : ''}`
-    const frag = document.createDocumentFragment()
-
-    // On Chats tab, row #1 IS Main Chat; omit duplicate primary CTA to save vertical space
-    if (!isChatsTab) {
-      const homeBtn = el('button', 'bf-detail-cta-primary')
-      homeBtn.type = 'button'
-      homeBtn.title = msg.detailCtaHomeChat
-      homeBtn.setAttribute('aria-label', msg.detailCtaHomeChat)
-      homeBtn.appendChild(createHomeChatSvg('bf-detail-cta-svg'))
-      homeBtn.appendChild(el('span', '', `${msg.detailChatsSourceHome} ↗`))
-      homeBtn.addEventListener('click', () => {
-        void this.runTaskFocusAndClose(() => this.cb.onFocusBot(bot))
-      })
-      frag.appendChild(homeBtn)
-    }
-
-    footer.hidden = isChatsTab
-    footer.replaceChildren(frag)
   }
 }

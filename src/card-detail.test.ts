@@ -484,20 +484,20 @@ describe('card-detail: dynamic Stat Strip, Planned promotion, FLIP geometry, Esc
     assert.equal(formatRelativeTime(now - 3 * 3600_000, now, getMessages('zh-CN')), '3 小时前')
   })
 
-  it('clamps centered back-card dimensions to min(viewport-28, 304) x min(viewport-24, 560) with true vertical centering and uniform FLIP transform', () => {
+  it('clamps centered back-card dimensions to R3 responsive width (280..380) x min(viewport-24, 600) with true vertical centering and uniform FLIP transform', () => {
     const r340 = computeDetailCardRect(340, 540)
-    assert.equal(r340.w, 304)
+    assert.equal(r340.w, 324)
     assert.equal(r340.h, 516)
-    assert.equal(r340.x, 18)
+    assert.equal(r340.x, 8)
     assert.equal(r340.y, 12)
 
     const r780 = computeDetailCardRect(380, 780)
-    assert.equal(r780.w, 304)
-    assert.equal(r780.h, 560)
-    assert.equal(r780.y, 110)
+    assert.equal(r780.w, 356)
+    assert.equal(r780.h, 600)
+    assert.equal(r780.y, 90)
 
     const rNarrow = computeDetailCardRect(290, 420)
-    assert.equal(rNarrow.w, 262)
+    assert.equal(rNarrow.w, 280)
     assert.equal(rNarrow.h, 396)
 
     const tf = computeFlipTransform({ x: 16, y: 180, w: 76, h: 110 }, r340)
@@ -592,8 +592,8 @@ describe('card-detail: dynamic Stat Strip, Planned promotion, FLIP geometry, Esc
       await new Promise((r) => setTimeout(r, 15))
       assert.equal(ctrl.getState().loadState, 'error')
       assert.ok(
-        host.querySelector('.bf-detail-cta-primary'),
-        'Main Chat primary CTA must remain mounted during degraded RPC error state'
+        host.querySelector('.bf-detail-home-cta'),
+        'Main Chat header CTA must remain mounted during degraded RPC error state'
       )
 
       // Retry button recovers cleanly
@@ -625,11 +625,11 @@ describe('card-detail: dynamic Stat Strip, Planned promotion, FLIP geometry, Esc
       assert.equal(originCard.classList.contains('is-ghost-slot'), false)
       assert.equal(originCard.focused, true, 'Focus must restore to exact original front card')
 
-      // Primary Main Chat CTA works and auto-closes flat drawer
+      // Header Main Chat CTA works and auto-closes flat drawer
       ctrl.open(bot, originCard as unknown as HTMLElement)
       await new Promise((r) => setTimeout(r, 15))
-      const homeBtn = host.querySelector('.bf-detail-cta-primary')
-      assert.ok(homeBtn, 'Main Chat primary CTA must remain mounted')
+      const homeBtn = host.querySelector('.bf-detail-home-cta')
+      assert.ok(homeBtn, 'Main Chat header CTA must remain mounted')
       homeBtn!.dispatchClick()
       await new Promise((r) => setTimeout(r, 180))
       assert.equal(focusedHomeCount, 1)

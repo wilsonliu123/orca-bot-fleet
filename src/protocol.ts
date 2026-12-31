@@ -291,6 +291,8 @@ export interface FleetPeerEdge {
   updatedAt?: number | null
   sourceChatId?: string | null
   sourceDispatchId?: string | null
+  peerState?: BotState | null
+  peerPaused?: boolean
 }
 
 export interface FleetWaitingDetailItem {
@@ -328,6 +330,7 @@ export interface FleetBotDetail {
   plannedItems: FleetDetailItem[]
   peerEdges: FleetPeerEdge[]
   recentCompletions?: FleetRecentCompletion[]
+  automations?: FleetAutomationItem[]
   generatedAt: number
   error?: string
 }
