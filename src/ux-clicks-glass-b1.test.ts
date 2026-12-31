@@ -3009,7 +3009,7 @@ describe('Block B: Glass light field, reduced-transparency solid fallback, zero 
     assert.equal(manifest.manifestVersion, 2)
     assert.equal(manifest.pluginApi, 1)
     assert.equal(manifest.id, 'bot-fleet')
-    assert.equal(manifest.version, '0.13.1')
+    assert.match(manifest.version, /^\d+\.\d+\.\d+$/)
     assert.equal(manifest.main, 'src/worker.ts')
     assert.deepEqual(
       manifest.capabilities.map((c) => c.kind),

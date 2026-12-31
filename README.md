@@ -6,21 +6,21 @@ A lightweight, zero-dependency **Orca** plugin that brings all your local Bots i
 
 ## Screenshots
 
-> All screenshots below are rendered from the live `v0.13.1` single unified view on a neutral weekday clock using **100% sanitized fictional demo data** (zero real user, repository, or Bot data).
+> All screenshots below are rendered from the live `v0.13.2` single unified view on a neutral weekday clock using **100% sanitized fictional demo data** (zero real user, repository, or Bot data).
 
 ### 1. Unified Flow-Top / List-Bottom View (`Liquid Glass · Dark`)
 
-![Unified Flow-Top / List-Bottom view in Liquid Glass Dark showing top CNC lifecycle status flow, draggable 38:62 chamfer seam, expanded inline Needs You decision card, sticky state group headers, and R3 5-entity wireframe task badges](docs/screenshots/unified-flow-dark.png)
+![Unified Flow-Top / List-Bottom view in Liquid Glass Dark showing ambient top deck light field, explicit topbar theme icon, draggable 38:62 chamfer seam, expanded inline Needs You decision card, sticky state group headers, and R3 5-entity wireframe task badges](docs/screenshots/unified-flow-dark.png)
 
 ### 2. Cross-Bot Live Ball Ownership & Optical Station Detent (`Liquid Glass · Dark`)
 
-![Unified Flow-Top / List-Bottom view focused on Working station with downward optical detent, R3 5-entity wireframe badges, branch subtitles, and 3-track Task/Initiator/Holding catalog with live multi-bot jump pills](docs/screenshots/unified-flow-collab.png)
+![Unified Flow-Top / List-Bottom view focused on Working station with ambient light field, downward optical detent, R3 5-entity wireframe badges, one-click task row jumps, and 3-track Task/Initiator/Holding catalog with live multi-bot jump pills](docs/screenshots/unified-flow-collab.png)
 
-### 3. Daylight `Liquid Glass · Light` & Flat Detail Drawer (`Tasks | Chats`)
+### 3. Daylight `Liquid Glass · Light` & R3 Flat Detail Drawer (`Tasks | Chats`)
 
-| Daylight `Liquid Glass · Light` (Zero Dark Blocks) | Flat Detail Drawer (`Tasks \| Chats`) |
+| Daylight `Liquid Glass · Light` (Zero Dark Blocks) | R3 Flat Detail Drawer (`Tasks \| Chats`) |
 | :---: | :---: |
-| ![Unified Flow-Top / List-Bottom view in Daylight Liquid Glass Light showing frosted light surfaces, CNC lifecycle flow, inline Needs You reply, and R3 sticky task groups](docs/screenshots/unified-flow-light.png) | ![Flat Detail Drawer open over the unified view showing live Bot chats, protected active channels, and one-click idle chat cleanup](docs/screenshots/detail-drawer.png) |
+| ![Unified Flow-Top / List-Bottom view in Daylight Liquid Glass Light showing multi-source porcelain ambient light field, explicit theme icon, CNC lifecycle flow, inline Needs You reply, and solid white R3 sticky task groups](docs/screenshots/unified-flow-light.png) | ![R3 Flat Detail Drawer open over the unified view showing header main-chat shortcut, 5-entity wireframe Tasks & Chats alignment, protected active channels, and one-click idle chat cleanup](docs/screenshots/detail-drawer.png) |
 
 ### 4. Built-In Optical Themes (`340px` Compact Sidebar)
 
@@ -30,24 +30,24 @@ A lightweight, zero-dependency **Orca** plugin that brings all your local Bots i
 
 ---
 
-## Highlights (`v0.13.1`)
+## Highlights (`v0.13.2`)
 
 - **Unified Flow-Top / List-Bottom Single View (`5 → 1` Convergence) & R3 Minimalist Task List**
-  - **Top CNC Lifecycle Status Flow (Single Visual Filter)**: Row 1 traces the primary spine (`Planned → Working → Done | Standby`), while Row 2 surfaces live exception detours (`Needs You`, `Waiting`, `Error`) enforcing **1 Bot = 1 Token** (`running_needs_you` docks in `Needs You` with an active running indicator). On calm days when exceptions are `0`, Row 2 smoothly collapses into a compact dimple strip. Clicking any station or Bot token locks the bottom list with an optical downward detent—eliminating duplicate topbar filter chips and secondary tab bars.
+  - **Top CNC Lifecycle Status Flow (Single Visual Filter) & Liquid Glass Light Field**: Row 1 traces the primary spine (`Planned → Working → Done | Standby`), while Row 2 surfaces live exception detours (`Needs You`, `Waiting`, `Error`) enforcing **1 Bot = 1 Token** (`running_needs_you` docks in `Needs You` with an active running indicator). `Liquid Glass · Light` and `Liquid Glass · Dark` feature a multi-source pure-CSS ambient light field on the top deck (keeping the lower task catalog 100% solid and degrading cleanly under `prefers-reduced-transparency: reduce`). Clicking any station or Bot token locks the bottom list with an optical downward detent—eliminating duplicate topbar filter chips and secondary tab bars.
   - **Draggable 38:62 CNC Chamfer Seam**: Drag via pointer or adjust with keyboard arrows (`20%–56%`, persisted in `storage:own` under `fleet.flowSplitRatio.v1`), or double-click to reset to `38:62`.
-  - **R3 Minimalist 5-Entity Wireframe Badges, Sticky State Groups & Humanized Subtitles**: Replaces raw status dots with 5 pure rounded wireframe entity badges (`Worker`, `Work item`, `Bot chat`, `Event trigger`, `Scheduled run`), organizes rows under 5 fixed-order sticky group headers (`Error → Working → Waiting → Planned items → Automations & schedules`) with unified `Working` heartbeat and geometric status markers matching the top CNC flow, formats worker branches cleanly (`⎇ <branch>`) and humanizes cron/webhook/one-time automation schedules across all 11 built-in Orca UI locales, and labels failed `Done` deliveries with a non-color `Failed` pill.
+  - **R3 Minimalist 5-Entity Wireframe Badges, 1-Click Jumps & Humanized Subtitles**: Replaces raw status dots with pure rounded wireframe entity badges (`Worker`, `Work item`, `Bot chat`, `Event trigger`, `Scheduled run`), organizes rows under 5 fixed-order sticky group headers (`Error → Working → Waiting → Planned items → Automations & schedules`) with unified `Working` heartbeat, enables 1-click primary task row jumps, clickable `Initiator` origin links, `+N` overflow popovers, and a conditional single-bot idle-chat action button (`Chats`), formats worker branches cleanly (`⎇ <branch>`) and humanizes cron/webhook/one-time automation schedules across all 11 built-in Orca UI locales, and labels failed `Done` deliveries with a non-color `Failed` pill.
   - **Full-Width 3-Track Swiss Task Catalog (`Task | Initiator | Holding · Jump`)**: Uses strong-evidence originator attribution (`sourceChatId` / `sourceDispatchId`) to separate task origin from real-time ball holders, exposing live `↗` jump pills and `+N ▾` overflow popovers for parallel cross-bot handoffs alongside a top `Cross-Bot` filter toggle.
-  - **Inline `Needs you` Decision Replies**: Pending owner decisions expand directly inside the lower pane (and inside the Detail Drawer `Tasks` tab) with single/multi-select options, recommended badges, multi-question progress, custom override, optional attached notes, free-text mode, 2-step attachment confirmation, optimistic `dispatched_waiting` lock, and lit `Needs You → Working` return grooves—powered by on-demand `fleet.itemDetail` and safe `fleet.replyNeedsYou` RPCs with **0 new permissions**.
+  - **Inline `Needs you` Decision Replies**: Pending owner decisions expand directly inside the lower pane (and inside the Detail Drawer `Tasks` tab) with single/multi-select options, recommended badges, multi-question progress, custom override, optional attached notes, free-text mode, universal `Cmd/Ctrl+Enter` submission, unread dot on unviewed attachment capsules, 2-step attachment confirmation, optimistic `dispatched_waiting` lock, and lit `Needs You → Working` return grooves—powered by on-demand `fleet.itemDetail` and safe `fleet.replyNeedsYou` RPCs with **0 new permissions**.
   - **Completed Deliveries & Standby Ready Index**: Merges 30-second `just_finished` highlights into the `Done` station with a live countdown ring while retaining delivered items in the collapsible `Done` list (with built-in `Mark all read`, blank-row fallback protection, cross-chat isolation, and same-chat turn deduplication). Selecting `Standby` opens a ready index sorted by 24-hour completions with direct Chat and Detail triggers.
-  - **Ultra-Clean 38px Topbar & Live Whisper Pill**: Displays `Bot Fleet`, a cold-start-honest live state transition Whisper pill (`fleet.stateHistory`), and strictly 2 right icon controls (`Search` and `⋯` Theme switcher).
+  - **Ultra-Clean 38px Topbar & Explicit Theme Icon**: Displays `Bot Fleet`, a cold-start-honest live state transition Whisper pill (`fleet.stateHistory`), and strictly 2 right icon controls (`Search` and an explicit active-theme icon switching all 5 optical themes).
 
 - **Main-Window Bottom Status Bar Capsule (`0` New Permissions)**
   - **Semantic Priority Capsule (P0–P8)**: Always-visible status bar capsule (`contributes.statusBarItems` + `contributes.commands`) showing the highest-priority fleet state with coexisting micro-counts, low-key standby presence, paused-Bot state sync, and full 11-locale localization.
   - **Smart One-Click Routing**: Clicking during urgent states jumps directly into the most urgent `Needs you` Bot conversation; clicking when idle idempotently opens or focuses the Bot Fleet panel without accidentally closing the right sidebar.
   - **3-Layer Hidden-Period Power Guardrails**: Drops periodic 25s polling to `0` while the panel is closed, enforces single-concurrency exponential backoff, and refreshes only changed target Bots.
 
-- **Flat Detail Drawer (`Tasks | Chats`) & Orca `1.4.327` Alignment**
-  - **Flat Detail Drawer**: Inspect a Bot's full task queue, answer inline `Needs you` items, switch directly to any open Home/Side/Collab chat window, close individual idle chats, or run one-click oldest-100 pure-idle chat cleanup (`orca bot chats close`) with strict protection of active, unread, and Home chats.
+- **R3 Flat Detail Drawer (`Tasks | Chats`) & Orca `1.4.327` Alignment**
+  - **R3 Flat Detail Drawer**: 100% aligned with R3 5-entity wireframe badges (`Home`, `Worker`, `Work item`, `Bot chat`, `Event trigger`, `Scheduled run`) and grouped hierarchy across both `Tasks` and `Chats` tabs, featuring a direct Header main-chat shortcut, zero residual collab hourglasses or ghost waiting states after collaboration settlement, 0-extra-CLI cold automations cache warmup, inline `Needs you` replies, live Home/Side/Collab chat switching, single idle chat close, one-click oldest-100 pure-idle chat cleanup (`orca bot chats close`) with strict protection of active, unread, and Home chats, and a zero-blur pure `#000000` backdrop scrim in `Color-Safe AAA` (CVD).
   - **Orca `1.4.327` (Host API `1.10`) Compatibility**: Single-hop `bot item show --after` pagination, `worker-list --terminal-state active`, `api.minor >= 10` gate for `agents.list({ workspaceId })` preserving `>=1.4.259` compatibility, bridged-tab `tab-closed` recognition, and zero-extra-CLI `lastTurn` / `paused` / `chats.count` sync.
 
 - **5 Optical Themes & 11 Auto-Following Locales**
@@ -124,7 +124,7 @@ orca plugin validate .
 # Run static plugin checks
 orca plugin check .
 
-# Run all 343 unit & integration tests across 31 test files
+# Run all 383 unit & integration tests across 33 test files
 orca plugin test .
 
 # Hot-reload the running local development plugin
@@ -137,7 +137,7 @@ orca plugin dev reload .
 orca-plugin.json                # Manifest v2 (id: bot-fleet, trusted-worker, 4 capabilities, statusBarItems, 0 settings)
 LICENSE                         # MIT License
 assets/                         # Orca Community Directory listing assets (icon + 1600×1000 single-view showcases)
-docs/screenshots/               # Sanitized v0.13.1 unified-view showcase screenshots for README
+docs/screenshots/               # Sanitized v0.13.2 unified-view showcase screenshots for README
 src/
   worker.ts                     # FleetEngine: 3-layer pipeline, IPC handlers, focus routing, status bar controller
   status-bar.ts                 # Bottom status bar capsule model (P0–P8 priority, 11 locales, click routing, hidden-period throttling)
@@ -151,7 +151,7 @@ src/
   needs-you-reply.ts            # On-demand itemDetail parser, versioned cache & safe replyNeedsYou backend logic
   avatars.ts                    # Safe local avatar & native Orca mascot loader (jail/size/magic-bytes/SVG)
   protocol.ts                   # Shared types, theme/split-ratio validation & RPC contracts
-  *.test.ts                     # 343 unit & integration tests across 31 test files
+  *.test.ts                     # 383 unit & integration tests across 33 test files
   panel/
     index.html                  # Standalone panel entry
     app.ts                      # Topbar (Whisper pill, Search, 5-theme menu), UnifiedFlowStage host, Detail Drawer & Toast
