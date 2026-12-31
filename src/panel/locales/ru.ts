@@ -429,5 +429,6 @@ export const ru: UiMessages = {
   flowGroupPlannedItems: 'Запланированные задачи',
   flowGroupAutomations: 'Автоматизации и расписания',
   flowVisualStateArmed: 'Готов к запуску',
-  flowVisualStateFailed: 'Сбой'
+  flowVisualStateFailed: 'Сбой',
+  flowIdleChatsBtn: (count) => `Неактивные чаты ${count}`
 }

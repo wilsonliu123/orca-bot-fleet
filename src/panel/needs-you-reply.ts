@@ -1059,6 +1059,16 @@ export class NeedsYouReplyPanel {
     this.el.addEventListener('click', (e) => {
       e.stopPropagation()
     })
+    this.el.addEventListener('keydown', (ev) => {
+      const keyEv = ev as KeyboardEvent
+      if (keyEv.key !== 'Enter' || !(keyEv.metaKey || keyEv.ctrlKey)) return
+      const entry = this.store.getEntry(this.ref.botId, this.ref.itemNumber)
+      if (!entry || !canSubmitEntry(entry)) return
+      if (entry.phase === 'submitting' || entry.phase === 'dispatched_waiting') return
+      keyEv.preventDefault()
+      keyEv.stopPropagation()
+      void this.store.submit(this.ref.botId, this.ref.itemNumber)
+    })
     this.sync()
   }
 
@@ -1347,6 +1357,11 @@ export class NeedsYouReplyPanel {
       attBtn.appendChild(createAttachmentSvg('bf-ny-att-svg'))
       const labelText = this.msg.nyReplyAttachmentCapsule(attCount)
       attBtn.appendChild(el('span', 'bf-ny-att-label', labelText))
+      if (!entry.draft.attachmentViewed) {
+        const unreadDot = el('span', 'bf-ny-att-unread-dot')
+        unreadDot.setAttribute('aria-hidden', 'true')
+        attBtn.appendChild(unreadDot)
+      }
       attBtn.title = labelText
       attBtn.addEventListener('click', (e) => {
         e.stopPropagation()
@@ -1567,14 +1582,6 @@ export class NeedsYouReplyPanel {
       ta.maxLength = MAX_CUSTOM_TEXT_LEN
       ta.addEventListener('input', () => {
         this.store.setCustomText(this.ref.botId, this.ref.itemNumber, ta.value)
-      })
-      ta.addEventListener('keydown', (ev) => {
-        const keyEv = ev as KeyboardEvent
-        if (keyEv.key === 'Enter' && (keyEv.metaKey || keyEv.ctrlKey)) {
-          keyEv.preventDefault()
-          keyEv.stopPropagation()
-          void this.store.submit(this.ref.botId, this.ref.itemNumber)
-        }
       })
     }
     ta.placeholder = placeholder

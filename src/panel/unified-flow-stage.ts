@@ -1,6 +1,7 @@
 import {
   type BotState,
   DEFAULT_FLOW_SPLIT_RATIO,
+  type FleetBotChatsResponse,
   type FleetBotNode,
   type FleetKanbanDataResponse,
   type FleetNeedsYouItem,
@@ -69,7 +70,9 @@ export interface UnifiedFlowStageCallbacks {
   fetchKanbanData: (input?: { includeAutomations?: boolean }) => Promise<FleetKanbanDataResponse>
   fetchFlowSplitRatio: () => Promise<{ ok: boolean; ratio: number }>
   persistFlowSplitRatio: (ratio: number) => Promise<{ ok: boolean; ratio: number }>
+  fetchBotChats?: (botId: string) => Promise<FleetBotChatsResponse>
   onFocusBot: (bot: FleetBotNode) => void
+  onFocusBotChat?: (botId: string, chatId: string) => void
   onFocusWorker: (botId: string, workerId: string) => void
   onFocusNeedsYou: (botId: string, itemUid?: string, chatId?: string | null) => void
   onFocusPeerCollab: (
@@ -137,6 +140,27 @@ interface UnifiedTaskRow {
 
 function appendAll(parent: Node, ...children: Node[]): void {
   for (const child of children) parent.appendChild(child)
+}
+
+function hasNonEmptySelection(): boolean {
+  if (typeof window === 'undefined' || typeof window.getSelection !== 'function') return false
+  const sel = window.getSelection()
+  return Boolean(sel && sel.toString().length > 0)
+}
+
+function countIdleClosableChats(res: FleetBotChatsResponse | null | undefined): number {
+  if (!res || !res.ok || !Array.isArray(res.openChats)) return 0
+  return res.openChats.filter(
+    (c) =>
+      !c.closed &&
+      !c.home &&
+      !(typeof c.homeOf === 'string' && c.homeOf.trim().length > 0) &&
+      c.state === 'idle'
+  ).length
+}
+
+function escapeAttrSelector(val: string): string {
+  return val.replace(/\\/g, '\\\\').replace(/"/g, '\\"')
 }
 
 function el<K extends keyof HTMLElementTagNameMap>(
@@ -478,6 +502,10 @@ export class UnifiedFlowStageController {
   private whisperOpen = false
   private plusPopStation: FlowStationKey | null = null
   private narrowTrayStation: FlowStationKey | null = null
+  private rowOverflowMenu: { rowId: string; kind: 'holders' | 'workers' } | null = null
+  private idleChatsCountByBotId = new Map<string, number>()
+  private idleChatsSeqByBotId = new Map<string, number>()
+  private idleChatsInFlight = new Set<string>()
 
   private stateHistory: FleetStateHistoryResponse = {
     transitions: [],
@@ -575,6 +603,10 @@ export class UnifiedFlowStageController {
         this.plusPopStation = null
         this.renderCurrent()
       }
+      if (this.rowOverflowMenu && (!target || !target.closest('.bf-ball-more-wrap'))) {
+        this.rowOverflowMenu = null
+        this.renderCurrent()
+      }
     }
 
     this.bindSplitterEvents()
@@ -628,7 +660,15 @@ export class UnifiedFlowStageController {
     this.scope = { kind: 'bot', value: botId }
     this.narrowTrayStation = null
     this.plusPopStation = null
+    this.rowOverflowMenu = null
     this.renderCurrent()
+  }
+
+  invalidateBotIdleChats(botId: string): void {
+    this.idleChatsSeqByBotId.delete(botId)
+    if (!this.disposed && this.lastInput && this.scope.kind === 'bot' && this.scope.value === botId) {
+      this.hydrateBotIdleChatsIfNeeded(botId, this.lastInput.seq)
+    }
   }
 
   update(input: UnifiedFlowStageUpdateInput): void {
@@ -761,6 +801,7 @@ export class UnifiedFlowStageController {
       row.addEventListener('click', (e) => {
         e.stopPropagation()
         this.whisperOpen = false
+        this.rowOverflowMenu = null
         this.scope = { kind: 'bot', value: tr.botId }
         this.cb.onWhisperStateChanged?.()
         this.renderCurrent()
@@ -787,6 +828,17 @@ export class UnifiedFlowStageController {
         `[data-flow-plus-btn="${prevStation}"]`
       )
       btn?.focus?.()
+      return true
+    }
+    if (this.rowOverflowMenu !== null) {
+      const prev = this.rowOverflowMenu
+      this.rowOverflowMenu = null
+      this.renderCurrent()
+      const attr = prev.kind === 'holders' ? 'data-flow-holders-more' : 'data-flow-workers-more'
+      const trigger = this.listPaneEl.querySelector<HTMLElement>(
+        `[data-flow-task-row="${escapeAttrSelector(prev.rowId)}"] [${attr}="1"]`
+      )
+      trigger?.focus?.()
       return true
     }
     if (this.scope.kind !== 'all' || this.narrowTrayStation !== null) {
@@ -1026,8 +1078,32 @@ export class UnifiedFlowStageController {
     this.flowWideEl.style.setProperty('--bf-calm-gap', `${calmGap}px`)
   }
 
+  private hydrateBotIdleChatsIfNeeded(botId: string, reqSeq: number): void {
+    if (!this.cb.fetchBotChats || this.disposed) return
+    if (this.idleChatsSeqByBotId.get(botId) === reqSeq) return
+    if (this.idleChatsInFlight.has(botId)) return
+    this.idleChatsInFlight.add(botId)
+    void this.cb
+      .fetchBotChats(botId)
+      .then((res) => {
+        if (this.disposed) return
+        const count = countIdleClosableChats(res)
+        const prev = this.idleChatsCountByBotId.get(botId)
+        this.idleChatsCountByBotId.set(botId, count)
+        this.idleChatsSeqByBotId.set(botId, reqSeq)
+        if (prev !== count && this.scope.kind === 'bot' && this.scope.value === botId) {
+          this.renderCurrent()
+        }
+      })
+      .catch(() => {})
+      .finally(() => {
+        this.idleChatsInFlight.delete(botId)
+      })
+  }
+
   private setScope(kind: UnifiedFlowScope['kind'], value: string | null): void {
     this.plusPopStation = null
+    this.rowOverflowMenu = null
     if (this.scope.kind === kind && this.scope.value === value && kind !== 'all') {
       this.scope = { kind: 'all', value: null }
       this.narrowTrayStation = null
@@ -1142,6 +1218,9 @@ export class UnifiedFlowStageController {
     this.renderTopFlow(buckets, plannedCount, doneCount, allDetoursCalm, input)
     this.drawCncGrooves(input.bots)
     this.updateSeamDetent(input.bots)
+    if (this.scope.kind === 'bot' && this.scope.value) {
+      this.hydrateBotIdleChatsIfNeeded(this.scope.value, input.seq)
+    }
     this.renderListPane(buckets, taskRows, input)
   }
 
@@ -2042,6 +2121,21 @@ export class UnifiedFlowStageController {
         chatBtn.dataset.flowOpenChat = bot.id
         chatBtn.addEventListener('click', () => this.cb.onFocusBot(bot))
 
+        const idleChatsCount = this.idleChatsCountByBotId.get(bot.id) ?? 0
+        if (idleChatsCount > 0) {
+          const idleBtn = el(
+            'button',
+            'bf-btn-sm bf-tabular-nums',
+            msg.flowIdleChatsBtn(idleChatsCount)
+          )
+          idleBtn.type = 'button'
+          idleBtn.dataset.flowIdleChats = '1'
+          idleBtn.addEventListener('click', () =>
+            this.cb.onOpenBotDetail(bot, idleBtn, { initialTab: 'chats' })
+          )
+          tools.appendChild(idleBtn)
+        }
+
         const detBtn = el('button', 'bf-btn-sm', `❐ ${msg.flowDetailBtn}`)
         detBtn.type = 'button'
         detBtn.dataset.flowOpenDetail = bot.id
@@ -2244,6 +2338,24 @@ export class UnifiedFlowStageController {
     return card
   }
 
+  private triggerRowPrimaryJump(row: UnifiedTaskRow): void {
+    if (row.workers.length > 0) {
+      this.cb.onFocusWorker(row.originBot.id, row.workers[0].id)
+      return
+    }
+    if (row.peerHolders.length > 0) {
+      const edge = row.peerHolders[0]
+      this.cb.onFocusPeerCollab(edge.peerBotId, edge.targetChatId, edge.topicShort)
+      return
+    }
+    const dedicatedChatId = row.card?.item?.chatId?.trim() || null
+    if (dedicatedChatId && this.cb.onFocusBotChat) {
+      this.cb.onFocusBotChat(row.originBot.id, dedicatedChatId)
+      return
+    }
+    this.cb.onFocusBot(row.originBot)
+  }
+
   private buildSwissTaskTable(
     rows: readonly UnifiedTaskRow[],
     input: UnifiedFlowStageUpdateInput
@@ -2290,8 +2402,10 @@ export class UnifiedFlowStageController {
       }
 
       for (const row of group.rows) {
-        const tr = el('div', 'bf-t-row')
+        const tr = el('div', 'bf-t-row is-clickable')
         tr.dataset.flowTaskRow = row.id
+        tr.setAttribute('role', 'button')
+        tr.tabIndex = 0
 
         const taskCol = el('div', 'bf-t-task')
         const entity = resolveTaskRowEntity(row)
@@ -2320,7 +2434,16 @@ export class UnifiedFlowStageController {
         }
         appendAll(taskCol, badge, textCol)
 
-        const originCol = el('div', 'bf-t-origin', row.originBot.name)
+        const originCol = el('div', 'bf-t-origin')
+        const originBtn = el('button', 'bf-origin-link', row.originBot.name)
+        originBtn.type = 'button'
+        originBtn.dataset.flowOriginFilter = row.originBot.id
+        originBtn.title = row.originBot.name
+        originBtn.addEventListener('click', (e) => {
+          e.stopPropagation()
+          this.setScope('bot', row.originBot.id)
+        })
+        originCol.appendChild(originBtn)
 
         const ballCol = el('div', 'bf-t-ball')
         if (row.peerHolders.length > 0) {
@@ -2335,7 +2458,48 @@ export class UnifiedFlowStageController {
             ballCol.appendChild(jBtn)
           }
           if (row.peerHolders.length > 2) {
-            ballCol.appendChild(el('span', 'bf-t-sub', `+${row.peerHolders.length - 2}`))
+            const remaining = row.peerHolders.slice(2)
+            const isMenuOpen =
+              this.rowOverflowMenu?.rowId === row.id && this.rowOverflowMenu.kind === 'holders'
+            const wrap = el('span', 'bf-ball-more-wrap')
+            const moreBtn = el(
+              'button',
+              `bf-ball-btn bf-ball-more-btn${isMenuOpen ? ' is-open' : ''}`,
+              `+${remaining.length}`
+            )
+            moreBtn.type = 'button'
+            moreBtn.dataset.flowHoldersMore = '1'
+            moreBtn.setAttribute('aria-haspopup', 'menu')
+            moreBtn.setAttribute('aria-expanded', String(isMenuOpen))
+            moreBtn.addEventListener('click', (e) => {
+              e.stopPropagation()
+              const nextOpen = !isMenuOpen
+              moreBtn.setAttribute('aria-expanded', String(nextOpen))
+              this.plusPopStation = null
+              this.rowOverflowMenu = nextOpen ? { rowId: row.id, kind: 'holders' } : null
+              this.renderCurrent()
+            })
+            wrap.appendChild(moreBtn)
+            if (isMenuOpen) {
+              const menu = el('div', 'bf-ball-more-menu')
+              menu.setAttribute('role', 'menu')
+              menu.addEventListener('click', (e) => e.stopPropagation())
+              for (const edge of remaining) {
+                const itemBtn = el('button', 'bf-ball-more-item', `${edge.peerBotName} ↗`)
+                itemBtn.type = 'button'
+                itemBtn.setAttribute('role', 'menuitem')
+                itemBtn.dataset.flowHolderJump = edge.peerBotId
+                itemBtn.addEventListener('click', (e) => {
+                  e.stopPropagation()
+                  this.rowOverflowMenu = null
+                  this.renderCurrent()
+                  this.cb.onFocusPeerCollab(edge.peerBotId, edge.targetChatId, edge.topicShort)
+                })
+                menu.appendChild(itemBtn)
+              }
+              wrap.appendChild(menu)
+            }
+            ballCol.appendChild(wrap)
           }
         } else if (row.workers.length > 0) {
           const wk = row.workers[0]
@@ -2347,18 +2511,82 @@ export class UnifiedFlowStageController {
             this.cb.onFocusWorker(row.originBot.id, wk.id)
           })
           ballCol.appendChild(wBtn)
+          if (row.workers.length > 1) {
+            const remaining = row.workers.slice(1)
+            const isMenuOpen =
+              this.rowOverflowMenu?.rowId === row.id && this.rowOverflowMenu.kind === 'workers'
+            const wrap = el('span', 'bf-ball-more-wrap')
+            const moreBtn = el(
+              'button',
+              `bf-ball-btn bf-ball-more-btn${isMenuOpen ? ' is-open' : ''}`,
+              `+${remaining.length}`
+            )
+            moreBtn.type = 'button'
+            moreBtn.dataset.flowWorkersMore = '1'
+            moreBtn.setAttribute('aria-haspopup', 'menu')
+            moreBtn.setAttribute('aria-expanded', String(isMenuOpen))
+            moreBtn.addEventListener('click', (e) => {
+              e.stopPropagation()
+              const nextOpen = !isMenuOpen
+              moreBtn.setAttribute('aria-expanded', String(nextOpen))
+              this.plusPopStation = null
+              this.rowOverflowMenu = nextOpen ? { rowId: row.id, kind: 'workers' } : null
+              this.renderCurrent()
+            })
+            wrap.appendChild(moreBtn)
+            if (isMenuOpen) {
+              const menu = el('div', 'bf-ball-more-menu')
+              menu.setAttribute('role', 'menu')
+              menu.addEventListener('click', (e) => e.stopPropagation())
+              for (const extraWk of remaining) {
+                const itemBtn = el('button', 'bf-ball-more-item', `${extraWk.name} ↗`)
+                itemBtn.type = 'button'
+                itemBtn.setAttribute('role', 'menuitem')
+                itemBtn.dataset.flowWorkerJump = extraWk.id
+                itemBtn.addEventListener('click', (e) => {
+                  e.stopPropagation()
+                  this.rowOverflowMenu = null
+                  this.renderCurrent()
+                  this.cb.onFocusWorker(row.originBot.id, extraWk.id)
+                })
+                menu.appendChild(itemBtn)
+              }
+              wrap.appendChild(menu)
+            }
+            ballCol.appendChild(wrap)
+          }
         } else {
           const selfBtn = el('button', 'bf-ball-btn', `${row.originBot.name} ↗`)
           selfBtn.type = 'button'
           selfBtn.dataset.flowOpenChat = row.originBot.id
           selfBtn.addEventListener('click', (e) => {
             e.stopPropagation()
-            this.cb.onFocusBot(row.originBot)
+            const dedicatedChatId = row.card?.item?.chatId?.trim() || null
+            if (dedicatedChatId && this.cb.onFocusBotChat) {
+              this.cb.onFocusBotChat(row.originBot.id, dedicatedChatId)
+            } else {
+              this.cb.onFocusBot(row.originBot)
+            }
           })
           ballCol.appendChild(selfBtn)
         }
 
         appendAll(tr, taskCol, originCol, ballCol)
+        tr.addEventListener('click', (e) => {
+          if (hasNonEmptySelection()) return
+          const target = e.target as HTMLElement | null
+          if (target && target !== tr && target.closest('button, a, input, textarea, [role="menu"]')) {
+            return
+          }
+          this.triggerRowPrimaryJump(row)
+        })
+        tr.addEventListener('keydown', (e) => {
+          const ke = e as KeyboardEvent
+          if (ke.target === tr && (ke.key === 'Enter' || ke.key === ' ')) {
+            ke.preventDefault()
+            this.triggerRowPrimaryJump(row)
+          }
+        })
         tbl.appendChild(tr)
       }
     }
@@ -2446,14 +2674,6 @@ export class UnifiedFlowStageController {
       )
 
       const ballCol = el('div', 'bf-t-ball')
-      const chatBtn = el('button', 'bf-btn-sm', `${msg.stateSheetOpenChat} ↗`)
-      chatBtn.type = 'button'
-      chatBtn.dataset.flowOpenChat = bot.id
-      chatBtn.addEventListener('click', (e) => {
-        e.stopPropagation()
-        this.cb.onFocusBot(bot)
-      })
-
       const detBtn = el('button', 'bf-btn-sm', `${msg.flowDetailBtn} ❐`)
       detBtn.type = 'button'
       detBtn.dataset.flowOpenDetail = bot.id
@@ -2462,14 +2682,17 @@ export class UnifiedFlowStageController {
         this.cb.onOpenBotDetail(bot, detBtn)
       })
 
-      appendAll(ballCol, chatBtn, detBtn)
+      ballCol.appendChild(detBtn)
       appendAll(tr, taskCol, originCol, ballCol)
-      tr.addEventListener('click', () => this.setScope('bot', bot.id))
+      tr.addEventListener('click', () => {
+        if (hasNonEmptySelection()) return
+        this.cb.onFocusBot(bot)
+      })
       tr.addEventListener('keydown', (e) => {
         const ke = e as KeyboardEvent
         if (ke.target === tr && (ke.key === 'Enter' || ke.key === ' ')) {
           ke.preventDefault()
-          this.setScope('bot', bot.id)
+          this.cb.onFocusBot(bot)
         }
       })
       tbl.appendChild(tr)
@@ -2549,7 +2772,10 @@ export class UnifiedFlowStageController {
       timeCol.appendChild(el('span', 'bf-t-sub', formatRelativeTime(comp.completedAt, now, msg)))
 
       appendAll(tr, taskCol, originCol, timeCol)
-      tr.addEventListener('click', () => this.cb.onFocusCompletion(comp.id))
+      tr.addEventListener('click', () => {
+        if (hasNonEmptySelection()) return
+        this.cb.onFocusCompletion(comp.id)
+      })
       tr.addEventListener('keydown', (e) => {
         const ke = e as KeyboardEvent
         if (ke.key === 'Enter' || ke.key === ' ') {

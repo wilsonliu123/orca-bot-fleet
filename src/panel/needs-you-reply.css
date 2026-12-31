@@ -531,6 +531,14 @@ html[data-bf-theme="cvd"] .bf-ny-panel--flow {
   white-space: nowrap;
 }
 
+.bf-ny-att-unread-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+  flex: 0 0 6px;
+  background: var(--bf-ny-accent, #f59e0b);
+}
+
 /* Questions & Options */
 .bf-ny-question-block {
   display: flex;

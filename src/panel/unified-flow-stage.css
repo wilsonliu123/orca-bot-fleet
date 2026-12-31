@@ -109,12 +109,14 @@ html.light:not([data-bf-theme]) {
   --uf-idle-bg: #edf2f8;
 }
 
-/* Light Theme 3: Glass-Light (100% Cool Porcelain Aluminum + White, Zero Dark Blocks) */
+/* Light Theme 3: Glass-Light (100% Cool Porcelain Ambient Light Field + Solid White List) */
 html[data-bf-theme="glass-light"] {
   --uf-l0: #eaf2fb;
   --uf-deck-chassis:
-    repeating-linear-gradient(90deg, rgba(30, 64, 115, 0.014) 0 1px, transparent 1px 3px),
-    radial-gradient(ellipse 90% 80% at 50% 0%, #f7fbff 0%, #edf4fc 76%);
+    radial-gradient(ellipse 64% 88% at 14% 12%, rgba(56, 189, 248, 0.24) 0%, rgba(56, 189, 248, 0) 64%),
+    radial-gradient(ellipse 58% 82% at 86% 18%, rgba(167, 139, 250, 0.20) 0%, rgba(167, 139, 250, 0) 62%),
+    radial-gradient(ellipse 72% 68% at 52% 96%, rgba(125, 211, 252, 0.16) 0%, rgba(125, 211, 252, 0) 68%),
+    linear-gradient(180deg, #f5f9ff 0%, #eaf2fc 100%);
   --uf-well: #ffffff;
   --uf-well-inner: #f2f7fe;
   --uf-well-shadow: inset 0 1.5px 4px rgba(30, 64, 115, 0.07), 0 1px 3px rgba(30, 64, 115, 0.06);
@@ -161,12 +163,14 @@ html[data-bf-theme="glass-light"] {
   --uf-idle-bg: #e7eff9;
 }
 
-/* Theme 4: Glass-Dark */
+/* Theme 4: Glass-Dark (Deep Sapphire Multi-Source Ambient Light Field + Solid List) */
 html[data-bf-theme="glass-dark"] {
   --uf-l0: #091121;
   --uf-deck-chassis:
-    repeating-linear-gradient(90deg, rgba(180, 215, 255, 0.016) 0 1px, transparent 1px 3px),
-    radial-gradient(ellipse 90% 80% at 50% 0%, #142442 0%, #0c1629 76%);
+    radial-gradient(ellipse 62% 90% at 16% 12%, rgba(56, 189, 248, 0.24) 0%, rgba(56, 189, 248, 0) 64%),
+    radial-gradient(ellipse 56% 84% at 84% 18%, rgba(139, 92, 246, 0.22) 0%, rgba(139, 92, 246, 0) 62%),
+    radial-gradient(ellipse 70% 66% at 50% 98%, rgba(14, 165, 233, 0.14) 0%, rgba(14, 165, 233, 0) 68%),
+    linear-gradient(180deg, #0c1730 0%, #091121 100%);
   --uf-well: #081020;
   --uf-well-inner: rgba(180, 215, 255, 0.03);
   --uf-well-shadow: inset 0 2px 6px rgba(0, 4, 14, 0.72), 0 1px 0 rgba(190, 220, 255, 0.10);
@@ -1861,6 +1865,37 @@ html[data-bf-theme="cvd"] .bf-group-geo-wrap.is-heartbeat::after {
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+  min-width: 0;
+}
+
+.bf-origin-link {
+  appearance: none;
+  display: inline-block;
+  max-width: 100%;
+  padding: 2px 4px;
+  margin: -2px -4px;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--uf-muted);
+  font: inherit;
+  font-size: 12px;
+  line-height: 1.3;
+  text-align: left;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  vertical-align: middle;
+  cursor: pointer;
+  transition: color 140ms ease, background-color 140ms ease;
+}
+
+.bf-origin-link:hover,
+.bf-origin-link:focus-visible {
+  color: var(--uf-fg);
+  background: var(--uf-btn-bg);
+  text-decoration: underline;
+  text-underline-offset: 2px;
 }
 
 .bf-t-ball {
@@ -1869,6 +1904,59 @@ html[data-bf-theme="cvd"] .bf-group-geo-wrap.is-heartbeat::after {
   justify-content: flex-end;
   gap: 5px;
   flex-wrap: wrap;
+}
+
+.bf-ball-more-wrap {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+}
+
+.bf-ball-more-btn {
+  font-variant-numeric: tabular-nums;
+}
+
+.bf-ball-more-menu {
+  position: absolute;
+  top: calc(100% + 4px);
+  right: 0;
+  min-width: 152px;
+  max-width: 240px;
+  max-height: 200px;
+  overflow-y: auto;
+  padding: 4px;
+  border-radius: 8px;
+  border: 1px solid var(--uf-ctrl-border);
+  background: var(--uf-l2);
+  box-shadow: 0 10px 24px rgba(0, 0, 0, 0.28);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  z-index: 32;
+}
+
+.bf-ball-more-item {
+  appearance: none;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--uf-fg);
+  font: inherit;
+  font-size: 11.5px;
+  font-weight: 600;
+  padding: 5px 8px;
+  text-align: left;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  cursor: pointer;
+  transition: background-color 120ms ease, color 120ms ease;
+}
+
+.bf-ball-more-item:hover,
+.bf-ball-more-item:focus-visible {
+  background: var(--uf-btn-hover);
+  color: var(--uf-work-fg);
 }
 
 .bf-ball-btn {
@@ -2111,5 +2199,14 @@ html[data-bf-theme="cvd"] .bf-group-geo-wrap.is-heartbeat::after {
   .bf-station.is-echo,
   .bf-group-geo-wrap.is-heartbeat::after {
     animation: none !important;
+  }
+}
+
+@media (prefers-reduced-transparency: reduce) {
+  html[data-bf-theme="glass-light"] {
+    --uf-deck-chassis: #eef2f7;
+  }
+  html[data-bf-theme="glass-dark"] {
+    --uf-deck-chassis: #090e1a;
   }
 }

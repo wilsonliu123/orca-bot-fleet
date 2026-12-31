@@ -485,6 +485,7 @@ export interface UiMessages {
   flowGroupAutomations: string
   flowVisualStateArmed: string
   flowVisualStateFailed: string
+  flowIdleChatsBtn: (count: number) => string
 }
 
 export const MESSAGES: Record<LocaleCode, UiMessages> = {
