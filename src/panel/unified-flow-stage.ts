@@ -2122,7 +2122,11 @@ export class UnifiedFlowStageController {
         el('div', 'bf-t-name', `${bot.name}${bot.paused ? ' ❚❚' : ''}`)
       )
       textCol.appendChild(
-        el('div', 'bf-t-sub', latest ? latest.summary : msg.flowIdleNoDelivery)
+        el(
+          'div',
+          'bf-t-sub',
+          latest ? (latest.summary.trim() || msg.receiptFallbackSummary) : msg.flowIdleNoDelivery
+        )
       )
       appendAll(taskCol, av, textCol)
 
@@ -2208,7 +2212,7 @@ export class UnifiedFlowStageController {
       const glyph = el('span', 'bf-t-glyph', isUnread ? '●' : '✓')
       glyph.style.color = 'var(--uf-done)'
 
-      const nameEl = el('div', 'bf-t-name', comp.summary)
+      const nameEl = el('div', 'bf-t-name', comp.summary.trim() || msg.receiptFallbackSummary)
       if (isJf) {
         nameEl.appendChild(el('span', 'bf-jf-badge', msg.flowJustFinishedTag))
       }

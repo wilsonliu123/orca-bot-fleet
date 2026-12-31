@@ -2050,6 +2050,92 @@ describe('4. Bottom 100% full-width 3-track list interactions', () => {
       harness.cleanup()
     }
   })
+
+  it('4.4 renders localized receiptFallbackSummary instead of blank text when completion summary is empty in buildDoneList and buildIdleStandbyIndex', async () => {
+    const idleBlankBot = makeBot({ id: 'bot-idle-blank', name: 'PR Reviewer', state: 'idle' })
+    const idleNoDeliveryBot = makeBot({ id: 'bot-idle-none', name: 'StandbyZero', state: 'idle' })
+    const runBot = makeBot({ id: 'bot-run-ok', name: 'UT Developer', state: 'running' })
+
+    const completions = [
+      makeCompletion({
+        id: 'c-blank-1',
+        botId: 'bot-idle-blank',
+        botName: 'PR Reviewer',
+        summary: '',
+        completedAt: BASE_NOW - 5_000,
+        readAt: null
+      }),
+      makeCompletion({
+        id: 'c-nonempty-1',
+        botId: 'bot-run-ok',
+        botName: 'UT Developer',
+        summary: 'Issue #183 Wave 2B',
+        completedAt: BASE_NOW - 10_000,
+        readAt: BASE_NOW - 8_000
+      })
+    ]
+
+    const harness = await mountBotFleetApp({
+      snapshot: makeSnapshot({
+        bots: [idleBlankBot, idleNoDeliveryBot, runBot],
+        recentCompletions: completions
+      }),
+      locale: 'zh-CN',
+      width: 960
+    })
+
+    try {
+      const msg = MESSAGES['zh-CN']
+
+      // 1. Expand Done list in default "all" scope and verify blank summary falls back to receiptFallbackSummary
+      const doneToggle = harness.root.querySelector('[data-flow-done-bar="1"] .bf-done-bar-toggle')
+      assert.ok(doneToggle, 'Expected collapsible Done bar toggle button')
+      doneToggle.dispatchClick(harness.docListeners)
+      await sleep(20)
+
+      const blankDoneRow = harness.root.querySelector('[data-flow-done-row="c-blank-1"]')
+      assert.ok(blankDoneRow, 'Expected Done row for c-blank-1')
+      const blankName = blankDoneRow.querySelector('.bf-t-name')
+      assert.ok(blankName, 'Expected .bf-t-name in Done row')
+      assert.equal(
+        blankName.textContent.trim(),
+        msg.receiptFallbackSummary,
+        'buildDoneList must render msg.receiptFallbackSummary when comp.summary is empty'
+      )
+
+      const normalDoneRow = harness.root.querySelector('[data-flow-done-row="c-nonempty-1"]')
+      assert.ok(normalDoneRow, 'Expected Done row for c-nonempty-1')
+      assert.equal(
+        normalDoneRow.querySelector('.bf-t-name')?.textContent.trim(),
+        'Issue #183 Wave 2B',
+        'buildDoneList must preserve non-empty comp.summary'
+      )
+
+      // 2. Click Idle station and verify buildIdleStandbyIndex falls back when latest.summary is empty
+      const idleStation = harness.root.querySelector('[data-flow-row="main"] [data-flow-station="idle"]')
+      assert.ok(idleStation, 'Expected idle station')
+      idleStation.dispatchClick(harness.docListeners)
+      await sleep(20)
+
+      const blankIdleRow = harness.root.querySelector('[data-flow-idle-bot="bot-idle-blank"]')
+      assert.ok(blankIdleRow, 'Expected standby row for bot-idle-blank')
+      assert.equal(
+        blankIdleRow.querySelector('.bf-t-sub')?.textContent.trim(),
+        msg.receiptFallbackSummary,
+        'buildIdleStandbyIndex must render msg.receiptFallbackSummary when latest.summary is empty'
+      )
+
+      const noDeliveryRow = harness.root.querySelector('[data-flow-idle-bot="bot-idle-none"]')
+      assert.ok(noDeliveryRow, 'Expected standby row for bot-idle-none')
+      assert.equal(
+        noDeliveryRow.querySelector('.bf-t-sub')?.textContent.trim(),
+        msg.flowIdleNoDelivery,
+        'buildIdleStandbyIndex must keep msg.flowIdleNoDelivery when bot has no completions'
+      )
+    } finally {
+      harness.cleanup()
+    }
+  })
 })
 
 // ============================================================================
