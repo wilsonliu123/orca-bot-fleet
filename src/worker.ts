@@ -2667,7 +2667,18 @@ export class FleetEngine {
       this.automationsWarmupTimer = setTimeout(() => {
         this.automationsWarmupTimer = null
         if (this.disposed || this.automationsCache) return
-        void this.getAutomationsCached().catch(() => {})
+        void this.getAutomationsCached()
+          .then((res) => {
+            if (this.disposed) return
+            const touched = new Set<string>()
+            for (const auto of res.automations) {
+              touched.add(auto.botId)
+            }
+            for (const id of touched) {
+              this.markBotDirty(id)
+            }
+          })
+          .catch(() => {})
       }, 0)
     }
 
