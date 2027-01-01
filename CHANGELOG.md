@@ -4,6 +4,19 @@ All notable changes to `orca-bot-fleet` are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.13.3] - 2027-01-01
+
+### Added
+
+- **Hanyu Pinyin Bot Search (PR #56)**: Added zero-dependency Hanyu Pinyin matching (`src/panel/pinyin.ts`, `src/panel/app.ts`) to the Bot Fleet search box across Bot name, specialty, `Needs You` title/question, and active worker name/task title—supporting full pinyin, initials, mixed prefixes, Simplified and Traditional Han characters, and polyphones with bounded caching (4,000 entries) while keeping pure English search behavior unchanged, **0 new permissions** (`needsReconsent: false`), and preserved `engines.orca: ">=1.4.259"` compatibility.
+
+### Fixed
+
+- **Same-Worktree Multi-Worker Precision & Direct Bot Home Focus (PR #57)**: Hardened worker identity, sibling event isolation, and jump routing (`src/worker.ts`, `src/orca-cli.ts`, `src/protocol.ts`, `src/panel/unified-flow-stage.ts`) with **0 new permissions** and **0 extra background polling**:
+  - **Independent Multi-Worker Keying & Overflow Disambiguation**: Replaced path-keyed worker maps with `dispatchId → orcaSessionId → worktreeId` keying and 1-to-1 `worktree ps` / `orchestration worker-list` pairing so concurrent workers in the same worktree stay as separate rows across both the Task List and Bot Detail Drawer `Tasks` tab, route `agent.status.changed` events without sibling cross-contamination, focus PTY workers to their exact `terminalId`, and disambiguate duplicate worktree names in the task-list jump/overflow menu (chat workers in child worktrees still open their worktree pending upstream `stablyai/orca#69992`).
+  - **Direct Bot Home Focus via `orca bot chats open --focus`**: Passively cached `bot.homeChatId` from `worktree ps` (`Home` activity) and on-demand `bot chats`, routing Bot Home jumps (and Bot-Home-hosted workers) through `orca bot chats open <homeChatId> --focus` with automatic fallback to `workspace.open` on failure.
+  - **Expanded Automated Regression Coverage**: Added `src/pinyin-search.test.ts` (9 tests) and `src/worker-jump-precision.test.ts` (9 tests), expanding automated coverage from 383 to **401 unit and integration tests** across **35 test files** (`orca plugin test .`).
+
 ## [0.13.2] - 2026-12-31
 
 ### Added
