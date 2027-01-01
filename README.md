@@ -6,7 +6,7 @@ A lightweight, zero-dependency **Orca** plugin that brings all your local Bots i
 
 ## Screenshots
 
-> All screenshots below are rendered from the live `v0.13.2` single unified view on a neutral weekday clock using **100% sanitized fictional demo data** (zero real user, repository, or Bot data).
+> All screenshots below are rendered from the single unified view (visually unchanged in `v0.13.3`) on a neutral weekday clock using **100% sanitized fictional demo data** (zero real user, repository, or Bot data).
 
 ### 1. Unified Flow-Top / List-Bottom View (`Liquid Glass · Dark`)
 
@@ -30,7 +30,7 @@ A lightweight, zero-dependency **Orca** plugin that brings all your local Bots i
 
 ---
 
-## Highlights (`v0.13.2`)
+## Highlights (`v0.13.3`)
 
 - **Unified Flow-Top / List-Bottom Single View (`5 → 1` Convergence) & R3 Minimalist Task List**
   - **Top CNC Lifecycle Status Flow (Single Visual Filter) & Liquid Glass Light Field**: Row 1 traces the primary spine (`Planned → Working → Done | Standby`), while Row 2 surfaces live exception detours (`Needs You`, `Waiting`, `Error`) enforcing **1 Bot = 1 Token** (`running_needs_you` docks in `Needs You` with an active running indicator). `Liquid Glass · Light` and `Liquid Glass · Dark` feature a multi-source pure-CSS ambient light field on the top deck (keeping the lower task catalog 100% solid and degrading cleanly under `prefers-reduced-transparency: reduce`). Clicking any station or Bot token locks the bottom list with an optical downward detent—eliminating duplicate topbar filter chips and secondary tab bars.
@@ -39,7 +39,8 @@ A lightweight, zero-dependency **Orca** plugin that brings all your local Bots i
   - **Full-Width 3-Track Swiss Task Catalog (`Task | Initiator | Holding · Jump`)**: Uses strong-evidence originator attribution (`sourceChatId` / `sourceDispatchId`) to separate task origin from real-time ball holders, exposing live `↗` jump pills and `+N ▾` overflow popovers for parallel cross-bot handoffs alongside a top `Cross-Bot` filter toggle.
   - **Inline `Needs you` Decision Replies**: Pending owner decisions expand directly inside the lower pane (and inside the Detail Drawer `Tasks` tab) with single/multi-select options, recommended badges, multi-question progress, custom override, optional attached notes, free-text mode, universal `Cmd/Ctrl+Enter` submission, unread dot on unviewed attachment capsules, 2-step attachment confirmation, optimistic `dispatched_waiting` lock, and lit `Needs You → Working` return grooves—powered by on-demand `fleet.itemDetail` and safe `fleet.replyNeedsYou` RPCs with **0 new permissions**.
   - **Completed Deliveries & Standby Ready Index**: Merges 30-second `just_finished` highlights into the `Done` station with a live countdown ring while retaining delivered items in the collapsible `Done` list (with built-in `Mark all read`, blank-row fallback protection, cross-chat isolation, and same-chat turn deduplication). Selecting `Standby` opens a ready index sorted by 24-hour completions with direct Chat and Detail triggers.
-  - **Ultra-Clean 38px Topbar & Explicit Theme Icon**: Displays `Bot Fleet`, a cold-start-honest live state transition Whisper pill (`fleet.stateHistory`), and strictly 2 right icon controls (`Search` and an explicit active-theme icon switching all 5 optical themes).
+  - **Ultra-Clean 38px Topbar, Hanyu Pinyin Search & Explicit Theme Icon**: Displays `Bot Fleet`, a cold-start-honest live state transition Whisper pill (`fleet.stateHistory`), and strictly 2 right icon controls (`Search` with zero-dependency Hanyu Pinyin full/initials/Simplified/Traditional/polyphone matching across Bot names, specialties, worker titles, and `Needs You` questions, plus an explicit active-theme icon switching all 5 optical themes).
+  - **Same-Worktree Multi-Worker Precision & Direct Bot Home Focus**: Keys concurrent workers in the same worktree independently (`dispatchId → orcaSessionId → worktreeId`) so each worker gets its own aligned row in the Task List and Detail Drawer, exact PTY `terminalId` focusing, and disambiguated overflow jump labels; passively caches `bot.homeChatId` so Bot Home jumps invoke `orca bot chats open --focus` with automatic `workspace.open` fallback (**0 new permissions**, **0 extra background polling**).
 
 - **Main-Window Bottom Status Bar Capsule (`0` New Permissions)**
   - **Semantic Priority Capsule (P0–P8)**: Always-visible status bar capsule (`contributes.statusBarItems` + `contributes.commands`) showing the highest-priority fleet state with coexisting micro-counts, low-key standby presence, paused-Bot state sync, and full 11-locale localization.
@@ -124,7 +125,7 @@ orca plugin validate .
 # Run static plugin checks
 orca plugin check .
 
-# Run all 383 unit & integration tests across 33 test files
+# Run all 401 unit & integration tests across 35 test files
 orca plugin test .
 
 # Hot-reload the running local development plugin
@@ -137,7 +138,7 @@ orca plugin dev reload .
 orca-plugin.json                # Manifest v2 (id: bot-fleet, trusted-worker, 4 capabilities, statusBarItems, 0 settings)
 LICENSE                         # MIT License
 assets/                         # Orca Community Directory listing assets (icon + 1600×1000 single-view showcases)
-docs/screenshots/               # Sanitized v0.13.2 unified-view showcase screenshots for README
+docs/screenshots/               # Sanitized unified-view showcase screenshots for README
 src/
   worker.ts                     # FleetEngine: 3-layer pipeline, IPC handlers, focus routing, status bar controller
   status-bar.ts                 # Bottom status bar capsule model (P0–P8 priority, 11 locales, click routing, hidden-period throttling)
@@ -151,10 +152,11 @@ src/
   needs-you-reply.ts            # On-demand itemDetail parser, versioned cache & safe replyNeedsYou backend logic
   avatars.ts                    # Safe local avatar & native Orca mascot loader (jail/size/magic-bytes/SVG)
   protocol.ts                   # Shared types, theme/split-ratio validation & RPC contracts
-  *.test.ts                     # 383 unit & integration tests across 33 test files
+  *.test.ts                     # 401 unit & integration tests across 35 test files
   panel/
     index.html                  # Standalone panel entry
     app.ts                      # Topbar (Whisper pill, Search, 5-theme menu), UnifiedFlowStage host, Detail Drawer & Toast
+    pinyin.ts                   # Zero-dependency Hanyu Pinyin matcher (full, initials, Simplified/Traditional, polyphones)
     unified-flow-stage.ts/.css  # Unified Flow-Top / List-Bottom view (CNC lifecycle flow, draggable 38:62 seam, 3-track Swiss list)
     needs-you-reply.ts/.css     # Shared inline Needs You decision store & panel (Unified Flow + Detail Drawer)
     card-detail.ts              # Flat Detail Drawer controller (Tasks | Chats tabs, inline reply, single close, Clean idle)

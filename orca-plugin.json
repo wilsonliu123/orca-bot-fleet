@@ -4,12 +4,12 @@
   "execution": "trusted-worker",
   "id": "bot-fleet",
   "name": "Bot Fleet",
-  "version": "0.13.2",
+  "version": "0.13.3",
   "description": "Real-time unified Flow-Top / List-Bottom Bot command panel with CNC lifecycle status flow, draggable 38:62 split, minimalist 5-entity task badges & sticky state groups, inline Needs You replies, cross-bot live jump pills, R3 Detail Drawer, status bar capsule, 5 optical themes, and 11 locales.",
   "icon": "assets/icon.png",
   "cover": {
     "path": "assets/bot-fleet-cover.png",
-    "alt": "Bot Fleet v0.13.2 in Liquid Glass Dark with ambient deck light field, theme icon, inline Needs You reply, and R3 5-entity wireframe badges"
+    "alt": "Bot Fleet v0.13.3 in Liquid Glass Dark with ambient deck light field, theme icon, inline Needs You reply, and R3 5-entity wireframe badges"
   },
   "screenshots": [
     {
