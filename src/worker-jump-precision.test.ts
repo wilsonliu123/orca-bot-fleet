@@ -1379,4 +1379,477 @@ describe('Bot Fleet Jump Precision: A1 (dispatch-keyed multi-worker same worktre
       fs.rmSync(scaleRoot, { recursive: true, force: true })
     }
   })
+
+  it('R2.1 prevents Layer 0 event from newly spawned sibling worker on same worktree from polluting existing sole worker and triggers discovery refresh', async () => {
+    const sharedPath = '/Users/test/orca/workspaces/ai3-sipx/r2-layer0-iso'
+    const sharedWtId = `5e1c::${sharedPath}`
+    const nowTs = 70_000
+    const cliCalls: string[][] = []
+
+    const mock = createMockOrca({
+      workspaces: [
+        { id: 'folder:bot-ut-dev', kind: 'folder', name: 'UT Developer', path: botPath, branch: null, hostId: 'local' },
+        { id: 'identity:wt2:local:r2-l0', kind: 'worktree', name: 'r2-layer0-iso', path: sharedPath, branch: 'feat/r2', hostId: 'local' }
+      ]
+    })
+    const engine = new FleetEngine(mock.orca, {
+      botsRoot: tmpDir,
+      enableWatchers: false,
+      now: () => nowTs,
+      cliExecFn: async (args) => {
+        cliCalls.push([...args])
+        return { ok: true, result: { worktrees: [], workers: [], messages: [], items: [] } }
+      }
+    })
+    await engine.start()
+    try {
+      await mock.callRpc('fleet.connect', { visible: true })
+      cliCalls.length = 0
+
+      // Worktree initially has 1 known worker w1 (sess-1, term_1, pane-1)
+      engine.applyWorktreePsSnapshot(
+        [
+          {
+            worktreeId: sharedWtId,
+            path: sharedPath,
+            displayName: 'r2-layer0-iso',
+            repo: 'ai3-sipx',
+            branch: 'feat/r2',
+            botName: 'UT Developer',
+            botHome: false,
+            status: 'working',
+            unread: false,
+            lastActivityAt: nowTs,
+            prLink: null,
+            agents: [
+              {
+                state: 'working',
+                agentType: 'codex',
+                taskTitle: 'Worker One',
+                displayName: 'Worker One',
+                conversationName: 'Worker One',
+                paneKey: 'structured-agent-session-sess-1:pane-1',
+                orcaSessionId: 'sess-1',
+                taskId: 'task_w1'
+              }
+            ]
+          }
+        ],
+        [
+          {
+            dispatchId: 'ctx_w1',
+            taskId: 'task_w1',
+            state: 'ready',
+            outcome: 'in_progress',
+            liveness: 'live',
+            agent: 'codex',
+            terminal: 'term_1',
+            terminalState: 'active',
+            workspaceId: sharedWtId,
+            workspacePath: sharedPath
+          }
+        ],
+        nowTs
+      )
+
+      // Before slow poll discovers w2, Layer 0 emits agent.status.changed for w2 (sess-2, term_2, pane-2) on the SAME worktree
+      mock.emit('agent.status.changed', {
+        workspaceId: sharedWtId,
+        workspaceListId: 'identity:wt2:local:r2-l0',
+        sessionId: 'sess-2',
+        paneKey: 'structured-agent-session-sess-2:pane-2',
+        terminalId: 'term_2',
+        state: 'waiting',
+        receivedAt: nowTs + 100
+      })
+
+      const w1 = engine.buildSnapshot().bots.find((b) => b.id === 'bot-ut-dev')!.workers[0]
+      assert.equal(w1.id, 'ctx_w1')
+      assert.equal(w1.state, 'working', 'w2 event must NOT overwrite w1 state')
+      assert.equal(w1.terminalId, 'term_1', 'w2 event must NOT overwrite w1 terminalId')
+      assert.equal(w1.sessionId, 'sess-1', 'w2 event must NOT overwrite w1 sessionId')
+      assert.equal(w1.paneKey, 'structured-agent-session-sess-1:pane-1', 'w2 event must NOT overwrite w1 paneKey')
+
+      // Must fall through to trigger worktree ps discovery refresh for w2
+      await flushMicrotasks()
+      assert.ok(
+        cliCalls.some((c) => c[0] === 'worktree' && c[1] === 'ps'),
+        'Unmatched sibling event must trigger worktree ps refresh to discover new worker'
+      )
+    } finally {
+      engine.dispose()
+    }
+  })
+
+  it('R2.2 prevents hydrateWorkerAgentsMeta from hijacking structured worker terminalId with a conflicting PTY session on the same worktree', async () => {
+    const sharedPath = '/Users/test/orca/workspaces/ai3-sipx/r2-hydrate-iso'
+    const sharedWtId = `5e1c::${sharedPath}`
+    const nowTs = 80_000
+
+    const mock = createMockOrca({
+      workspaces: [
+        { id: 'folder:bot-ut-dev', kind: 'folder', name: 'UT Developer', path: botPath, branch: null, hostId: 'local' },
+        { id: 'identity:wt2:local:r2-hyd', kind: 'worktree', name: 'r2-hydrate-iso', path: sharedPath, branch: 'feat/r2-hyd', hostId: 'local' }
+      ],
+      agentsByWs: {
+        'identity:wt2:local:r2-hyd': [
+          {
+            terminalId: 'term_unrelated_9',
+            sessionId: 'sess-pty-9',
+            title: 'Independent PTY',
+            agent: 'codex',
+            state: 'working',
+            stateStartedAt: nowTs
+          }
+        ]
+      }
+    })
+    const engine = new FleetEngine(mock.orca, {
+      botsRoot: tmpDir,
+      enableWatchers: false,
+      now: () => nowTs
+    })
+    await engine.start()
+    try {
+      // Case A: sole structured chat worker (siblingsAtPath.length === 1) + unrelated PTY session in agents.list
+      engine.applyWorktreePsSnapshot(
+        [
+          {
+            worktreeId: sharedWtId,
+            path: sharedPath,
+            displayName: 'r2-hydrate-iso',
+            repo: 'ai3-sipx',
+            branch: 'feat/r2-hyd',
+            botName: 'UT Developer',
+            botHome: false,
+            status: 'working',
+            unread: false,
+            lastActivityAt: nowTs,
+            prLink: null,
+            agents: [
+              {
+                state: 'working',
+                agentType: 'antigravity',
+                taskTitle: 'Structured Chat Task',
+                displayName: 'Structured Chat Task',
+                conversationName: 'Structured Chat Task',
+                paneKey: 'structured-agent-session-sess-chat-1:p1',
+                orcaSessionId: 'sess-chat-1',
+                taskId: 'task_chat_1'
+              }
+            ]
+          }
+        ],
+        [
+          {
+            dispatchId: 'ctx_chat_1',
+            taskId: 'task_chat_1',
+            state: 'ready',
+            outcome: 'in_progress',
+            liveness: 'live',
+            agent: 'antigravity',
+            terminal: 'structworker_chat_1',
+            terminalState: 'active',
+            workspaceId: sharedWtId,
+            workspacePath: sharedPath
+          }
+        ],
+        nowTs
+      )
+
+      await engine.syncHostWorkspaces()
+      mock.hostCalls.length = 0
+      const resA = await mock.callRpc<FocusResult>('fleet.focusWorker', {
+        botId: 'bot-ut-dev',
+        workerId: 'ctx_chat_1'
+      })
+      assert.equal(resA.ok, true)
+      assert.equal(resA.method, 'workspace.open', 'Structured chat worker must NOT be hijacked to unrelated PTY term_unrelated_9')
+      assert.equal(
+        mock.hostCalls.some((c) => c.method === 'terminal.focus'),
+        false,
+        'terminal.focus must NEVER be called with unrelated PTY handle'
+      )
+      assert.equal(
+        engine.buildSnapshot().bots.find((b) => b.id === 'bot-ut-dev')!.workers[0].terminalId,
+        null
+      )
+
+      // Case B: 2 structured chat workers on same worktree (unclaimed.length === 1 branch) + unrelated PTY session
+      engine.applyWorktreePsSnapshot(
+        [
+          {
+            worktreeId: sharedWtId,
+            path: sharedPath,
+            displayName: 'r2-hydrate-iso',
+            repo: 'ai3-sipx',
+            branch: 'feat/r2-hyd',
+            botName: 'UT Developer',
+            botHome: false,
+            status: 'working',
+            unread: false,
+            lastActivityAt: nowTs + 100,
+            prLink: null,
+            agents: [
+              {
+                state: 'working',
+                agentType: 'antigravity',
+                taskTitle: 'Structured Chat Task 1',
+                displayName: 'Structured Chat Task 1',
+                conversationName: 'Structured Chat Task 1',
+                paneKey: 'structured-agent-session-sess-chat-1:p1',
+                orcaSessionId: 'sess-chat-1',
+                taskId: 'task_chat_1'
+              },
+              {
+                state: 'working',
+                agentType: 'antigravity',
+                taskTitle: 'Structured Chat Task 2',
+                displayName: 'Structured Chat Task 2',
+                conversationName: 'Structured Chat Task 2',
+                paneKey: 'structured-agent-session-sess-chat-2:p2',
+                orcaSessionId: 'sess-chat-2',
+                taskId: 'task_chat_2'
+              }
+            ]
+          }
+        ],
+        [
+          {
+            dispatchId: 'ctx_chat_1',
+            taskId: 'task_chat_1',
+            state: 'ready',
+            outcome: 'in_progress',
+            liveness: 'live',
+            agent: 'antigravity',
+            terminal: 'structworker_chat_1',
+            terminalState: 'active',
+            workspaceId: sharedWtId,
+            workspacePath: sharedPath
+          },
+          {
+            dispatchId: 'ctx_chat_2',
+            taskId: 'task_chat_2',
+            state: 'ready',
+            outcome: 'in_progress',
+            liveness: 'live',
+            agent: 'antigravity',
+            terminal: 'structworker_chat_2',
+            terminalState: 'active',
+            workspaceId: sharedWtId,
+            workspacePath: sharedPath
+          }
+        ],
+        nowTs + 100
+      )
+
+      mock.hostCalls.length = 0
+      const resB = await mock.callRpc<FocusResult>('fleet.focusWorker', {
+        botId: 'bot-ut-dev',
+        workerId: 'ctx_chat_2'
+      })
+      assert.equal(resB.ok, true)
+      assert.equal(resB.method, 'workspace.open', 'Multi-worker unclaimed fallback must also reject conflicting sessionId PTY')
+      assert.equal(mock.hostCalls.some((c) => c.method === 'terminal.focus'), false)
+    } finally {
+      engine.dispose()
+    }
+  })
+
+  it('R2.3 pairs repeated taskId dispatches without stealing old dispatchId agent, deduplicates Pass 4 sessions, and prevents double legacy worktreeId upgrade', async () => {
+    const sharedPath = '/Users/test/orca/workspaces/ai3-sipx/r2-pairing'
+    const sharedWtId = `5e1c::${sharedPath}`
+    const nowTs = 90_000
+
+    const mock = createMockOrca({
+      workspaces: [
+        { id: 'folder:bot-ut-dev', kind: 'folder', name: 'UT Developer', path: botPath, branch: null, hostId: 'local' },
+        { id: 'identity:wt2:local:r2-pair', kind: 'worktree', name: 'r2-pairing', path: sharedPath, branch: 'feat/r2-pair', hostId: 'local' }
+      ]
+    })
+    const engine = new FleetEngine(mock.orca, {
+      botsRoot: tmpDir,
+      enableWatchers: false,
+      now: () => nowTs
+    })
+    await engine.start()
+    try {
+      // 1. Seed a legacy worktreeId-keyed worker (no dispatchId, no sessionId, has PTY term_legacy)
+      engine.applyWorktreePsSnapshot(
+        [
+          {
+            worktreeId: sharedWtId,
+            path: sharedPath,
+            displayName: 'r2-pairing',
+            repo: 'ai3-sipx',
+            branch: 'feat/r2-pair',
+            botName: 'UT Developer',
+            botHome: false,
+            status: 'working',
+            unread: false,
+            lastActivityAt: nowTs,
+            prLink: null,
+            agents: []
+          }
+        ],
+        [],
+        nowTs
+      )
+      mock.emit('agent.status.changed', {
+        workspaceId: sharedWtId,
+        workspaceListId: 'identity:wt2:local:r2-pair',
+        paneKey: 'pane-legacy',
+        terminalId: 'term_legacy',
+        state: 'working',
+        receivedAt: nowTs + 10
+      })
+      assert.equal(engine.buildSnapshot().bots.find((b) => b.id === 'bot-ut-dev')!.workers[0].terminalId, 'term_legacy')
+
+      // Two new dispatches arrive simultaneously on the same worktree without terminal handles:
+      // At most ONE may inherit legacy worktreeId's terminalId (never both!)
+      engine.applyWorktreePsSnapshot(
+        [
+          {
+            worktreeId: sharedWtId,
+            path: sharedPath,
+            displayName: 'r2-pairing',
+            repo: 'ai3-sipx',
+            branch: 'feat/r2-pair',
+            botName: 'UT Developer',
+            botHome: false,
+            status: 'working',
+            unread: false,
+            lastActivityAt: nowTs + 20,
+            prLink: null,
+            agents: []
+          }
+        ],
+        [
+          {
+            dispatchId: 'ctx_upg_1',
+            taskId: 'task_u1',
+            state: 'ready',
+            outcome: 'in_progress',
+            liveness: 'live',
+            agent: 'codex',
+            terminal: null,
+            terminalState: 'active',
+            workspaceId: sharedWtId,
+            workspacePath: sharedPath
+          },
+          {
+            dispatchId: 'ctx_upg_2',
+            taskId: 'task_u2',
+            state: 'ready',
+            outcome: 'in_progress',
+            liveness: 'live',
+            agent: 'codex',
+            terminal: null,
+            terminalState: 'active',
+            workspaceId: sharedWtId,
+            workspacePath: sharedPath
+          }
+        ],
+        nowTs + 20
+      )
+      const upgraded = engine.buildSnapshot().bots.find((b) => b.id === 'bot-ut-dev')!.workers
+      assert.equal(upgraded.length, 2)
+      const legacyHolders = upgraded.filter((w) => w.terminalId === 'term_legacy')
+      assert.ok(
+        legacyHolders.length <= 1,
+        `Legacy worktreeId record must be upgraded at most once, but ${legacyHolders.length} workers inherited term_legacy`
+      )
+
+      // 2. Repeated taskId across ctx_old (exited, agents[0] has dispatchId='ctx_old', state='done')
+      // and ctx_new (active, agents[1] has taskId only, state='working') + duplicate session entry in agents[2]
+      engine.applyWorktreePsSnapshot(
+        [
+          {
+            worktreeId: sharedWtId,
+            path: sharedPath,
+            displayName: 'r2-pairing',
+            repo: 'ai3-sipx',
+            branch: 'feat/r2-pair',
+            botName: 'UT Developer',
+            botHome: false,
+            status: 'working',
+            unread: false,
+            lastActivityAt: nowTs + 500,
+            prLink: null,
+            agents: [
+              {
+                state: 'done',
+                agentType: 'antigravity',
+                taskTitle: 'Old attempt',
+                displayName: 'Old attempt',
+                conversationName: 'Old attempt',
+                paneKey: 'structured-agent-session-sess-old:p0',
+                orcaSessionId: 'sess-old',
+                taskId: 'task_retry_99',
+                dispatchId: 'ctx_old_attempt',
+                updatedAt: nowTs + 100
+              },
+              {
+                state: 'working',
+                agentType: 'antigravity',
+                taskTitle: 'New retry attempt',
+                displayName: 'New retry attempt',
+                conversationName: 'New retry attempt',
+                paneKey: 'structured-agent-session-sess-new:p1',
+                orcaSessionId: 'sess-new',
+                taskId: 'task_retry_99',
+                updatedAt: nowTs + 500
+              },
+              {
+                // Duplicate entry for the already-paired sess-new (Pass 4 must deduplicate!)
+                state: 'working',
+                agentType: 'antigravity',
+                taskTitle: 'New retry attempt',
+                displayName: 'New retry attempt',
+                conversationName: 'New retry attempt',
+                paneKey: 'structured-agent-session-sess-new:p1-dup',
+                orcaSessionId: 'sess-new',
+                updatedAt: nowTs + 450
+              }
+            ]
+          }
+        ],
+        [
+          {
+            dispatchId: 'ctx_new_attempt',
+            taskId: 'task_retry_99',
+            state: 'ready',
+            outcome: 'in_progress',
+            liveness: 'live',
+            agent: 'antigravity',
+            terminal: 'structworker_new_retry',
+            terminalState: 'active',
+            workspaceId: sharedWtId,
+            workspacePath: sharedPath
+          },
+          {
+            dispatchId: 'ctx_old_attempt',
+            taskId: 'task_retry_99',
+            state: 'succeeded',
+            outcome: 'succeeded',
+            liveness: 'exited',
+            agent: 'antigravity',
+            terminal: 'structworker_old_retry',
+            terminalState: 'released',
+            workspaceId: sharedWtId,
+            workspacePath: sharedPath
+          }
+        ],
+        nowTs + 500
+      )
+
+      const afterRetry = engine.buildSnapshot().bots.find((b) => b.id === 'bot-ut-dev')!.workers
+      assert.equal(afterRetry.length, 1, 'Expected exactly 1 active worker (no Pass 4 duplicate and no exited old attempt)')
+      assert.equal(afterRetry[0].id, 'ctx_new_attempt')
+      assert.equal(afterRetry[0].sessionId, 'sess-new', 'ctx_new_attempt must pair with working sess-new, NOT steal ctx_old_attempt done agent')
+      assert.equal(afterRetry[0].taskTitle, 'New retry attempt')
+    } finally {
+      engine.dispose()
+    }
+  })
 })

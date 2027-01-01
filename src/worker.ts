@@ -439,30 +439,63 @@ function pairWorktreeWorkers(
   const usedAgentIndices = new Set<number>()
   const matchedAgentByOrchIdx = new Map<number, WorktreePsAgentEntry>()
 
-  // Pass 1: Exact 1-to-1 match by dispatchId -> taskId -> PTY terminalId/paneKey
+  // Pass 1a: Exact 1-to-1 match by dispatchId across ALL orch workers first
   for (let i = 0; i < orchList.length; i += 1) {
+    const owDispatch = orchList[i].dispatchId.trim()
+    if (!owDispatch) continue
+    const matchIdx = wt.agents.findIndex(
+      (a, j) => !usedAgentIndices.has(j) && Boolean(a.dispatchId && a.dispatchId === owDispatch)
+    )
+    if (matchIdx >= 0) {
+      usedAgentIndices.add(matchIdx)
+      matchedAgentByOrchIdx.set(i, wt.agents[matchIdx])
+    }
+  }
+
+  // Pass 1b: Match remaining orch workers by taskId, excluding agents pinned to a different dispatchId
+  // and preferring higher-ranked / fresher agents when the same taskId was retried on this worktree.
+  for (let i = 0; i < orchList.length; i += 1) {
+    if (matchedAgentByOrchIdx.has(i)) continue
     const ow = orchList[i]
     const owDispatch = ow.dispatchId.trim()
     const owTask = ow.taskId.trim()
-    const owPty = isPtyTerminalHandle(ow.terminal) ? ow.terminal.trim() : null
+    if (!owTask) continue
 
-    let matchIdx = -1
-    if (owDispatch) {
-      matchIdx = wt.agents.findIndex(
-        (a, j) => !usedAgentIndices.has(j) && Boolean(a.dispatchId && a.dispatchId === owDispatch)
-      )
+    let bestIdx = -1
+    let bestRank = -1
+    let bestTs = -1
+    for (let j = 0; j < wt.agents.length; j += 1) {
+      if (usedAgentIndices.has(j)) continue
+      const a = wt.agents[j]
+      if (!a.taskId || a.taskId !== owTask) continue
+      if (a.dispatchId && owDispatch && a.dispatchId !== owDispatch) continue
+      const rank = rankAgentForPairing(a)
+      const ts = a.updatedAt ?? 0
+      if (bestIdx < 0 || rank > bestRank || (rank === bestRank && ts > bestTs)) {
+        bestIdx = j
+        bestRank = rank
+        bestTs = ts
+      }
     }
-    if (matchIdx < 0 && owTask) {
-      matchIdx = wt.agents.findIndex(
-        (a, j) => !usedAgentIndices.has(j) && Boolean(a.taskId && a.taskId === owTask)
-      )
+    if (bestIdx >= 0) {
+      usedAgentIndices.add(bestIdx)
+      matchedAgentByOrchIdx.set(i, wt.agents[bestIdx])
     }
-    if (matchIdx < 0 && owPty) {
-      matchIdx = wt.agents.findIndex(
-        (a, j) =>
-          !usedAgentIndices.has(j) && (a.terminalId === owPty || a.paneKey === owPty)
-      )
-    }
+  }
+
+  // Pass 1c: Match remaining orch workers by exact PTY terminalId/paneKey (never across conflicting dispatchId)
+  for (let i = 0; i < orchList.length; i += 1) {
+    if (matchedAgentByOrchIdx.has(i)) continue
+    const ow = orchList[i]
+    const owDispatch = ow.dispatchId.trim()
+    const owPty = isPtyTerminalHandle(ow.terminal) ? ow.terminal.trim() : null
+    if (!owPty) continue
+    const matchIdx = wt.agents.findIndex(
+      (a, j) =>
+        !usedAgentIndices.has(j) &&
+        !(a.dispatchId && owDispatch && a.dispatchId !== owDispatch) &&
+        (a.terminalId === owPty || a.paneKey === owPty)
+    )
     if (matchIdx >= 0) {
       usedAgentIndices.add(matchIdx)
       matchedAgentByOrchIdx.set(i, wt.agents[matchIdx])
@@ -503,11 +536,18 @@ function pairWorktreeWorkers(
     agent: matchedAgentByOrchIdx.get(i) ?? null
   }))
 
-  // Pass 4: Retain any remaining active non-orchestrated agents with distinct sessionId in the same worktree
+  // Pass 4: Retain remaining active non-orchestrated agents with distinct sessionId (dedup against paired & emitted)
+  const seenSessionIds = new Set<string>()
+  for (const paired of matchedAgentByOrchIdx.values()) {
+    const sid = canonicalBotChatId(paired.orcaSessionId)
+    if (sid) seenSessionIds.add(sid)
+  }
   for (let j = 0; j < wt.agents.length; j += 1) {
     if (usedAgentIndices.has(j)) continue
     const agent = wt.agents[j]
-    if (agent.state === 'done' || !agent.orcaSessionId?.trim()) continue
+    const sid = canonicalBotChatId(agent.orcaSessionId)
+    if (agent.state === 'done' || !sid || seenSessionIds.has(sid)) continue
+    seenSessionIds.add(sid)
     candidates.push({ orch: null, agent })
   }
 
@@ -1807,30 +1847,51 @@ export class FleetEngine {
       }
 
       const siblingsAtPath = this.getWorkersAtPath(worker.path)
+      const workerSessionNorm = canonicalBotChatId(worker.sessionId)
+      const isCompatibleCandidate = (a: (typeof candidates)[number]): boolean => {
+        const candSessionNorm = canonicalBotChatId(a.sessionId)
+        if (workerSessionNorm && candSessionNorm && candSessionNorm !== workerSessionNorm) {
+          return false
+        }
+        if (
+          isPtyTerminalHandle(worker.terminalId) &&
+          isPtyTerminalHandle(a.terminalId) &&
+          a.terminalId.trim() !== worker.terminalId.trim()
+        ) {
+          return false
+        }
+        return true
+      }
+      const compatible = candidates.filter(isCompatibleCandidate)
+
       let primary: (typeof candidates)[number] | undefined
-      if (worker.sessionId) {
-        primary = candidates.find((a) => a.sessionId === worker.sessionId)
+      if (workerSessionNorm) {
+        primary = compatible.find((a) => canonicalBotChatId(a.sessionId) === workerSessionNorm)
       }
       if (!primary && worker.terminalId) {
-        primary = candidates.find((a) => a.terminalId === worker.terminalId)
+        primary = compatible.find((a) => a.terminalId === worker.terminalId)
       }
       if (!primary && siblingsAtPath.length <= 1) {
         primary =
-          candidates.find((a) => a.state === 'working') ??
-          candidates.find((a) => a.state === 'blocked' || a.state === 'waiting') ??
-          candidates[0]
+          compatible.find((a) => a.state === 'working') ??
+          compatible.find((a) => a.state === 'blocked' || a.state === 'waiting') ??
+          compatible[0]
       } else if (!primary && siblingsAtPath.length > 1) {
         const claimedTerminals = new Set(
           siblingsAtPath.map((s) => s.terminalId).filter((t): t is string => Boolean(t))
         )
         const claimedSessions = new Set(
-          siblingsAtPath.map((s) => s.sessionId).filter((s): s is string => Boolean(s))
+          siblingsAtPath
+            .map((s) => canonicalBotChatId(s.sessionId))
+            .filter((s): s is string => Boolean(s))
         )
-        const unclaimed = candidates.filter(
-          (a) =>
+        const unclaimed = compatible.filter((a) => {
+          const candSessionNorm = canonicalBotChatId(a.sessionId)
+          return (
             (!a.terminalId || !claimedTerminals.has(a.terminalId)) &&
-            (!a.sessionId || !claimedSessions.has(a.sessionId))
-        )
+            (!candSessionNorm || !claimedSessions.has(candSessionNorm))
+          )
+        })
         if (unclaimed.length === 1) {
           primary = unclaimed[0]
         }
@@ -2136,28 +2197,37 @@ export class FleetEngine {
   }
 
   private resolveWorkerFromEvent(ev: PluginEvents['agent.status.changed']): InternalWorkerRecord | null {
+    const evSessionNorm = canonicalBotChatId(ev.sessionId)
+    const evPaneSessionNorm = canonicalBotChatId(extractOrcaChatIdFromPaneKey(ev.paneKey))
+
     // 1. Prefer exact per-worker session / pane / PTY terminal identity so siblings sharing a worktree never collide
-    if (ev.sessionId) {
+    if (evSessionNorm) {
       for (const w of this.workersByKey.values()) {
-        if (w.sessionId === ev.sessionId || w.id === ev.sessionId) return w
+        if (
+          canonicalBotChatId(w.sessionId) === evSessionNorm ||
+          canonicalBotChatId(w.id) === evSessionNorm
+        ) {
+          return w
+        }
       }
     }
     if (ev.paneKey) {
-      const paneSessionId = extractOrcaChatIdFromPaneKey(ev.paneKey)
       for (const w of this.workersByKey.values()) {
         if (w.paneKey === ev.paneKey) return w
-        if (paneSessionId && w.sessionId && canonicalBotChatId(w.sessionId) === canonicalBotChatId(paneSessionId)) {
+        if (evPaneSessionNorm && w.sessionId && canonicalBotChatId(w.sessionId) === evPaneSessionNorm) {
           return w
         }
       }
     }
     if (isPtyTerminalHandle(ev.terminalId)) {
+      const evTerm = ev.terminalId.trim()
       for (const w of this.workersByKey.values()) {
-        if (w.terminalId === ev.terminalId) return w
+        if (w.terminalId === evTerm) return w
       }
     }
 
     // 2. Workspace-level fallback ONLY when the workspace holds a single unambiguous worker
+    // AND the event carries no explicit session/pane/PTY identity conflicting with that worker.
     let candidates: InternalWorkerRecord[] = []
     if (ev.workspaceListId) {
       candidates = this.getWorkersByWorkspaceListId(ev.workspaceListId)
@@ -2170,7 +2240,21 @@ export class FleetEngine {
         candidates = this.getWorkersAtPath(candidatePath)
       }
     }
-    return candidates.length === 1 ? candidates[0] : null
+    if (candidates.length !== 1) return null
+
+    const sole = candidates[0]
+    const soleSessionNorm = canonicalBotChatId(sole.sessionId)
+    if (soleSessionNorm && evSessionNorm && evSessionNorm !== soleSessionNorm) return null
+    if (soleSessionNorm && evPaneSessionNorm && evPaneSessionNorm !== soleSessionNorm) return null
+    if (sole.paneKey && ev.paneKey && ev.paneKey !== sole.paneKey) return null
+    if (
+      isPtyTerminalHandle(sole.terminalId) &&
+      isPtyTerminalHandle(ev.terminalId) &&
+      ev.terminalId.trim() !== sole.terminalId.trim()
+    ) {
+      return null
+    }
+    return sole
   }
 
   private async refreshWorktreePsOnce(): Promise<void> {
@@ -2533,11 +2617,14 @@ export class FleetEngine {
         let upgradedFromKey: string | null = null
         // Smooth identity upgrade when a worker first arrived without dispatchId (keyed by sessionId/worktreeId)
         if (!existing && dispatchId) {
-          const fallbackBySession = sessionId ? this.workersByKey.get(sessionId) : undefined
+          const fallbackBySession =
+            sessionId && !upgradedFromKeys.has(sessionId)
+              ? this.workersByKey.get(sessionId)
+              : undefined
           if (fallbackBySession && fallbackBySession.path === wt.path && !fallbackBySession.dispatchId) {
             existing = fallbackBySession
             upgradedFromKey = sessionId
-          } else {
+          } else if (!upgradedFromKeys.has(wt.worktreeId)) {
             const fallbackByWt = this.workersByKey.get(wt.worktreeId)
             if (
               fallbackByWt &&
