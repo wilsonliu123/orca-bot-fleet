@@ -357,6 +357,34 @@ function formatWorkerSubtitle(worker: FleetWorkerNode | undefined): string | nul
   return repo || null
 }
 
+function truncateWorkerJumpTitle(raw: string): string {
+  const chars = Array.from(raw)
+  return chars.length <= 24 ? raw : `${chars.slice(0, 23).join('').trimEnd()}…`
+}
+
+function formatWorkerJumpLabel(
+  wk: FleetWorkerNode,
+  allWorkers: readonly FleetWorkerNode[],
+  index: number
+): string {
+  const baseName = wk.name
+  const hasNameCollision =
+    allWorkers.length > 1 && allWorkers.some((other) => other !== wk && other.name === baseName)
+  if (!hasNameCollision) return baseName
+  const taskTitle = typeof wk.taskTitle === 'string' ? wk.taskTitle.trim() : ''
+  if (taskTitle && taskTitle !== baseName) {
+    const candidate = truncateWorkerJumpTitle(taskTitle)
+    const truncatedCollision = allWorkers.some((other) => {
+      if (other === wk) return false
+      const otherTitle = typeof other.taskTitle === 'string' ? other.taskTitle.trim() : ''
+      return otherTitle && truncateWorkerJumpTitle(otherTitle) === candidate
+    })
+    return truncatedCollision ? `${candidate} #${index + 1}` : candidate
+  }
+  const suffix = wk.dispatchId?.trim().slice(-4) || String(index + 1)
+  return `${baseName} #${suffix}`
+}
+
 function resolveTaskRowEntity(row: UnifiedTaskRow): EntityBadgeKind {
   const card = row.card
   if (card?.origin === 'automation') {
@@ -2505,7 +2533,7 @@ export class UnifiedFlowStageController {
           }
         } else if (row.workers.length > 0) {
           const wk = row.workers[0]
-          const wBtn = el('button', 'bf-ball-btn', `${wk.name} ↗`)
+          const wBtn = el('button', 'bf-ball-btn', `${formatWorkerJumpLabel(wk, row.workers, 0)} ↗`)
           wBtn.type = 'button'
           wBtn.dataset.flowWorkerJump = wk.id
           wBtn.addEventListener('click', (e) => {
@@ -2540,8 +2568,12 @@ export class UnifiedFlowStageController {
               const menu = el('div', 'bf-ball-more-menu')
               menu.setAttribute('role', 'menu')
               menu.addEventListener('click', (e) => e.stopPropagation())
-              for (const extraWk of remaining) {
-                const itemBtn = el('button', 'bf-ball-more-item', `${extraWk.name} ↗`)
+              remaining.forEach((extraWk, extraIdx) => {
+                const itemBtn = el(
+                  'button',
+                  'bf-ball-more-item',
+                  `${formatWorkerJumpLabel(extraWk, row.workers, extraIdx + 1)} ↗`
+                )
                 itemBtn.type = 'button'
                 itemBtn.setAttribute('role', 'menuitem')
                 itemBtn.dataset.flowWorkerJump = extraWk.id
@@ -2552,7 +2584,7 @@ export class UnifiedFlowStageController {
                   this.cb.onFocusWorker(row.originBot.id, extraWk.id)
                 })
                 menu.appendChild(itemBtn)
-              }
+              })
               wrap.appendChild(menu)
             }
             ballCol.appendChild(wrap)

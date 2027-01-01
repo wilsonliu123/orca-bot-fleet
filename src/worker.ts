@@ -204,6 +204,7 @@ interface InternalBotRecord {
   hostState: 'working' | 'permission' | 'done' | 'active' | 'inactive'
   agentState: WorkerRunState | null
   activeChatSessionId: string | null
+  homeChatId: string | null
   liveChatStates: Map<string, LiveChatStateHint>
   chatTitleById: Map<string, string>
   unread: boolean
@@ -237,6 +238,7 @@ interface InternalWorkerRecord {
   taskTitle: string | null
   terminalId: string | null
   sessionId: string | null
+  paneKey: string | null
   dispatchId: string | null
   taskId: string | null
   originChatId: string | null
@@ -299,6 +301,217 @@ function rankOrchestrationWorker(ow: ParsedOrchestrationWorker): number {
   if (ow.outcome === 'in_progress') return 2
   if (ow.liveness === 'live') return 1
   return 0
+}
+
+type WorktreePsAgentEntry = ParsedWorktreePsEntry['agents'][number]
+
+interface WorktreeWorkerCandidate {
+  orch: ParsedOrchestrationWorker | null
+  agent: WorktreePsAgentEntry | null
+}
+
+function computeWorkerKey(identity: {
+  dispatchId?: string | null
+  sessionId?: string | null
+  worktreeId?: string | null
+  path: string
+}): string {
+  const dispatch = typeof identity.dispatchId === 'string' ? identity.dispatchId.trim() : ''
+  if (dispatch) return dispatch
+  const session = typeof identity.sessionId === 'string' ? identity.sessionId.trim() : ''
+  if (session) return session
+  const worktreeId = typeof identity.worktreeId === 'string' ? identity.worktreeId.trim() : ''
+  if (worktreeId) return worktreeId
+  return identity.path
+}
+
+function isOrchWorkerFailed(
+  ow: ParsedOrchestrationWorker,
+  agent?: WorktreePsAgentEntry | null
+): boolean {
+  const outcome = (ow.outcome ?? '').trim().toLowerCase()
+  const state = ow.state.trim().toLowerCase()
+  const isFailed = outcome === 'failed' || outcome === 'error' || state === 'failed' || state === 'error'
+  if (!isFailed) return false
+  // Historical released+exited failed dispatches with no matching failed live agent must not linger forever
+  if (
+    ow.liveness === 'exited' &&
+    ow.terminalState === 'released' &&
+    agent?.state !== 'failed'
+  ) {
+    return false
+  }
+  return true
+}
+
+function isOrchWorkerSettledDone(
+  ow: ParsedOrchestrationWorker,
+  agent?: WorktreePsAgentEntry | null
+): boolean {
+  if (isOrchWorkerFailed(ow, agent)) return false
+  const outcome = (ow.outcome ?? '').trim().toLowerCase()
+  const state = ow.state.trim().toLowerCase()
+  if (
+    outcome === 'succeeded' ||
+    outcome === 'cancelled' ||
+    outcome === 'canceled' ||
+    outcome === 'abandoned' ||
+    outcome === 'done' ||
+    state === 'succeeded' ||
+    state === 'abandoned' ||
+    state === 'done'
+  ) {
+    return true
+  }
+  return ow.liveness === 'exited'
+}
+
+function deriveCandidateWorkerState(
+  wt: ParsedWorktreePsEntry,
+  orch: ParsedOrchestrationWorker | null,
+  agent: WorktreePsAgentEntry | null,
+  isSoleInWorktree: boolean
+): WorkerRunState {
+  if (orch) {
+    if (isOrchWorkerFailed(orch, agent)) return 'failed'
+    if (isOrchWorkerSettledDone(orch, agent)) return 'done'
+    if (agent) {
+      if (agent.state === 'working') return 'working'
+      if (agent.state === 'blocked') return 'blocked'
+      if (agent.state === 'waiting') return 'waiting'
+      if (agent.state === 'failed') return 'failed'
+    }
+    const owState = orch.state.trim().toLowerCase()
+    if (owState === 'blocked') return 'blocked'
+    if (owState === 'waiting') return 'waiting'
+    if (orch.outcome === 'in_progress' && orch.liveness === 'live') return 'working'
+    if (isSoleInWorktree) {
+      if (wt.status === 'working') return 'working'
+      if (wt.status === 'permission') return 'blocked'
+      if (wt.status === 'error' || wt.status === 'failed') return 'failed'
+    }
+    return 'done'
+  }
+
+  if (agent) {
+    if (agent.state === 'working') return 'working'
+    if (agent.state === 'blocked') return 'blocked'
+    if (agent.state === 'waiting') return 'waiting'
+    if (agent.state === 'failed') return 'failed'
+  }
+  if (isSoleInWorktree) {
+    if (wt.status === 'working') return 'working'
+    if (wt.status === 'permission') return 'blocked'
+    if (wt.status === 'error' || wt.status === 'failed') return 'failed'
+  }
+  return 'done'
+}
+
+function rankAgentForPairing(agent: WorktreePsAgentEntry): number {
+  if (agent.state === 'working') return 3
+  if (agent.state === 'blocked' || agent.state === 'waiting') return 2
+  if (agent.state === 'failed') return 1
+  return 0
+}
+
+function pairWorktreeWorkers(
+  wt: ParsedWorktreePsEntry,
+  orchList: readonly ParsedOrchestrationWorker[]
+): WorktreeWorkerCandidate[] {
+  if (orchList.length === 0) {
+    const activeAgents = wt.agents.filter((a) => a.state !== 'done')
+    if (activeAgents.length > 0) {
+      const seenSessionIds = new Set<string>()
+      const deduped: WorktreeWorkerCandidate[] = []
+      for (const agent of activeAgents) {
+        const sid = agent.orcaSessionId?.trim() || ''
+        if (sid) {
+          if (seenSessionIds.has(sid)) continue
+          seenSessionIds.add(sid)
+        }
+        deduped.push({ orch: null, agent })
+      }
+      return deduped
+    }
+    return [{ orch: null, agent: selectPrimaryWorktreeAgent(wt.agents) ?? null }]
+  }
+
+  const usedAgentIndices = new Set<number>()
+  const matchedAgentByOrchIdx = new Map<number, WorktreePsAgentEntry>()
+
+  // Pass 1: Exact 1-to-1 match by dispatchId -> taskId -> PTY terminalId/paneKey
+  for (let i = 0; i < orchList.length; i += 1) {
+    const ow = orchList[i]
+    const owDispatch = ow.dispatchId.trim()
+    const owTask = ow.taskId.trim()
+    const owPty = isPtyTerminalHandle(ow.terminal) ? ow.terminal.trim() : null
+
+    let matchIdx = -1
+    if (owDispatch) {
+      matchIdx = wt.agents.findIndex(
+        (a, j) => !usedAgentIndices.has(j) && Boolean(a.dispatchId && a.dispatchId === owDispatch)
+      )
+    }
+    if (matchIdx < 0 && owTask) {
+      matchIdx = wt.agents.findIndex(
+        (a, j) => !usedAgentIndices.has(j) && Boolean(a.taskId && a.taskId === owTask)
+      )
+    }
+    if (matchIdx < 0 && owPty) {
+      matchIdx = wt.agents.findIndex(
+        (a, j) =>
+          !usedAgentIndices.has(j) && (a.terminalId === owPty || a.paneKey === owPty)
+      )
+    }
+    if (matchIdx >= 0) {
+      usedAgentIndices.add(matchIdx)
+      matchedAgentByOrchIdx.set(i, wt.agents[matchIdx])
+    }
+  }
+
+  // Pass 2: Positional fallback ONLY for active (non-settled-done) orch workers against remaining active agents
+  const remainingActiveAgentIndices = wt.agents
+    .map((a, idx) => ({ a, idx }))
+    .filter(({ a, idx }) => !usedAgentIndices.has(idx) && a.state !== 'done')
+    .sort((x, y) => rankAgentForPairing(y.a) - rankAgentForPairing(x.a) || (y.a.updatedAt ?? 0) - (x.a.updatedAt ?? 0))
+
+  let nextActiveAgentCursor = 0
+  for (let i = 0; i < orchList.length; i += 1) {
+    if (matchedAgentByOrchIdx.has(i)) continue
+    const ow = orchList[i]
+    if (isOrchWorkerSettledDone(ow)) continue
+    if (nextActiveAgentCursor < remainingActiveAgentIndices.length) {
+      const picked = remainingActiveAgentIndices[nextActiveAgentCursor++]
+      usedAgentIndices.add(picked.idx)
+      matchedAgentByOrchIdx.set(i, picked.a)
+    }
+  }
+
+  // Pass 3: Single-dispatch fallback (e.g. justFinished retention when sole orch worker and done agent exist)
+  if (orchList.length === 1 && !matchedAgentByOrchIdx.has(0)) {
+    const unusedAgents = wt.agents.filter((_, idx) => !usedAgentIndices.has(idx))
+    const fallbackAgent = selectPrimaryWorktreeAgent(unusedAgents)
+    if (fallbackAgent) {
+      matchedAgentByOrchIdx.set(0, fallbackAgent)
+      const fallbackIdx = wt.agents.indexOf(fallbackAgent)
+      if (fallbackIdx >= 0) usedAgentIndices.add(fallbackIdx)
+    }
+  }
+
+  const candidates: WorktreeWorkerCandidate[] = orchList.map((ow, i) => ({
+    orch: ow,
+    agent: matchedAgentByOrchIdx.get(i) ?? null
+  }))
+
+  // Pass 4: Retain any remaining active non-orchestrated agents with distinct sessionId in the same worktree
+  for (let j = 0; j < wt.agents.length; j += 1) {
+    if (usedAgentIndices.has(j)) continue
+    const agent = wt.agents[j]
+    if (agent.state === 'done' || !agent.orcaSessionId?.trim()) continue
+    candidates.push({ orch: null, agent })
+  }
+
+  return candidates
 }
 
 function truncateDetailText(raw: string | null | undefined, maxLen: number): string {
@@ -464,10 +677,8 @@ export class FleetEngine {
   private readonly botIdByWorkspaceListId = new Map<string, string>()
   private readonly botIdByNameLower = new Map<string, string>()
 
-  private readonly workersByPath = new Map<string, InternalWorkerRecord>()
+  private readonly workersByKey = new Map<string, InternalWorkerRecord>()
   private nextWorkerSeq = 1
-  private readonly workerPathByWorkspaceListId = new Map<string, string>()
-  private readonly workerPathByWorktreeId = new Map<string, string>()
   private readonly closingBotChatsInFlight = new Set<string>()
   private readonly hostWorkspacesByPath = new Map<string, WorkspaceHostRow>()
 
@@ -1042,6 +1253,7 @@ export class FleetEngine {
           hostState: 'inactive',
           agentState: null,
           activeChatSessionId: null,
+          homeChatId: null,
           liveChatStates: new Map(),
           chatTitleById: new Map(),
           unread: false,
@@ -1516,16 +1728,17 @@ export class FleetEngine {
         continue
       }
 
-      // Check if we already know a Worker at this path
-      const worker = this.workersByPath.get(normPath)
-      if (worker) {
+      // Check if we already know one or more Workers at this path
+      const workersAtPath = this.getWorkersAtPath(normPath)
+      for (const worker of workersAtPath) {
         let workerChanged = false
         if (worker.workspaceListId !== row.id) {
           worker.workspaceListId = row.id
           workerChanged = true
         }
-        this.workerPathByWorkspaceListId.set(row.id, normPath)
-        if (row.status && nowTs - worker.lastFastEventTs > 5_000) {
+        // Only apply workspace-level host status when this is the sole worker at normPath;
+        // when multiple workers share a worktree, workspace-level status cannot distinguish siblings.
+        if (workersAtPath.length === 1 && row.status && nowTs - worker.lastFastEventTs > 5_000) {
           const nextWorkerState = mapHostStatusToAgentState(row.status.state)
           const preserveWorkerFailed = worker.state === 'failed' && nextWorkerState === 'done'
           if (!preserveWorkerFailed && worker.state !== nextWorkerState) {
@@ -1593,17 +1806,46 @@ export class FleetEngine {
         }
       }
 
-      const primary =
-        candidates.find((a) => a.state === 'working') ??
-        candidates.find((a) => a.state === 'blocked' || a.state === 'waiting') ??
-        candidates[0]
+      const siblingsAtPath = this.getWorkersAtPath(worker.path)
+      let primary: (typeof candidates)[number] | undefined
+      if (worker.sessionId) {
+        primary = candidates.find((a) => a.sessionId === worker.sessionId)
+      }
+      if (!primary && worker.terminalId) {
+        primary = candidates.find((a) => a.terminalId === worker.terminalId)
+      }
+      if (!primary && siblingsAtPath.length <= 1) {
+        primary =
+          candidates.find((a) => a.state === 'working') ??
+          candidates.find((a) => a.state === 'blocked' || a.state === 'waiting') ??
+          candidates[0]
+      } else if (!primary && siblingsAtPath.length > 1) {
+        const claimedTerminals = new Set(
+          siblingsAtPath.map((s) => s.terminalId).filter((t): t is string => Boolean(t))
+        )
+        const claimedSessions = new Set(
+          siblingsAtPath.map((s) => s.sessionId).filter((s): s is string => Boolean(s))
+        )
+        const unclaimed = candidates.filter(
+          (a) =>
+            (!a.terminalId || !claimedTerminals.has(a.terminalId)) &&
+            (!a.sessionId || !claimedSessions.has(a.sessionId))
+        )
+        if (unclaimed.length === 1) {
+          primary = unclaimed[0]
+        }
+      }
       if (!primary) return false
       let metaChanged = false
-      if (isPtyTerminalHandle(primary.terminalId) && worker.terminalId !== primary.terminalId) {
+      if (
+        !worker.terminalId &&
+        isPtyTerminalHandle(primary.terminalId) &&
+        worker.terminalId !== primary.terminalId
+      ) {
         worker.terminalId = primary.terminalId
         metaChanged = true
       }
-      if (primary.sessionId && worker.sessionId !== primary.sessionId) {
+      if (!worker.sessionId && primary.sessionId && worker.sessionId !== primary.sessionId) {
         worker.sessionId = primary.sessionId
         metaChanged = true
       }
@@ -1627,10 +1869,34 @@ export class FleetEngine {
 
   private async hydrateActiveWorkerAgents(): Promise<void> {
     if (!this.orca.host.has('agents.list')) return
-    const activeWorkers = [...this.workersByPath.values()].filter(
+    const activeWorkers = [...this.workersByKey.values()].filter(
       (w) => w.workspaceListId && w.state !== 'done'
     )
     await Promise.all(activeWorkers.slice(0, 6).map((worker) => this.hydrateWorkerAgentsMeta(worker)))
+  }
+
+  private getWorkersAtPath(normPath: string): InternalWorkerRecord[] {
+    const out: InternalWorkerRecord[] = []
+    for (const w of this.workersByKey.values()) {
+      if (w.path === normPath) out.push(w)
+    }
+    return out
+  }
+
+  private getWorkersByWorkspaceListId(wsId: string): InternalWorkerRecord[] {
+    const out: InternalWorkerRecord[] = []
+    for (const w of this.workersByKey.values()) {
+      if (w.workspaceListId === wsId) out.push(w)
+    }
+    return out
+  }
+
+  private getWorkersByWorktreeId(wtId: string): InternalWorkerRecord[] {
+    const out: InternalWorkerRecord[] = []
+    for (const w of this.workersByKey.values()) {
+      if (w.worktreeId === wtId) out.push(w)
+    }
+    return out
   }
 
   /**
@@ -1779,9 +2045,9 @@ export class FleetEngine {
       worker.state = nextState
       if (isPtyTerminalHandle(ev.terminalId)) worker.terminalId = ev.terminalId
       if (ev.sessionId) worker.sessionId = ev.sessionId
+      if (ev.paneKey) worker.paneKey = ev.paneKey
       if (ev.workspaceListId) {
         worker.workspaceListId = ev.workspaceListId
-        this.workerPathByWorkspaceListId.set(ev.workspaceListId, worker.path)
       }
       worker.lastActivityAt = Math.max(worker.lastActivityAt, eventTs)
 
@@ -1870,20 +2136,41 @@ export class FleetEngine {
   }
 
   private resolveWorkerFromEvent(ev: PluginEvents['agent.status.changed']): InternalWorkerRecord | null {
-    if (ev.workspaceListId) {
-      const p = this.workerPathByWorkspaceListId.get(ev.workspaceListId)
-      if (p) return this.workersByPath.get(p) ?? null
-    }
-    if (ev.workspaceId) {
-      const p1 = this.workerPathByWorktreeId.get(ev.workspaceId)
-      if (p1) return this.workersByPath.get(p1) ?? null
-      const sep = ev.workspaceId.indexOf('::')
-      const candidatePath = normalizeFsPath(sep >= 0 ? ev.workspaceId.slice(sep + 2) : ev.workspaceId)
-      if (this.workersByPath.has(candidatePath)) {
-        return this.workersByPath.get(candidatePath) ?? null
+    // 1. Prefer exact per-worker session / pane / PTY terminal identity so siblings sharing a worktree never collide
+    if (ev.sessionId) {
+      for (const w of this.workersByKey.values()) {
+        if (w.sessionId === ev.sessionId || w.id === ev.sessionId) return w
       }
     }
-    return null
+    if (ev.paneKey) {
+      const paneSessionId = extractOrcaChatIdFromPaneKey(ev.paneKey)
+      for (const w of this.workersByKey.values()) {
+        if (w.paneKey === ev.paneKey) return w
+        if (paneSessionId && w.sessionId && canonicalBotChatId(w.sessionId) === canonicalBotChatId(paneSessionId)) {
+          return w
+        }
+      }
+    }
+    if (isPtyTerminalHandle(ev.terminalId)) {
+      for (const w of this.workersByKey.values()) {
+        if (w.terminalId === ev.terminalId) return w
+      }
+    }
+
+    // 2. Workspace-level fallback ONLY when the workspace holds a single unambiguous worker
+    let candidates: InternalWorkerRecord[] = []
+    if (ev.workspaceListId) {
+      candidates = this.getWorkersByWorkspaceListId(ev.workspaceListId)
+    }
+    if (candidates.length === 0 && ev.workspaceId) {
+      candidates = this.getWorkersByWorktreeId(ev.workspaceId)
+      if (candidates.length === 0) {
+        const sep = ev.workspaceId.indexOf('::')
+        const candidatePath = normalizeFsPath(sep >= 0 ? ev.workspaceId.slice(sep + 2) : ev.workspaceId)
+        candidates = this.getWorkersAtPath(candidatePath)
+      }
+    }
+    return candidates.length === 1 ? candidates[0] : null
   }
 
   private async refreshWorktreePsOnce(): Promise<void> {
@@ -1952,12 +2239,32 @@ export class FleetEngine {
     orchWorkers: readonly ParsedOrchestrationWorker[],
     cliStartedAt: number
   ): void {
-    const orchByPath = new Map<string, ParsedOrchestrationWorker>()
+    const orchByPath = new Map<string, ParsedOrchestrationWorker[]>()
     for (const ow of orchWorkers) {
-      const existing = orchByPath.get(ow.workspacePath)
-      if (!existing || rankOrchestrationWorker(ow) > rankOrchestrationWorker(existing)) {
-        orchByPath.set(ow.workspacePath, ow)
+      const list = orchByPath.get(ow.workspacePath)
+      if (list) {
+        list.push(ow)
+      } else {
+        orchByPath.set(ow.workspacePath, [ow])
       }
+    }
+    for (const [wPath, list] of orchByPath) {
+      const byDispatch = new Map<string, ParsedOrchestrationWorker>()
+      const noDispatch: ParsedOrchestrationWorker[] = []
+      for (const ow of list) {
+        const did = ow.dispatchId.trim()
+        if (!did) {
+          noDispatch.push(ow)
+          continue
+        }
+        const prev = byDispatch.get(did)
+        if (!prev || rankOrchestrationWorker(ow) > rankOrchestrationWorker(prev)) {
+          byDispatch.set(did, ow)
+        }
+      }
+      const deduped = [...byDispatch.values(), ...noDispatch]
+      deduped.sort((a, b) => rankOrchestrationWorker(b) - rankOrchestrationWorker(a))
+      orchByPath.set(wPath, deduped)
     }
 
     // Build hot-path session lookup FIRST so shared-worktree worker attribution strictly
@@ -1987,17 +2294,18 @@ export class FleetEngine {
         botNameById
       })
       if (!owner) continue
-      const ow = orchByPath.get(wt.path)
+      const owList = orchByPath.get(wt.path) ?? []
       const isActiveWorker =
         wt.status === 'working' ||
         wt.agents.some((a) => a.state === 'working') ||
-        (ow !== undefined && ow.outcome === 'in_progress' && ow.liveness === 'live')
+        owList.some((ow) => ow.outcome === 'in_progress' && ow.liveness === 'live')
       if (isActiveWorker) {
         workingWorkerBotNames.add(owner.botName.toLowerCase())
       }
     }
 
-    const activeWorkerPaths = new Set<string>()
+    const activeWorkerKeys = new Set<string>()
+    const upgradedFromKeys = new Set<string>()
     const touchedBotIds = new Set<string>()
 
     for (const wt of worktrees) {
@@ -2011,6 +2319,15 @@ export class FleetEngine {
         if (!bot.workspaceListId && wt.worktreeId.startsWith('folder:')) {
           bot.workspaceListId = wt.worktreeId
           this.botIdByWorkspaceListId.set(wt.worktreeId, botId)
+        }
+        // Passively cache Bot Home chat session id (zero extra CLI calls) for precision Home jump
+        const explicitHomeAgent = wt.agents.find((a) => a.activity?.title === 'Home')
+        const homeChatCandidate =
+          explicitHomeAgent?.orcaSessionId?.trim() ||
+          extractOrcaChatIdFromPaneKey(explicitHomeAgent?.paneKey) ||
+          null
+        if (homeChatCandidate) {
+          bot.homeChatId = homeChatCandidate
         }
         // Non-conflicting static metadata: cache per-chat titles from worktree_ps and self-heal blank summaries
         for (const agent of wt.agents) {
@@ -2171,130 +2488,194 @@ export class FleetEngine {
         continue
       }
 
-      // Worker worktree: resolve true runtime owner (parentPaneKey -> Bot session strictly beats static wt.botName)
-      const primaryAgent = selectPrimaryWorktreeAgent(wt.agents)
-      const owner = resolveWorktreeWorkerOwnerBot({
-        worktree: wt,
-        primaryAgent,
-        sessionLookup: nextSessionLookup,
-        allWorktrees: worktrees,
-        botIdByPath: this.botIdByPath,
-        botIdByNameLower: this.botIdByNameLower,
-        botNameById
-      })
-      if (!owner) continue
-      const ownerBotId = owner.botId
-      const ownerBotName = owner.botName
+      // Worker worktree: pair orchestration workers with worktree ps agents so multiple
+      // workers in the SAME worktree remain distinct records keyed by dispatchId / sessionId.
+      const orchList = orchByPath.get(wt.path) ?? []
+      const candidates = pairWorktreeWorkers(wt, orchList)
+      const primaryAgentFallback = selectPrimaryWorktreeAgent(wt.agents)
+      const isSoleCandidate = candidates.length === 1
+      const stagedForWorktree: Array<{
+        key: string
+        record: InternalWorkerRecord
+        ownerBotId: string
+        prevOwnerBotId: string | undefined
+        hasExplicitTitle: boolean
+      }> = []
 
-      const orch = orchByPath.get(wt.path)
+      for (const cand of candidates) {
+        const candAgent = cand.agent
+        const orch = cand.orch
+        const owner = resolveWorktreeWorkerOwnerBot({
+          worktree: wt,
+          primaryAgent: candAgent ?? primaryAgentFallback,
+          sessionLookup: nextSessionLookup,
+          allWorktrees: worktrees,
+          botIdByPath: this.botIdByPath,
+          botIdByNameLower: this.botIdByNameLower,
+          botNameById
+        })
+        if (!owner) continue
+        const ownerBotId = owner.botId
+        const ownerBotName = owner.botName
 
-      const cliState: WorkerRunState =
-        wt.status === 'working' || primaryAgent?.state === 'working'
-          ? 'working'
-          : wt.status === 'permission' || primaryAgent?.state === 'blocked'
-            ? 'blocked'
-            : primaryAgent?.state === 'waiting'
-              ? 'waiting'
-              : wt.status === 'error' ||
-                  wt.status === 'failed' ||
-                  primaryAgent?.state === 'failed' ||
-                  orch?.outcome === 'failed'
-                ? 'failed'
-                : orch?.outcome === 'in_progress' && orch.liveness === 'live'
-                  ? 'working'
-                  : 'done'
+        const cliState = deriveCandidateWorkerState(wt, orch, candAgent, isSoleCandidate)
 
-      const ownerBot = this.botsById.get(ownerBotId)
-      const existing = this.workersByPath.get(wt.path)
-      const prevOwnerBotId = existing?.botName
-        ? this.botIdByNameLower.get(existing.botName.toLowerCase())
-        : undefined
-      const retainJustFinishedDoneWorker =
-        existing !== undefined &&
-        cliState === 'done' &&
-        ownerBot?.justFinishedAt !== null
+        const dispatchId = orch?.dispatchId?.trim() || candAgent?.dispatchId?.trim() || null
+        const sessionId = candAgent?.orcaSessionId?.trim() || null
+        const workerKey = computeWorkerKey({
+          dispatchId,
+          sessionId,
+          worktreeId: wt.worktreeId,
+          path: wt.path
+        })
 
-      const isRelevant =
-        cliState !== 'done' ||
-        retainJustFinishedDoneWorker ||
-        (orch !== undefined && orch.liveness === 'live' && orch.outcome === 'in_progress')
+        let existing = this.workersByKey.get(workerKey)
+        let upgradedFromKey: string | null = null
+        // Smooth identity upgrade when a worker first arrived without dispatchId (keyed by sessionId/worktreeId)
+        if (!existing && dispatchId) {
+          const fallbackBySession = sessionId ? this.workersByKey.get(sessionId) : undefined
+          if (fallbackBySession && fallbackBySession.path === wt.path && !fallbackBySession.dispatchId) {
+            existing = fallbackBySession
+            upgradedFromKey = sessionId
+          } else {
+            const fallbackByWt = this.workersByKey.get(wt.worktreeId)
+            if (
+              fallbackByWt &&
+              fallbackByWt.path === wt.path &&
+              !fallbackByWt.dispatchId &&
+              (!sessionId || !fallbackByWt.sessionId || fallbackByWt.sessionId === sessionId)
+            ) {
+              existing = fallbackByWt
+              upgradedFromKey = wt.worktreeId
+            }
+          }
+        }
 
-      if (!isRelevant && !existing) continue
+        const ownerBot = this.botsById.get(ownerBotId)
+        const prevOwnerBotId = existing?.botName
+          ? this.botIdByNameLower.get(existing.botName.toLowerCase())
+          : undefined
+        const retainJustFinishedDoneWorker =
+          existing !== undefined &&
+          cliState === 'done' &&
+          ownerBot?.justFinishedAt !== null
 
-      if (!isRelevant && existing) {
-        // Stale guard: keep worker if a fresher native event marked it active
-        if (existing.lastFastEventTs > cliStartedAt && existing.state !== 'done') {
-          activeWorkerPaths.add(wt.path)
+        const isRelevant =
+          cliState !== 'done' ||
+          retainJustFinishedDoneWorker ||
+          (orch !== undefined && orch !== null && orch.liveness === 'live' && orch.outcome === 'in_progress')
+
+        if (!isRelevant && !existing) continue
+
+        if (!isRelevant && existing) {
+          // Stale guard: keep worker if a fresher native event marked it active
+          if (existing.lastFastEventTs > cliStartedAt && existing.state !== 'done') {
+            activeWorkerKeys.add(workerKey)
+            continue
+          }
+          this.workersByKey.delete(workerKey)
+          if (prevOwnerBotId) touchedBotIds.add(prevOwnerBotId)
+          touchedBotIds.add(ownerBotId)
           continue
         }
-        this.workersByPath.delete(wt.path)
-        if (existing.workspaceListId) this.workerPathByWorkspaceListId.delete(existing.workspaceListId)
-        if (existing.worktreeId) this.workerPathByWorktreeId.delete(existing.worktreeId)
-        if (prevOwnerBotId) touchedBotIds.add(prevOwnerBotId)
-        touchedBotIds.add(ownerBotId)
-        continue
+
+        activeWorkerKeys.add(workerKey)
+        if (upgradedFromKey && upgradedFromKey !== workerKey) {
+          upgradedFromKeys.add(upgradedFromKey)
+        }
+        const hostRow = this.hostWorkspacesByPath.get(wt.path)
+        const workspaceListId = hostRow?.id ?? existing?.workspaceListId ?? null
+        const sameWorkerIdentity =
+          existing !== undefined &&
+          existing.botName?.toLowerCase() === ownerBotName.toLowerCase() &&
+          ((sessionId != null && existing.sessionId === sessionId) ||
+            (dispatchId != null && existing.dispatchId === dispatchId))
+        const originChatId =
+          owner.originChatId ??
+          orch?.originChatId ??
+          (sameWorkerIdentity ? (existing?.originChatId ?? null) : null)
+        const explicitTitle =
+          candAgent?.taskTitle ??
+          candAgent?.conversationName ??
+          candAgent?.displayName ??
+          null
+        const nextWorker: InternalWorkerRecord = {
+          id: workerKey,
+          path: wt.path,
+          workspaceListId,
+          worktreeId: wt.worktreeId,
+          name: wt.displayName,
+          repo: wt.repo ?? hostRow?.project ?? existing?.repo ?? null,
+          branch: wt.branch ?? hostRow?.branch ?? existing?.branch ?? null,
+          botName: ownerBotName,
+          agent: orch?.agent ?? candAgent?.agentType ?? existing?.agent ?? null,
+          state:
+            existing && existing.lastFastEventTs > cliStartedAt ? existing.state : cliState,
+          taskTitle: explicitTitle ?? existing?.taskTitle ?? wt.displayName,
+          terminalId: isPtyTerminalHandle(orch?.terminal)
+            ? orch.terminal.trim()
+            : isPtyTerminalHandle(candAgent?.terminalId)
+              ? candAgent.terminalId.trim()
+              : isPtyTerminalHandle(existing?.terminalId)
+                ? existing.terminalId
+                : null,
+          sessionId: sessionId ?? existing?.sessionId ?? null,
+          paneKey: candAgent?.paneKey ?? existing?.paneKey ?? null,
+          dispatchId: dispatchId ?? existing?.dispatchId ?? null,
+          taskId: orch?.taskId?.trim() || candAgent?.taskId?.trim() || existing?.taskId || null,
+          originChatId,
+          prLink: wt.prLink,
+          createdSeq: existing?.createdSeq ?? this.nextWorkerSeq++,
+          lastActivityAt: Math.max(candAgent?.updatedAt ?? 0, wt.lastActivityAt, existing?.lastActivityAt ?? 0),
+          lastFastEventTs: existing?.lastFastEventTs ?? 0
+        }
+
+        stagedForWorktree.push({
+          key: workerKey,
+          record: nextWorker,
+          ownerBotId,
+          prevOwnerBotId,
+          hasExplicitTitle: Boolean(explicitTitle)
+        })
       }
 
-      activeWorkerPaths.add(wt.path)
-      const hostRow = this.hostWorkspacesByPath.get(wt.path)
-      const workspaceListId = hostRow?.id ?? existing?.workspaceListId ?? null
-      const sameWorkerIdentity =
-        existing !== undefined &&
-        existing.botName?.toLowerCase() === ownerBotName.toLowerCase() &&
-        ((primaryAgent?.orcaSessionId != null && existing.sessionId === primaryAgent.orcaSessionId) ||
-          (orch?.dispatchId != null && orch.dispatchId !== '' && existing.dispatchId === orch.dispatchId))
-      const originChatId =
-        owner.originChatId ??
-        orch?.originChatId ??
-        (sameWorkerIdentity ? existing.originChatId : null)
-      const nextWorker: InternalWorkerRecord = {
-        id: existing?.id ?? (orch?.dispatchId || wt.worktreeId),
-        path: wt.path,
-        workspaceListId,
-        worktreeId: wt.worktreeId,
-        name: wt.displayName,
-        repo: wt.repo ?? hostRow?.project ?? existing?.repo ?? null,
-        branch: wt.branch ?? hostRow?.branch ?? existing?.branch ?? null,
-        botName: ownerBotName,
-        agent: orch?.agent ?? primaryAgent?.agentType ?? existing?.agent ?? null,
-        state:
-          existing && existing.lastFastEventTs > cliStartedAt ? existing.state : cliState,
-        taskTitle:
-          primaryAgent?.taskTitle ??
-          primaryAgent?.conversationName ??
-          existing?.taskTitle ??
-          wt.displayName,
-        terminalId: isPtyTerminalHandle(orch?.terminal)
-          ? orch.terminal.trim()
-          : isPtyTerminalHandle(existing?.terminalId)
-            ? existing.terminalId
-            : null,
-        sessionId: primaryAgent?.orcaSessionId ?? existing?.sessionId ?? null,
-        dispatchId: orch?.dispatchId || existing?.dispatchId || null,
-        taskId: orch?.taskId || existing?.taskId || null,
-        originChatId,
-        prLink: wt.prLink,
-        createdSeq: existing?.createdSeq ?? this.nextWorkerSeq++,
-        lastActivityAt: Math.max(wt.lastActivityAt, existing?.lastActivityAt ?? 0),
-        lastFastEventTs: existing?.lastFastEventTs ?? 0
+      // Disambiguate colliding fallback titles when >1 workers share the same worktree without explicit taskTitle
+      if (stagedForWorktree.length > 1) {
+        const titleCounts = new Map<string, number>()
+        for (const item of stagedForWorktree) {
+          const t = (item.record.taskTitle ?? item.record.name).trim().toLowerCase()
+          titleCounts.set(t, (titleCounts.get(t) ?? 0) + 1)
+        }
+        stagedForWorktree.forEach((item, idx) => {
+          const base = (item.record.taskTitle ?? item.record.name).trim()
+          if ((titleCounts.get(base.toLowerCase()) ?? 0) <= 1) return
+          if (item.hasExplicitTitle) return
+          const shortKey =
+            item.record.dispatchId?.slice(-4) ||
+            item.record.taskId?.slice(-4) ||
+            item.record.terminalId?.slice(-4) ||
+            String(idx + 1)
+          const agentTag = item.record.agent ? item.record.agent.split('/')[0] : null
+          item.record.taskTitle = agentTag
+            ? `${base} · ${agentTag} (${shortKey})`
+            : `${base} (${shortKey})`
+        })
       }
 
-      this.workersByPath.set(wt.path, nextWorker)
-      if (workspaceListId) this.workerPathByWorkspaceListId.set(workspaceListId, wt.path)
-      this.workerPathByWorktreeId.set(wt.worktreeId, wt.path)
-      if (prevOwnerBotId && prevOwnerBotId !== ownerBotId) {
-        touchedBotIds.add(prevOwnerBotId)
+      for (const item of stagedForWorktree) {
+        this.workersByKey.set(item.key, item.record)
+        if (item.prevOwnerBotId && item.prevOwnerBotId !== item.ownerBotId) {
+          touchedBotIds.add(item.prevOwnerBotId)
+        }
+        touchedBotIds.add(item.ownerBotId)
       }
-      touchedBotIds.add(ownerBotId)
     }
 
-    // Remove stale workers that disappeared from worktree ps (respecting stale guard)
-    for (const [wPath, worker] of [...this.workersByPath.entries()]) {
-      if (activeWorkerPaths.has(wPath)) continue
-      if (worker.lastFastEventTs > cliStartedAt) continue
-      this.workersByPath.delete(wPath)
-      if (worker.workspaceListId) this.workerPathByWorkspaceListId.delete(worker.workspaceListId)
-      if (worker.worktreeId) this.workerPathByWorktreeId.delete(worker.worktreeId)
+    // Remove stale workers that disappeared from worktree ps / worker-list (respecting stale guard)
+    for (const [wKey, worker] of [...this.workersByKey.entries()]) {
+      if (activeWorkerKeys.has(wKey)) continue
+      if (!upgradedFromKeys.has(wKey) && worker.lastFastEventTs > cliStartedAt) continue
+      this.workersByKey.delete(wKey)
       if (worker.botName) {
         const ownerId = this.botIdByNameLower.get(worker.botName.toLowerCase())
         if (ownerId) touchedBotIds.add(ownerId)
@@ -2475,7 +2856,7 @@ export class FleetEngine {
   private getWorkersForBot(botName: string): FleetWorkerNode[] {
     const key = botName.toLowerCase()
     const list: Array<{ node: FleetWorkerNode; createdSeq: number }> = []
-    for (const w of this.workersByPath.values()) {
+    for (const w of this.workersByKey.values()) {
       if (w.botName?.toLowerCase() !== key) continue
       list.push({
         createdSeq: w.createdSeq,
@@ -2494,6 +2875,8 @@ export class FleetEngine {
           dispatchId: w.dispatchId,
           taskId: w.taskId,
           originChatId: w.originChatId,
+          ...(w.sessionId ? { sessionId: w.sessionId } : {}),
+          ...(w.paneKey ? { paneKey: w.paneKey } : {}),
           prLink: w.prLink,
           lastActivityAt: w.lastActivityAt
         }
@@ -3544,11 +3927,9 @@ export class FleetEngine {
 
   private pruneDoneWorkersForBot(botName: string): void {
     const botNameLower = botName.toLowerCase()
-    for (const [wkPath, wk] of [...this.workersByPath.entries()]) {
+    for (const [wkKey, wk] of [...this.workersByKey.entries()]) {
       if (wk.state === 'done' && wk.botName?.toLowerCase() === botNameLower) {
-        this.workersByPath.delete(wkPath)
-        if (wk.workspaceListId) this.workerPathByWorkspaceListId.delete(wk.workspaceListId)
-        if (wk.worktreeId) this.workerPathByWorktreeId.delete(wk.worktreeId)
+        this.workersByKey.delete(wkKey)
       }
     }
   }
@@ -3779,15 +4160,17 @@ export class FleetEngine {
     this.disposables.push(
       this.orca.events.on('workspace.removed', (ev) => {
         const normPath = normalizeFsPath(ev.path)
-        const worker = this.workersByPath.get(normPath)
-        if (worker) {
-          this.workersByPath.delete(normPath)
-          if (worker.workspaceListId) this.workerPathByWorkspaceListId.delete(worker.workspaceListId)
-          if (worker.worktreeId) this.workerPathByWorktreeId.delete(worker.worktreeId)
+        const touchedOwners = new Set<string>()
+        for (const [wkKey, worker] of [...this.workersByKey.entries()]) {
+          if (worker.path !== normPath) continue
+          this.workersByKey.delete(wkKey)
           if (worker.botName) {
             const ownerId = this.botIdByNameLower.get(worker.botName.toLowerCase())
-            if (ownerId) this.markBotDirty(ownerId)
+            if (ownerId) touchedOwners.add(ownerId)
           }
+        }
+        for (const ownerId of touchedOwners) {
+          this.markBotDirty(ownerId)
         }
       })
     )
@@ -3834,11 +4217,14 @@ export class FleetEngine {
     this.markBotCompletionsReadInternal(botId, this.now(), undefined, true)
 
     // If the Bot itself is actively working/waiting/blocked in a specific Home/Side Chat session,
-    // focus that exact chat tab first via `orca bot chats open --focus`, then fall back to workspace.open.
+    // focus that exact chat tab first via `orca bot chats open --focus`, then try the Bot Home
+    // chat tab (`orca bot chats open <homeChatId> --focus`), falling back to workspace.open on failure.
+    let triedChatId: string | null = null
     if (
       bot.activeChatSessionId &&
       (bot.agentState === 'working' || bot.agentState === 'blocked' || bot.agentState === 'waiting')
     ) {
+      triedChatId = bot.activeChatSessionId
       try {
         const opened = await openBotChatFocusLocal(
           this.cliRunner,
@@ -3849,6 +4235,24 @@ export class FleetEngine {
       } catch (err) {
         this.orca.log(
           `orca-bot-fleet: focusBotHome bot.chats.open fallback (${bot.meta.name}): ${err instanceof Error ? err.message : String(err)}`
+        )
+      }
+    }
+
+    if (
+      bot.homeChatId &&
+      canonicalBotChatId(bot.homeChatId) !== canonicalBotChatId(triedChatId)
+    ) {
+      try {
+        const opened = await openBotChatFocusLocal(
+          this.cliRunner,
+          bot.meta.name,
+          bot.homeChatId
+        )
+        if (opened) return { ok: true, method: 'bot.chats.open' }
+      } catch (err) {
+        this.orca.log(
+          `orca-bot-fleet: focusBotHome home chat open fallback (${bot.meta.name}): ${err instanceof Error ? err.message : String(err)}`
         )
       }
     }
@@ -3875,13 +4279,16 @@ export class FleetEngine {
 
   private async focusWorkerChat(botId: string, workerId: string): Promise<FocusResult> {
     const bot = this.botsById.get(botId)
-    const worker = [...this.workersByPath.values()].find(
-      (w) =>
-        w.id === workerId ||
-        w.dispatchId === workerId ||
-        w.worktreeId === workerId ||
-        w.workspaceListId === workerId
-    )
+    const worker =
+      this.workersByKey.get(workerId) ??
+      [...this.workersByKey.values()].find(
+        (w) =>
+          w.id === workerId ||
+          w.dispatchId === workerId ||
+          w.sessionId === workerId ||
+          w.worktreeId === workerId ||
+          w.workspaceListId === workerId
+      )
     if (!worker) {
       return { ok: false, method: 'none', error: 'Worker not found' }
     }
@@ -3919,15 +4326,32 @@ export class FleetEngine {
     }
 
     // 2. If the structured worker session lives directly inside its owner Bot's Home workspace,
-    // focus that exact chat tab via `orca bot chats open --focus`.
-    if (bot && worker.sessionId && normalizeFsPath(worker.path) === normalizeFsPath(bot.meta.path)) {
-      try {
-        const opened = await openBotChatFocusLocal(this.cliRunner, bot.meta.name, worker.sessionId)
-        if (opened) return { ok: true, method: 'bot.chats.open' }
-      } catch (err) {
-        this.orca.log(
-          `orca-bot-fleet: focusWorkerChat bot.chats.open fallback (${worker.name}): ${err instanceof Error ? err.message : String(err)}`
-        )
+    // focus that exact chat tab (or the Bot's Home chat tab) via `orca bot chats open --focus`.
+    if (bot && normalizeFsPath(worker.path) === normalizeFsPath(bot.meta.path)) {
+      let triedHomeTarget: string | null = null
+      if (worker.sessionId) {
+        triedHomeTarget = worker.sessionId
+        try {
+          const opened = await openBotChatFocusLocal(this.cliRunner, bot.meta.name, worker.sessionId)
+          if (opened) return { ok: true, method: 'bot.chats.open' }
+        } catch (err) {
+          this.orca.log(
+            `orca-bot-fleet: focusWorkerChat bot.chats.open fallback (${worker.name}): ${err instanceof Error ? err.message : String(err)}`
+          )
+        }
+      }
+      if (
+        bot.homeChatId &&
+        canonicalBotChatId(bot.homeChatId) !== canonicalBotChatId(triedHomeTarget)
+      ) {
+        try {
+          const opened = await openBotChatFocusLocal(this.cliRunner, bot.meta.name, bot.homeChatId)
+          if (opened) return { ok: true, method: 'bot.chats.open' }
+        } catch (err) {
+          this.orca.log(
+            `orca-bot-fleet: focusWorkerChat home chat open fallback (${worker.name}): ${err instanceof Error ? err.message : String(err)}`
+          )
+        }
       }
     }
 
@@ -3962,7 +4386,6 @@ export class FleetEngine {
       const freshRow = this.hostWorkspacesByPath.get(worker.path)
       if (freshRow && freshRow.id !== worker.workspaceListId) {
         worker.workspaceListId = freshRow.id
-        this.workerPathByWorkspaceListId.set(freshRow.id, worker.path)
       }
       if (await tryOpenCandidates([freshRow?.id, worker.workspaceListId, worker.worktreeId])) {
         return { ok: true, method: 'workspace.open' }
@@ -4106,6 +4529,11 @@ export class FleetEngine {
         liveByChatId,
         collabChatIds
       })
+
+      const homeChatEntry = rawChats.find((c) => !c.closed && (c.home || Boolean(c.homeOf)))
+      if (homeChatEntry?.id) {
+        bot.homeChatId = homeChatEntry.id
+      }
 
       if (bot.openChatsCount !== openChats.length) {
         bot.openChatsCount = openChats.length
@@ -4281,9 +4709,9 @@ export class FleetEngine {
         await this.syncHostWorkspaces()
         if (this.hasActivePanels()) {
           this.orchDirtyWhileHidden = false
-          if (this.workersByPath.size === 0) {
+          if (this.workersByKey.size === 0) {
             await this.refreshWorktreePsOnce()
-            if (this.workersByPath.size > 0) {
+            if (this.workersByKey.size > 0) {
               await this.hydrateActiveWorkerAgents()
             }
           } else {
