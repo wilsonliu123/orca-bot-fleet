@@ -38,6 +38,7 @@ import { CardDetailController, hasActiveTextSelection } from './card-detail.ts'
 import { type SquadGraph, buildSquadGraph } from './squad-graph.ts'
 import { UnifiedFlowStageController } from './unified-flow-stage.ts'
 import { NeedsYouReplyStore } from './needs-you-reply.ts'
+import { pinyinMatch } from './pinyin.ts'
 
 const SKELETON_DELAY_MS = 180
 const SKELETON_MIN_HOLD_MS = 300
@@ -171,7 +172,8 @@ export function computeJustFinishedFadeDelayMs(
 
 /**
  * Search matches Bot name, specialty, active worker name/taskTitle,
- * AND needsYouItems[].title & needsYouItems[].question.
+ * AND needsYouItems[].title & needsYouItems[].question,
+ * as plain text or as Hanyu Pinyin (full, initials, Simplified or Traditional).
  */
 export function filterSearchBots(
   bots: readonly FleetBotNode[],
@@ -179,23 +181,15 @@ export function filterSearchBots(
 ): FleetBotNode[] {
   const q = rawQuery.trim().toLowerCase()
   if (!q) return [...bots]
+  const hit = (text: string | null | undefined): boolean =>
+    text != null && (text.toLowerCase().includes(q) || pinyinMatch(text, q))
   return bots.filter((b) => {
-    if (b.name.toLowerCase().includes(q)) return true
-    if (b.specialty.toLowerCase().includes(q)) return true
-    if (
-      b.needsYouItems.some(
-        (ny) =>
-          ny.title.toLowerCase().includes(q) ||
-          (ny.question?.toLowerCase().includes(q) ?? false)
-      )
-    ) {
+    if (hit(b.name)) return true
+    if (hit(b.specialty)) return true
+    if (b.needsYouItems.some((ny) => hit(ny.title) || hit(ny.question))) {
       return true
     }
-    return b.workers.some(
-      (w) =>
-        w.name.toLowerCase().includes(q) ||
-        (w.taskTitle?.toLowerCase().includes(q) ?? false)
-    )
+    return b.workers.some((w) => hit(w.name) || hit(w.taskTitle))
   })
 }
 
