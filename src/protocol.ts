@@ -355,6 +355,8 @@ export interface FleetWorkerNode {
   dispatchId: string | null
   taskId: string | null
   originChatId?: string | null
+  sessionId?: string | null
+  paneKey?: string | null
   prLink: WorkerPrLink | null
   lastActivityAt: number
 }

@@ -504,6 +504,9 @@ export interface ParsedWorktreePsEntry {
     paneKey: string | null
     parentPaneKey?: string | null
     orcaSessionId: string | null
+    taskId?: string | null
+    dispatchId?: string | null
+    terminalId?: string | null
     updatedAt?: number
     activity?: ParsedWorktreePsAgentActivity | null
     lastAssistantMessage?: string | null
@@ -797,6 +800,17 @@ export function parseWorktreePsPayload(payload: unknown): ParsedWorktreePsEntry[
             : typeof a.parent_pane_key === 'string' && a.parent_pane_key.trim()
               ? a.parent_pane_key.trim()
               : null
+        const promptText = typeof a.prompt === 'string' ? a.prompt : ''
+        const taskId =
+          typeof a.taskId === 'string' && a.taskId.trim()
+            ? a.taskId.trim()
+            : promptText.match(/Your task ID is:\s*(task_[a-zA-Z0-9_-]+)/i)?.[1] ?? null
+        const dispatchId =
+          typeof a.dispatchId === 'string' && a.dispatchId.trim()
+            ? a.dispatchId.trim()
+            : promptText.match(/--dispatch-id\s+(ctx_[a-zA-Z0-9_-]+)/i)?.[1] ?? null
+        const terminalId =
+          typeof a.terminalId === 'string' && a.terminalId.trim() ? a.terminalId.trim() : null
         return {
           state: normalizeWorkerState(a.state, outcome),
           outcome,
@@ -811,6 +825,9 @@ export function parseWorktreePsPayload(payload: unknown): ParsedWorktreePsEntry[
           paneKey: typeof a.paneKey === 'string' ? a.paneKey : null,
           parentPaneKey,
           orcaSessionId: typeof a.orcaSessionId === 'string' ? a.orcaSessionId : null,
+          ...(taskId ? { taskId } : {}),
+          ...(dispatchId ? { dispatchId } : {}),
+          ...(terminalId ? { terminalId } : {}),
           updatedAt,
           activity,
           lastAssistantMessage: sanitizedLastMsg || null
