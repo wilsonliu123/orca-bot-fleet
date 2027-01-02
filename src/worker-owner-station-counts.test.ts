@@ -1087,6 +1087,212 @@ describe('Fix A: Live worker attribution via in-memory item.dispatchRefs reverse
     assert.equal(entry.botId, 'bot-sipx')
     assert.equal(entry.originChatId, 'aaaaaaaa-1111-4000-8000-000000000042')
   })
+
+  it('A5. shared worktree with paired live sibling agent (Bot A) and unpaired orch worker carrying dispatchId (Bot B) attributes Bot B cleanly in both applyWorktreePsSnapshot and buildWorkerOwnerLookup', async () => {
+    const tmpBots = fs.mkdtempSync(path.join(os.tmpdir(), 'bf-fix-a5-'))
+    let engine: FleetEngine | null = null
+    try {
+      const botADir = makeBotDir(tmpBots, 'bot-a', 'Bot Alpha')
+      const botBDir = makeBotDir(tmpBots, 'bot-b', 'Bot Beta')
+      const sharedWtPath = '/tmp/wt-shared-unpaired'
+      const liveASessionId = 'aaaaaaaa-1111-4000-8000-000000000001'
+      const betaItemChatId = 'bbbbbbbb-2222-4000-8000-000000000002'
+      const fake = createFakeOrca()
+
+      engine = new FleetEngine(fake.orca, {
+        botsRoot: tmpBots,
+        enableWatchers: false,
+        now: () => BASE_NOW,
+        cliExecFn: async () => ({ ok: true, result: { items: [], worktrees: [], workers: [], messages: [] } })
+      })
+
+      await engine.start()
+      const snap0 = engine.buildSnapshot()
+      const botA = snap0.bots.find((b) => b.name === 'Bot Alpha')!
+      const botB = snap0.bots.find((b) => b.name === 'Bot Beta')!
+
+      engine.applyOpenItems(
+        botB.id,
+        {
+          needsYouItems: [],
+          waitingItems: [],
+          plannedItems: [],
+          inProgressItems: [
+            makeBotItem({
+              uid: 'item-b-unpaired',
+              number: 901,
+              title: 'Beta unpaired worker job',
+              chatId: betaItemChatId,
+              dispatchRefs: ['ctx_b_unpaired']
+            })
+          ],
+          allItems: []
+        },
+        BASE_NOW - 1_000
+      )
+
+      const worktrees = [
+        {
+          worktreeId: 'folder:a',
+          path: botADir,
+          displayName: 'Bot Alpha',
+          repo: null,
+          branch: null,
+          botName: 'Bot Alpha',
+          botHome: true,
+          status: 'inactive',
+          unread: false,
+          lastActivityAt: BASE_NOW - 5_000,
+          prLink: null,
+          agents: [
+            {
+              state: 'done' as const,
+              agentType: 'codex',
+              taskTitle: 'Alpha live session',
+              displayName: null,
+              conversationName: null,
+              paneKey: `structured-agent-session-${liveASessionId}:pane`,
+              orcaSessionId: liveASessionId,
+              updatedAt: BASE_NOW - 5_000
+            }
+          ]
+        },
+        {
+          worktreeId: 'folder:b',
+          path: botBDir,
+          displayName: 'Bot Beta',
+          repo: null,
+          branch: null,
+          botName: 'Bot Beta',
+          botHome: true,
+          status: 'inactive',
+          unread: false,
+          lastActivityAt: BASE_NOW - 5_000,
+          prLink: null,
+          agents: []
+        },
+        {
+          worktreeId: 'wt:shared',
+          path: sharedWtPath,
+          displayName: 'wt-shared',
+          repo: 'repo',
+          branch: 'feat/shared',
+          botName: null,
+          botHome: false,
+          status: 'working',
+          unread: false,
+          lastActivityAt: BASE_NOW,
+          prLink: null,
+          // Only Bot A's worker is currently visible in worktree ps; Bot B's second worker is unpaired (candAgent === null)
+          agents: [
+            {
+              state: 'working' as const,
+              agentType: 'codex',
+              taskTitle: 'Alpha paired worker',
+              displayName: null,
+              conversationName: null,
+              paneKey: 'pane-a-1',
+              parentPaneKey: `structured-agent-session-${liveASessionId}:pane`,
+              orcaSessionId: 'sess-a-1',
+              dispatchId: 'ctx_a_paired',
+              updatedAt: BASE_NOW
+            }
+          ]
+        }
+      ]
+
+      const orchWorkers = [
+        {
+          dispatchId: 'ctx_a_paired',
+          taskId: 'task-a-1',
+          state: 'ready',
+          outcome: 'in_progress',
+          liveness: 'live',
+          agent: 'codex',
+          terminal: 'structworker_a_paired',
+          terminalState: 'active',
+          workspaceId: 'wt:shared',
+          workspacePath: sharedWtPath
+        },
+        {
+          dispatchId: 'ctx_b_unpaired',
+          taskId: 'task-b-2',
+          state: 'ready',
+          outcome: 'in_progress',
+          liveness: 'live',
+          agent: 'codex',
+          terminal: 'structworker_b_unpaired',
+          terminalState: 'active',
+          workspaceId: 'wt:shared',
+          workspacePath: sharedWtPath
+        }
+      ]
+
+      engine.applyWorktreePsSnapshot(worktrees, orchWorkers, BASE_NOW)
+
+      const snap1 = engine.buildSnapshot()
+      const a1 = snap1.bots.find((b) => b.id === botA.id)!
+      const b1 = snap1.bots.find((b) => b.id === botB.id)!
+
+      assert.equal(a1.workers.length, 1, 'Bot Alpha must own only its paired worker, never hijack Bot Beta unpaired worker')
+      assert.equal(a1.workers[0].dispatchId, 'ctx_a_paired')
+      assert.equal(b1.state, 'running', 'Bot Beta must recover state === running for its unpaired dispatchId worker')
+      assert.equal(b1.runningWorkerCount, 1)
+      assert.equal(b1.workers.length, 1)
+      assert.equal(b1.workers[0].dispatchId, 'ctx_b_unpaired')
+      assert.equal(
+        b1.workers[0].originChatId,
+        betaItemChatId,
+        'Unpaired Bot Beta worker must not inherit Bot Alpha sibling parentPaneKey as originChatId'
+      )
+
+      // Also verify buildWorkerOwnerLookup directly
+      const dispatchLookup = buildDispatchOwnerLookup([
+        {
+          botId: botB.id,
+          botName: botB.name,
+          inProgressItems: [
+            makeBotItem({ uid: 'item-b-unpaired', chatId: betaItemChatId, dispatchRefs: ['ctx_b_unpaired'] })
+          ]
+        }
+      ])
+      const workerLookup = buildWorkerOwnerLookup(
+        orchWorkers,
+        worktrees,
+        new Map([
+          [botADir, botA.id],
+          [botBDir, botB.id]
+        ]),
+        new Map([
+          ['bot alpha', botA.id],
+          ['bot beta', botB.id]
+        ]),
+        new Map([
+          [botA.id, botA.name],
+          [botB.id, botB.name]
+        ]),
+        undefined,
+        dispatchLookup
+      )
+      assert.equal(
+        workerLookup.get('structworker_a_paired')?.botId,
+        botA.id,
+        'buildWorkerOwnerLookup must keep paired worker on Bot Alpha'
+      )
+      assert.equal(
+        workerLookup.get('structworker_b_unpaired')?.botId,
+        botB.id,
+        'buildWorkerOwnerLookup must attribute unpaired dispatchId worker to Bot Beta, not sibling Bot Alpha'
+      )
+      assert.equal(
+        workerLookup.get('structworker_b_unpaired')?.originChatId,
+        betaItemChatId
+      )
+    } finally {
+      engine?.dispose()
+      fs.rmSync(tmpBots, { recursive: true, force: true })
+    }
+  })
 })
 
 // ============================================================================

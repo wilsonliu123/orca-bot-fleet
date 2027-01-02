@@ -2395,7 +2395,7 @@ export class FleetEngine {
         const candDispatchId = orch?.dispatchId?.trim() || candAgent?.dispatchId?.trim() || null
         const owner = resolveWorktreeWorkerOwnerBot({
           worktree: wt,
-          primaryAgent: candAgent ?? primaryAgentFallback,
+          primaryAgent: candAgent ?? (candDispatchId ? null : primaryAgentFallback),
           dispatchId: candDispatchId,
           originChatId: orch?.originChatId ?? null,
           dispatchOwnerLookup,
@@ -2619,7 +2619,7 @@ export class FleetEngine {
         const dispatchId = orch?.dispatchId?.trim() || candAgent?.dispatchId?.trim() || null
         const owner = resolveWorktreeWorkerOwnerBot({
           worktree: wt,
-          primaryAgent: candAgent ?? primaryAgentFallback,
+          primaryAgent: candAgent ?? (dispatchId ? null : primaryAgentFallback),
           dispatchId,
           originChatId: orch?.originChatId ?? null,
           dispatchOwnerLookup,
