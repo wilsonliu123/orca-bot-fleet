@@ -526,6 +526,7 @@ export class UnifiedFlowStageController {
 
   private splitRatio = DEFAULT_FLOW_SPLIT_RATIO
   private ratioHydrated = false
+  private lastAllDetoursCalm = true
   private scope: UnifiedFlowScope = { kind: 'all', value: null }
   private crossBotOnly = false
   private doneCollapsed = true
@@ -645,7 +646,7 @@ export class UnifiedFlowStageController {
     if (typeof ResizeObserver !== 'undefined') {
       this.resizeObserver = new ResizeObserver(() => {
         if (!this.hidden && this.lastInput) {
-          this.applyDeckGeometry(this.isAllDetoursCalm(this.lastInput.bots))
+          this.applyDeckGeometry(this.lastAllDetoursCalm)
           this.drawCncGrooves(this.lastInput.bots)
           this.updateSeamDetent(this.lastInput.bots)
         }
@@ -888,7 +889,7 @@ export class UnifiedFlowStageController {
       if (Math.abs(next - this.splitRatio) > 0.0001) {
         this.splitRatio = next
         if (this.lastInput) {
-          this.applyDeckGeometry(this.isAllDetoursCalm(this.lastInput.bots))
+          this.applyDeckGeometry(this.lastAllDetoursCalm)
           this.drawCncGrooves(this.lastInput.bots)
           this.updateSeamDetent(this.lastInput.bots)
         }
@@ -1021,7 +1022,7 @@ export class UnifiedFlowStageController {
     const clamped = clampFlowSplitRatio(Math.round(rawRatio * 100) / 100)
     this.splitRatio = clamped
     if (this.lastInput) {
-      this.applyDeckGeometry(this.isAllDetoursCalm(this.lastInput.bots))
+      this.applyDeckGeometry(this.lastAllDetoursCalm)
       this.drawCncGrooves(this.lastInput.bots)
       this.updateSeamDetent(this.lastInput.bots)
     }
@@ -1045,7 +1046,7 @@ export class UnifiedFlowStageController {
     const clamped = clampFlowSplitRatio(ratio)
     this.splitRatio = clamped
     if (this.lastInput) {
-      this.applyDeckGeometry(this.isAllDetoursCalm(this.lastInput.bots))
+      this.applyDeckGeometry(this.lastAllDetoursCalm)
       this.drawCncGrooves(this.lastInput.bots)
       this.updateSeamDetent(this.lastInput.bots)
     } else {
@@ -1073,14 +1074,35 @@ export class UnifiedFlowStageController {
     return buckets
   }
 
-  private isAllDetoursCalm(bots: readonly FleetBotNode[]): boolean {
-    for (const b of bots) {
-      const st = mapBotStateToStation(b.state)
-      if (st === 'needs_you' || st === 'waiting' || st === 'error') {
-        return false
+  private computeStationCounts(
+    buckets: Record<FlowStationKey, FleetBotNode[]>,
+    taskRows: readonly UnifiedTaskRow[],
+    recentCompletions: readonly FleetRecentCompletion[]
+  ): Record<FlowStationKey, number> {
+    const counts: Record<FlowStationKey, number> = {
+      planned: 0,
+      running: 0,
+      done: 0,
+      idle: buckets.idle.length,
+      needs_you: 0,
+      waiting: 0,
+      error: 0
+    }
+    for (const row of taskRows) {
+      counts[row.tier] += 1
+    }
+    const completionBotIds = new Set<string>()
+    for (const comp of recentCompletions) {
+      completionBotIds.add(comp.botId)
+    }
+    let unmatchedJustFinished = 0
+    for (const bot of buckets.done) {
+      if (!completionBotIds.has(bot.id)) {
+        unmatchedJustFinished += 1
       }
     }
-    return true
+    counts.done = recentCompletions.length + unmatchedJustFinished
+    return counts
   }
 
   private applyDeckGeometry(allDetoursCalm: boolean): void {
@@ -1230,22 +1252,21 @@ export class UnifiedFlowStageController {
     if (!input || this.disposed) return
 
     const buckets = this.bucketBots(input.bots)
+    const taskRows = this.buildUnifiedTaskRows(input.bots, input.msg)
+    const stationCounts = this.computeStationCounts(buckets, taskRows, input.recentCompletions)
     const allDetoursCalm =
       buckets.needs_you.length === 0 &&
       buckets.waiting.length === 0 &&
-      buckets.error.length === 0
-
-    const taskRows = this.buildUnifiedTaskRows(input.bots, input.msg)
-    const plannedCount = Math.max(
-      buckets.planned.length,
-      taskRows.filter((r) => r.tier === 'planned').length
-    )
-    const doneCount = Math.max(buckets.done.length, input.recentCompletions.length)
+      buckets.error.length === 0 &&
+      stationCounts.needs_you === 0 &&
+      stationCounts.waiting === 0 &&
+      stationCounts.error === 0
+    this.lastAllDetoursCalm = allDetoursCalm
 
     this.flowDeckEl.dataset.flowCalm = allDetoursCalm ? 'true' : 'false'
     this.applyDeckGeometry(allDetoursCalm)
 
-    this.renderTopFlow(buckets, plannedCount, doneCount, allDetoursCalm, input)
+    this.renderTopFlow(buckets, stationCounts, allDetoursCalm, input)
     this.drawCncGrooves(input.bots)
     this.updateSeamDetent(input.bots)
     if (this.scope.kind === 'bot' && this.scope.value) {
@@ -1362,7 +1383,7 @@ export class UnifiedFlowStageController {
   ): HTMLElement {
     const meta = STATION_META[key]
     const label = getStationLabel(key, input.msg)
-    const isEmptyDetour = isDetour && displayCount === 0
+    const isEmptyDetour = isDetour && displayCount === 0 && botsList.length === 0
     const isSelected = this.scope.kind === 'station' && this.scope.value === key
     const isWide = key === 'running' || key === 'needs_you'
 
@@ -1495,8 +1516,7 @@ export class UnifiedFlowStageController {
 
   private renderTopFlow(
     buckets: Record<FlowStationKey, FleetBotNode[]>,
-    plannedCount: number,
-    doneCount: number,
+    stationCounts: Record<FlowStationKey, number>,
     allDetoursCalm: boolean,
     input: UnifiedFlowStageUpdateInput
   ): void {
@@ -1506,20 +1526,20 @@ export class UnifiedFlowStageController {
     // Row 1: planned -> running -> done | idle
     const spine = el('div', 'bf-flow-main-spine')
     appendAll(spine, 
-      this.makeStationEl('planned', buckets.planned, plannedCount, isMed ? 1 : 2, false, input),
+      this.makeStationEl('planned', buckets.planned, stationCounts.planned, isMed ? 1 : 2, false, input),
       this.makeStationEl(
         'running',
         buckets.running,
-        buckets.running.length,
+        stationCounts.running,
         isTightWide ? 2 : isMed ? 3 : 4,
         false,
         input
       ),
-      this.makeStationEl('done', buckets.done, doneCount, isMed ? 1 : 2, false, input)
+      this.makeStationEl('done', buckets.done, stationCounts.done, isMed ? 1 : 2, false, input)
     )
     const divider = el('span', 'bf-flow-divider')
     divider.setAttribute('aria-hidden', 'true')
-    const standby = this.makeStationEl('idle', buckets.idle, buckets.idle.length, 3, false, input)
+    const standby = this.makeStationEl('idle', buckets.idle, stationCounts.idle, 3, false, input)
     this.flowRow1El.replaceChildren(spine, divider, standby)
 
     // Row 2: Detours OR Calm-Day 3-Dimple Row
@@ -1545,9 +1565,9 @@ export class UnifiedFlowStageController {
       const r2 = el('div', 'bf-flow-row2')
       r2.dataset.flowRow = 'detour'
       appendAll(r2, 
-        this.makeStationEl('needs_you', buckets.needs_you, buckets.needs_you.length, isMed ? 2 : 3, true, input),
-        this.makeStationEl('waiting', buckets.waiting, buckets.waiting.length, isMed ? 2 : 3, true, input),
-        this.makeStationEl('error', buckets.error, buckets.error.length, 2, true, input)
+        this.makeStationEl('needs_you', buckets.needs_you, stationCounts.needs_you, isMed ? 2 : 3, true, input),
+        this.makeStationEl('waiting', buckets.waiting, stationCounts.waiting, isMed ? 2 : 3, true, input),
+        this.makeStationEl('error', buckets.error, stationCounts.error, 2, true, input)
       )
       this.flowRow2HostEl.replaceChildren(r2)
     }
@@ -1575,13 +1595,13 @@ export class UnifiedFlowStageController {
     }
     const mkArrow = () => el('span', 'bf-fn-arrow', '→')
     appendAll(r1, 
-      mkNarrowPill('planned', plannedCount),
+      mkNarrowPill('planned', stationCounts.planned),
       mkArrow(),
-      mkNarrowPill('running', buckets.running.length),
+      mkNarrowPill('running', stationCounts.running),
       mkArrow(),
-      mkNarrowPill('done', doneCount),
+      mkNarrowPill('done', stationCounts.done),
       el('span', 'bf-fn-div'),
-      mkNarrowPill('idle', buckets.idle.length)
+      mkNarrowPill('idle', stationCounts.idle)
     )
 
     const narrowChildren: HTMLElement[] = [r1]
@@ -1589,8 +1609,8 @@ export class UnifiedFlowStageController {
       const r2n = el('div', 'bf-fn-r2')
       r2n.appendChild(el('span', 'bf-fn-arrow', '↳'))
       for (const k of ['needs_you', 'waiting', 'error'] as const) {
-        if (buckets[k].length > 0) {
-          r2n.appendChild(mkNarrowPill(k, buckets[k].length))
+        if (stationCounts[k] > 0 || buckets[k].length > 0) {
+          r2n.appendChild(mkNarrowPill(k, stationCounts[k]))
         }
       }
       narrowChildren.push(r2n)

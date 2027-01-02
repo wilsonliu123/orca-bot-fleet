@@ -67,6 +67,22 @@ export interface WorktreeAgentSessionInput {
   updatedAt?: number
   paneKey?: string | null
   parentPaneKey?: string | null
+  dispatchId?: string | null
+}
+
+export interface DispatchOwnerLookupEntry {
+  botId: string
+  botName: string
+  originChatId: string | null
+}
+
+export interface DispatchOwnerBotItemsInput {
+  botId: string
+  botName: string
+  inProgressItems?: readonly Pick<FleetBotItem, 'chatId' | 'dispatchRefs'>[]
+  needsYouFullItems?: readonly Pick<FleetBotItem, 'chatId' | 'dispatchRefs'>[]
+  waitingItems?: readonly Pick<FleetBotItem, 'chatId' | 'dispatchRefs'>[]
+  plannedItems?: readonly Pick<FleetBotItem, 'chatId' | 'dispatchRefs'>[]
 }
 
 export interface WorktreePsSessionInput {
@@ -534,16 +550,97 @@ function resolveRootParentPaneKey(
   return root
 }
 
+export function normalizeDispatchRef(raw: string | null | undefined): string | null {
+  if (typeof raw !== 'string') return null
+  const trimmed = raw.trim()
+  if (!trimmed) return null
+  const stripped = trimmed.replace(/^dispatch:/i, '').trim()
+  if (!stripped) return null
+  return stripped.toLowerCase()
+}
+
+/**
+ * Builds a pure in-memory reverse lookup from normalized open-item `dispatchRefs` to owning Bot.
+ * Priority within the same Bot: inProgress > needsYou > waiting > planned.
+ * Cross-Bot duplicate dispatchRefs are conservatively dropped (never blindly assigned).
+ */
+export function buildDispatchOwnerLookup(
+  bots: Iterable<DispatchOwnerBotItemsInput>
+): Map<string, DispatchOwnerLookupEntry> {
+  const lookup = new Map<string, DispatchOwnerLookupEntry>()
+  const ambiguous = new Set<string>()
+
+  const registerItems = (
+    botId: string,
+    botName: string,
+    items: readonly Pick<FleetBotItem, 'chatId' | 'dispatchRefs'>[] | undefined
+  ): void => {
+    if (!items || items.length === 0) return
+    for (const item of items) {
+      const refs = item.dispatchRefs
+      if (!refs || refs.length === 0) continue
+      const originChatId = extractCanonicalOriginChatId(item.chatId, true)
+      for (const rawRef of refs) {
+        const key = normalizeDispatchRef(rawRef)
+        if (!key || ambiguous.has(key)) continue
+        const existing = lookup.get(key)
+        if (!existing) {
+          lookup.set(key, { botId, botName, originChatId })
+        } else if (existing.botId !== botId) {
+          lookup.delete(key)
+          ambiguous.add(key)
+        } else if (!existing.originChatId && originChatId) {
+          lookup.set(key, { botId: existing.botId, botName: existing.botName, originChatId })
+        }
+      }
+    }
+  }
+
+  for (const bot of bots) {
+    registerItems(bot.botId, bot.botName, bot.inProgressItems)
+    registerItems(bot.botId, bot.botName, bot.needsYouFullItems)
+    registerItems(bot.botId, bot.botName, bot.waitingItems)
+    registerItems(bot.botId, bot.botName, bot.plannedItems)
+  }
+
+  return lookup
+}
+
+function lookupDispatchOwner(
+  dispatchId: string | null | undefined,
+  dispatchOwnerLookup: ReadonlyMap<string, DispatchOwnerLookupEntry> | undefined
+): DispatchOwnerLookupEntry | null {
+  if (!dispatchOwnerLookup || dispatchOwnerLookup.size === 0) return null
+  const norm = normalizeDispatchRef(dispatchId)
+  if (!norm) return null
+  const direct = dispatchOwnerLookup.get(norm)
+  if (direct) return direct
+  let matched: DispatchOwnerLookupEntry | null = null
+  for (const [rawKey, entry] of dispatchOwnerLookup.entries()) {
+    if (normalizeDispatchRef(rawKey) !== norm) continue
+    if (!matched) {
+      matched = entry
+    } else if (matched.botId !== entry.botId) {
+      return null
+    }
+  }
+  return matched
+}
+
 /**
  * Resolves the true owning Bot and origin chat session ID of a worker worktree with strict priority:
- * 1. Active/primary agent's runtime `parentPaneKey` chain mapped into `sessionLookup`
- * 2. Any other active agent's runtime `parentPaneKey` chain mapped into `sessionLookup`
- * 3. Static worktree creator metadata (`worktree.botName` / `botIdByPath`), conservatively extracting
+ * 1. Primary agent's live `parentPaneKey` chain mapped into `sessionLookup`
+ * 2. Candidate's `dispatchId` mapped into in-memory `dispatchOwnerLookup` (from Bot open items)
+ * 3. Any other active agent's live `parentPaneKey` chain (or `dispatchId` when candidate has none)
+ * 4. Static worktree creator metadata (`worktree.botName` / `botIdByPath`), conservatively extracting
  *    only explicit structured/session `parentPaneKey` UUIDs when available
  */
 export function resolveWorktreeWorkerOwnerBot(options: {
   worktree: WorktreePsSessionInput
   primaryAgent?: WorktreeAgentSessionInput | null
+  dispatchId?: string | null
+  originChatId?: string | null
+  dispatchOwnerLookup?: ReadonlyMap<string, DispatchOwnerLookupEntry>
   sessionLookup: ReadonlyMap<string, SessionLookupEntry>
   allWorktrees?: readonly WorktreePsSessionInput[]
   botIdByPath: ReadonlyMap<string, string>
@@ -552,20 +649,26 @@ export function resolveWorktreeWorkerOwnerBot(options: {
 }): { botId: string; botName: string; originChatId: string | null } | null {
   const {
     worktree,
+    dispatchOwnerLookup,
     sessionLookup,
     allWorktrees,
     botIdByPath,
     botIdByNameLower,
     botNameById
   } = options
-  const primaryAgent = options.primaryAgent ?? selectPrimaryWorktreeAgent(worktree.agents)
+  const primaryAgent =
+    options.primaryAgent !== undefined
+      ? options.primaryAgent
+      : selectPrimaryWorktreeAgent(worktree.agents)
   const { parentBySessionId, parentByPaneKey } = buildParentPaneChainIndexes(
     allWorktrees ?? [worktree]
   )
 
+  let paneKeyLookup: Map<string, SessionLookupEntry> | null = null
+  let sessionLookupLower: Map<string, SessionLookupEntry> | null = null
   if (sessionLookup.size > 0) {
-    const paneKeyLookup = new Map<string, SessionLookupEntry>()
-    const sessionLookupLower = new Map<string, SessionLookupEntry>()
+    paneKeyLookup = new Map<string, SessionLookupEntry>()
+    sessionLookupLower = new Map<string, SessionLookupEntry>()
     for (const [sid, entry] of sessionLookup.entries()) {
       sessionLookupLower.set(sid.toLowerCase(), entry)
       const pk = entry.paneKey?.trim()
@@ -575,6 +678,7 @@ export function resolveWorktreeWorkerOwnerBot(options: {
       }
     }
 
+    // 1. Live primary agent parentPaneKey -> sessionLookup (highest priority)
     if (primaryAgent?.parentPaneKey) {
       const match = resolveSessionEntryFromParentPaneKey(
         primaryAgent.parentPaneKey,
@@ -592,7 +696,52 @@ export function resolveWorktreeWorkerOwnerBot(options: {
         }
       }
     }
+  }
 
+  // 2. Candidate's dispatchId -> in-memory item.dispatchRefs reverse lookup
+  // Checked BEFORE sibling worktree agents so multi-worker shared worktrees are never hijacked.
+  const candidateDispatchId = options.dispatchId?.trim() || primaryAgent?.dispatchId?.trim() || null
+  if (candidateDispatchId) {
+    const dispatchMatch = lookupDispatchOwner(candidateDispatchId, dispatchOwnerLookup)
+    if (dispatchMatch) {
+      const parentOriginChatId = primaryAgent?.parentPaneKey
+        ? extractCanonicalOriginChatId(
+            resolveRootParentPaneKey(primaryAgent.parentPaneKey, parentBySessionId, parentByPaneKey),
+            false
+          )
+        : null
+      const orchOriginChatId = extractCanonicalOriginChatId(options.originChatId, true)
+      return {
+        botId: dispatchMatch.botId,
+        botName: dispatchMatch.botName,
+        originChatId: parentOriginChatId ?? orchOriginChatId ?? dispatchMatch.originChatId
+      }
+    }
+  }
+
+  // 3a. Deferred primary fallback (when caller passed explicit null to let dispatchOwnerLookup run first)
+  // plus other active agents' live parentPaneKey -> sessionLookup
+  if (sessionLookup.size > 0 && paneKeyLookup && sessionLookupLower) {
+    if (options.primaryAgent === null) {
+      const fallbackPrimary = selectPrimaryWorktreeAgent(worktree.agents)
+      if (fallbackPrimary?.parentPaneKey) {
+        const match = resolveSessionEntryFromParentPaneKey(
+          fallbackPrimary.parentPaneKey,
+          sessionLookup,
+          sessionLookupLower,
+          paneKeyLookup,
+          parentBySessionId,
+          parentByPaneKey
+        )
+        if (match) {
+          return {
+            botId: match.botId,
+            botName: match.botName,
+            originChatId: extractCanonicalOriginChatId(match.sessionId, true)
+          }
+        }
+      }
+    }
     for (const agent of worktree.agents) {
       if (agent === primaryAgent || !isActiveWorkerRunState(agent.state) || !agent.parentPaneKey) {
         continue
@@ -615,15 +764,39 @@ export function resolveWorktreeWorkerOwnerBot(options: {
     }
   }
 
+  // 3b. Other active agents' dispatchId -> dispatchOwnerLookup (only when candidate lacked its own dispatchId)
+  if (!candidateDispatchId && dispatchOwnerLookup && dispatchOwnerLookup.size > 0) {
+    for (const agent of worktree.agents) {
+      if (agent === primaryAgent || !isActiveWorkerRunState(agent.state) || !agent.dispatchId) {
+        continue
+      }
+      const dispatchMatch = lookupDispatchOwner(agent.dispatchId, dispatchOwnerLookup)
+      if (dispatchMatch) {
+        const parentOriginChatId = agent.parentPaneKey
+          ? extractCanonicalOriginChatId(
+              resolveRootParentPaneKey(agent.parentPaneKey, parentBySessionId, parentByPaneKey),
+              false
+            )
+          : null
+        return {
+          botId: dispatchMatch.botId,
+          botName: dispatchMatch.botName,
+          originChatId: parentOriginChatId ?? dispatchMatch.originChatId
+        }
+      }
+    }
+  }
+
   const staticBotId =
     (worktree.botName ? botIdByNameLower.get(worktree.botName.toLowerCase()) : undefined) ??
     botIdByPath.get(worktree.path)
   if (!staticBotId) return null
 
+  const staticOriginPrimary = primaryAgent ?? selectPrimaryWorktreeAgent(worktree.agents)
   let fallbackOriginChatId: string | null = null
-  if (primaryAgent?.parentPaneKey) {
+  if (staticOriginPrimary?.parentPaneKey) {
     const rootKey = resolveRootParentPaneKey(
-      primaryAgent.parentPaneKey,
+      staticOriginPrimary.parentPaneKey,
       parentBySessionId,
       parentByPaneKey
     )
@@ -799,7 +972,8 @@ export function buildWorkerOwnerLookup(
   botIdByPath: ReadonlyMap<string, string>,
   botIdByNameLower: ReadonlyMap<string, string>,
   botNameById: ReadonlyMap<string, string>,
-  sessionLookup?: ReadonlyMap<string, SessionLookupEntry>
+  sessionLookup?: ReadonlyMap<string, SessionLookupEntry>,
+  dispatchOwnerLookup?: ReadonlyMap<string, DispatchOwnerLookupEntry>
 ): Map<string, SessionLookupEntry> {
   const resolvedSessionLookup =
     sessionLookup ??
@@ -810,43 +984,36 @@ export function buildWorkerOwnerLookup(
     sessionLookupLower.set(sid.toLowerCase(), entry)
   }
 
+  const worktreeByPath = new Map<string, WorktreePsSessionInput>()
   const worktreeMetaByPath = new Map<
     string,
     {
-      botId: string
-      botName: string
       state: WorkerRunState
       updatedAt: number
-      originChatId: string | null
     }
   >()
   for (const wt of worktrees) {
-    const owner = resolveWorktreeWorkerOwnerBot({
-      worktree: wt,
-      sessionLookup: resolvedSessionLookup,
-      allWorktrees: worktrees,
-      botIdByPath,
-      botIdByNameLower,
-      botNameById
-    })
-    if (!owner) continue
+    worktreeByPath.set(wt.path, wt)
     let maxAgentTs = wt.lastActivityAt
     for (const a of wt.agents) {
       if ((a.updatedAt ?? 0) > maxAgentTs) maxAgentTs = a.updatedAt ?? 0
     }
     worktreeMetaByPath.set(wt.path, {
-      botId: owner.botId,
-      botName: owner.botName,
       state: deriveWorktreeState(wt),
-      updatedAt: maxAgentTs,
-      originChatId: normalizeSourceChatId(owner.originChatId)
+      updatedAt: maxAgentTs
     })
+  }
+
+  const orchCountByPath = new Map<string, number>()
+  for (const ow of orchWorkers) {
+    orchCountByPath.set(ow.workspacePath, (orchCountByPath.get(ow.workspacePath) ?? 0) + 1)
   }
 
   const lookup = new Map<string, SessionLookupEntry>()
   for (const ow of orchWorkers) {
     const workerId = extractStructWorkerId(ow.terminal)
     if (!workerId) continue
+    const wt = worktreeByPath.get(ow.workspacePath)
     const wtMeta = worktreeMetaByPath.get(ow.workspacePath)
     const normOriginChatId = normalizeSourceChatId(ow.originChatId)
     const originSession = normOriginChatId
@@ -854,13 +1021,52 @@ export function buildWorkerOwnerLookup(
           sessionLookupLower.get(normOriginChatId.toLowerCase()) ??
           null)
       : null
-    const botId = wtMeta?.botId ?? botIdByPath.get(ow.workspacePath) ?? originSession?.botId
+    const normOwDispatch = normalizeDispatchRef(ow.dispatchId)
+    let matchedAgent: WorktreeAgentSessionInput | null =
+      wt && normOwDispatch
+        ? wt.agents.find((a) => normalizeDispatchRef(a.dispatchId) === normOwDispatch) ?? null
+        : null
+    if (!matchedAgent && wt && (orchCountByPath.get(ow.workspacePath) ?? 0) === 1) {
+      const solePrimary = selectPrimaryWorktreeAgent(wt.agents)
+      const soleDispatch = normalizeDispatchRef(solePrimary?.dispatchId)
+      if (solePrimary && (!soleDispatch || !normOwDispatch || soleDispatch === normOwDispatch)) {
+        matchedAgent = solePrimary
+      }
+    }
+    const wtOwner = wt
+      ? resolveWorktreeWorkerOwnerBot({
+          worktree: wt,
+          primaryAgent: matchedAgent ?? (normOwDispatch ? null : undefined),
+          dispatchId: ow.dispatchId ?? null,
+          originChatId: ow.originChatId ?? null,
+          dispatchOwnerLookup,
+          sessionLookup: resolvedSessionLookup,
+          allWorktrees: worktrees,
+          botIdByPath,
+          botIdByNameLower,
+          botNameById
+        })
+      : null
+    const dispatchOwner = !wtOwner ? lookupDispatchOwner(ow.dispatchId, dispatchOwnerLookup) : null
+    const botId =
+      wtOwner?.botId ??
+      originSession?.botId ??
+      dispatchOwner?.botId ??
+      botIdByPath.get(ow.workspacePath)
     if (!botId) continue
     const botName =
-      wtMeta?.botName ?? originSession?.botName ?? botNameById.get(botId) ?? botId
+      wtOwner?.botName ??
+      originSession?.botName ??
+      dispatchOwner?.botName ??
+      botNameById.get(botId) ??
+      botId
     const state = normalizeOrchWorkerRunState(ow, wtMeta?.state ?? 'done')
     const updatedAt = wtMeta?.updatedAt ?? originSession?.updatedAt ?? 0
-    const originChatId = normOriginChatId ?? wtMeta?.originChatId ?? null
+    const originChatId =
+      normOriginChatId ??
+      normalizeSourceChatId(wtOwner?.originChatId) ??
+      normalizeSourceChatId(dispatchOwner?.originChatId) ??
+      null
     const dispatchId =
       typeof ow.dispatchId === 'string' && ow.dispatchId.trim().length > 0
         ? ow.dispatchId.trim()
