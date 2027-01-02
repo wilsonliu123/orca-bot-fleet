@@ -15,6 +15,7 @@ import {
   type BotCollabSummary,
   type ParsedInboxMessage,
   type SessionLookupEntry,
+  buildDispatchOwnerLookup,
   buildSessionLookupFromWorktreePs,
   buildWorkerOwnerLookup,
   deriveWaitingLabel,
@@ -626,29 +627,39 @@ export function deriveBotState(
   const isRunning = selfWorking || runningWorkerCount > 0
 
   const selfNeedsPermission = bot.hostState === 'permission' || bot.agentState === 'blocked'
+  const blockedWorkerCount = workers.filter((w) => w.state === 'blocked').length
   const needsYouCount = bot.needsYouItems.length
-  const hasNeedsYou = needsYouCount > 0 || selfNeedsPermission
+  const hasNeedsYou = needsYouCount > 0 || selfNeedsPermission || blockedWorkerCount > 0
+  const resolvedNeedsYouCount = Math.max(
+    needsYouCount,
+    blockedWorkerCount,
+    selfNeedsPermission ? 1 : 0
+  )
 
   if (isRunning && hasNeedsYou) {
     return {
       state: 'running_needs_you',
       runningWorkerCount,
-      needsYouCount: Math.max(needsYouCount, selfNeedsPermission ? 1 : 0)
+      needsYouCount: resolvedNeedsYouCount
     }
   }
   if (hasNeedsYou) {
     return {
       state: 'needs_you',
       runningWorkerCount,
-      needsYouCount: Math.max(needsYouCount, selfNeedsPermission ? 1 : 0)
+      needsYouCount: resolvedNeedsYouCount
     }
   }
   if (isRunning) {
     return { state: 'running', runningWorkerCount, needsYouCount: 0 }
   }
+  const hasError = bot.agentState === 'failed' || workers.some((w) => w.state === 'failed')
+  if (hasError) {
+    return { state: 'error', runningWorkerCount: 0, needsYouCount: 0 }
+  }
   // Waiting strictly overrides just_finished (covers waiting items, outbound pending peer asks, and waiting agent/worker)
   const outboundPendingAsks = collab?.outboundPendingCount ?? 0
-  const anyWorkerWaiting = workers.some((w) => w.state === 'waiting' || w.state === 'blocked')
+  const anyWorkerWaiting = workers.some((w) => w.state === 'waiting')
   const isWaiting =
     bot.waitingItems.length > 0 ||
     outboundPendingAsks > 0 ||
@@ -663,9 +674,6 @@ export function deriveBotState(
   }
   if (bot.plannedItems.length > 0) {
     return { state: 'planned', runningWorkerCount: 0, needsYouCount: 0 }
-  }
-  if (bot.agentState === 'failed') {
-    return { state: 'error', runningWorkerCount: 0, needsYouCount: 0 }
   }
   return { state: 'idle', runningWorkerCount: 0, needsYouCount: 0 }
 }
@@ -2363,28 +2371,47 @@ export class FleetEngine {
       this.botIdByNameLower,
       botNameById
     )
+    const dispatchOwnerLookup = buildDispatchOwnerLookup(
+      [...this.botsById.values()].map((rec) => ({
+        botId: rec.meta.id,
+        botName: rec.meta.name,
+        inProgressItems: rec.inProgressItems,
+        needsYouFullItems: rec.needsYouFullItems,
+        waitingItems: rec.waitingItems,
+        plannedItems: rec.plannedItems
+      }))
+    )
 
     const workingWorkerBotNames = new Set<string>()
     for (const wt of worktrees) {
       if (wt.botHome) continue
-      const primaryAgent = selectPrimaryWorktreeAgent(wt.agents)
-      const owner = resolveWorktreeWorkerOwnerBot({
-        worktree: wt,
-        primaryAgent,
-        sessionLookup: nextSessionLookup,
-        allWorktrees: worktrees,
-        botIdByPath: this.botIdByPath,
-        botIdByNameLower: this.botIdByNameLower,
-        botNameById
-      })
-      if (!owner) continue
       const owList = orchByPath.get(wt.path) ?? []
-      const isActiveWorker =
-        wt.status === 'working' ||
-        wt.agents.some((a) => a.state === 'working') ||
-        owList.some((ow) => ow.outcome === 'in_progress' && ow.liveness === 'live')
-      if (isActiveWorker) {
-        workingWorkerBotNames.add(owner.botName.toLowerCase())
+      const candidates = pairWorktreeWorkers(wt, owList)
+      const primaryAgentFallback = selectPrimaryWorktreeAgent(wt.agents)
+      const isSoleCandidate = candidates.length === 1
+      for (const cand of candidates) {
+        const candAgent = cand.agent
+        const orch = cand.orch
+        const candDispatchId = orch?.dispatchId?.trim() || candAgent?.dispatchId?.trim() || null
+        const owner = resolveWorktreeWorkerOwnerBot({
+          worktree: wt,
+          primaryAgent: candAgent ?? primaryAgentFallback,
+          dispatchId: candDispatchId,
+          originChatId: orch?.originChatId ?? null,
+          dispatchOwnerLookup,
+          sessionLookup: nextSessionLookup,
+          allWorktrees: worktrees,
+          botIdByPath: this.botIdByPath,
+          botIdByNameLower: this.botIdByNameLower,
+          botNameById
+        })
+        if (!owner) continue
+        const isActiveWorker =
+          deriveCandidateWorkerState(wt, orch, candAgent, isSoleCandidate) === 'working' ||
+          (orch !== null && orch.outcome === 'in_progress' && orch.liveness === 'live')
+        if (isActiveWorker) {
+          workingWorkerBotNames.add(owner.botName.toLowerCase())
+        }
       }
     }
 
@@ -2589,9 +2616,13 @@ export class FleetEngine {
       for (const cand of candidates) {
         const candAgent = cand.agent
         const orch = cand.orch
+        const dispatchId = orch?.dispatchId?.trim() || candAgent?.dispatchId?.trim() || null
         const owner = resolveWorktreeWorkerOwnerBot({
           worktree: wt,
           primaryAgent: candAgent ?? primaryAgentFallback,
+          dispatchId,
+          originChatId: orch?.originChatId ?? null,
+          dispatchOwnerLookup,
           sessionLookup: nextSessionLookup,
           allWorktrees: worktrees,
           botIdByPath: this.botIdByPath,
@@ -2604,7 +2635,6 @@ export class FleetEngine {
 
         const cliState = deriveCandidateWorkerState(wt, orch, candAgent, isSoleCandidate)
 
-        const dispatchId = orch?.dispatchId?.trim() || candAgent?.dispatchId?.trim() || null
         const sessionId = candAgent?.orcaSessionId?.trim() || null
         const workerKey = computeWorkerKey({
           dispatchId,
@@ -2776,7 +2806,8 @@ export class FleetEngine {
       this.botIdByPath,
       this.botIdByNameLower,
       botNameById,
-      nextSessionLookup
+      nextSessionLookup,
+      dispatchOwnerLookup
     )
     const collabTouched = this.recomputeCollabGraph()
     for (const botId of collabTouched) {

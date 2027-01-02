@@ -1399,9 +1399,10 @@ describe('2. Top CNC lifecycle flow (spine, detours, 1 Bot = 1 Token, calm-day, 
       const runStation = row1.querySelector('[data-flow-station="running"]')!
       const idleStation = row1.querySelector('[data-flow-station="idle"]')!
 
-      // Strict 1 Bot = 1 Token invariant: running_needs_you merged into needs_you with explicit badge, NEVER duplicated in running
-      assert.equal(readStationCount(nyStation), 2, 'needs_you count must include needs_you + running_needs_you (2)')
-      assert.equal(readStationCount(runStation), 1, 'running count must NOT double-count running_needs_you (1)')
+      // B1 unified contract: station counts match clickable list rows (bot-f-run worker + bot-f-rny worker = 2),
+      // while avatar tokens strictly enforce 1 Bot = 1 Token (running_needs_you rendered ONLY in needs_you)
+      assert.equal(readStationCount(nyStation), 2, 'needs_you count must match clickable needs_you task rows (2)')
+      assert.equal(readStationCount(runStation), 2, 'running count must match clickable running task rows (2)')
 
       const rnyTokenInNy = nyStation.querySelector(
         '[data-flow-bot-id="bot-f-rny"][data-flow-running-needs-you="true"]'
