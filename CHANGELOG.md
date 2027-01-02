@@ -4,6 +4,15 @@ All notable changes to `orca-bot-fleet` are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.13.4] - 2027-01-02
+
+### Fixed
+
+- **Live Worker Attribution via In-Memory `item.dispatchRefs` & Unified Flow Station Counts (PR #59)**: Eliminated silent live-worker attribution loss after event-triggered Side Chats settle and unified top-station counts 1:1 with clickable list rows (`src/collab.ts`, `src/worker.ts`, `src/panel/unified-flow-stage.ts`) with **0 new permissions** (`needsReconsent: false`), **0 extra background CLI polling**, and preserved `engines.orca: ">=1.4.259"` compatibility:
+  - **Fix A — Live Worker Ownership Recovery & Shared-Worktree Anti-Hijack**: Built an in-memory normalized `dispatchOwnerLookup` in `applyWorktreePsSnapshot` from synced Bot open items (`inProgressItems`, `needsYouFullItems`, `waitingItems`, `plannedItems`), normalizing `dispatch:` prefixes and case/whitespace while conservatively dropping cross-bot duplicate refs. Enforced `live parentPaneKey > dispatchRefs > static worktree.botName` across `resolveWorktreeWorkerOwnerBot`, `applyWorktreePsSnapshot`, and `buildWorkerOwnerLookup`, passing explicit `primaryAgent: null` for unpaired `dispatchId` candidates so shared-worktree sibling agents cannot hijack ownership or `originChatId`.
+  - **Fix B1 — 1:1 Top Workflow Station Counts & Calm-Row Anti-Swallowing Guard**: Aligned all 6 task-filter station badges across both wide and narrow flow bars (`planned`, `running`, `needs_you`, `waiting`, `error`, and `done = recentCompletions + unmatchedJustFinished`) to match the exact row count rendered when clicked, while preserving strict **1 Bot = 1 Token** avatar uniqueness, guarding `allDetoursCalm` and `isEmptyDetour` on both Bot buckets and task rows so hidden `waiting`/`error` tasks on busy Bots never collapse into `0` dimples, and keeping R3 rows free of extra explanatory subtitles.
+  - **`deriveBotState` Alignment & Regression Coverage**: Aligned `deriveBotState` with `kanban-model.ts` and `status-bar.ts` so `blocked` workers derive `needs_you`/`running_needs_you` and `failed` workers derive `error` with priority strictly above `waiting`/`just_finished`/`planned`; added `src/worker-owner-station-counts.test.ts` (9 tests), expanding automated coverage from 401 to **410 unit and integration tests** across **36 test files** (`orca plugin test .`).
+
 ## [0.13.3] - 2027-01-01
 
 ### Added
